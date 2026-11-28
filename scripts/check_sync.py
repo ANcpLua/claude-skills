@@ -1,0 +1,109 @@
+#!/usr/bin/env python3
+"""Check on the Mac that every skill of this repository loads exactly once, from the account copy of `main`.
+
+Invariants, each reported as PASS or FAIL:
+
+1. Settings: plugin sync and skill sync are both on in ~/.claude/settings.json, so everything
+   the account holds also reaches Claude Code.
+2. One pipe: the plugin `ancplua` arrives only as `ancplua@synced`; no enabled plugin of any synced
+   name also comes from a marketplace on this Mac.
+3. No drift: the synced `ancplua` files equal `plugins/ancplua` at `origin/main`.
+4. No duplicates: no personal skill in ~/.claude/skills has the name of a skill in the plugin.
+5. No account-only skills: every skill on the account is either Anthropic's or comes from this
+   repository. A skill created and saved on claude.ai is adopted with scripts/adopt_account_skill.py
+   and then removed from Customize > Skills.
+
+It also lists synced plugins that bring hooks, MCP or LSP servers or executables, because Claude
+Code runs those on this Mac with full trust while claude.ai chat ignores them.
+"""
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+HOME = Path.home()
+ANTHROPIC_SOURCES = {"anthropic", "anthropic-example"}
+REPO = Path(__file__).resolve().parents[1]
+PLUGIN = "ancplua"
+SYNCED = HOME / ".claude/plugins/synced"
+IGNORED = {".in_use", ".DS_Store"}
+EXECUTABLE_PARTS = ["hooks", ".mcp.json", ".lsp.json", "bin", "monitors"]
+
+
+def synced_plugins() -> dict[str, tuple[Path, dict]]:
+    """Map each synced plugin's manifest name to its folder and its entry in the bucket manifest."""
+    found: dict[str, tuple[Path, dict]] = {}
+    for bucket in SYNCED.glob("*/manifest.json"):
+        entries = {entry["name"]: entry for entry in json.loads(bucket.read_text()).get("plugins", [])}
+        for folder_name, entry in entries.items():
+            folder = bucket.parent / folder_name
+            manifest = folder / ".claude-plugin/plugin.json"
+            if manifest.is_file():
+                found[json.loads(manifest.read_text()).get("name", folder_name)] = (folder, entry)
+    return found
+
+
+def files(root: Path) -> dict[str, bytes]:
+    return {str(p.relative_to(root)): p.read_bytes() for p in root.rglob("*")
+            if p.is_file() and not set(p.relative_to(root).parts) & IGNORED and "__pycache__" not in p.parts}
+
+
+def main_files() -> dict[str, bytes]:
+    subprocess.run(["git", "-C", str(REPO), "fetch", "--quiet", "origin", "main"], check=True)
+    prefix = f"plugins/{PLUGIN}/"
+    names = subprocess.run(["git", "-C", str(REPO), "ls-tree", "-r", "--name-only", "origin/main", prefix],
+                           check=True, capture_output=True, text=True).stdout.split()
+    return {name[len(prefix):]: subprocess.run(["git", "-C", str(REPO), "show", f"origin/main:{name}"],
+                                               check=True, capture_output=True).stdout for name in names}
+
+
+def main() -> int:
+    results: list[tuple[bool, str]] = []
+    settings = json.loads((HOME / ".claude/settings.json").read_text())
+    enabled = settings.get("enabledPlugins", {})
+    results.append((settings.get("syncClaudeAiPlugins") is True and settings.get("syncClaudeAiSkills") is True,
+                    "settings: syncClaudeAiPlugins and syncClaudeAiSkills true"))
+
+    synced = synced_plugins()
+    doubles = sorted(key for key, on in enabled.items()
+                     if on and "@" in key and not key.endswith("@synced") and key.split("@")[0] in synced)
+    results.append((PLUGIN in synced and not doubles,
+                    f"one pipe: {PLUGIN}@synced present" + (f"; also enabled from a marketplace: {', '.join(doubles)}" if doubles else "")
+                    + ("" if PLUGIN in synced else f"; {PLUGIN} has not synced yet (is it on in Customize > Plugins?)")))
+
+    if PLUGIN in synced:
+        folder, entry = synced[PLUGIN]
+        local, upstream = files(folder), main_files()
+        changed = sorted(n for n in set(local) | set(upstream) if local.get(n) != upstream.get(n))
+        results.append((not changed, f"no drift: account copy (server version {entry.get('version')}, "
+                                     f"updated {entry.get('updatedAt')}) equals origin/main"
+                                     + (f"; differs in {len(changed)} file(s): {', '.join(changed[:5])}" if changed else "")))
+    else:
+        results.append((False, "no drift: nothing to compare until the plugin syncs"))
+
+    skills = {p.parent.name for p in (REPO / f"plugins/{PLUGIN}/skills").glob("*/SKILL.md")}
+    personal = sorted(name for name in skills if (HOME / ".claude/skills" / name).exists())
+    results.append((not personal, "no duplicates: no personal skill shares a name with the plugin"
+                    + (f"; remove ~/.claude/skills/{{{','.join(personal)}}}" if personal else "")))
+
+    account = [entry for manifest in (HOME / ".claude/skills/synced").glob("*/manifest.json")
+               for entry in json.loads(manifest.read_text()).get("skills", [])]
+    own = sorted(entry["name"] for entry in account if entry.get("source") not in ANTHROPIC_SOURCES)
+    adopted = [name for name in own if name in skills]
+    pending = [name for name in own if name not in skills]
+    results.append((not own, "no account-only skills"
+                    + (f"; remove from Customize > Skills (already in the plugin): {', '.join(adopted)}" if adopted else "")
+                    + (f"; adopt with scripts/adopt_account_skill.py: {', '.join(pending)}" if pending else "")))
+
+    for ok, line in results:
+        print(f"{'PASS' if ok else 'FAIL'}  {line}")
+    for name, (folder, _) in sorted(synced.items()):
+        active = enabled.get(f"{name}@synced", True)
+        parts = [part for part in EXECUTABLE_PARTS if (folder / part).exists()]
+        if parts and active:
+            print(f"NOTE  {name}@synced runs on this Mac with: {', '.join(parts)}")
+    return 0 if all(ok for ok, _ in results) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
