@@ -27,7 +27,7 @@ the account copy then waits for the next merge or for **Check for updates**.
 | claude.ai chat (web and desktop) | The next conversation | claude.com/docs/plugins/overview |
 | Cowork | The next task | claude.com/docs/plugins/overview |
 | Cloud sessions (claude.ai/code) | The next session start | code.claude.com/docs/en/plugins/loading.md |
-| Claude Code on the Mac | At the next start, as `ancplua@synced`. Run `/reload-plugins` in a running session | code.claude.com/docs/en/plugins/loading.md |
+| Claude Code on the Mac | At the next start, as `ancplua@synced`. A session that was already running needs a restart: on 2026-11-28 `/reload-plugins` in such a session loaded none of the synced plugins | code.claude.com/docs/en/plugins/loading.md; measured |
 
 **Check for updates** in Customize > Plugins > Manage marketplaces pulls `main` by hand.
 
