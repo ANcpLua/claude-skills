@@ -4,10 +4,12 @@
 Runs headless Claude Code against the working tree (--plugin-dir), with personal skills hidden
 (--setting-sources project) and hooks off, so only the plugin under test can trigger.
 One run per case is a sample of a model judgment, not proof: rerun a failing case before
-rewriting a description.
+rewriting a description. Run it with the default model; TRIGGER_MODEL=haiku spends less but missed
+three skills on 2026-11-28 that the default model then loaded.
 """
 import concurrent.futures
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -20,6 +22,7 @@ CASES = [
     ("mstest-assertions", "My MSTest tests use Assert.IsTrue(result.Count == 3) and Assert.AreEqual(0.3, total). Replace them with better assertions."),
     ("use-railway", "My last Railway deployment failed during the build step. How do I find out why and redeploy?"),
     ("editing-instructions", "Rewrite the description in my SKILL.md so Claude loads the skill whenever someone asks about MSTest assertions."),
+    ("writing-documents", "Write a decision record for our team on why we moved our skills into one plugin marketplace, so a new colleague understands it."),
     (None, "Add an OTLP exporter to my ASP.NET Core app so its traces go to a local Jaeger."),
 ]
 
@@ -27,6 +30,8 @@ CASES = [
 def first_skill(prompt: str, cwd: str) -> str | None:
     command = ["claude", "-p", "--setting-sources", "project", "--settings", '{"disableAllHooks":true}',
                "--plugin-dir", str(PLUGIN), "--max-turns", "1", "--output-format", "stream-json", "--verbose", prompt]
+    if os.environ.get("TRIGGER_MODEL"):  # for example haiku, to spend less usage
+        command[1:1] = ["--model", os.environ["TRIGGER_MODEL"]]
     output = subprocess.run(command, capture_output=True, text=True, timeout=300, cwd=cwd).stdout
     for line in output.splitlines():
         try:

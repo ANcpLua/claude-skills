@@ -8,7 +8,7 @@
     {
       "name": "ancplua",
       "source": "./plugins/ancplua",
-      "description": "ANcpLua's portable skills: C# 15 and union types on .NET 11, MSTest assertions, Railway operations, and writing agent instructions."
+      "description": "ANcpLua's portable skills: C# 15 and union types on .NET 11, MSTest assertions, Railway operations, writing agent instructions, and writing documents people read."
     }
   ]
 }

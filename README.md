@@ -11,6 +11,7 @@ syncs the plugin from this repository, and every Claude surface loads it from th
 | `mstest-assertions` | Picking the most precise MSTest 4.5 assertion for a test contract |
 | `use-railway` | Operating Railway projects, services, databases, deployments and traces |
 | `editing-instructions` | Writing AGENTS.md, CLAUDE.md, skills and their descriptions |
+| `writing-documents` | Writing documents people read (specs, decision records, proposals, guides) as Markdown in the repository that owns the topic |
 
 In Claude Code the skills are namespaced `/ancplua:<skill>`. Every surface triggers them the same
 way, by matching the request against the skill's `description`.
@@ -74,6 +75,15 @@ directly, and the Mac through skill sync. To make it part of this source:
 - Follow the `editing-instructions` skill for descriptions: the trigger comes first, at most
   1,024 characters, and only the six frontmatter keys of the Agent Skills spec.
 - Merge the pull request, start Claude Code once, and run `python3 scripts/check_sync.py`.
+
+## Upstream
+
+`upstream/anthropics-skills` is a submodule pinned to Anthropic's public `anthropics/skills`. `writing-documents`
+borrows ideas from its `doc-coauthoring` (skeleton first, section by section, a fresh reader test), but no
+text: that skill carries no license, and the repository has no repository-wide one (checked 2026-11-28).
+Dependabot opens a pull request each month when upstream changed; it lists the upstream commits. Read
+the changes to `skills/doc-coauthoring` and decide whether `writing-documents` should follow. Nothing under
+`upstream/` ships in the plugin, and Anthropic's own `doc-coauthoring` stays off on every surface.
 
 ## Not in this repository
 
