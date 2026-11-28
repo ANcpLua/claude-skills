@@ -1,0 +1,57 @@
+#!/usr/bin/env python3
+"""Check that each skill's description loads it for a realistic request, and that an unrelated request loads none.
+
+Runs headless Claude Code against the working tree (--plugin-dir), with personal skills hidden
+(--setting-sources project) and hooks off, because a Stop-hook waiter can keep `claude -p` alive.
+One run per case is a sample of a model judgment, not proof: rerun a failing case before
+rewriting a description.
+"""
+import concurrent.futures
+import json
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+PLUGIN = Path(__file__).resolve().parents[1] / "plugins" / "ancplua"
+CASES = [
+    ("csharp-15", 'In my net11.0 project an extension indexer on string does not compile: "abc"["b"] gives CS1503. Why, and what should I write instead?'),
+    ("csharp-union-types", "Add a Cancelled case to my C# 15 `union OrderState(Pending, Shipped);` and update the switch expressions and its System.Text.Json serialization."),
+    ("mstest-assertions", "My MSTest tests use Assert.IsTrue(result.Count == 3) and Assert.AreEqual(0.3, total). Replace them with better assertions."),
+    ("use-railway", "My last Railway deployment failed during the build step. How do I find out why and redeploy?"),
+    ("editing-instructions", "Rewrite the description in my SKILL.md so Claude loads the skill whenever someone asks about MSTest assertions."),
+    (None, "Add an OTLP exporter to my ASP.NET Core app so its traces go to a local Jaeger."),
+]
+
+
+def first_skill(prompt: str, cwd: str) -> str | None:
+    command = ["claude", "-p", "--setting-sources", "project", "--settings", '{"disableAllHooks":true}',
+               "--plugin-dir", str(PLUGIN), "--max-turns", "1", "--output-format", "stream-json", "--verbose", prompt]
+    output = subprocess.run(command, capture_output=True, text=True, timeout=300, cwd=cwd).stdout
+    for line in output.splitlines():
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if event.get("type") != "assistant":
+            continue
+        for block in event["message"].get("content", []):
+            if block.get("type") == "tool_use" and block.get("name") == "Skill":
+                return block["input"].get("skill")
+    return None
+
+
+def main() -> int:
+    with tempfile.TemporaryDirectory(prefix="ancplua-trigger-") as cwd:
+        with concurrent.futures.ThreadPoolExecutor(len(CASES)) as pool:
+            results = list(pool.map(lambda case: (case, first_skill(case[1], cwd)), CASES))
+    failures = 0
+    for (want, _), got in results:
+        ok = got is None if want is None else got == f"ancplua:{want}"
+        failures += not ok
+        print(f"{'PASS' if ok else 'FAIL'}  want={want or 'none':22} got={got or 'none'}")
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
