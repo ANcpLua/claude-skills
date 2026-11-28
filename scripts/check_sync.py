@@ -12,6 +12,8 @@ Invariants, each reported as PASS or FAIL:
 5. No account-only skills: every skill on the account is either Anthropic's or comes from this
    repository. A skill created and saved on claude.ai is adopted with scripts/adopt_account_skill.py
    and then removed from Customize > Skills.
+6. No dead settings: every `skillOverrides` entry for a synced skill and every `enabledPlugins`
+   entry names something that exists, so removing an item on claude.ai leaves no stale switch.
 
 It also lists synced plugins that bring hooks, MCP or LSP servers or executables, because Claude
 Code runs those on this Mac with full trust while claude.ai chat ignores them.
@@ -94,6 +96,17 @@ def main() -> int:
     results.append((not own, "no account-only skills"
                     + (f"; remove from Customize > Skills (already in the plugin): {', '.join(adopted)}" if adopted else "")
                     + (f"; adopt with scripts/adopt_account_skill.py: {', '.join(pending)}" if pending else "")))
+
+    account_skills = {entry["name"] for entry in account}
+    installed = json.loads((HOME / ".claude/plugins/installed_plugins.json").read_text()).get("plugins", {})
+    known = set(json.loads((HOME / ".claude/plugins/known_marketplaces.json").read_text()))
+    known |= {key.split("@", 1)[1] for key in installed} | {"builtin", "inline", "skills-dir"}
+    dead = [f"skillOverrides {key}" for key in settings.get("skillOverrides", {})
+            if key.startswith("anthropic-skills:") and key.split(":", 1)[1] not in account_skills]
+    dead += [f"enabledPlugins {key}" for key in enabled
+             if (key.endswith("@synced") and key[:-len("@synced")] not in synced)
+             or (not key.endswith("@synced") and key.split("@", 1)[1] not in known)]
+    results.append((not dead, "no dead settings" + (f"; remove {', '.join(dead)}" if dead else "")))
 
     for ok, line in results:
         print(f"{'PASS' if ok else 'FAIL'}  {line}")
