@@ -8,7 +8,8 @@ Invariants, each reported as PASS or FAIL:
 2. One pipe: the plugin `ancplua` arrives only as `ancplua@synced`; no enabled plugin of any synced
    name also comes from a marketplace on this Mac.
 3. No drift: the synced `ancplua` files equal `plugins/ancplua` at `origin/main`.
-4. No duplicates: no personal skill in ~/.claude/skills has the name of a skill in the plugin.
+4. No duplicates: no personal skill in ~/.claude/skills has the name of a skill in the plugin, and no
+   synced Anthropic skill that Claude Code loads has the name of one it ships itself (deep-research).
 5. No account-only skills: every skill on the account is either Anthropic's or comes from this
    repository. A skill created and saved on claude.ai is adopted with scripts/adopt_account_skill.py
    and then removed from Customize > Skills.
@@ -23,6 +24,7 @@ It also lists synced plugins that bring hooks, MCP or LSP servers or executables
 Code runs those on this Mac with full trust while claude.ai chat ignores them.
 """
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -48,6 +50,25 @@ def synced_plugins() -> dict[str, tuple[Path, dict]]:
             if manifest.is_file():
                 found[json.loads(manifest.read_text()).get("name", folder_name)] = (folder, entry)
     return found
+
+
+def loaded_skill_names() -> list[str]:
+    """The skill names a fresh Claude Code session reports in its init event, read before any model call."""
+    command = ["claude", "-p", "--max-turns", "1", "--output-format", "stream-json", "--verbose",
+               "--settings", '{"disableAllHooks":true}', "ok"]
+    with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+                          cwd=os.environ.get("TMPDIR", "/tmp")) as process:
+        try:
+            for line in process.stdout:
+                try:
+                    event = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if event.get("type") == "system" and event.get("subtype") == "init":
+                    return [s if isinstance(s, str) else s.get("name", "") for s in event.get("skills", [])]
+        finally:
+            process.kill()
+    return []
 
 
 def files(root: Path) -> dict[str, bytes]:
@@ -90,8 +111,13 @@ def main() -> int:
 
     skills = {p.parent.name for p in (REPO / f"plugins/{PLUGIN}/skills").glob("*/SKILL.md")}
     personal = sorted(name for name in skills if (HOME / ".claude/skills" / name).exists())
-    results.append((not personal, "no duplicates: no personal skill shares a name with the plugin"
-                    + (f"; remove ~/.claude/skills/{{{','.join(personal)}}}" if personal else "")))
+    loaded = set(loaded_skill_names())
+    twice = sorted(name.split(":", 1)[1] for name in loaded
+                   if name.startswith("anthropic-skills:") and name.split(":", 1)[1] in loaded)
+    results.append((not personal and not twice, "no duplicates: no personal skill shares a name with the plugin, "
+                    "no synced skill repeats a bundled one"
+                    + (f"; remove ~/.claude/skills/{{{','.join(personal)}}}" if personal else "")
+                    + (f"; set skillOverrides \"anthropic-skills:{twice[0]}\": \"off\"" + (f" (also {', '.join(twice[1:])})" if twice[1:] else "") if twice else "")))
 
     account = [entry for manifest in (HOME / ".claude/skills/synced").glob("*/manifest.json")
                for entry in json.loads(manifest.read_text()).get("skills", [])]
