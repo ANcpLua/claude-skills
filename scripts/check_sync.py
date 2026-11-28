@@ -16,7 +16,7 @@ Invariants, each reported as PASS or FAIL:
    entry names something that exists, so removing an item on claude.ai leaves no stale switch.
    Declined skills are exempt: their `"off"` entry stays as a guard in case they come back.
 7. No memory: auto memory is off, no memory file exists for any project or subagent, and no
-   declined skill (import-memory) is on the account. The person decided on 2026-11-28 that Claude
+   declined skill (import-memory, doc-coauthoring) is on the account. The person decided on 2026-11-28 that Claude
    keeps no memory and imports none; the lessons live in the instructions and code.
 
 It also lists synced plugins that bring hooks, MCP or LSP servers or executables, because Claude
@@ -29,7 +29,7 @@ from pathlib import Path
 
 HOME = Path.home()
 ANTHROPIC_SOURCES = {"anthropic", "anthropic-example"}
-DECLINED = {"import-memory"}
+DECLINED = {"import-memory", "doc-coauthoring"}  # removed for good by the person on 2026-11-28
 REPO = Path(__file__).resolve().parents[1]
 PLUGIN = "ancplua"
 SYNCED = HOME / ".claude/plugins/synced"
