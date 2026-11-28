@@ -45,7 +45,13 @@ def synced_plugins() -> dict[str, tuple[Path, dict]]:
     for bucket in SYNCED.glob("*/manifest.json"):
         entries = {entry["name"]: entry for entry in json.loads(bucket.read_text()).get("plugins", [])}
         for folder_name, entry in entries.items():
-            folder = bucket.parent / folder_name
+            # An update while sessions use the old copy lands in a new generation, such as ancplua~g2
+            # (observed 2026-11-28); the highest generation is the one Claude Code loads.
+            generations = [bucket.parent / folder_name, *bucket.parent.glob(f"{folder_name}~g*")]
+            existing = [g for g in generations if g.is_dir()]
+            if not existing:
+                continue
+            folder = max(existing, key=lambda g: int(g.name.rsplit("~g", 1)[1]) if "~g" in g.name else 1)
             manifest = folder / ".claude-plugin/plugin.json"
             if manifest.is_file():
                 found[json.loads(manifest.read_text()).get("name", folder_name)] = (folder, entry)
