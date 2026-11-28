@@ -17,45 +17,60 @@ way, by matching the request against the skill's `description`.
 
 ## How an edit reaches each surface
 
-Push to `main`. Nothing else is needed once the one-time setup below is done.
+Merge a pull request into `main` that raises `version` in `plugins/ancplua/.claude-plugin/plugin.json`.
+CI rejects a pull request that changes the plugin without raising it.
 
-| Surface | Gets the new version | Source, as of 2026-11-28 |
+| Surface | Gets the new version | Source |
 | --- | --- | --- |
-| claude.ai account | The marketplace syncs on each push to the default branch while **Sync automatically** is on. Otherwise, select **Check for updates** in Customize > Plugins | claude.com/docs/plugins/overview, "Get updates" |
-| claude.ai chat (web and desktop) | The next conversation after the account synced | claude.com/docs/plugins/overview |
+| claude.ai account | Seconds after the merge, while **Sync automatically** is on for the marketplace. A direct push to `main` doesn't sync | Measured 2026-11-28 on the RefTrace marketplace: the account's `debug-trace` updated 7 s after pull request 8 merged, and six later direct pushes left the synced commit unchanged. The support article "Manage plugins for your organization" says the same for organization marketplaces |
+| claude.ai chat (web and desktop) | The next conversation | claude.com/docs/plugins/overview |
 | Cowork | The next task | claude.com/docs/plugins/overview |
-| Cloud sessions (claude.ai/code) | The next session start | code.claude.com/docs/en/plugins/loading.md, "Plugins synced from claude.ai" |
-| Claude Code on the Mac | `ancplua@synced` downloads in the background at the next start. Run `/reload-plugins` or restart | same page, "Sync timing in terminal sessions" |
+| Cloud sessions (claude.ai/code) | The next session start | code.claude.com/docs/en/plugins/loading.md |
+| Claude Code on the Mac | At the next start, as `ancplua@synced`. Run `/reload-plugins` in a running session | code.claude.com/docs/en/plugins/loading.md |
 
-The plugin sets no `version`. Claude Code then identifies a plugin version by its commit, so every
-push counts as a new version. Whether claude.ai also needs a raised `version` to pick up a push
-is not documented. The first push after the setup checks this: if the account copy doesn't
-change, add `"version"` to `plugins/ancplua/.claude-plugin/plugin.json` and raise it on every
-change.
+**Check for updates** in Customize > Plugins > Manage marketplaces pulls `main` by hand.
 
 ## One-time setup
 
-1. On claude.ai, under Customize > Plugins > Add > Add marketplace: enter `ANcpLua/claude-skills`,
-   turn on **Sync automatically**, then turn on the plugin `ancplua`. Claude in Chrome can't open
-   Customize, so a person does this step.
-2. In `~/.claude/settings.json` on the Mac: set `syncClaudeAiPlugins` to `true` and keep
-   `syncClaudeAiSkills` at `false`. Skill sync would also bring Anthropic's account skills, several
-   of which overlap with Claude Code's own.
-3. Set any account plugin that shouldn't load in Claude Code to `false` in `enabledPlugins`, for
-   example `"mattpocock-skills@synced": false`, or remove it from the account.
+1. On claude.ai, under Customize > Plugins > Add > Add marketplace: select `ANcpLua/claude-skills`,
+   then turn on **Sync automatically** for it under Manage marketplaces, and turn on the plugin
+   `ancplua`. Claude can't operate Customize, so a person does this step.
+2. In `~/.claude/settings.json` on the Mac: `syncClaudeAiPlugins` and `syncClaudeAiSkills` are
+   `true`, so the Mac gets everything the account holds.
+3. Also in that file: `skillOverrides` hides the synced Anthropic skills that duplicate a Claude
+   Code skill or only work in the desktop app, and `enabledPlugins` turns off a synced plugin that
+   overlaps Claude Code (`mattpocock-skills@synced`) and any marketplace copy of a synced plugin
+   (`debug-trace@reftrace`).
+4. Remove every personal copy of these skills from `~/.claude/skills`.
 
-Running these steps a second time changes nothing.
+`python3 scripts/check_sync.py` checks the result: both syncs on, `ancplua` only from the account,
+the account copy equal to `origin/main`, no personal skill of the same name, and no skill on the
+account that isn't Anthropic's or this repository's. It also names synced plugins that run hooks,
+MCP or LSP servers or executables on the Mac.
+
+## A skill created on claude.ai
+
+A skill created in chat and saved under Customize > Skills reaches chat, Cowork and cloud sessions
+directly, and the Mac through skill sync. To make it part of this source:
+
+1. `python3 scripts/adopt_account_skill.py <name>` copies it from `~/.claude/skills/synced` into
+   `plugins/ancplua/skills/<name>` and raises the plugin version.
+2. Rewrite its description trigger-first, add a case to `scripts/trigger_test.py`, and merge a
+   pull request.
+3. Remove the skill under Customize > Skills on claude.ai. Until then `check_sync.py` reports it
+   as a duplicate.
 
 ## Working on a skill
 
-- Edit `plugins/ancplua/skills/<skill>/`.
-- Test the working tree before pushing: `claude --plugin-dir plugins/ancplua`. A `--plugin-dir`
+- Edit `plugins/ancplua/skills/<skill>/` on a branch and raise the plugin's `version`.
+- Test the working tree before merging: `claude --plugin-dir plugins/ancplua`. A `--plugin-dir`
   plugin replaces the synced copy of the same name for that session.
-- Run `python3 scripts/check_skills.py`, `claude plugin validate .` and
-  `claude plugin validate plugins/ancplua`. CI repeats the check and runs every skill's verifier.
+- Run `python3 scripts/check_skills.py --base origin/main`, `claude plugin validate .` and
+  `claude plugin validate plugins/ancplua`. CI repeats the first check and runs every skill's
+  verifier.
 - Follow the `editing-instructions` skill for descriptions: the trigger comes first, at most
   1,024 characters, and only the six frontmatter keys of the Agent Skills spec.
-- Push to `main`.
+- Merge the pull request, start Claude Code once, and run `python3 scripts/check_sync.py`.
 
 ## Not in this repository
 

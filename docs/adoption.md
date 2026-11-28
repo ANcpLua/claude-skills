@@ -29,41 +29,28 @@ Checked on 2026-11-28 with Claude Code 2.1.332 and the default model:
 
 ## Steps, in order
 
-1. **Repository.** Create `ANcpLua/claude-skills` as a public repository and push `main`. It is
-   public because nothing in it is private that isn't public already (checked 2026-11-28: no
-   secrets; `nami` and the author name are already public in other ANcpLua repositories), and
-   standard GitHub-hosted runners are free only for public repositories. `.github/workflows/verify.yml`
-   runs the manifest check and the three skill verifiers on every push.
-2. **Account (a person).** In Customize > Plugins > Add > Add marketplace, enter
-   `ANcpLua/claude-skills`, turn on **Sync automatically**, and turn on the plugin `ancplua`.
-3. **First-push check.** Change one word in a description, push, and confirm that the account copy
-   shows it. If it doesn't, add `"version": "1.0.0"` to `plugins/ancplua/.claude-plugin/plugin.json`
-   and record in the README that every change raises it.
-4. **Mac settings.** In `~/.claude/settings.json`: `"syncClaudeAiPlugins": true`, keep
-   `"syncClaudeAiSkills": false`, and add `"mattpocock-skills@synced": false` unless that plugin
-   is removed from the account. Restart Claude Code and confirm that `claude plugin list` shows
-   `ancplua@synced` as enabled.
-5. **Remove the duplicates on the Mac.** Delete the links `~/.claude/skills/csharp-15` and
-   `~/.claude/skills/csharp-union-types` and the folders `~/.claude/skills/mstest-assertions` and
-   `~/.claude/skills/use-railway`. Otherwise each skill is listed twice, as `csharp-15` and
-   `ancplua:csharp-15`, and the two copies compete for the same requests.
-6. **editing-instructions.** Remove `src/skills/editing-instructions` from the dotfiles together
-   with its links, and move its Mac paragraph (chezmoi source first, `git pull --ff-only`, scoped
-   apply) into `~/.claude/CLAUDE.md`.
-7. **Old sources.** Archive `ANcpLua/csharp-union-types`. In `ANcpLua/csharp15`, delete `skill/`
-   and `cloud/releases.json` and point the README at this repository; keep the `Union/` demo there
-   or move it too.
-8. **`~/.claude/CLAUDE.md`.** Replace the rows "Skill editing-instructions" and "Skills csharp-15
-   and csharp-union-types" with one row:
+Status on 2026-11-28 is in brackets.
 
-   | What | Owner | Where and how |
-   | --- | --- | --- |
-   | Portable skills: csharp-15, csharp-union-types, mstest-assertions, use-railway, editing-instructions | `ANcpLua/claude-skills` | One plugin `ancplua` in that repository's marketplace. claude.ai syncs it on each push to `main`; chat, Cowork, cloud sessions and Claude Code load it from the account (`ancplua@synced`). Edit the clone under `~/RiderProjects/claude-skills`, test with `claude --plugin-dir plugins/ancplua`, push. |
-
-   Also note in the Rules list that `syncClaudeAiPlugins` is `true` and why
-   `syncClaudeAiSkills` stays `false`.
-
-9. **Optional, after the December 1 Codex removal.** Drop the local `reftrace` marketplace and
-   `debug-trace@reftrace` from `settings.json`, so `debug-trace` also arrives only through the
-   account as `debug-trace@synced`. Until then the local copy wins the name, and the synced copy
-   is listed as not loaded.
+1. **Repository** [done]. `ANcpLua/claude-skills` is public: nothing in it is private that isn't
+   public already (no secrets; `nami` and the author name are already public in other ANcpLua
+   repositories), and standard GitHub-hosted runners are free only for public repositories.
+2. **Mac settings** [done]. Both syncs on, `skillOverrides` for eight overlapping Anthropic skills,
+   `mattpocock-skills@synced` and `debug-trace@reftrace` off. `debug-trace@synced` and
+   `ancplua-lean-proof@synced` load; neither brings hooks or servers.
+3. **Account (a person)** [open]. Customize > Plugins > Add > Add marketplace: select
+   `ANcpLua/claude-skills` and Sync. Under Manage marketplaces, turn on **Sync automatically** for
+   it. Turn on the plugin `ancplua`.
+4. **First sync** [open]. Start Claude Code once, then `python3 scripts/check_sync.py` must show
+   the plugin present and equal to `origin/main`.
+5. **Merge-trigger check** [open]. Merge a pull request with a version bump and confirm with
+   `check_sync.py` after the next start that the account copy followed.
+6. **Remove the duplicates on the Mac** [open]. Delete the links `~/.claude/skills/csharp-15`,
+   `csharp-union-types` and `editing-instructions` and move the folders `mstest-assertions` and
+   `use-railway` to the Trash. `check_sync.py` must then pass completely.
+7. **editing-instructions** [open]. Remove `src/skills/editing-instructions` from the dotfiles with
+   its links in `~/.agents/skills` and `~/.claude/skills`, and move its Mac paragraph into
+   `~/.claude/CLAUDE.md`.
+8. **Old sources** [open]. Archive `ANcpLua/csharp-union-types`. In `ANcpLua/csharp15`, delete
+   `skill/` and `cloud/releases.json` and point the README here.
+9. **`~/.claude/CLAUDE.md`** [open]. One row for this repository, the sync settings and the adopt
+   flow, replacing the rows for editing-instructions and the two C# skills.

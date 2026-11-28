@@ -1,5 +1,6 @@
 {
   "name": "ancplua",
+  "version": "1.0.0",
   "description": "ANcpLua's portable skills: C# 15 and union types on .NET 11, MSTest assertions, Railway operations, and writing agent instructions.",
   "author": {
     "name": "ANcpLua"

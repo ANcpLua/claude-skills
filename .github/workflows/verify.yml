@@ -14,8 +14,12 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - name: Check manifests and skill frontmatter
-        run: python3 scripts/check_skills.py
+        with:
+          fetch-depth: 0
+      - name: Check manifests, skill frontmatter and, in a pull request, the version bump
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: python3 scripts/check_skills.py ${BASE:+--base "$BASE"}
 
   csharp-15:
     runs-on: ubuntu-latest

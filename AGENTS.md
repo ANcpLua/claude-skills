@@ -6,11 +6,14 @@ an edit travels and lists the skills that stay elsewhere because they need this 
 
 - Edit a skill here and nowhere else. Copies in `~/.claude/skills`, on claude.ai or in a plugin
   cache are deployed output.
+- Change `main` only by merging a pull request, and raise `version` in
+  `plugins/ancplua/.claude-plugin/plugin.json` in every pull request that touches `plugins/ancplua`.
+  claude.ai syncs on the merge; a direct push leaves the account copy behind.
 - A skill folder is self-contained: `SKILL.md`, its references, examples and scripts, and the
   verifier that proves them. It works as an ordinary directory copy, with no other files from this
   repository.
-- Before pushing, run `python3 scripts/check_skills.py`, `claude plugin validate .` and
-  `claude plugin validate plugins/ancplua`. CI runs the first one and every skill verifier. Then
+- Before merging, run `python3 scripts/check_skills.py --base origin/main`, `claude plugin validate .`
+  and `claude plugin validate plugins/ancplua`. CI runs the first one and every skill verifier. Then
   test the working tree with `claude --plugin-dir plugins/ancplua` on a prompt that should load the
   skill you changed, and on one that should not.
 - After changing a skill with buildable examples, run its verifier from the skill folder with SDK
@@ -19,7 +22,9 @@ an edit travels and lists the skills that stay elsewhere because they need this 
 - Descriptions follow the `editing-instructions` skill: the trigger comes first, at most 1,024
   characters, and only the frontmatter keys of the Agent Skills spec. After changing one, run
   `python3 scripts/trigger_test.py` and keep its cases in step with the skills.
-- Leave `version` out of `plugin.json` unless the first-push check in the README shows that
-  claude.ai needs it.
+- After a merge, start Claude Code once and run `python3 scripts/check_sync.py`. Every line must
+  read PASS.
+- When the person says they created a skill on claude.ai, adopt it with
+  `python3 scripts/adopt_account_skill.py <name>` and follow what it prints.
 - The repository is public. Write an outside issue in a commit message as `owner/repo 123`,
   without `#`, so the commit doesn't show up on that issue.

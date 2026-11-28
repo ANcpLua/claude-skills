@@ -2,7 +2,7 @@
 """Check that each skill's description loads it for a realistic request, and that an unrelated request loads none.
 
 Runs headless Claude Code against the working tree (--plugin-dir), with personal skills hidden
-(--setting-sources project) and hooks off, because a Stop-hook waiter can keep `claude -p` alive.
+(--setting-sources project) and hooks off, so only the plugin under test can trigger.
 One run per case is a sample of a model judgment, not proof: rerun a failing case before
 rewriting a description.
 """
