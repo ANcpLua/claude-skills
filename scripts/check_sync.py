@@ -14,6 +14,10 @@ Invariants, each reported as PASS or FAIL:
    and then removed from Customize > Skills.
 6. No dead settings: every `skillOverrides` entry for a synced skill and every `enabledPlugins`
    entry names something that exists, so removing an item on claude.ai leaves no stale switch.
+   Declined skills are exempt: their `"off"` entry stays as a guard in case they come back.
+7. No memory: auto memory is off, no memory file exists for any project or subagent, and no
+   declined skill (import-memory) is on the account. The person decided on 2026-11-28 that Claude
+   keeps no memory and imports none; the lessons live in the instructions and code.
 
 It also lists synced plugins that bring hooks, MCP or LSP servers or executables, because Claude
 Code runs those on this Mac with full trust while claude.ai chat ignores them.
@@ -25,6 +29,7 @@ from pathlib import Path
 
 HOME = Path.home()
 ANTHROPIC_SOURCES = {"anthropic", "anthropic-example"}
+DECLINED = {"import-memory"}
 REPO = Path(__file__).resolve().parents[1]
 PLUGIN = "ancplua"
 SYNCED = HOME / ".claude/plugins/synced"
@@ -102,11 +107,23 @@ def main() -> int:
     known = set(json.loads((HOME / ".claude/plugins/known_marketplaces.json").read_text()))
     known |= {key.split("@", 1)[1] for key in installed} | {"builtin", "inline", "skills-dir"}
     dead = [f"skillOverrides {key}" for key in settings.get("skillOverrides", {})
-            if key.startswith("anthropic-skills:") and key.split(":", 1)[1] not in account_skills]
+            if key.startswith("anthropic-skills:") and key.split(":", 1)[1] not in account_skills | DECLINED]
     dead += [f"enabledPlugins {key}" for key in enabled
              if (key.endswith("@synced") and key[:-len("@synced")] not in synced)
              or (not key.endswith("@synced") and key.split("@", 1)[1] not in known)]
     results.append((not dead, "no dead settings" + (f"; remove {', '.join(dead)}" if dead else "")))
+
+    memory_files = sorted(str(p.relative_to(HOME)) for root in [*(HOME / ".claude/projects").glob("*/memory"),
+                                                                HOME / ".claude/agent-memory"]
+                          for p in (root.rglob("*") if root.is_dir() else []) if p.is_file())
+    declined_on_account = sorted(DECLINED & account_skills)
+    guards = [name for name in DECLINED if settings.get("skillOverrides", {}).get(f"anthropic-skills:{name}") != "off"]
+    results.append((settings.get("autoMemoryEnabled") is False and not memory_files and not declined_on_account and not guards,
+                    "no memory: autoMemoryEnabled false, no memory files, no declined skill on the account"
+                    + ("" if settings.get("autoMemoryEnabled") is False else "; set autoMemoryEnabled to false")
+                    + (f"; memory files: {', '.join(memory_files[:5])}" if memory_files else "")
+                    + (f"; switch off in Customize > Skills: {', '.join(declined_on_account)}" if declined_on_account else "")
+                    + (f"; add skillOverrides \"anthropic-skills:{guards[0]}\": \"off\"" if guards else "")))
 
     for ok, line in results:
         print(f"{'PASS' if ok else 'FAIL'}  {line}")

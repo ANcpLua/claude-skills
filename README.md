@@ -46,8 +46,10 @@ the account copy then waits for the next merge or for **Check for updates**.
 
 `python3 scripts/check_sync.py` checks the result: both syncs on, `ancplua` only from the account,
 the account copy equal to `origin/main`, no personal skill of the same name, and no skill on the
-account that isn't Anthropic's or this repository's. It also names synced plugins that run hooks,
-MCP or LSP servers or executables on the Mac.
+account that isn't Anthropic's or this repository's, no settings entry that points at nothing, and no
+memory: auto memory off, no memory files, and the declined `import-memory` skill neither on the account
+nor runnable on the Mac. It also names synced plugins that run hooks, MCP or LSP servers or executables
+on the Mac.
 
 ## A skill created on claude.ai
 
