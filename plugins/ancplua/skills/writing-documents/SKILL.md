@@ -11,8 +11,7 @@ claim in it still holds when someone checks it.
 ## Where the document lives
 
 Write it as a Markdown file in the repository that owns its topic, next to the code or decisions it
-describes. It reaches readers through a commit and a reviewed pull request, and Git keeps its
-history. Don't put it in a chat reply or a hosted document editor unless the person asks for that.
+describes, and Git keeps its history. Don't put it in a chat reply or a hosted document editor unless the person asks for that.
 A plain `.md` or `.txt` file needs nothing beyond this skill.
 
 ## 1. Gather the context yourself
@@ -48,6 +47,7 @@ an answer or has to guess.
 
 ## 5. Finish
 
-Commit the file on a branch, open a pull request, and say in its description what you verified and
-what is still open. Update or remove any older document the new one replaces, so readers don't find
-two versions.
+Commit the file the way the repository's own instructions say, for example straight to `main`, or
+on a branch with a pull request only where the repository or the person asks for one. In the commit
+message, say what you verified and what is still open. Update or remove any older document the new
+one replaces, so readers don't find two versions.
