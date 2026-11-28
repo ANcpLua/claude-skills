@@ -4,11 +4,18 @@ This repository is the only source of the skills in `plugins/ancplua/skills/`. c
 from `main`, and every Claude surface loads the account's copy. [README.md](README.md) explains how
 an edit travels and lists the skills that stay elsewhere because they need this Mac.
 
+Before you change anything here, take a moment. A change reaches every Claude session that loads
+this plugin: claude.ai chat, Cowork, cloud sessions and Claude Code. The repository is public, so
+anyone can read and install what you write, and a plugin listed in Claude's directory reaches
+everyone who uses Claude. Be certain of what you change and why, and leave the skills a little
+better than you found them.
+
 - Edit a skill here and nowhere else. Copies in `~/.claude/skills`, on claude.ai or in a plugin
   cache are deployed output.
-- Change `main` only by merging a pull request, and raise `version` in
-  `plugins/ancplua/.claude-plugin/plugin.json` in every pull request that touches `plugins/ancplua`.
-  claude.ai syncs on the merge; a direct push leaves the account copy behind.
+- A pull request is the usual route: claude.ai syncs the account copy when one merges. A direct
+  push to `main` is allowed, but the account copy then waits for the next merge or for Check for
+  updates in Customize > Plugins > Manage marketplaces. Raise `version` in
+  `plugins/ancplua/.claude-plugin/plugin.json` whenever `plugins/ancplua` changes.
 - A skill folder is self-contained: `SKILL.md`, its references, examples and scripts, and the
   verifier that proves them. It works as an ordinary directory copy, with no other files from this
   repository.

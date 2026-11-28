@@ -37,20 +37,20 @@ Status on 2026-11-28 is in brackets.
 2. **Mac settings** [done]. Both syncs on, `skillOverrides` for eight overlapping Anthropic skills,
    `mattpocock-skills@synced` and `debug-trace@reftrace` off. `debug-trace@synced` and
    `ancplua-lean-proof@synced` load; neither brings hooks or servers.
-3. **Account (a person)** [open]. Customize > Plugins > Add > Add marketplace: select
+3. **Account (a person)** [done 16:49]. Customize > Plugins > Add > Add marketplace: select
    `ANcpLua/claude-skills` and Sync. Under Manage marketplaces, turn on **Sync automatically** for
    it. Turn on the plugin `ancplua`.
-4. **First sync** [open]. Start Claude Code once, then `python3 scripts/check_sync.py` must show
+4. **First sync** [done: `ancplua@synced` 1.0.0 equals `origin/main`]. Start Claude Code once, then `python3 scripts/check_sync.py` must show
    the plugin present and equal to `origin/main`.
-5. **Merge-trigger check** [open]. Merge a pull request with a version bump and confirm with
+5. **Merge-trigger check** [open: with the next pull request that changes a skill]. Merge a pull request with a version bump and confirm with
    `check_sync.py` after the next start that the account copy followed.
-6. **Remove the duplicates on the Mac** [open]. Delete the links `~/.claude/skills/csharp-15`,
+6. **Remove the duplicates on the Mac** [done; copies in `~/.Trash/claude-skills-duplicates-2026-11-28`]. Delete the links `~/.claude/skills/csharp-15`,
    `csharp-union-types` and `editing-instructions` and move the folders `mstest-assertions` and
    `use-railway` to the Trash. `check_sync.py` must then pass completely.
-7. **editing-instructions** [open]. Remove `src/skills/editing-instructions` from the dotfiles with
+7. **editing-instructions** [done: dotfiles 7dbe65d]. Remove `src/skills/editing-instructions` from the dotfiles with
    its links in `~/.agents/skills` and `~/.claude/skills`, and move its Mac paragraph into
    `~/.claude/CLAUDE.md`.
-8. **Old sources** [open]. Archive `ANcpLua/csharp-union-types`. In `ANcpLua/csharp15`, delete
+8. **Old sources** [moved to the December 1 Codex removal in `~/.claude/CLAUDE.md`, because the ChatGPT sync agents still read and write them]. Archive `ANcpLua/csharp-union-types`. In `ANcpLua/csharp15`, delete
    `skill/` and `cloud/releases.json` and point the README here.
-9. **`~/.claude/CLAUDE.md`** [open]. One row for this repository, the sync settings and the adopt
+9. **`~/.claude/CLAUDE.md`** [done: dotfiles 14b7596 and 7dbe65d]. One row for this repository, the sync settings and the adopt
    flow, replacing the rows for editing-instructions and the two C# skills.
