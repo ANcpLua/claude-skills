@@ -9,7 +9,8 @@ an edit travels and lists the skills that stay elsewhere because they need this 
 - A skill folder is self-contained: `SKILL.md`, its references, examples and scripts, and the
   verifier that proves them. It works as an ordinary directory copy, with no other files from this
   repository.
-- Before pushing, run `claude plugin validate .` and `claude plugin validate plugins/ancplua`. Then
+- Before pushing, run `python3 scripts/check_skills.py`, `claude plugin validate .` and
+  `claude plugin validate plugins/ancplua`. CI runs the first one and every skill verifier. Then
   test the working tree with `claude --plugin-dir plugins/ancplua` on a prompt that should load the
   skill you changed, and on one that should not.
 - After changing a skill with buildable examples, run its verifier from the skill folder with SDK
@@ -20,3 +21,5 @@ an edit travels and lists the skills that stay elsewhere because they need this 
   `python3 scripts/trigger_test.py` and keep its cases in step with the skills.
 - Leave `version` out of `plugin.json` unless the first-push check in the README shows that
   claude.ai needs it.
+- The repository is public. Write an outside issue in a commit message as `owner/repo 123`,
+  without `#`, so the commit doesn't show up on that issue.

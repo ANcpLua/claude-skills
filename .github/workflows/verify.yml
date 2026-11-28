@@ -1,0 +1,64 @@
+name: Verify skills
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  manifests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Check manifests and skill frontmatter
+        run: python3 scripts/check_skills.py
+
+  csharp-15:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: plugins/ancplua/skills/csharp-15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6
+        with:
+          dotnet-version: 11.0.100
+      - name: Build and run every example in SKILL.md
+        run: python3 verify.py
+
+  csharp-union-types:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: plugins/ancplua/skills/csharp-union-types
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6
+        with:
+          global-json-file: plugins/ancplua/skills/csharp-union-types/global.json
+      - name: Install the NativeAOT toolchain
+        run: sudo apt-get update && sudo apt-get install -y clang zlib1g-dev
+      - name: Compile and execute probes, including the NativeAOT publish
+        run: python3 scripts/verify.py --native-aot
+      - name: Check the link tooling
+        run: python3 -B -m unittest discover -s scripts/tests -v
+
+  mstest-assertions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: plugins/ancplua/skills/mstest-assertions
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6
+        with:
+          global-json-file: plugins/ancplua/skills/mstest-assertions/examples/global.json
+      - name: Run the examples and the AOT-analysis probes
+        run: python3 scripts/verify_examples.py

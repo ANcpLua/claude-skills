@@ -18,8 +18,8 @@ on SDK 11.0.100 (GA), MSTest 4.5.3 and Microsoft.Testing.Platform 2.5.3:
 Checked on 2026-11-28 with Claude Code 2.1.332 and the default model:
 
 - `claude plugin validate` passes for the marketplace and the plugin. The warnings are the
-  intentionally missing `version` and the directory-listing checks, which a private plugin
-  doesn't need.
+  intentionally missing `version` and the directory-listing checks, which a plugin outside
+  Anthropic's directory doesn't need.
 - `claude --plugin-dir plugins/ancplua` lists the five skills as `ancplua:*`.
 - Each skill's verifier passes on the plugin copy: `csharp-15` (all examples),
   `csharp-union-types` (51/51), `mstest-assertions` (18 examples and both AOT probes).
@@ -29,8 +29,11 @@ Checked on 2026-11-28 with Claude Code 2.1.332 and the default model:
 
 ## Steps, in order
 
-1. **Repository.** Create `ANcpLua/claude-skills` as a private repository and push `main`. A
-   private repository needs the Claude GitHub App on it for step 2.
+1. **Repository.** Create `ANcpLua/claude-skills` as a public repository and push `main`. It is
+   public because nothing in it is private that isn't public already (checked 2026-11-28: no
+   secrets; `nami` and the author name are already public in other ANcpLua repositories), and
+   standard GitHub-hosted runners are free only for public repositories. `.github/workflows/verify.yml`
+   runs the manifest check and the three skill verifiers on every push.
 2. **Account (a person).** In Customize > Plugins > Add > Add marketplace, enter
    `ANcpLua/claude-skills`, turn on **Sync automatically**, and turn on the plugin `ancplua`.
 3. **First-push check.** Change one word in a description, push, and confirm that the account copy

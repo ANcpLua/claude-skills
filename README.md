@@ -51,7 +51,8 @@ Running these steps a second time changes nothing.
 - Edit `plugins/ancplua/skills/<skill>/`.
 - Test the working tree before pushing: `claude --plugin-dir plugins/ancplua`. A `--plugin-dir`
   plugin replaces the synced copy of the same name for that session.
-- Run `claude plugin validate .` and `claude plugin validate plugins/ancplua`.
+- Run `python3 scripts/check_skills.py`, `claude plugin validate .` and
+  `claude plugin validate plugins/ancplua`. CI repeats the check and runs every skill's verifier.
 - Follow the `editing-instructions` skill for descriptions: the trigger comes first, at most
   1,024 characters, and only the six frontmatter keys of the Agent Skills spec.
 - Push to `main`.
