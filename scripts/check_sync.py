@@ -40,21 +40,23 @@ EXECUTABLE_PARTS = ["hooks", ".mcp.json", ".lsp.json", "bin", "monitors"]
 
 
 def synced_plugins() -> dict[str, tuple[Path, dict]]:
-    """Map each synced plugin's manifest name to its folder and its entry in the bucket manifest."""
+    """Map each synced plugin's name to the folder Claude Code loads and its entry in the bucket manifest.
+
+    The folder comes from `claude plugin list --json`. An update can land in a folder such as
+    ancplua~g2 while sessions still use the old copy, and a later update can return to the plain
+    name (both observed 2026-11-28), so the folder name alone doesn't say which copy is current.
+    """
+    listed = json.loads(subprocess.run(["claude", "plugin", "list", "--json"], check=True,
+                                       capture_output=True, text=True).stdout)
+    entries = {entry["name"]: entry for manifest in SYNCED.glob("*/manifest.json")
+               for entry in json.loads(manifest.read_text()).get("plugins", [])}
     found: dict[str, tuple[Path, dict]] = {}
-    for bucket in SYNCED.glob("*/manifest.json"):
-        entries = {entry["name"]: entry for entry in json.loads(bucket.read_text()).get("plugins", [])}
-        for folder_name, entry in entries.items():
-            # An update while sessions use the old copy lands in a new generation, such as ancplua~g2
-            # (observed 2026-11-28); the highest generation is the one Claude Code loads.
-            generations = [bucket.parent / folder_name, *bucket.parent.glob(f"{folder_name}~g*")]
-            existing = [g for g in generations if g.is_dir()]
-            if not existing:
-                continue
-            folder = max(existing, key=lambda g: int(g.name.rsplit("~g", 1)[1]) if "~g" in g.name else 1)
-            manifest = folder / ".claude-plugin/plugin.json"
-            if manifest.is_file():
-                found[json.loads(manifest.read_text()).get("name", folder_name)] = (folder, entry)
+    for plugin in listed:
+        if not plugin["id"].endswith("@synced"):
+            continue
+        folder = Path(plugin["installPath"])
+        base = folder.name.split("~g", 1)[0]
+        found[plugin["id"][:-len("@synced")]] = (folder, entries.get(base, {}))
     return found
 
 
