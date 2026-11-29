@@ -1,11 +1,12 @@
 ---
 name: dotnet-package-api
-description: "Use before writing, reviewing or explaining code against a NuGet package's API, when a build fails because a type or member that documentation, an example or your memory names does not exist (CS0117, CS1061, CS0246, CS1501), when raising a package version and asking what changed, and whenever Microsoft Learn, a README, the NuGet page and the package disagree. Takes the newest stable version listed on nuget.org as the source of truth, not GitHub releases, documentation or training data. Reads the public API from the package with RefTrace (`ref api <PackageId>`), lists what changed between two versions (`--since`), and reads the kept notes in ANcpLua/dotnet-api-notes (sourceapi.md, CHANGES.md, microsoftlearnmcpdocumentation.md) for followed packages. Analyzer and source-generator projects pin Microsoft.CodeAnalysis to the compiler inside their SDK instead. For C# language features use csharp-15; for MSTest assertions use mstest-assertions."
+description: "Use when a build fails because a type or member that documentation, an example or your memory names does not exist in a NuGet package (CS0117, CS1061, CS0246, CS1501), when raising a package version and asking what changed, when Microsoft Learn, a README, the NuGet page and the package disagree about an API, or when asked what API a package version has. Not for routine code against a package whose API you have no reason to doubt. Takes the newest stable version listed on nuget.org as the source of truth, not GitHub releases, documentation or training data. Reads the public API from the package with RefTrace (`ref api <PackageId>`), lists what changed between two versions (`--since`), and reads the kept notes in ANcpLua/dotnet-api-notes (sourceapi.md, CHANGES.md, microsoftlearnmcpdocumentation.md) for followed packages. Analyzer and source-generator projects pin Microsoft.CodeAnalysis to the compiler inside their SDK instead. For C# language features use csharp-15; for MSTest assertions use mstest-assertions."
 ---
 
 # The API a .NET package really has
 
-Documentation lags packages, and so does training data. Take the API from the package itself.
+Documentation lags packages, and so does training data. When there is a reason to doubt an API, take it
+from the package itself. Routine code against a package you know needs none of this.
 
 Observed on 2026-11-29 for System.CommandLine: 3.0.0 was the newest stable version on nuget.org,
 published 2026-11-10. The ten Microsoft Learn pages for it were last updated between 181 and 465 days
