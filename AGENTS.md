@@ -29,6 +29,9 @@ better than you found them.
   11.0.100: `csharp-15/verify.py`, `csharp-union-types/scripts/verify.py` and
   `mstest-assertions/scripts/verify_examples.py`. `dotnet-package-api/verify.py` needs network access
   to nuget.org and to `ANcpLua/dotnet-api-notes`.
+- CI runs a skill's verifier only when that skill's folder or `.github/workflows/verify.yml` changed,
+  and all of them every Monday. `gh workflow run verify.yml` runs all of them on demand, for example
+  after raising the pinned SDK.
 - Descriptions follow the `editing-instructions` skill: the trigger comes first, at most 1,024
   characters, and only the frontmatter keys of the Agent Skills spec. After changing one, run
   `python3 scripts/trigger_test.py` and keep its cases in step with the skills.
