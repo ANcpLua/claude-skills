@@ -21,11 +21,12 @@ way, by matching the request against the skill's `description`.
 
 Merge a pull request into `main` that raises `version` in `plugins/ancplua/.claude-plugin/plugin.json`.
 CI flags a pull request that changes the plugin without raising it. A direct push is allowed, but
-the account copy then waits for the next merge or for **Check for updates**.
+it does not reach the account: the account copy then waits for the next merge that changes the plugin
+or for **Check for updates**.
 
 | Surface | Gets the new version | Source |
 | --- | --- | --- |
-| claude.ai account | Seconds after the merge, while **Sync automatically** is on for the marketplace | Measured 2026-11-28 on the RefTrace marketplace: the account's `debug-trace` updated 7 s after pull request 8 merged, and six later direct pushes left the synced commit unchanged. The support article "Manage plugins for your organization" says the same for organization marketplaces |
+| claude.ai account | Seconds after the merge, while **Sync automatically** is on for the marketplace | Measured in this repository. 2026-11-28: the account had a new version 5 s and 6 s after pull requests 7 and 9 merged; pull requests 8 and 10 changed nothing under `plugins/` and produced none. 2026-11-29: a direct push to `main` that added a skill and raised the version to 1.2.0 (4ce521b, 22:25 UTC) was not on the account 1, 5, 15 and 31 minutes later, each read after a fresh Claude Code start. The support article "Manage plugins for your organization" names a merged pull request as the trigger in two passages and a direct push in one, and gives 30 minutes as the upper limit for a sync |
 | claude.ai chat (web and desktop) | The next conversation | claude.com/docs/plugins/overview |
 | Cowork | The next task | claude.com/docs/plugins/overview |
 | Cloud sessions (claude.ai/code) | The next session start | code.claude.com/docs/en/plugins/loading.md |
