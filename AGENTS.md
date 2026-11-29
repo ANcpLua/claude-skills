@@ -14,8 +14,9 @@ better than you found them.
   cache are deployed output.
 - A pull request is the usual route: claude.ai syncs the account copy when one that changes
   `plugins/` merges. A direct push to `main` is allowed, but it does not reach the account (measured
-  2026-11-29: version 1.2.0, pushed directly, was not there 31 minutes later). The account copy then
-  waits for the next such merge or for Check for updates in Customize > Plugins > Manage marketplaces. Raise `version` in
+  2026-11-29: version 1.2.0, pushed directly, was not there 31 minutes later; the merge that raised
+  the version to 1.2.1 delivered it after 5 s). The account copy then waits for the next such merge
+  or for Check for updates in Customize > Plugins > Manage marketplaces. Raise `version` in
   `plugins/ancplua/.claude-plugin/plugin.json` whenever `plugins/ancplua` changes.
 - A skill folder is self-contained: `SKILL.md`, its references, examples and scripts, and the
   verifier that proves them. It works as an ordinary directory copy, with no other files from this
