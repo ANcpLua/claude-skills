@@ -1,14 +1,62 @@
 name: Verify skills
 
+# A skill's verifier runs when that skill's folder or this file changed, and all of them run once a week
+# and on a manual start, because they also depend on nuget.org and other repositories. A pull request
+# runs once, not once for the push and once for the pull request.
 on:
   push:
+    branches: [main]
   pull_request:
+  schedule:
+    - cron: "41 4 * * 1"
   workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: verify-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      csharp_15: ${{ steps.pick.outputs.csharp_15 }}
+      csharp_union_types: ${{ steps.pick.outputs.csharp_union_types }}
+      mstest_assertions: ${{ steps.pick.outputs.mstest_assertions }}
+      dotnet_package_api: ${{ steps.pick.outputs.dotnet_package_api }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+      - name: Pick the verifiers this change needs
+        id: pick
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          all=false
+          changed=""
+          if [ "$EVENT" = schedule ] || [ "$EVENT" = workflow_dispatch ]; then
+            all=true
+          elif [ -z "$BASE" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            # A first push or a rewritten history leaves nothing to compare with.
+            all=true
+          else
+            changed=$(git diff --name-only "$BASE" HEAD)
+            echo "$changed"
+            if echo "$changed" | grep -qx '.github/workflows/verify.yml'; then all=true; fi
+          fi
+          for skill in csharp-15 csharp-union-types mstest-assertions dotnet-package-api; do
+            run=$all
+            if [ "$run" = false ] && echo "$changed" | grep -q "^plugins/ancplua/skills/$skill/"; then run=true; fi
+            echo "$skill: $run"
+            echo "${skill//-/_}=$run" >> "$GITHUB_OUTPUT"
+          done
+
   manifests:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -22,6 +70,8 @@ jobs:
         run: python3 scripts/check_skills.py ${BASE:+--base "$BASE"}
 
   csharp-15:
+    needs: changes
+    if: needs.changes.outputs.csharp_15 == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
@@ -36,6 +86,8 @@ jobs:
         run: python3 verify.py
 
   csharp-union-types:
+    needs: changes
+    if: needs.changes.outputs.csharp_union_types == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     defaults:
@@ -54,6 +106,8 @@ jobs:
         run: python3 -B -m unittest discover -s scripts/tests -v
 
   dotnet-package-api:
+    needs: changes
+    if: needs.changes.outputs.dotnet_package_api == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     defaults:
@@ -68,6 +122,8 @@ jobs:
         run: python3 verify.py
 
   mstest-assertions:
+    needs: changes
+    if: needs.changes.outputs.mstest_assertions == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
