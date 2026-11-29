@@ -4,8 +4,9 @@
 Runs headless Claude Code against the working tree (--plugin-dir), with personal skills hidden
 (--setting-sources project) and hooks off, so only the plugin under test can trigger.
 One run per case is a sample of a model judgment, not proof: rerun a failing case before
-rewriting a description. Run it with the default model; TRIGGER_MODEL=haiku spends less but missed
-three skills on 2026-11-28 that the default model then loaded.
+rewriting a description. Haiku misses triggers that larger models catch: it missed three skills on
+2026-11-28 and two on 2026-11-30. When this Mac's default model is Haiku (`model` in
+~/.claude/settings.json), run with TRIGGER_MODEL=sonnet or larger.
 """
 import concurrent.futures
 import json
@@ -25,9 +26,9 @@ CASES = [
     ("use-railway", "My last Railway deployment failed during the build step. How do I find out why and redeploy?"),
     ("editing-instructions", "Rewrite the description in my SKILL.md so Claude loads the skill whenever someone asks about MSTest assertions."),
     ("writing-documents", "Write a decision record for our team on why we moved our skills into one plugin marketplace, so a new colleague understands it."),
-    # Writing against a NuGet package's API is what dotnet-package-api is for, also when no version is named.
-    ("dotnet-package-api", "Add an OTLP exporter to my ASP.NET Core app so its traces go to a local Jaeger."),
-    (None, "Write a bash one-liner that lists the ten largest files under the current directory."),
+    ("dotnet-package-api", "I raised Spectre.Console from 0.49 to 0.57 in my project. Which public API changed between the two versions?"),
+    # Routine code against a package, with no error, version change or doubt, loads no skill.
+    (None, "Add an OTLP exporter to my ASP.NET Core app so its traces go to a local Jaeger."),
 ]
 
 

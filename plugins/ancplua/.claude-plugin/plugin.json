@@ -1,6 +1,6 @@
 {
   "name": "ancplua",
-  "version": "1.2.2",
+  "version": "1.2.3",
   "description": "ANcpLua's portable skills: C# 15 and union types on .NET 11, MSTest assertions, reading a NuGet package's real API by version, Railway operations, writing agent instructions, and writing documents people read.",
   "author": {
     "name": "ANcpLua"
