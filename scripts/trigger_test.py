@@ -20,10 +20,14 @@ CASES = [
     ("csharp-15", 'In my net11.0 project an extension indexer on string does not compile: "abc"["b"] gives CS1503. Why, and what should I write instead?'),
     ("csharp-union-types", "Add a Cancelled case to my C# 15 `union OrderState(Pending, Shipped);` and update the switch expressions and its System.Text.Json serialization."),
     ("mstest-assertions", "My MSTest tests use Assert.IsTrue(result.Count == 3) and Assert.AreEqual(0.3, total). Replace them with better assertions."),
+    ("dotnet-package-api", "The Microsoft Learn tutorial calls rootCommand.SetHandler(...), but with the System.CommandLine 3.0.0 package my build says CS1061: RootCommand has no SetHandler. What is the right API in this version?"),
+    ("mstest-assertions", "Which MSTest assertion checks that a collection contains exactly one element, and how do I get that element back?"),
     ("use-railway", "My last Railway deployment failed during the build step. How do I find out why and redeploy?"),
     ("editing-instructions", "Rewrite the description in my SKILL.md so Claude loads the skill whenever someone asks about MSTest assertions."),
     ("writing-documents", "Write a decision record for our team on why we moved our skills into one plugin marketplace, so a new colleague understands it."),
-    (None, "Add an OTLP exporter to my ASP.NET Core app so its traces go to a local Jaeger."),
+    # Writing against a NuGet package's API is what dotnet-package-api is for, also when no version is named.
+    ("dotnet-package-api", "Add an OTLP exporter to my ASP.NET Core app so its traces go to a local Jaeger."),
+    (None, "Write a bash one-liner that lists the ten largest files under the current directory."),
 ]
 
 

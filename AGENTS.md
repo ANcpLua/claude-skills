@@ -25,7 +25,8 @@ better than you found them.
   skill you changed, and on one that should not.
 - After changing a skill with buildable examples, run its verifier from the skill folder with SDK
   11.0.100: `csharp-15/verify.py`, `csharp-union-types/scripts/verify.py` and
-  `mstest-assertions/scripts/verify_examples.py`.
+  `mstest-assertions/scripts/verify_examples.py`. `dotnet-package-api/verify.py` needs network access
+  to nuget.org and to `ANcpLua/dotnet-api-notes`.
 - Descriptions follow the `editing-instructions` skill: the trigger comes first, at most 1,024
   characters, and only the frontmatter keys of the Agent Skills spec. After changing one, run
   `python3 scripts/trigger_test.py` and keep its cases in step with the skills.
