@@ -11,6 +11,7 @@ Run the verifier when changing the examples/polyfills, validating an implementat
 ```sh
 python3 scripts/verify.py
 python3 scripts/verify.py --native-aot   # also publish and run the tagged JSON example with NativeAOT
+python3 scripts/verify.py --jobs 1       # one check at a time; the default builds up to four projects side by side
 ```
 
 `--native-aot` needs the platform's [NativeAOT prerequisites](https://learn.microsoft.com/dotnet/core/deploying/native-aot/#prerequisites); CI installs them and uses the flag. Without it, no NativeAOT claim is checked.

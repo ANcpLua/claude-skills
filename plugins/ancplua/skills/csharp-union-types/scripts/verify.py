@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import concurrent.futures
 import subprocess
 import sys
 import tempfile
@@ -293,6 +294,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--report", type=Path)
     parser.add_argument("--diagnostics-home", type=Path, help="External diagnostic state root")
+    parser.add_argument("--jobs", type=int, default=min(4, os.cpu_count() or 1),
+                        help="Projects to build side by side (default: up to 4); 1 runs every check in turn")
     parser.add_argument("--native-aot", action="store_true",
                         help="Also publish and run the tagged-union JSON example with NativeAOT (needs its toolchain)")
     args = parser.parse_args()
@@ -352,11 +355,24 @@ def main():
             for name in ["PolyfillConsumer", "Diagnostics"]:
                 shutil.copytree(PACKAGE / "verification" / name, workspace / "probes" / name,
                                 ignore=shutil.ignore_patterns("bin", "obj"))
+            # Checks of one project share its bin and obj folders, so they run one after another. Different
+            # projects touch different folders (only QClosed builds QClosedLib) and run side by side.
+            def run_project(cases):
+                results = []
+                for case in cases:
+                    try:
+                        results.append(check(case, workspace, env, binlogs))
+                    except (OSError, subprocess.TimeoutExpired) as error:
+                        results.append({"name": case["name"], "passed": False, "failures": [str(error)]})
+                return results
+
+            by_project = {}
             for case in CHECKS:
-                try:
-                    result = check(case, workspace, env, binlogs)
-                except (OSError, subprocess.TimeoutExpired) as error:
-                    result = {"name": case["name"], "passed": False, "failures": [str(error)]}
+                by_project.setdefault(case["project"], []).append(case)
+            with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
+                finished = dict(zip(by_project, pool.map(run_project, by_project.values())))
+            for case in CHECKS:
+                result = finished[case["project"]].pop(0)
                 report["checks"].append(result)
                 print(("PASS " if result["passed"] else "FAIL ") + case["name"], flush=True)
                 if not result["passed"]:
