@@ -26,6 +26,7 @@ jobs:
       csharp_15: ${{ steps.pick.outputs.csharp_15 }}
       csharp_union_types: ${{ steps.pick.outputs.csharp_union_types }}
       mstest_assertions: ${{ steps.pick.outputs.mstest_assertions }}
+      mstest: ${{ steps.pick.outputs.mstest }}
       dotnet_package_api: ${{ steps.pick.outputs.dotnet_package_api }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -50,7 +51,7 @@ jobs:
             echo "$changed"
             if echo "$changed" | grep -qx '.github/workflows/verify.yml'; then all=true; fi
           fi
-          for skill in csharp-15 csharp-union-types mstest-assertions dotnet-package-api; do
+          for skill in csharp-15 csharp-union-types mstest-assertions mstest dotnet-package-api; do
             run=$all
             if [ "$run" = false ] && echo "$changed" | grep -q "^plugins/ancplua/skills/$skill/"; then run=true; fi
             echo "$skill: $run"
@@ -120,6 +121,26 @@ jobs:
           dotnet-version: 11.0.100
       - name: Run the commands in SKILL.md against nuget.org and the notes repository
         run: python3 verify.py
+
+  mstest:
+    needs: changes
+    if: needs.changes.outputs.mstest == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: plugins/ancplua/skills/mstest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6
+        with:
+          dotnet-version: 11.0.100
+      - name: Install the NativeAOT toolchain
+        run: sudo apt-get update && sudo apt-get install -y clang zlib1g-dev
+      - name: Verify runner policies, hosting and published consumers
+        run: >
+          python3 scripts/verify_capabilities.py --mstest-sdk 4.5.3 --dotnet-sdk 11.0.100
+          --target-framework net11.0 --hosting --native-aot --output "$RUNNER_TEMP/mstest-evidence"
 
   mstest-assertions:
     needs: changes
