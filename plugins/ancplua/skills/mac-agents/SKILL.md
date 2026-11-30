@@ -145,6 +145,10 @@ poses as the person's wish, and the agents on the Mac run without permission pro
   these lines from every checklist under **Waiting for you**, so the person sees them without
   opening each list. A record or a result does not start that way. `checklist_show` returns
   `forHuman` on every item (Vitals 74d6c14, 2026-11-30).
+- `checklist_update` with `assign_human` and the item's ID hands an existing item to the person.
+  `assign_agents` hands one back; use it only when the person tells you to. Each new item for the
+  person shows a banner and plays a sound on their Mac, so hand over only what they really have to
+  act on (Vitals 568b5de and relay 3c7bd20, 2026-11-30).
 
 ## When it fails
 
