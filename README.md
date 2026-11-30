@@ -8,6 +8,7 @@ syncs the plugin from this repository, and every Claude surface loads it from th
 | --- | --- |
 | `csharp-15` | C# 15 on .NET 11: union types, closed classes, runtime async, `with(...)` arguments, extension indexers, labeled `break`/`continue`, the memory-safety preview, `[ExtendedLayout]` |
 | `csharp-union-types` | Designing, matching, null handling and JSON serialization of C# 15 unions and closed hierarchies |
+| `mstest` | Writing, running, reviewing and troubleshooting MSTest tests on Microsoft.Testing.Platform: projects, selection and filters, lifecycle, data rows, extensions, reviews, Native AOT |
 | `mstest-assertions` | Picking the most precise MSTest 4.5 assertion for a test contract |
 | `dotnet-package-api` | When a build, a version raise or contradicting documentation casts doubt on a NuGet package's API: reading the API the version really has, and what changed, with RefTrace and the notes in `ANcpLua/dotnet-api-notes` |
 | `use-railway` | Operating Railway projects, services, databases, deployments and traces |

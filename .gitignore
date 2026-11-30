@@ -1,4 +1,6 @@
 bin/
 obj/
 __pycache__/
+# Default evidence folder of mstest/scripts/verify_capabilities.py
+artifacts/
 .DS_Store
