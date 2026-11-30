@@ -14,6 +14,11 @@ Write it as a Markdown file in the repository that owns its topic, next to the c
 describes, and Git keeps its history. Don't put it in a chat reply or a hosted document editor unless the person asks for that.
 A plain `.md` or `.txt` file needs nothing beyond this skill.
 
+A feature spec, PRD or ADR starts from the forms in `templates/` of
+`ANcpLua/PRD-Template-Product-Requirements-Document` (on the Mac under `~/RiderProjects`). Its README
+says which form fits, where the filled document lives and when it is complete. When the request
+reaches you from another Claude session through the Mac agents connector, use document-requests.
+
 ## 1. Gather the context yourself
 
 Before asking anything, read what already exists: the repository, its README and docs, the code the
