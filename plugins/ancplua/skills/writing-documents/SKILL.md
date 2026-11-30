@@ -25,8 +25,8 @@ Before asking anything, read what already exists: the repository, its README and
 document describes, linked issues and pull requests, earlier versions of the document, and the
 official documentation of the tools involved. Note for each fact where you found it and when.
 
-Ask the person only for what no source can give you: the decision they want, the audience, a
-preference between options. Ask in one short message, and only once you've looked.
+Ask the person for what no source can give you: the decision they want, the audience, a
+preference between options. Ask in one short message, after you've looked.
 
 ## 2. Skeleton first
 
@@ -40,8 +40,11 @@ need. When the audience or the goal is unclear, show the person the skeleton bef
 - Verify every factual claim before you write it: run the command, read the source, open the file.
   Write what changes over time as a dated observation with its source ("as of 2026-11-28, the
   Claude Code docs say ..."), so a later reader knows what to recheck.
-- Mark what you couldn't verify as unverified, with what would settle it. Never leave a check for
-  the person to do at the end.
+- A document is stale the moment it is written. Absolutes such as never, always, only and forbidden
+  hide that; write the observation, its date and its reason instead. Give evidence rather than rank
+  sources or people, so the reader can weigh it.
+- Mark what you couldn't verify as unverified, with what would settle it, instead of leaving the
+  check to the person at the end.
 - Name the owner or source of each decision, so the reader knows whom to ask.
 
 ## 4. Reader test
@@ -53,6 +56,6 @@ an answer or has to guess.
 ## 5. Finish
 
 Commit the file the way the repository's own instructions say, for example straight to `main`, or
-on a branch with a pull request only where the repository or the person asks for one. In the commit
+on a branch with a pull request where the repository or the person asks for one. In the commit
 message, say what you verified and what is still open. Update or remove any older document the new
 one replaces, so readers don't find two versions.

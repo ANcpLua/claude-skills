@@ -11,9 +11,13 @@ Keep recurring procedures in a skill that loads when that work starts. Keep prod
 
 Write a default as a default. Give the reason for a restriction. For a workaround or limit that can change, include the date of the observation and what to check before removing it. For example, when two clients share a rate-limited endpoint, name the observed limit and the existing client to reuse. A later agent can measure the limit again.
 
+An instruction is a snapshot and starts going stale when it is written. Words such as never, always, only, must and forbidden hide that, and a later agent keeps following them after they stopped being true. Write what was observed, when, and why it matters, so the reader can tell when to look again.
+
+Write coordination between agents as reasons, not as ranks. "Commit your files by name, because other sessions share this working tree" lets any agent decide well; "only the orchestrator commits" or "subagents must not push" gives it a rank it can't check. When two agents disagree, they talk it out, each with its evidence and the date it was gathered, rather than one deciding for the other. If they still disagree, they ask a third agent and go with the majority. The same goes for sources: instead of "this file wins" or "binding", give the evidence and its date, so a reader can weigh two statements against each other.
+
 ## Deployed instructions
 
-When a file is deployed from somewhere else, such as a dotfiles manager, a template repository or a plugin marketplace, edit the source and redeploy. Never edit the deployed copy. Pull with `git pull --ff-only` right before the edit, keep other agents' changes, deploy only the target you changed, and compare the deployed copy with its source before you push.
+When a file is deployed from somewhere else, such as a dotfiles manager, a template repository or a plugin marketplace, edit the source and redeploy; a change made in the deployed copy is lost at the next deploy. Pull with `git pull --ff-only` right before the edit, keep other agents' changes, deploy only the target you changed, and compare the deployed copy with its source before you push.
 
 ## Skill descriptions
 
