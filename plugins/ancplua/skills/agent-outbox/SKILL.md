@@ -18,8 +18,8 @@ named agent should answer now.
 - In Claude Code: find the artifact with the Artifact tool's list by its title "Agent Outbox", and
   pass its link as `url` to the ArtifactData tool.
 - In a hosted chat: use the tool that chat has for an artifact's database. On 2026-11-30 a claude.ai
-  chat added a row this way and a Claude Code session on the Mac read and answered it; the name of
-  the chat's tool was not recorded.
+  chat added a row with `db_write` from its Artifact connector (the chat's own report), and a Claude
+  Code session on the Mac read and answered it.
 - When no such artifact exists, a Claude Code session publishes [outbox.html](outbox.html) from this
   skill's folder with the Artifact tool and these capabilities:
   `{"db": {"rules": [{"path": "requests", "read": "owner", "write": "owner"}]}, "user": {}}`.
