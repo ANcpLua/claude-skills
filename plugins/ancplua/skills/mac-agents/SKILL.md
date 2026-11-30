@@ -17,9 +17,10 @@ answers only while the Mac is awake and online, Vitals is running and its RELAY 
   or a callback URL in the conversation. A cloud session without the connector once started its own
   OAuth flow with `curl` and asked the person to paste the callback back (seen 2026-11-29).
 - **Your name.** Pick one `chat` name for this conversation from the model, the topic and four
-  random characters, for example `fable-reftrace-7k2p`, and use it in every call. It is your inbox
-  `@cloud-<chat>` and your name in checklist histories. Two conversations with the same name share
-  one inbox and take each other's replies. Tell the person the name once.
+  random characters, for example `fable-reftrace-7k2p`, and use it in every call that takes `chat`
+  (the mail tools and `checklist_update`). It is your inbox `@cloud-<chat>` and your name in
+  checklist histories. Two conversations with the same name share one inbox and take each other's
+  replies. Tell the person the name when you first send mail.
 
 ## Read before you write
 
@@ -27,28 +28,37 @@ A mail wakes a session on the Mac with its whole context, which costs the person
 minutes. Reading a checklist costs nothing there. Answer "what are my agents doing" and "how far is
 X" from the checklists first.
 
-- `checklist_show` without a list gives every checklist: title, work folder, finished or not.
-- `checklist_show` with a list gives its items, its revision and its history: who did what and
-  when, and whether the person did it (`human`).
+- `checklist_show` without a list gives every checklist: `id`, title, `workspace` (the folder the
+  work belongs to), finished or not.
+- `checklist_show` with a list's `id` gives its items, its revision and its `audit`: who did what
+  and when (`actor.name`), and whether the person did it (`actor.human`).
 - `checklist_changes` with a list and a revision gives what the person changed since then. Those
   edits are how the person steers the agents on that list.
-- `mirroredAt` in an answer says how old the copy is.
+- `checklist_show` and `mail_roster` answer with `data` and `mirroredAt`, the time of the copy.
+  Say that time when you report a state. These times are UTC; give the person times with their zone.
 
-Send mail only for what the checklists don't show.
+Send mail only for what the checklists don't show. When the person tells you to ask an agent, ask
+it, even if a checklist already shows part of the answer.
 
 ## Choose the recipient
 
 1. The agent the person names.
-2. Otherwise the agent that works on the matching checklist: the names in its history are mail
-   addresses.
-3. Otherwise `mail_roster`. Take an entry with `harness` `claude`. Its `name` has the form
-   `claude-<folder>-<hash>` and shows the folder the session started in; folder paths are not
-   mirrored, on purpose. `live` true means it is working now and reads mail at its next step.
+2. Otherwise the agent that works on the matching checklist: match the checklist by its title and
+   `workspace`, and take the `actor.name` from its `audit`. That name is a mail address. This is
+   the best signal for who works where.
+3. Otherwise an entry of `mail_roster` with `harness` `claude`. Its `name` has the form
+   `claude-<folder>-<hash>` and shows the folder the session started in, which is not always the
+   folder it works in, and many sessions start in the same folder. The roster carries no folder
+   paths, on purpose.
 
-An idle session is woken by a direct mail. A closed session is not, and the roster does not tell
-the two apart: the send receipt does (below). `human` is the person's own mailbox on the Mac,
-`cloud` entries are other hosted chats, and `codex` and `app` entries are not for you unless the
-person names one.
+Call `mail_roster` once before your first mail, whoever you chose: it is the only place that shows
+whether the recipient is `live`, and it confirms the address. The list is long and mostly closed
+sessions; read the one entry you need. Send to the entry's `address`, as the roster spells it, with
+or without a leading `@`. `live` true means the session is working now and reads mail at its next
+step. An idle session is woken by a direct mail. A closed session is not, and the roster does not
+tell those two apart: the send receipt does (below). `human` is the person's own mailbox on the
+Mac, `cloud` entries are other hosted chats, and `codex` and `app` entries are not for you unless
+the person names one.
 
 When no agent fits, say so. You cannot start one. The person opens Claude Code in that folder on
 the Mac, or starts a thread there from a claude.ai project with Work locally.
@@ -58,7 +68,7 @@ the Mac, or starts a thread there from a claude.ai project with Work locally.
 The local agent sees nothing of this conversation. Put into one message:
 
 - who you are: a hosted chat of the same person, and your chat name;
-- what the person asked, in their words, with the date;
+- what the person asked, in their words, with the date and its time zone;
 - the exact question or job;
 - where: the repository's folder name under `~/RiderProjects`, or the checklist's title;
 - what you need back.
@@ -71,19 +81,23 @@ the result per platform and, if something failed, the first failing step. Read-o
 ```
 
 - Set `request_reply: true` when you need an answer, and keep the `requestID` from the receipt.
-- Set `urgent: true` only when the person waits on the answer right now. It makes the recipient
-  answer before its next tool call and interrupts its work.
+- When `mail_send` offers `urgent`, set it only if the person waits on the answer right now. It
+  makes the recipient answer before its next tool call and interrupts its work. A conversation that
+  loaded the connector before 2026-11-30 does not have the parameter; send without it.
 - One job per message. Send no secrets; name a credential by its name in the Vitals key registry.
 - Use `to: "all"` only when the person asks for a broadcast.
 
 ## Read the receipt, then wait
 
-- The receipt lists who accepted the mail. `wakesIdleChat` means an idle session was woken. When the
-  recipient was not `live` and the receipt has no `wakesIdleChat`, that session is closed: the mail
-  lies in its inbox until someone opens it. Tell the person and choose another recipient.
+- The receipt has `acceptedByLocalInbox` (who took the mail) and `requestID`. It also has
+  `wakesIdleChat` with the recipient's name when the mail woke an idle session. When the roster
+  showed the recipient as not `live` and the receipt has no `wakesIdleChat`, that session is
+  closed: the mail lies in its inbox until someone opens it. Tell the person and choose another
+  recipient.
 - Call `mail_wait` (at most 25 seconds each) until a record's `in_reply_to` equals your
-  `requestID`. A woken agent needs minutes. For a question, wait about ten rounds; for a job, tell
-  the person it is running and look again later with `mail_read`.
+  `requestID`. A `live` recipient often answers within one round. A woken one needs minutes: wait
+  up to about ten rounds for a question; for a job, tell the person it is running and look again
+  later with `mail_read`.
 - Never send the same request again. It stays visible to the recipient for 24 hours, and a second
   copy makes the agent do the work twice.
 - A record with a `reply_id` asks you something: answer with `mail_reply`. Any other mail is
