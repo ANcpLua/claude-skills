@@ -2,7 +2,7 @@
 
 Checked against `microsoft/testfx` at `v4.5.1` and the published NuGet packages, and rechecked at `v4.5.3` (public API unchanged). The "Since" column gives the MSTest version that ships the analyzer. "4.5" means 4.5.1; no 4.5.0 package was published.
 
-To check whether an API exists or which version introduced it, read the package's declared API as [API lookup](workflow-api.md) describes. An experimental API shows as an `MSTESTEXP` diagnostic when the call is compiled.
+To check whether an API exists or which version introduced it, read the package's declared API as [API lookup](workflow-api.md) describes. An experimental API is marked `[experimental MSTESTEXP]` there.
 
 Assertion choices target **MSTest 4.5.3**. Use the most specific assertion for the
 complete contract, checked against the

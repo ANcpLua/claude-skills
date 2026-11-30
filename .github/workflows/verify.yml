@@ -70,6 +70,15 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
         run: python3 scripts/check_skills.py ${BASE:+--base "$BASE"}
 
+  pinned-versions:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Compare the pinned MSTest version with the newest stable one on nuget.org
+        run: python3 scripts/check_pinned_versions.py
+
   csharp-15:
     needs: changes
     if: needs.changes.outputs.csharp_15 == 'true'

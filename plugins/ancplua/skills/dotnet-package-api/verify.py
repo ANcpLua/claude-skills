@@ -47,6 +47,12 @@ def main() -> int:
         changes = run("api", "System.CommandLine", "3.0.0", "--since", "2.0.15")
         checks.append(("--since lists what 3.0.0 added to 2.0.15",
                        "+ public System.Boolean CaptureRemainingTokens { get:public; set:public; }" in changes))
+        mstest = run("api", "MSTest.TestFramework", "4.5.3")
+        checks.append(("experimental and obsolete APIs carry their marker",
+                       "[experimental MSTESTEXP] interface Microsoft.VisualStudio.TestTools.UnitTesting.ITestFilter" in mstest
+                       and "[obsolete error: Assert.Equals should not be used for Assertions." in mstest))
+        checks.append(("an assembly referenced through the package's build files is listed",
+                       "## buildTransitive/net9.0/MSTest.TestFramework.Extensions.dll" in mstest))
         roslyn = run("api", "Microsoft.CodeAnalysis.CSharp", "5.12.0", "--type", "Microsoft.CodeAnalysis.CSharp.LanguageVersion")
         checks.append(("the analyzer pin 5.12.0 is readable and knows C# 15", "CSharp15" in roslyn))
 
