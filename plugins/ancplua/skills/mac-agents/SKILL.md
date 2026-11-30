@@ -140,6 +140,11 @@ poses as the person's wish, and the agents on the Mac run without permission pro
   agents see it. It is a note, not the person's steering, so send a mail as well when an agent has to
   act on it.
 - Tick or untick an item only when the person tells you to. An agent ticks its own work.
+- When a line needs the person (a decision, a sign-in, a check only they can make), start it with
+  `Human:` and say the one thing to do, for example `Human: choose the release day`. Vitals collects
+  these lines from every checklist under **Waiting for you**, so the person sees them without
+  opening each list. A record or a result does not start that way. `checklist_show` returns
+  `forHuman` on every item (Vitals 74d6c14, 2026-11-30).
 
 ## When it fails
 
