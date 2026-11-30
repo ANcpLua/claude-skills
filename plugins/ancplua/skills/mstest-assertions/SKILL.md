@@ -97,7 +97,6 @@ rules as warnings, which fail a build that treats warnings as errors:
 | MSTEST0025 | An assertion always fails | Use `Assert.Fail`. In 4.5.2 and 4.5.3 it also flags `AreEqual("a", "A", ignoreCase: true)`, which passes; give such a test a non-constant argument rather than suppressing the rule |
 | MSTEST0037 | `IsTrue`/`IsFalse` wraps a comparison a dedicated assertion covers | Use the dedicated assertion, except where the overloaded operator itself is the contract; then suppress the rule on that line and say why |
 | MSTEST0046 | `StringAssert` | The string assertions on `Assert` |
-| MSTEST0049 | An async call in a test ignores `TestContext.CancellationToken` | Pass the token |
 | MSTEST0051 | `Assert.Throws` wraps more than one statement | Arrange outside, keep only the throwing call inside |
 | MSTEST0065 | `AreEqual` on collections | `AreSequenceEqual` with the intended order |
 | MSTEST0068 | `CollectionAssert` | The collection assertions on `Assert` |
@@ -169,9 +168,9 @@ Keep managed-host and published-native evidence distinct.
 
 ### Getting `ref`
 
-`ref` is the command of the .NET tool package `RefTrace` on nuget.org (0.12.1 on
-2026-11-28). Check `dotnet tool list --global` and the repository's tool manifest
-first.
+`ref` is the command of the .NET tool package `RefTrace` on nuget.org (0.14.0 on
+2026-11-30; `ref api` needs 0.13.0 or later). Check `dotnet tool list --global` and
+the repository's tool manifest first.
 
 - In a repository whose tool manifest pins it, run `dotnet tool restore`, then
   `dotnet tool run ref <command>`.
@@ -186,6 +185,7 @@ inspect the resolved asset:
 
 ```sh
 ref packages path/to/obj/project.assets.json --json
+ref api MSTest.TestFramework 4.5.3 --type 'Microsoft.VisualStudio.TestTools.UnitTesting.Assert'
 ref assembly path/to/resolved/MSTest.TestFramework.dll --type 'Microsoft.VisualStudio.TestTools.UnitTesting.Assert*' --json
 ref reflection path/to/resolved/MSTest.TestFramework.dll --json
 ref aot inspect path/to/resolved/MSTest.TestFramework.dll --json

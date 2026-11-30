@@ -48,7 +48,7 @@ Do not set `TestingPlatformDotnetTestSupport` in new projects.
 | `[DoNotParallelize]` used to force an order | — | — | `[DependsOn(nameof(Prerequisite))]`. It works with parallelization on, on both MTP and VSTest; `MSTEST0078` validates the target. |
 | `[AssemblyFixtureProvider]` with `PublishAot` or `RunAOTCompilation` | `MSTEST0072` | 4.4 | Without dynamic code the providers are ignored at runtime. Declare `[AssemblyInitialize]`/`[AssemblyCleanup]` in the test assembly itself. |
 | `[Timeout]` without `CooperativeCancellation = true` | `MSTEST0045` | 3.10 | Set it, and observe `TestContext.CancellationToken`. |
-| Not passing `TestContext.CancellationToken` where an overload accepts one | `MSTEST0049` | 3.10 | Pass the token. |
+| Not passing `TestContext.CancellationToken` where an overload accepts one, synchronous calls such as Roslyn's `GetRoot()` and `GetSymbolInfo()` included | `MSTEST0049` | 3.10 | Pass the token. When the overload that takes it is `[Obsolete]`, as Roslyn's `Compilation.WithAnalyzers(…, CancellationToken)` is in 5.12.0, keep the current overload: pass the token to the next call that accepts one (`GetAnalysisResultAsync`) and move the call into a helper outside the test class, where the rule does not apply (MSTest.Sdk 4.5.2, 2026-11-30). |
 | Duplicate `DisplayName` on `[DataRow]`s, or conflicting constant `DisplayName` and `ArgumentsDisplayName` values on one row | `MSTEST0087`, `MSTEST0089` | 4.5 | Give each row a unique name; for one row, use `DisplayName` for the whole name or `ArgumentsDisplayName` for the arguments part, not both. |
 
 ## Test quality
