@@ -21,8 +21,15 @@ named agent should answer now.
   chat added a row this way and a Claude Code session on the Mac read and answered it; the name of
   the chat's tool was not recorded.
 - When no such artifact exists, a Claude Code session publishes [outbox.html](outbox.html) from this
-  skill's folder with the Artifact tool and the capabilities `{"db": {}, "user": {}}`. The page
-  only shows the rows. Nobody adds or changes a request on the page.
+  skill's folder with the Artifact tool and these capabilities:
+  `{"db": {"rules": [{"path": "requests", "read": "owner", "write": "owner"}]}, "user": {}}`.
+  The page only shows the rows. Nobody adds or changes a request on the page.
+
+The artifact stays private. Whoever can write a row gives the agents on the Mac a job, and they
+cannot tell who wrote it. The rule above lets only the owner, and so the owner's own Claude
+sessions, read and write requests: checked on 2026-11-30, a read at editor level returned nothing
+and a write was refused. An editor could still publish the page again with looser rules, so the
+artifact is never shared with edit rights. When you republish the page, pass the same capabilities.
 
 All rows are in the collection `requests`.
 
