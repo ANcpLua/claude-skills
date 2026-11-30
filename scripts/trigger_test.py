@@ -29,6 +29,7 @@ CASES = [
     ("writing-documents", "Write a decision record for our team on why we moved our skills into one plugin marketplace, so a new colleague understands it."),
     ("dotnet-package-api", "I raised Spectre.Console from 0.49 to 0.57 in my project. Which public API changed between the two versions?"),
     ("mac-agents", "I am in a claude.ai chat with the Mac agents connector. Ask the agent on my Mac that works on RefTrace whether CI on main is green, and tell me what it answers."),
+    ("agent-outbox", "My Mac will be off for a few hours. Put a request into the Agent Outbox so that whichever agent is free later runs the tests of my vitals repository and writes the result there."),
     ("document-requests", "I am in a claude.ai chat with the Mac agents connector. Have a Claude Code agent on my Mac write a feature spec for the Markdown import in my PRD app and show it to me as an artifact."),
     # Routine code against a package, with no error, version change or doubt, loads no skill.
     (None, "Add an OTLP exporter to my ASP.NET Core app so its traces go to a local Jaeger."),

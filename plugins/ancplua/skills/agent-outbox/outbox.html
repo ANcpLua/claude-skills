@@ -1,0 +1,247 @@
+<title>Agent Outbox</title>
+<meta name="claude:viewport-fit-sides" content="cover" />
+<style>
+  /* Layout: one column in the PRD app's look; each request is a row with its state. */
+  :root {
+    --bg: #faf9fb;
+    --surface: #ffffff;
+    --ink: #1a1a29;
+    --muted: #5c5c72;
+    --faint: #6b6a7d;
+    --border: #e7e5ef;
+    --accent-soft: rgba(91, 84, 230, 0.1);
+    --accent-strong: #4a43d4;
+    --done: #0b7f72;
+    --done-soft: rgba(15, 168, 150, 0.12);
+    --dead: #c62828;
+    --dead-soft: rgba(198, 40, 40, 0.1);
+    --late: #8a6100;
+    --late-soft: rgba(217, 164, 65, 0.18);
+    --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    --font-serif: "Iowan Old Style", Georgia, "Times New Roman", serif;
+    --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #0d0d14;
+      --surface: #15151f;
+      --ink: #e9e8f1;
+      --muted: #a6a4bc;
+      --faint: #8a88a3;
+      --border: #272636;
+      --accent-soft: rgba(139, 132, 255, 0.14);
+      --accent-strong: #a8a2ff;
+      --done: #3dd6c6;
+      --done-soft: rgba(61, 214, 198, 0.14);
+      --dead: #ff8585;
+      --dead-soft: rgba(255, 133, 133, 0.14);
+      --late: #f5cd6e;
+      --late-soft: rgba(245, 205, 110, 0.14);
+      color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #0d0d14;
+    --surface: #15151f;
+    --ink: #e9e8f1;
+    --muted: #a6a4bc;
+    --faint: #8a88a3;
+    --border: #272636;
+    --accent-soft: rgba(139, 132, 255, 0.14);
+    --accent-strong: #a8a2ff;
+    --done: #3dd6c6;
+    --done-soft: rgba(61, 214, 198, 0.14);
+    --dead: #ff8585;
+    --dead-soft: rgba(255, 133, 133, 0.14);
+    --late: #f5cd6e;
+    --late-soft: rgba(245, 205, 110, 0.14);
+    color-scheme: dark;
+  }
+  * {
+    box-sizing: border-box;
+  }
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font-family: var(--font-sans);
+    font-size: 16px;
+    line-height: 1.55;
+  }
+  main {
+    max-width: 46rem;
+    margin: 0 auto;
+    padding-block: 2rem 4rem;
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+    display: flex;
+    flex-direction: column;
+    gap: 1.5rem;
+  }
+  h1 {
+    margin: 0;
+    font-family: var(--font-serif);
+    font-size: clamp(1.8rem, 5vw, 2.6rem);
+    line-height: 1.1;
+    letter-spacing: -0.02em;
+  }
+  .lead {
+    margin: 0;
+    color: var(--muted);
+    max-width: 38rem;
+  }
+  ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+  }
+  li {
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+    min-width: 0;
+    padding: 0.9rem 1rem;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--surface);
+  }
+  .top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.6rem;
+  }
+  .id {
+    font-family: var(--font-mono);
+    font-size: 0.82rem;
+    color: var(--faint);
+  }
+  .state {
+    padding: 0.1rem 0.5rem;
+    border-radius: 6px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    background: var(--accent-soft);
+    color: var(--accent-strong);
+  }
+  .state[data-state="done"] {
+    background: var(--done-soft);
+    color: var(--done);
+  }
+  .state[data-state="dead"] {
+    background: var(--dead-soft);
+    color: var(--dead);
+  }
+  .state[data-state="expired"] {
+    background: var(--late-soft);
+    color: var(--late);
+  }
+  .text,
+  .result {
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+  .result {
+    color: var(--muted);
+    font-size: 0.92rem;
+  }
+  .who {
+    font-size: 0.82rem;
+    color: var(--faint);
+  }
+  .empty {
+    color: var(--muted);
+  }
+</style>
+
+<main>
+  <h1>Agent Outbox</h1>
+  <p class="lead">
+    Requests that wait for an agent, and their results. The rows live in this
+    page's database on claude.ai, so they stay while the Mac is off.
+  </p>
+  <ul id="rows">
+    <li class="empty" id="status">Loading the requests.</li>
+  </ul>
+</main>
+
+<script>
+  const rows = document.getElementById("rows");
+
+  function message(text) {
+    rows.replaceChildren();
+    const item = document.createElement("li");
+    item.className = "empty";
+    item.textContent = text;
+    rows.append(item);
+  }
+
+  function el(tag, cls, text) {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text !== undefined) node.textContent = String(text);
+    return node;
+  }
+
+  function render(docs) {
+    if (!docs.length) {
+      message("No request yet. An agent adds one with the ArtifactData tool.");
+      return;
+    }
+    rows.replaceChildren(
+      ...docs.map((doc) => {
+        const data = doc.data() || {};
+        const item = el("li");
+        const top = el("div", "top");
+        // A claim holds until claimedUntil. After that any agent may take the request over.
+        const until = Date.parse(data.claimedUntil || "");
+        const expired = data.state === "claimed" && until < Date.now();
+        const shown = expired ? "expired" : String(data.state || "queued");
+        const label = expired ? "claim expired, free to take over" : shown;
+        const state = el("span", "state", label);
+        state.dataset.state = shown;
+        top.append(el("span", "id", doc.id), state);
+        const who = [
+          data.from && "from " + data.from,
+          data.claimedBy && "claimed by " + data.claimedBy,
+          data.state === "claimed" && !expired && data.claimedUntil && "until " + data.claimedUntil,
+          data.attempts && "attempt " + data.attempts,
+        ]
+          .filter(Boolean)
+          .join(" · ");
+        if (who) top.append(el("span", "who", who));
+        item.append(top, el("p", "text", data.text || ""));
+        if (data.result) item.append(el("p", "result", data.result));
+        if (data.lastError) item.append(el("p", "result", "Last error: " + data.lastError));
+        return item;
+      })
+    );
+  }
+
+  async function start() {
+    const timer = setTimeout(() => message("The database did not answer. Reload to try again."), 10000);
+    const db = await claude.use("db");
+    if (!db) {
+      clearTimeout(timer);
+      message("The database is not available in this view. Sign in to claude.ai to see the requests.");
+      return;
+    }
+    db.collection("requests")
+      .limit(100)
+      .onSnapshot(
+        (snap) => {
+          clearTimeout(timer);
+          render(snap.docs);
+        },
+        (error) => {
+          clearTimeout(timer);
+          message("The requests could not be read (" + error.code + ").");
+        }
+      );
+  }
+
+  if (window.claude && window.claude.use) start();
+  else message("Open this page on claude.ai to see the requests.");
+</script>
