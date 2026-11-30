@@ -22,7 +22,7 @@ earlier, and the overview page names no package version. The newest entry in the
 
 ## 1. Read the API
 
-RefTrace is a .NET tool (`dotnet tool install --global RefTrace`, version 0.13.0 or later, .NET 11
+RefTrace is a .NET tool (`dotnet tool install --global RefTrace`, version 0.14.0 or later, .NET 11
 runtime). In a repository with a tool manifest that pins it, call `dotnet tool run ref` instead of `ref`.
 
 ```sh
@@ -41,6 +41,12 @@ gives the same data as a report. Exit code 2 means RefTrace reached no answer; f
 - `--framework netstandard2.0` reads another framework folder of the package. The default is the newest
   .NET folder, which can declare more than the folder an older target framework gets.
 - A `.nupkg` file works in place of the package ID, for a package that isn't on nuget.org.
+- `[experimental <diagnostic ID>]` or `[obsolete: <message>]` in front of a declaration means the
+  compiler reports that diagnostic where the API is used; a member also carries what its type says.
+  Don't build on an experimental API without saying so, and use the replacement an obsolete message names.
+- The listing includes an assembly the package brings in through its build files instead of `lib/`,
+  and names the build file. A condition in that file can select another copy for a project; when that
+  matters, check the assemblies the project's build really references.
 - The listing is the declared public and protected API. It says nothing about behavior.
 
 ## 2. Use the kept notes for followed packages

@@ -32,7 +32,9 @@ better than you found them.
   versions as arguments (CI passes MSTest 4.5.3, SDK 11.0.100, `net11.0`, `--hosting --native-aot`);
   give it `--output` outside the repository.
 - CI runs a skill's verifier only when that skill's folder or `.github/workflows/verify.yml` changed,
-  and all of them every Monday. `gh workflow run verify.yml` runs all of them on demand, for example
+  and all of them every Monday. The Monday run also fails when a pinned package version is no longer
+  the newest stable one on nuget.org (`scripts/check_pinned_versions.py`, MSTest for now): recheck the
+  skill against the new version, then raise the pin. `gh workflow run verify.yml` runs all of them on demand, for example
   after raising the pinned SDK.
 - Descriptions follow the `editing-instructions` skill: the trigger comes first, at most 1,024
   characters, and only the frontmatter keys of the Agent Skills spec. After changing one, run
