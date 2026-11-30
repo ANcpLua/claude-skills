@@ -14,6 +14,7 @@ syncs the plugin from this repository, and every Claude surface loads it from th
 | `use-railway` | Operating Railway projects, services, databases, deployments and traces |
 | `editing-instructions` | Writing AGENTS.md, CLAUDE.md, skills and their descriptions |
 | `writing-documents` | Writing documents people read (specs, decision records, proposals, guides) as Markdown in the repository that owns the topic |
+| `document-requests` | Having a Claude Code session on the Mac write a feature spec, PRD or ADR that a claude.ai chat, Cowork or a cloud session asks for through the Mac agents connector, and show it as an artifact |
 
 In Claude Code the skills are namespaced `/ancplua:<skill>`. Every surface triggers them the same
 way, by matching the request against the skill's `description`.
