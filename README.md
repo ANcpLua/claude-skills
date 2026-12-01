@@ -24,13 +24,13 @@ way, by matching the request against the skill's `description`.
 ## How an edit reaches each surface
 
 Merge a pull request into `main` that raises `version` in `plugins/ancplua/.claude-plugin/plugin.json`.
-CI flags a pull request that changes the plugin without raising it. A direct push is allowed, but
-it does not reach the account: the account copy then waits for the next merge that changes the plugin
-or for **Check for updates**.
+CI flags a pull request that changes the plugin without raising it. A direct push to `main` puts the
+same commit there, but claude.ai starts its sync on the merge of a pull request, not on a push. After a
+direct push the account copy waits for the next merged pull request or for **Check for updates**.
 
 | Surface | Gets the new version | Source |
 | --- | --- | --- |
-| claude.ai account | Seconds after the merge, while **Sync automatically** is on for the marketplace | Measured in this repository. 2026-11-28: the account had a new version 5 s and 6 s after pull requests 7 and 9 merged; pull requests 8 and 10 changed nothing under `plugins/` and produced none. 2026-11-29: a direct push to `main` that added a skill and raised the version to 1.2.0 (4ce521b, 22:25 UTC) was not on the account 1, 5, 15 and 31 minutes later, each read after a fresh Claude Code start; pull request 11, whose only plugin change was the version 1.2.1, then brought all of `main` to the account 5 s after its merge. The support article "Manage plugins for your organization" names a merged pull request as the trigger in two passages and a direct push in one, and gives 30 minutes as the upper limit for a sync |
+| claude.ai account | Seconds after the merge, while **Sync automatically** is on for the marketplace | Measured in this repository. 2026-11-28: the account had a new version 5 s and 6 s after pull requests 7 and 9 merged; pull requests 8 and 10 changed nothing under `plugins/` and produced none. 2026-11-29: a direct push to `main` that added a skill and raised the version to 1.2.0 (4ce521b, 22:25 UTC) was not on the account 1, 5, 15 and 31 minutes later, each read after a fresh Claude Code start; pull request 11, whose only plugin change was the version 1.2.1, then brought all of `main` to the account 5 s after its merge. 2026-12-01: pull request 27 reached the account 5 s after its merge; in `ANcpLua/RefTrace`, whose marketplace syncs the same way, the direct push e212ccf (03:11:50 UTC) had not moved the account's sync time 1, 5 and 15 minutes later, each read after a fresh Claude Code start, and the earlier direct push 26c6d9d (2026-11-30, 22:20 UTC) reached the account only at 02:16 UTC, by a trigger not identified, before a Check for updates at 02:41 UTC. The support article "Manage plugins for your organization" names a merged pull request as the trigger in two passages and a direct push in one, and gives 30 minutes as the upper limit for a sync |
 | claude.ai chat (web and desktop) | The next conversation | claude.com/docs/plugins/overview |
 | Cowork | The next task | claude.com/docs/plugins/overview |
 | Cloud sessions (claude.ai/code) | The next session start | code.claude.com/docs/en/plugins/loading.md |

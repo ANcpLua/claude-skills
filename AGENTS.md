@@ -12,11 +12,12 @@ better than you found them.
 
 - Edit a skill here and nowhere else. Copies in `~/.claude/skills`, on claude.ai or in a plugin
   cache are deployed output.
-- A pull request is the usual route: claude.ai syncs the account copy when one that changes
-  `plugins/` merges. A direct push to `main` is allowed, but it does not reach the account (measured
-  2026-11-29: version 1.2.0, pushed directly, was not there 31 minutes later; the merge that raised
-  the version to 1.2.1 delivered it after 5 s). The account copy then waits for the next such merge
-  or for Check for updates in Customize > Plugins > Manage marketplaces. Raise `version` in
+- Change `plugins/` through a pull request: claude.ai syncs the account copy within seconds when a
+  pull request merges. A direct push to `main` puts the same commit there, but claude.ai does not
+  sync on a push, so the account copy waits for the next merge or for Check for updates in
+  Customize > Plugins > Manage marketplaces. Measured: merges reached the account after 5 s
+  (2026-11-29 and 2026-12-01); direct pushes had not after 31 minutes (here, 2026-11-29) and
+  15 minutes (`ANcpLua/RefTrace`, 2026-12-01). The README has the details. Raise `version` in
   `plugins/ancplua/.claude-plugin/plugin.json` whenever `plugins/ancplua` changes.
 - A skill folder is self-contained: `SKILL.md`, its references, examples and scripts, and the
   verifier that proves them. It works as an ordinary directory copy, with no other files from this
