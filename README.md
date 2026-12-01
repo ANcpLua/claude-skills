@@ -24,7 +24,8 @@ way, by matching the request against the skill's `description`.
 ## How an edit reaches each surface
 
 Merge a pull request into `main` that raises `version` in `plugins/ancplua/.claude-plugin/plugin.json`.
-CI flags a pull request that changes the plugin without raising it. A direct push to `main` puts the
+CI flags a pull request that changes the plugin without raising it. A ruleset on `main` refuses a direct
+push since 2026-12-01, because a direct push to `main` puts the
 same commit there, but claude.ai starts its sync on the merge of a pull request, not on a push. After a
 direct push the account copy waits for the next merged pull request or for **Check for updates**.
 
