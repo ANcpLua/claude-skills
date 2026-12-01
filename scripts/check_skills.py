@@ -4,6 +4,9 @@
 claude.ai accepts only the Agent Skills spec keys, a `name` of lowercase letters, digits and
 hyphens that matches the folder, and a `description` of at most 1,024 characters
 (claude.com/docs/skills/how-to and code.claude.com/docs/en/skills, as of 2026-11-28).
+A description also holds no angle brackets: the sync of 2026-11-30 (commit b9b9aa0) warned that
+`ref api <PackageId>` in dotnet-package-api was an XML tag and stored the description on claude.ai
+without the brackets, while Claude Code read the full text from the file.
 """
 import argparse
 import json
@@ -84,6 +87,8 @@ def main() -> int:
         description = text(fields.get("description", ""))
         if not description or len(description) > 1024:
             problems.append(f"{where}: description has {len(description)} characters; 1 to 1,024 allowed")
+        if "<" in description or ">" in description:
+            problems.append(f"{where}: description contains < or >, which claude.ai removes as an XML tag")
     for problem in problems:
         print(problem)
     print(f"{len(skills)} skills checked, {len(problems)} problem(s)")
