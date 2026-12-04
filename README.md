@@ -12,6 +12,7 @@ syncs the plugin from this repository, and every Claude surface loads it from th
 | `mstest-assertions` | Picking the most precise MSTest 4.5 assertion for a test contract |
 | `dotnet-package-api` | When a build, a version raise or contradicting documentation casts doubt on a NuGet package's API: reading the API the version really has, and what changed, with RefTrace and the notes in `ANcpLua/dotnet-api-notes` |
 | `use-railway` | Operating Railway projects, services, databases, deployments and traces |
+| `react-bits` | When and how to use Alexander's React Bits Pro (Ultimate) license: site fit, public-repo license boundary, Agent Kit mapping, static-surface and byte-budget gates, and local `bunx` setup |
 | `editing-instructions` | Writing AGENTS.md, CLAUDE.md, skills and their descriptions |
 | `writing-documents` | Writing documents people read (specs, decision records, proposals, guides) as Markdown in the repository that owns the topic |
 | `mac-agents` | Reaching the Claude agents on the Mac from a claude.ai chat, Cowork or a cloud session through the Mac agents connector: checklists first, the right recipient, a request that stands alone, waiting, and what a request may set in motion |

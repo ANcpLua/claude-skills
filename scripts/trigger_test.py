@@ -25,6 +25,7 @@ CASES = [
     ("mstest", "My MSTest project on Microsoft.Testing.Platform reports zero tests when I run dotnet test with a filter, and ClassInitialize seems to run twice. How do I select the tests correctly and find out why?"),
     ("mstest-assertions", "Which MSTest assertion checks that a collection contains exactly one element, and how do I get that element back?"),
     ("use-railway", "My last Railway deployment failed during the build step. How do I find out why and redeploy?"),
+    ("react-bits", "I want to add a React Bits Pro shader background and pick an Agent Kit design skill for a new Astro landing page with React islands. How should I install it and what motion and byte budgets apply?"),
     ("editing-instructions", "Rewrite the description in my SKILL.md so Claude loads the skill whenever someone asks about MSTest assertions."),
     ("writing-documents", "Write a decision record for our team on why we moved our skills into one plugin marketplace, so a new colleague understands it."),
     ("dotnet-package-api", "I raised Spectre.Console from 0.49 to 0.57 in my project. Which public API changed between the two versions?"),
