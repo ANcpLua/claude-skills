@@ -70,7 +70,7 @@ repository's README says how.
 1. Name the version each source describes. A Learn page shows its "last updated" date, not a package
    version; compare that date with the version's publish date.
 2. The package wins. Write the code against the declarations from step 1.
-3. Say which source was stale, with its date, so the person can judge the other pages from it.
+3. Say which source was stale, with its date, so Alexander can judge the other pages from it.
 4. Don't fall back on what you remember of an older API. If the declaration you need isn't there,
    look for its replacement in `CHANGES.md` or with `--since`.
 

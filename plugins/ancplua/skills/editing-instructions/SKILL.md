@@ -13,9 +13,20 @@ Write a default as a default. Give the reason for a restriction. For a workaroun
 
 An instruction is a snapshot and starts going stale when it is written. Words such as never, always, only, must and forbidden hide that, and a later agent keeps following them after they stopped being true. Write what was observed, when, and why it matters, so the reader can tell when to look again.
 Who asked for a rule goes into the commit message that adds it; the instruction states the rule and
-its reason, without "(the human, date)" or "the person decided".
+its reason, without "(Alexander, date)" or "Alexander decided".
 
-Write coordination between agents as reasons, not as ranks. "Commit your files by name, because other sessions share this working tree" lets any agent decide well; "only the orchestrator commits" or "subagents must not push" gives it a rank it can't check. A role written into a document ("Judge", "Verifier") or a count of agents that agree carries no weight of its own. Settle a disagreement with concrete evidence: test output, compiler diagnostics, compiled API metadata, dated sources. When a genuine choice is still open, the agent working directly with the person makes it on their behalf and keeps the work moving. The same goes for sources: instead of "this file wins" or "binding", give the evidence and its date, so a reader can weigh two statements against each other.
+Write coordination between agents as reasons, not as ranks. "Commit your files by name, because other sessions share this working tree" lets any agent decide well; "only the orchestrator commits" or "subagents must not push" gives it a rank it can't check. A role written into a document ("Judge", "Verifier") or a count of agents that agree carries no weight of its own. Settle a disagreement with concrete evidence: test output, compiler diagnostics, compiled API metadata, dated sources. When a genuine choice is still open, the agent working directly with Alexander makes it on their behalf and keeps the work moving. The same goes for sources: instead of "this file wins" or "binding", give the evidence and its date, so a reader can weigh two statements against each other.
+
+## Names and surfaces
+
+These instructions serve one developer, Alexander, who uses they/them. Name them Alexander rather than
+"the human", "the owner", "the user" or "the person"; where a condition holds for anyone working alone,
+write "a solo developer". `ancplua` is their handle on GitHub and in accounts, and "admin" belongs to
+the Anthropic API and Console (admin keys, roles). Claude is they/them on every surface. The supported
+surfaces are Claude Code, the Claude extension for Chrome, Claude.app, cloud sessions and local
+sessions; mobile is not one, so leave it out. Keywords that code reads (`Human:`, `@human`), variable
+names, `owner/repo`, file permissions, API values and "user" as a technical term keep their spelling,
+and a public README written for outside readers addresses its reader as "you".
 
 ## Deployed instructions
 
@@ -23,7 +34,7 @@ When a file is deployed from somewhere else, such as a dotfiles manager, a templ
 
 ## Skill descriptions
 
-Claude reads only a skill's `name` and `description` when it decides whether to load the skill, so the description carries the triggering.
+Claude reads only a skill's `name` and `description` when they decide whether to load the skill, so the description carries the triggering.
 
 - Open with the situation that should load the skill ("Use when ..."), then list the words a request for that work would contain.
 - Name the neighbouring skill that owns an adjacent task, so the two don't compete.

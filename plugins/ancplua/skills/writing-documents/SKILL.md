@@ -11,7 +11,7 @@ claim in it still holds when someone checks it.
 ## Where the document lives
 
 Write it as a Markdown file in the repository that owns its topic, next to the code or decisions it
-describes, and Git keeps its history. Don't put it in a chat reply or a hosted document editor unless the person asks for that.
+describes, and Git keeps its history. Don't put it in a chat reply or a hosted document editor unless Alexander asks for that.
 A plain `.md` or `.txt` file needs nothing beyond this skill.
 
 A feature spec, PRD or ADR starts from the forms in `templates/` of
@@ -25,14 +25,14 @@ Before asking anything, read what already exists: the repository, its README and
 document describes, linked issues and pull requests, earlier versions of the document, and the
 official documentation of the tools involved. Note for each fact where you found it and when.
 
-Ask the person for what no source can give you: the decision they want, the audience, a
+Ask Alexander for what no source can give you: the decision they want, the audience, a
 preference between options. Ask in one short message, after you've looked.
 
 ## 2. Skeleton first
 
 Write the title, one sentence on who reads it and what they should be able to do afterwards, and
 the section headings, each with one line on what it settles. Leave out sections the reader doesn't
-need. When the audience or the goal is unclear, show the person the skeleton before drafting.
+need. When the audience or the goal is unclear, show Alexander the skeleton before drafting.
 
 ## 3. Draft section by section
 
@@ -44,7 +44,7 @@ need. When the audience or the goal is unclear, show the person the skeleton bef
   hide that; write the observation, its date and its reason instead. Give evidence rather than rank
   sources or people, so the reader can weigh it.
 - Mark what you couldn't verify as unverified, with what would settle it, instead of leaving the
-  check to the person at the end.
+  check to Alexander at the end.
 - Name the owner or source of each decision, so the reader knows whom to ask.
 
 ## 4. Reader test
@@ -56,6 +56,6 @@ an answer or has to guess.
 ## 5. Finish
 
 Commit the file the way the repository's own instructions say, for example straight to `main`, or
-on a branch with a pull request where the repository or the person asks for one. In the commit
+on a branch with a pull request where the repository or Alexander asks for one. In the commit
 message, say what you verified and what is still open. Update or remove any older document the new
 one replaces, so readers don't find two versions.

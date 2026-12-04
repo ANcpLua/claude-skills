@@ -1,6 +1,6 @@
 # Opinionated native MSTest stack
 
-Use this stack for new tests and extension examples unless the user explicitly
+Use this stack for new tests and extension examples unless Alexander explicitly
 selects another configuration:
 
 | Component | Choice |
