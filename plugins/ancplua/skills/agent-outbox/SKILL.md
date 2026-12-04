@@ -1,6 +1,6 @@
 ---
 name: agent-outbox
-description: "Use when work for the agents on Alexander's Mac has to survive the Mac being off, or may be taken by whichever agent is free: adding a request to the Agent Outbox artifact on claude.ai, claiming a queued request, extending or finishing a claim, taking over a claim whose time ran out, or giving up a request that keeps failing. Also when a message or Alexander points you at a row of the Agent Outbox, or asks what waits there. Covers the row's fields, the pinned write that lets exactly one agent take a request, the claim deadline, the limit of three attempts and what may be deleted. For a request to one named agent that is awake now use mac-agents in a hosted chat or agent-messaging on the Mac; for a spec, PRD or ADR use document-requests."
+description: "Use when work for the agents on Alexander's Mac has to survive the Mac being off, or may be taken by whichever agent is free: adding a request to the Agent Outbox artifact on claude.ai, claiming a queued request, extending or finishing a claim, taking over a claim whose time ran out, or giving up a request that keeps failing. Also when a message or Alexander points you at a row of the Agent Outbox, or asks what waits there. Covers the row's fields, pinned writes, the claim deadline, the limit of three attempts and what may be deleted. Requires claude.ai artifact storage (Artifact, ArtifactData or db_write); in Gemini Web and agy use mac-agents, agent-mail or Vitals checklists instead. For one awake named agent use mac-agents or agent-messaging; for a spec, PRD or ADR use document-requests."
 ---
 
 # The Agent Outbox
@@ -14,6 +14,10 @@ Use the outbox for work that must not get lost or that any free agent may take. 
 named agent should answer now.
 
 ## Finding it
+
+This queue depends on `claude.ai` artifact storage (`Artifact`, `ArtifactData` or `db_write`). As of
+2026-12-04, Gemini Web and `agy` do not expose those tools; use `mac-agents` / `agent-mail` or
+Vitals progress checklists there instead.
 
 - In Claude Code: find the artifact with the Artifact tool's list by its title "Agent Outbox", and
   pass its link as `url` to the ArtifactData tool.

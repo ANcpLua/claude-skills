@@ -1,6 +1,6 @@
 ---
 name: editing-instructions
-description: Use when writing or revising instructions for agents - AGENTS.md, CLAUDE.md, a SKILL.md or its description, plugin manifests, or setup steps. Check each rule against the code, configuration or docs it describes, date what can change, and keep the rule with the owner it describes.
+description: Use when writing or revising instructions for agents - AGENTS.md, CLAUDE.md, GEMINI.md, .agents/rules, a SKILL.md or its description, plugin manifests, or setup steps. Check each rule against the code, configuration or docs it describes, date what can change, and keep the rule with the owner it describes.
 ---
 
 # Editing agent instructions
@@ -34,10 +34,12 @@ When a file is deployed from somewhere else, such as a dotfiles manager, a templ
 
 ## Skill descriptions
 
-Claude reads only a skill's `name` and `description` when they decide whether to load the skill, so the description carries the triggering.
+Harnesses read only a skill's `name` and `description` when deciding whether to load the skill, so the description carries the triggering.
 
 - Open with the situation that should load the skill ("Use when ..."), then list the words a request for that work would contain.
 - Name the neighbouring skill that owns an adjacent task, so the two don't compete.
 - Stay within 1,024 characters, the Agent Skills limit that claude.ai enforces on upload. Claude Code cuts `description` plus `when_to_use` at 1,536 characters in its skill listing.
 - For a skill that also loads on claude.ai, use only the specification's frontmatter keys: `name`, `description`, `license`, `compatibility`, `metadata` and `allowed-tools`. An upload with any other key fails.
 - `name` uses lowercase letters, digits and hyphens, and matches the skill's folder.
+- Observed on `agy` 1.5.23 (2026-12-04, `rules.go:595`): global rules truncate past 23,952 characters (measured from a 26,870-character file), and `~/.gemini/config/skills.json` entries use absolute paths without `~/`.
+- Observed on Gemini Web (2026-12-04): although the upload dialog lists `PDF, CSV, PY, TXT, MD` with a kebab-case `SKILL.md`, uploads accept `.md` and `.json`, reject `.cs`, `.csproj`, `.props` and `.targets`, and silently omit extensionless files and dotfiles; Gemini Chat blocks any skill that contains a `.py` script. Export Gemini Web bundles from the canonical source with `scripts/export_gemini_web.py` instead of keeping a second copy.

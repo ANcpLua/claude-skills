@@ -17,7 +17,9 @@ A plain `.md` or `.txt` file needs nothing beyond this skill.
 A feature spec, PRD or ADR starts from the forms in `templates/` of
 `ANcpLua/PRD-Template-Product-Requirements-Document` (on the Mac under `~/RiderProjects`). Its README
 says which form fits, where the filled document lives and when it is complete. When the request
-reaches you from another Claude session through the Mac agents connector, use document-requests.
+reaches you from a hosted chat through the relay connector (`Mac agents` or `Agents Relay`), use
+document-requests. In a chat without local file access, either draft inline when Alexander asks for
+a draft or delegate through document-requests.
 
 ## 1. Gather the context yourself
 

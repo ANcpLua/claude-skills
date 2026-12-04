@@ -1,0 +1,115 @@
+"""Unit tests for scripts/export_gemini_web.py."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import sys
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+
+SCRIPTS_DIR = Path(__file__).resolve().parents[1]
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
+import export_gemini_web as exporter  # noqa: E402
+
+
+class ExportGeminiWebTests(unittest.TestCase):
+    def test_default_export_matches_2026_12_04_counts_and_hashes(self) -> None:
+        expected_counts = {
+            "csharp-15": (1, 2),
+            "dotnet-package-api": (1, 2),
+            "mstest-assertions": (6, 10),
+            "mstest": (29, 41),
+            "csharp-union-types": (7, 54),
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "out"
+            manifest_path = Path(tmp) / "manifest.json"
+            rc = exporter.main(["--output", str(out), "--manifest", str(manifest_path)])
+            self.assertEqual(rc, 0)
+
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            by_name = {entry["skill"]: entry for entry in manifest["skills"]}
+            self.assertEqual(set(by_name), set(exporter.DEFAULT_SKILLS))
+            self.assertNotIn("use-railway", by_name)
+            self.assertNotIn("agent-outbox", by_name)
+
+            for skill, (want_exported, want_source) in expected_counts.items():
+                entry = by_name[skill]
+                self.assertEqual(
+                    (entry["exportedFiles"], entry["sourceFiles"]),
+                    (want_exported, want_source),
+                    msg=skill,
+                )
+                for rel, digest in entry["kept"].items():
+                    src_bytes = (exporter.SKILLS_ROOT / skill / rel).read_bytes()
+                    dst_bytes = (out / skill / rel).read_bytes()
+                    self.assertEqual(src_bytes, dst_bytes, msg=f"{skill}/{rel}")
+                    self.assertEqual(hashlib.sha256(dst_bytes).hexdigest(), digest)
+
+            for exported in out.rglob("*"):
+                if not exported.is_file():
+                    continue
+                rel = exported.relative_to(out)
+                self.assertFalse(any(p.startswith(".") for p in rel.parts), msg=str(rel))
+                self.assertIn(exported.suffix.lower(), {".md", ".json"}, msg=str(rel))
+
+    def test_drop_harnesses_excludes_runner_evidence_global_json(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "out"
+            info = exporter.export_skill(
+                exporter.SKILLS_ROOT / "mstest", out, drop_harnesses=True
+            )
+            self.assertNotIn("assets/runner-evidence/global.json", info["kept"])
+            self.assertFalse((out / "mstest" / "assets" / "runner-evidence" / "global.json").exists())
+
+    def test_wrap_examples_wraps_linked_cs_and_rewrites_links_without_mutating_source(self) -> None:
+        union_skill_md = exporter.SKILLS_ROOT / "csharp-union-types" / "SKILL.md"
+        src_before = union_skill_md.read_bytes()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "out"
+            union_info = exporter.export_skill(
+                exporter.SKILLS_ROOT / "csharp-union-types", out, wrap_examples=True
+            )
+            assertions_info = exporter.export_skill(
+                exporter.SKILLS_ROOT / "mstest-assertions", out, wrap_examples=True
+            )
+
+            self.assertEqual(union_skill_md.read_bytes(), src_before)
+            self.assertEqual(union_info["danglingLinks"], [])
+            self.assertEqual(assertions_info["danglingLinks"], [])
+            self.assertIn("examples/work-estimates.cs.md", union_info["wrapped"])
+            self.assertIn("examples/EqualityExamples.cs.md", assertions_info["wrapped"])
+
+            wrapped_text = (out / "csharp-union-types" / "examples" / "work-estimates.cs.md").read_text(
+                encoding="utf-8"
+            )
+            self.assertIn("```csharp\n", wrapped_text)
+            exported_skill_md = (out / "csharp-union-types" / "SKILL.md").read_text(encoding="utf-8")
+            self.assertIn("(examples/work-estimates.cs.md)", exported_skill_md)
+
+    def test_zip_writes_valid_archive(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "out"
+            rc = exporter.main(["--output", str(out), "--skills", "csharp-15", "--zip"])
+            self.assertEqual(rc, 0)
+            archive = out / "csharp-15.zip"
+            self.assertTrue(archive.is_file())
+            with zipfile.ZipFile(archive) as zf:
+                self.assertEqual(zf.namelist(), ["csharp-15/SKILL.md"])
+
+    def test_refuses_output_inside_plugins_and_unknown_skill(self) -> None:
+        rc_inside = exporter.main(["--output", str(exporter.SKILLS_ROOT / "_exported")])
+        self.assertEqual(rc_inside, 2)
+        with tempfile.TemporaryDirectory() as tmp:
+            rc_missing = exporter.main(["--output", tmp, "--skills", "does-not-exist"])
+            self.assertEqual(rc_missing, 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
