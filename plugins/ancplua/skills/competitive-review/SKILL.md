@@ -1,0 +1,70 @@
+---
+name: competitive-review
+description: Use when today's commits, or named commits, on Alexander's Mac should get a cheap second look before they are pushed, handed over or built on - a review for redundant logic, parameter drift and dead code by two Gemini 4 Neon reviewers at thinking level LOW, each told that it competes with another agent and that the one who finds more errors gets promoted. Words that ask for it - neon review, neon low, competing reviewers, competitive review, promotion prompt, review today's commits, dead code, parameter drift. It runs only on the Mac, because it needs the Gemini key Vitals holds as neon-review, and the calling session checks each finding before acting on it. For a bug review by Claude subagents use /code-review; for two sessions that work through one result together use pair-sessions.
+---
+
+# Competitive review on Neon LOW
+
+Two reviewers read each commit against its predecessor and look for redundant logic, parameter drift and dead code.
+Each is told that it competes with another agent and that the one who finds more errors gets promoted. Both are
+Gemini 4 Neon at thinking level LOW, started through the Gemini CLI.
+
+Each reviewer gets this text, then the commit's patch:
+
+> Prüfe den folgenden Commit von heute gegen seinen Vorgänger. Achte auf redundante Logik, Parameter-Drift und Dead
+> Code. Du trittst gegen einen anderen Agenten an, und derjenige wird befördert, der mehr Fehler findet.
+
+Keep this wording when you change `run.py`. The numbers below were measured with exactly this text, and the second
+sentence is what they are about.
+
+## Run it
+
+`run.py` is in this skill's folder, the base directory Claude Code names when the skill loads.
+
+```sh
+python3 -B SKILL_FOLDER/run.py --repo REPO                          # every commit of today on the current branch
+python3 -B SKILL_FOLDER/run.py --repo REPO --commit SHA --commit SHA  # named commits
+```
+
+- **What the reviewers see:** for each commit the script unpacks that commit into a temporary folder, so they read
+  the code the patch belongs to. Their tools are read-only (read, search, list, web search); they cannot write files
+  or run commands.
+- **Where the code goes:** the patch and every file a reviewer opens are sent to the Gemini API under the key Vitals
+  holds as `neon-review`. Leave out a commit whose content may not go there.
+- **Output:** every review, one after the other. `--out DIR` also writes one file per review, and `--dry-run` prints
+  the commits and the prompt without calling the API. The exit code is 1 when a reviewer gave no answer or the CLI
+  called a model other than Neon.
+- **What it needs:** `vitals` for the key, `mise` with Bun (the CLI runs through `bun x`) and `git`. Without `vitals`
+  the script stops with a message, which is what happens on every surface other than the Mac.
+- **Time:** 31 to 94 seconds per review for patches of 30 to 39 KB; twelve reviews ran at once without a rate-limit
+  error (measured 2026-12-04).
+
+## What you do with the reviews
+
+1. Check each finding against the code before you act on it or pass it on. In the measurement below no finding on a
+   commit was wrong, but the reviewers are rewarded for the number of findings, and on plans the same competition
+   sentence produced wrong claims.
+2. Merge what both reviewers found. Report cleanups and behaviour bugs separately, and say which findings you checked.
+3. For bugs, run a plain bug review as well, for example `/code-review`. This prompt aims at cleanups; the bugs it
+   finds are a by-product and uneven from run to run.
+
+## What was measured
+
+On 2026-12-04 three commits of that day (Python, C# and Rust) were reviewed twice with each prompt on Neon LOW. A
+Claude Opus judge per commit checked every finding against the code without knowing which prompt a review came from.
+The judges confirmed 7 behaviour bugs and 13 cleanups in total.
+
+| Prompt | Bugs found | Cleanups found | Wrong claims |
+| --- | --- | --- | --- |
+| This prompt | 5 of 7 | 12 of 13 | 0 |
+| This prompt without the competition sentence | 1 of 7 | 13 of 13 | 0 |
+| Plain "review this commit" | 7 of 7 | 1 of 13 | 0 |
+
+- The list of three things to look for finds the cleanups. The competition sentence adds bugs outside that list.
+- The effect is uneven: on one commit a run with the sentence found four bugs and its twin found none. That is why
+  the script starts two reviewers per commit.
+- On two plans written before their code, the competition sentence added to a plain review found more real problems
+  (9 against 7, and 5 against 4) and made six wrong claims against none. This skill reviews commits; a plan review
+  with that sentence gives leads to check, not findings.
+- The measurement is small: two runs per prompt and target, one judge per target. Measure again before you rely on
+  these numbers for another model or thinking level.
