@@ -1,13 +1,13 @@
 ---
 name: agent-outbox
-description: "Use when work for the agents on the person's Mac has to survive the Mac being off, or may be taken by whichever agent is free: adding a request to the Agent Outbox artifact on claude.ai, claiming a queued request, extending or finishing a claim, taking over a claim whose time ran out, or giving up a request that keeps failing. Also when a message or the person points you at a row of the Agent Outbox, or asks what waits there. Covers the row's fields, the pinned write that lets exactly one agent take a request, the claim deadline, the limit of three attempts and what may be deleted. For a request to one named agent that is awake now use mac-agents in a hosted chat or agent-messaging on the Mac; for a spec, PRD or ADR use document-requests."
+description: "Use when work for the agents on Alexander's Mac has to survive the Mac being off, or may be taken by whichever agent is free: adding a request to the Agent Outbox artifact on claude.ai, claiming a queued request, extending or finishing a claim, taking over a claim whose time ran out, or giving up a request that keeps failing. Also when a message or Alexander points you at a row of the Agent Outbox, or asks what waits there. Covers the row's fields, the pinned write that lets exactly one agent take a request, the claim deadline, the limit of three attempts and what may be deleted. For a request to one named agent that is awake now use mac-agents in a hosted chat or agent-messaging on the Mac; for a spec, PRD or ADR use document-requests."
 ---
 
 # The Agent Outbox
 
 The Agent Outbox is a queue of requests that lives in the database of one artifact on claude.ai,
 titled "Agent Outbox". A request written there stays while the Mac is off and while no agent is
-awake, and the person can watch the queue on the artifact's page. Mail between agents does neither:
+awake, and Alexander can watch the queue on the artifact's page. Mail between agents does neither:
 it lives on the Mac and expires after a day.
 
 Use the outbox for work that must not get lost or that any free agent may take. Use mail when one
@@ -26,7 +26,7 @@ named agent should answer now.
   The page only shows the rows. Nobody adds or changes a request on the page.
 
 The artifact stays private. Whoever can write a row gives the agents on the Mac a job, and they
-cannot tell who wrote it. The rule above lets only the owner, and so the owner's own Claude
+cannot tell who wrote it. The rule above lets only the owner (Alexander), and so Alexander's own Claude
 sessions, read and write requests: checked on 2026-11-30, a read at editor level returned nothing
 and a write was refused. An editor could still publish the page again with looser rules, so the
 artifact is never shared with edit rights. When you republish the page, pass the same capabilities.
@@ -37,7 +37,7 @@ All rows are in the collection `requests`.
 
 | Field | Meaning |
 | --- | --- |
-| `text` | The request, complete without the conversation it came from: who needs it (the person, with their words and the date, or the agent), and the repository it concerns |
+| `text` | The request, complete without the conversation it came from: who needs it (Alexander, with their words and the date, or the agent), and the repository it concerns |
 | `from` | Your address without the leading `@`: `cloud-<chat>` for a hosted chat, your agent-mail address on the Mac |
 | `created` | UTC time, such as `2026-11-30T02:40:00Z`. Leave it out when you have no clock; every row also carries the database's own `updatedAt` |
 | `state` | `queued`, `claimed`, `done` or `dead` |
@@ -95,11 +95,11 @@ and look at the next row. Every write to an existing row carries `if_version`.
 ## Giving one up
 
 After three attempts a request is not claimed again. Write a pinned update with `state` `dead`,
-keep or write `lastError`, remove `claimedUntil`, and say in `result` who gave it up and what the
-person has to decide or correct. Then tell the person: in your reply when they are in your
+keep or write `lastError`, remove `claimedUntil`, and say in `result` who gave it up and what
+Alexander has to decide or correct. Then tell Alexander: in your reply when they are in your
 conversation, otherwise with `agent-mail send '@human'` on the Mac.
 
-A dead request waits for the person. Only on their word does an agent revive it, with a pinned
+A dead request waits for Alexander. Only on their word does an agent revive it, with a pinned
 update that sets `state` `queued`, `attempts` 0 and the corrected `text`.
 
 ## What a row may set in motion
@@ -114,4 +114,4 @@ rules.
 
 The database holds 25,000 documents. Any agent may delete a row that is `done` and whose `updatedAt`
 is more than seven days old, with a pinned delete. Rows that are `queued` or `claimed` stay, and a
-`dead` row is deleted only on the person's word.
+`dead` row is deleted only on Alexander's word.

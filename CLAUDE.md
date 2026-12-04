@@ -42,7 +42,7 @@ better than you found them.
   `python3 scripts/trigger_test.py` and keep its cases in step with the skills.
 - After a merge, start Claude Code once and run `python3 scripts/check_sync.py`. Every line must
   read PASS.
-- When the person says they created a skill on claude.ai, adopt it with
+- When Alexander says they created a skill on claude.ai, adopt it with
   `python3 scripts/adopt_account_skill.py <name>` and follow what it prints.
 - The repository is public. Write an outside issue in a commit message as `owner/repo 123`,
   without `#`, so the commit doesn't show up on that issue.

@@ -48,7 +48,7 @@ Copied {name} into {target.relative_to(REPO)} and raised the plugin to {manifest
 Next:
   1. Rewrite its description trigger-first (editing-instructions) and add a case to scripts/trigger_test.py.
   2. Run scripts/check_skills.py and scripts/trigger_test.py, then open a pull request and merge it.
-  3. Ask the person to remove {name} under Customize > Skills on claude.ai.
+  3. Ask Alexander to remove {name} under Customize > Skills on claude.ai.
   4. Run scripts/check_sync.py after the next Claude Code start: it passes once only ancplua:{name} remains.""")
     return 0
 
