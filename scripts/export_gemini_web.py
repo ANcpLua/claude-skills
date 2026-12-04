@@ -22,6 +22,7 @@ import subprocess
 import sys
 import tempfile
 import zipfile
+from collections.abc import Callable
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -97,11 +98,66 @@ def should_keep(rel: Path, *, drop_harnesses: bool) -> tuple[bool, str | None]:
 
 def wrap_cs_as_markdown(rel: Path, source_text: str) -> str:
     body = source_text.rstrip("\n")
+    longest_run = max((len(m.group(0)) for m in re.finditer(r"`+", body)), default=0)
+    fence = "`" * max(3, longest_run + 1)
     return (
         f"# `{rel.as_posix()}`\n\n"
         "<!-- Wrapped from canonical .cs source for Gemini Web skill upload. -->\n\n"
-        f"```csharp\n{body}\n```\n"
+        f"{fence}csharp\n{body}\n{fence}\n"
     )
+
+
+FENCE_OPEN_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
+INLINE_CODE_RE = re.compile(r"(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)", re.DOTALL)
+
+
+def rewrite_markdown_links(
+    text: str, replace_link: Callable[[re.Match[str]], str]
+) -> str:
+    """Apply MD_LINK_RE outside fenced code blocks and inline code spans."""
+    out: list[str] = []
+    prose_buf: list[str] = []
+    fence_char: str | None = None
+    fence_len = 0
+
+    def flush_prose() -> None:
+        if not prose_buf:
+            return
+        chunk = "".join(prose_buf)
+        prose_buf.clear()
+        pos = 0
+        for code_match in INLINE_CODE_RE.finditer(chunk):
+            if code_match.start() > pos:
+                out.append(MD_LINK_RE.sub(replace_link, chunk[pos : code_match.start()]))
+            out.append(code_match.group(0))
+            pos = code_match.end()
+        if pos < len(chunk):
+            out.append(MD_LINK_RE.sub(replace_link, chunk[pos:]))
+
+    for line in text.splitlines(keepends=True):
+        stripped = line.rstrip("\r\n")
+        if fence_char is None:
+            m = FENCE_OPEN_RE.match(stripped)
+            if m:
+                marker, info = m.groups()
+                if not (marker[0] == "`" and "`" in info):
+                    flush_prose()
+                    fence_char = marker[0]
+                    fence_len = len(marker)
+                    out.append(line)
+                    continue
+            prose_buf.append(line)
+        else:
+            out.append(line)
+            close_m = re.match(
+                rf"^ {{0,3}}{re.escape(fence_char)}{{{fence_len},}} *$", stripped
+            )
+            if close_m:
+                fence_char = None
+                fence_len = 0
+
+    flush_prose()
+    return "".join(out)
 
 
 def split_link_target(raw: str) -> tuple[str, str]:
@@ -198,7 +254,7 @@ def export_skill(
             dangling_links.append({"source": rel_posix, "target": path_part, "resolved": target_posix})
             return match.group(0)
 
-        updated = MD_LINK_RE.sub(replace_link, original)
+        updated = rewrite_markdown_links(original, replace_link)
         if updated != original:
             encoded = updated.encode("utf-8")
             md_dest.write_bytes(encoded)

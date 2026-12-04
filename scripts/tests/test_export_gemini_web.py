@@ -103,6 +103,35 @@ class ExportGeminiWebTests(unittest.TestCase):
             with zipfile.ZipFile(archive) as zf:
                 self.assertEqual(zf.namelist(), ["csharp-15/SKILL.md"])
 
+    def test_wrap_examples_handles_backtick_fences_and_skips_code_spans(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            skill = root / "sample-skill"
+            (skill / "examples").mkdir(parents=True)
+            (skill / "examples" / "demo.cs").write_text(
+                "// ```example```\nclass Demo {}\n", encoding="utf-8"
+            )
+            (skill / "SKILL.md").write_text(
+                "---\nname: sample-skill\ndescription: sample\n---\n\n"
+                "Real link: [demo](examples/demo.cs).\n"
+                "Inline: `[demo](examples/demo.cs)` and ``[demo](examples/demo.cs)``.\n\n"
+                "```markdown\n[demo](examples/demo.cs)\n```\n\n"
+                "~~~\n[demo](examples/demo.cs)\n~~~\n",
+                encoding="utf-8",
+            )
+            out = root / "out"
+            info = exporter.export_skill(skill, out, wrap_examples=True)
+            self.assertEqual(info["danglingLinks"], [])
+            wrapped = (out / "sample-skill" / "examples" / "demo.cs.md").read_text(encoding="utf-8")
+            self.assertIn("````csharp\n// ```example```\nclass Demo {}\n````\n", wrapped)
+
+            exported_md = (out / "sample-skill" / "SKILL.md").read_text(encoding="utf-8")
+            self.assertIn("Real link: [demo](examples/demo.cs.md).", exported_md)
+            self.assertIn("Inline: `[demo](examples/demo.cs)`", exported_md)
+            self.assertIn("``[demo](examples/demo.cs)``", exported_md)
+            self.assertIn("```markdown\n[demo](examples/demo.cs)\n```", exported_md)
+            self.assertIn("~~~\n[demo](examples/demo.cs)\n~~~", exported_md)
+
     def test_refuses_output_inside_plugins_and_unknown_skill(self) -> None:
         rc_inside = exporter.main(["--output", str(exporter.SKILLS_ROOT / "_exported")])
         self.assertEqual(rc_inside, 2)
