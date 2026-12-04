@@ -19,8 +19,11 @@ queue and close its gaps, and on 2026-12-03 the requirements in
 
 ## Out of scope
 
-- A second queue, in SQLite on the Mac or in the hosted relay, and new MCP tools such as
-  `task_claim`: the owner decided against both on 2026-12-02. The Agent Outbox stays the only queue.
+- A second **task** queue (with claims and retries), in SQLite on the Mac or in the hosted relay,
+  and new MCP tools such as `task_claim`: the owner decided against both on 2026-12-02. The Agent
+  Outbox stays the only task queue. The hosted relay keeps a message mailbox for agent mail (not
+  task claims), as defined in `ANcpLua/agents-relay` `docs/specs/agent-mail-v2.md` (`2fb4310`,
+  2026-12-04).
 - Replacing the Mac agents connector. It stays: ordinary claude.ai chats reach the agents on the
   Mac only through it (owner, 2026-12-03).
 - Protecting files in a working tree. The repository lock decides who may claim a request. It
@@ -98,10 +101,12 @@ names the chosen reading in `result`, moves to `readings`.
 
 - An agent changes `mode` only toward more human involvement: from `hootl` to `hotl` or `hitl`,
   from `hotl` to `hitl`. It never changes it back.
-- Reserved steps are `hitl` in every row: money, posts outside GitHub, publishing to NuGet,
-  overwriting unsaved work and rewriting Git history. At a reserved step the agent does not take
-  it. In a `hotl` or `hootl` row it writes `mode` `hitl`, `state` `waiting`, `question` and
-  `waitingSince` in one update, then goes on as under "Waiting" below; a `hitl` row simply waits.
+- Reserved steps are `hitl` in every row: money, posts outside GitHub, overwriting unsaved work
+  and rewriting Git history. (Releasing ANcpLua NuGet packages built from `github.com/ANcpLua`
+  repositories left this list on 2026-12-04 to match `~/.claude/CLAUDE.md`.) At a reserved step the
+  agent does not take it. In a `hotl` or `hootl` row it writes `mode` `hitl`, `state` `waiting`,
+  `question` and `waitingSince` in one update, then goes on as under "Waiting" below; a `hitl` row
+  simply waits.
 - Global settings such as `~/.claude/settings.json` are at least `hotl`, never `hootl`: there is
   neither a test nor a safe zone for them.
 - A rule of thumb for whoever adds a row: `hitl` for high risk or unclear taste, such as work in
