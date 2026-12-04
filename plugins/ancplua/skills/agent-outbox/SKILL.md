@@ -63,9 +63,13 @@ name the row's id; when it can wait, a free agent finds it.
 
 Claiming is for an agent that can do the work, which means an agent on the Mac.
 
-1. List the collection and take the oldest row you may claim. You may claim a row whose `state` is
-   `queued`, or whose `state` is `claimed` while `claimedUntil` lies in the past. Read the current
-   time from a clock, in Claude Code with `date -u +%Y-%m-%dT%H:%M:%SZ`; do not estimate it.
+1. Query the collection for the rows whose `state` is `queued` or `claimed`, and take the oldest one
+   you may claim. Ask for those two states and not for the whole collection: every row carries its
+   full text, and a listing of 20 rows put about 22,000 tokens into a session's context on
+   2026-12-04, while the query for the two states returned the one row that waited. You may claim a
+   row whose `state` is `queued`, or whose `state` is `claimed` while `claimedUntil` lies in the
+   past. Read the current time from a clock, in Claude Code with
+   `date -u +%Y-%m-%dT%H:%M:%SZ`; do not estimate it.
 2. Note the row's `version`.
 3. When the row was claimed before, look for work that is already done: in the repository its text
    names, `git log --all --grep 'Request: <id>'`. When that finds a commit, write the result
