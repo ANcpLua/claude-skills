@@ -1,6 +1,6 @@
 {
   "name": "ancplua",
-  "version": "1.8.1",
+  "version": "1.8.2",
   "description": "ANcpLua's portable skills: C# 15 and union types on .NET 11, MSTest tests and assertions, reading a NuGet package's real API by version, Railway operations, React Bits Pro routing and site gates, writing agent instructions, writing documents people read, reaching the agents on the Mac from claude.ai, document requests between claude.ai and the Mac, a request queue that survives the Mac being off, and a review of the day's commits by two competing Neon reviewers.",
   "author": {
     "name": "ANcpLua"
