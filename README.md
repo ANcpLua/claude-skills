@@ -75,7 +75,8 @@ directly, and the Mac through skill sync. To make it part of this source:
 
 ## Working on a skill
 
-- Edit `plugins/ancplua/skills/<skill>/` on a branch and raise the plugin's `version`.
+- Edit `plugins/ancplua/skills/<skill>/` on a branch and raise the plugin's `version`. On the Mac,
+  use a worktree: agy reads the skills from the files of `~/RiderProjects/claude-skills`.
 - Test the working tree before merging: `claude --plugin-dir plugins/ancplua`. A `--plugin-dir`
   plugin replaces the synced copy of the same name for that session.
 - Run `python3 scripts/check_skills.py --base origin/main`, `claude plugin validate .` and
@@ -83,7 +84,9 @@ directly, and the Mac through skill sync. To make it part of this source:
   verifier.
 - Follow the `editing-instructions` skill for descriptions: the trigger comes first, at most
   1,024 characters, and only the six frontmatter keys of the Agent Skills spec.
-- Merge the pull request, start Claude Code once, and run `python3 scripts/check_sync.py`.
+- Merge the pull request and tell Alexander at once, so they reload the open sessions
+  (`/reload-plugins`). Run `git pull --ff-only` in `~/RiderProjects/claude-skills` for agy, then
+  start Claude Code once and run `python3 scripts/check_sync.py`.
 
 ## Exporting skills for Gemini Web
 

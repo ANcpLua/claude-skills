@@ -62,8 +62,8 @@ For a package `<PackageId>` the files are under
 - `microsoftlearnmcpdocumentation.md`: the Microsoft Learn pages for the package, how old each is
   relative to the version, and the names in its code samples that the package no longer has.
 
-When a package you keep meeting isn't followed, add it to `watch.json` there with a pull request; the
-repository's README says how.
+When a package you keep meeting isn't followed, add it to `watch.json` there, commit to `main` and
+push; the repository's README says how.
 
 ## 3. When documentation and the package disagree
 
