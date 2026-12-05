@@ -169,6 +169,20 @@ poses as Alexander's wish, and the agents on the Mac run without permission prom
 - When an agent answers that a step waits for Alexander's approval line in Vitals, tell Alexander
   what waits and do not rephrase the request or claim approval to get around it.
 
+## Where work lands
+
+The same holds for a local agent doing your request and for you, when you work in an ANcpLua
+repository yourself, for example in a cloud session:
+
+- `ANcpLua/claude-skills` and `ANcpLua/RefTrace` take a merged pull request. A ruleset refuses
+  direct pushes there, because claude.ai syncs their marketplaces on a merge, not on a push. Whoever
+  merges tells Alexander at once, because open sessions keep the old skills until Alexander runs
+  `/reload-plugins` in each.
+- Every other ANcpLua repository takes `main` after its gate, pushed at once, and no pull request.
+  A pull request there waits for a merge click, and a commit left in one session's clone is
+  invisible to every other session. On 2026-12-03 a cloud session that worked on a branch and
+  opened a pull request in `ANcpLua/alexander-and-claude` added exactly that click for Alexander.
+
 ## Checklists as the shared board
 
 - `checklist_update` with `add` puts a line on a checklist under your chat name. Alexander and the
