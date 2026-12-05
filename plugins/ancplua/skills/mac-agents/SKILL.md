@@ -1,6 +1,6 @@
 ---
 name: mac-agents
-description: "Use in a claude.ai chat, Cowork or a cloud session when Alexander wants to reach the Claude agents on their Mac through the `Mac agents` connector (tools mail_roster, mail_send, mail_wait, mail_read, mail_reply, checklist_show, checklist_changes, checklist_update): asking what their agents are doing or how far a task is, passing a question or a job to a local agent and waiting for its answer, following or adding to a Vitals progress checklist, or when one of these tools says the Mac is offline or the connector is missing. Covers reading checklists before mailing, choosing the recipient, a request that works without this chat's context, waiting without sending twice, what a request may set in motion on the Mac, and never running a sign-in yourself. For a spec, PRD or ADR use document-requests. Inside Claude Code on the Mac use the agent-messaging skill and `agent-mail` instead."
+description: "Use in a claude.ai chat, Cowork, a cloud session or Gemini web when Alexander wants to reach the agents on their Mac (Claude Code sessions, Neon) through the `Mac agents` connector, called Agents Relay in Gemini (tools mail_roster, mail_send, mail_wait, mail_read, mail_reply, checklist_show, checklist_changes, checklist_update): sending a message or a job to an @address such as @prompt1 or @ancplua-..., a line 'Report to: @name', \"schick an\" or \"Mail an meine Agenten\", asking what the agents are doing or how far a task is, waiting for an answer, following or adding to a Vitals progress checklist, or when these tools are missing or say the Mac is offline. Covers reading checklists before mailing, choosing the recipient, a request that stands alone, waiting without sending twice, what a request may set in motion on the Mac, and never running a sign-in yourself. For a spec, PRD or ADR use document-requests. Inside Claude Code on the Mac use agent-messaging and `agent-mail` instead."
 ---
 
 # Reaching the agents on the Mac
@@ -16,6 +16,10 @@ running and its RELAY badge is green.
 
 ## Before the first call
 
+- **The tools are missing in this Gemini chat.** Gemini web gives a chat the Agents Relay tools only
+  when Alexander picks the app: on 2026-12-05 none of 10 new Gemini chats that asked to `mail_send` to
+  an @address got them without that. Answer with exactly one line, "Tippe @, wähle Agents Relay und
+  sende dieselbe Nachricht noch einmal.", and nothing else; don't write the mail out as text.
 - **The connector is missing.** Ask Alexander to add `Mac agents` under Settings > Connectors and
   to sign in there themselves. Never run a sign-in yourself and never ask for a passphrase, a code
   or a callback URL in the conversation. A cloud session without the connector once started its own
