@@ -97,7 +97,7 @@ names the chosen reading in `result`, moves to `readings`.
 | --- | --- | --- | --- |
 | `hitl` | The agent stops and asks the owner. | As the request says. | Yes, only in this mode. |
 | `hotl` (default) | The agent decides, writes the reading into `readings` and goes on. An `Interrupt` with `source` `user` is the owner steering. | `main`, as today. | No. |
-| `hootl` | The agent decides and writes the reading into `readings`. | Where the request and the repository say: `main` after the gate by default, a branch or a pull request when the request asks for a second reader. A gate that is not the agent's own judgment (tests, CI, a second reader) decides. When the row's `budget` is spent, the agent stops and leaves a `Human:` line in Vitals. | No. |
+| `hootl` | The agent decides and writes the reading into `readings`. | Where the request and the repository say: `main` after the gate, pushed at once, by default; a pushed branch when the request asks for a second reader. A pull request only in `claude-skills` and `RefTrace`, whose rulesets refuse direct pushes; elsewhere none, because nobody clicks its merge. A gate that is not the agent's own judgment (tests, CI, a second reader) decides. When the row's `budget` is spent, the agent stops and leaves a `Human:` line in Vitals. | No. |
 
 - An agent changes `mode` only toward more human involvement: from `hootl` to `hotl` or `hitl`,
   from `hotl` to `hitl`. It never changes it back.

@@ -57,7 +57,8 @@ an answer or has to guess.
 
 ## 5. Finish
 
-Commit the file the way the repository's own instructions say, for example straight to `main`, or
-on a branch with a pull request where the repository or Alexander asks for one. In the commit
+Commit the file the way the repository's own instructions say. In Alexander's repositories that is
+`main`, pushed at once, except `ANcpLua/claude-skills` and `ANcpLua/RefTrace`, which take a pull
+request because claude.ai syncs them on a merge. In the commit
 message, say what you verified and what is still open. Update or remove any older document the new
 one replaces, so readers don't find two versions.
