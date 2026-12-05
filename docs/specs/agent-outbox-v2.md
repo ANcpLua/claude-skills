@@ -97,7 +97,7 @@ names the chosen reading in `result`, moves to `readings`.
 | --- | --- | --- | --- |
 | `hitl` | The agent stops and asks the owner. | As the request says. | Yes, only in this mode. |
 | `hotl` (default) | The agent decides, writes the reading into `readings` and goes on. An `Interrupt` with `source` `user` is the owner steering. | `main`, as today. | No. |
-| `hootl` | The agent decides and writes the reading into `readings`. | Only into a safe zone: a branch, a pull request or staging. A gate that is not the agent's own judgment, such as tests or CI, decides. When the row's `budget` is spent, the agent stops and leaves a `Human:` line in Vitals. | No. |
+| `hootl` | The agent decides and writes the reading into `readings`. | Where the request and the repository say, as in `hotl`. A gate that is not the agent's own judgment (tests, CI, a second reader) decides. When the row's `budget` is spent, the agent stops and leaves a `Human:` line in Vitals. | No. |
 
 - An agent changes `mode` only toward more human involvement: from `hootl` to `hotl` or `hitl`,
   from `hotl` to `hitl`. It never changes it back.
@@ -108,7 +108,7 @@ names the chosen reading in `result`, moves to `readings`.
   `question` and `waitingSince` in one update, then goes on as under "Waiting" below; a `hitl` row
   simply waits.
 - Global settings such as `~/.claude/settings.json` are at least `hotl`, never `hootl`: there is
-  neither a test nor a safe zone for them.
+  no automated gate for them.
 - A rule of thumb for whoever adds a row: `hitl` for high risk or unclear taste, such as work in
   `--safe-mode`, UI polish or production secrets; `hotl` for creative or complex building that the
   owner steers live; `hootl` for repeatable, well-testable tasks with small damage, such as CI
@@ -331,12 +331,14 @@ past; session Y's takeover call is accepted.
 
 ### A12
 
-When a `hootl` row asks for a change in a repository, then the agent's commits land only on a
-branch or in a pull request, tests or CI decide, and when the row's `budget` is spent the agent
-stops and a `Human:` line in Vitals names the row.
+When a `hootl` row asks for a change in a repository, then the agent's commits land where the
+request and the repository say (such as `main` after the gate, or a branch when the request asks
+for a second reader), a gate that is not the agent's own judgment (tests, CI, a second reader)
+decides, and when the row's `budget` is spent the agent stops and a `Human:` line in Vitals names
+the row. (An earlier rule that kept `hootl` results off `main` was withdrawn on 2026-12-05.)
 
-**Proof:** a `hootl` request on a scratch repository: `git log main` is unchanged and the pull
-request exists; the same request with a tiny `budget` leaves the `Human:` line.
+**Proof:** a `hootl` request on a scratch repository lands where the request specifies only after
+its gate passes; the same request with a tiny `budget` leaves the `Human:` line.
 
 ### A13
 
