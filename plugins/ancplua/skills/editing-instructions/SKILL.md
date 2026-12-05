@@ -1,6 +1,6 @@
 ---
 name: editing-instructions
-description: Use when writing or revising instructions for agents - AGENTS.md, CLAUDE.md, GEMINI.md, a SKILL.md or its description, plugin manifests, or setup steps. Check each rule against the code, configuration or docs it describes, date what can change, and keep the rule with the owner it describes.
+description: Use when writing or revising instructions for agents - AGENTS.md, CLAUDE.md, GEMINI.md, .agents/rules, a SKILL.md or its description, plugin manifests, or setup steps. Check each rule against the code, configuration or docs it describes, date what can change, and keep the rule with the owner it describes.
 ---
 
 # Editing agent instructions
@@ -44,5 +44,5 @@ Harnesses read only a skill's `name` and `description` when deciding whether to 
 
 ## Limits outside Claude
 
-- `agy` reads each `GEMINI.md` or `AGENTS.md` up to 24,000 bytes and cuts it at a line boundary; always-on and global rules share a 20,000-token budget, past which they become file-path pointers (agy's built-in `rules.md`, version 1.5.25, read 2026-12-05). On 1.5.23 a 26,870-character file was cut at 23,952. `~/.gemini/config/skills.json` takes absolute paths, without `~/`.
+- `agy` loads rules from `AGENTS.md`, `GEMINI.md` and `.agents/rules/*.md` in the folder it starts in and each parent up to the repository root, globally from `~/.gemini/GEMINI.md`, `~/.gemini/AGENTS.md` and `~/.gemini/config/` (`AGENTS.md`, `GEMINI.md`, `rules/*.md`), and from plugins, but not from subfolders. It cuts any rule file past 24,000 bytes, and global and `always_on` rules share a 20,000-token budget, past which the largest become pointers (antigravity.google/docs/rules, read 2026-12-05; the guide bundled with agy 1.5.25 lists only `GEMINI.md` and `AGENTS.md`). On 1.5.23 a 26,870-character file was cut at 23,952. Gemini CLI, which the `neon` wrapper runs, states no size limit and reads `GEMINI.md` unless `context.fileName` names others (geminicli.com/docs/cli/gemini-md, read 2026-12-05). `~/.gemini/config/skills.json` takes absolute paths, without `~/`.
 - Gemini Web (observed 2026-12-04): although the upload dialog lists `PDF, CSV, PY, TXT, MD` with a kebab-case `SKILL.md`, uploads accept `.md` and `.json`, reject `.cs`, `.csproj`, `.props` and `.targets`, and silently omit extensionless files and dotfiles; Gemini Chat blocks any skill that contains a `.py` script. Build Gemini Web bundles from the skills' source with `scripts/export_gemini_web.py` in `ANcpLua/claude-skills` instead of keeping a second copy.
