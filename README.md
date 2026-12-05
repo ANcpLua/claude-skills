@@ -85,6 +85,29 @@ directly, and the Mac through skill sync. To make it part of this source:
   1,024 characters, and only the six frontmatter keys of the Agent Skills spec.
 - Merge the pull request, start Claude Code once, and run `python3 scripts/check_sync.py`.
 
+## Exporting skills for Gemini Web
+
+`plugins/ancplua/skills/` remains the single source. Measured on 2026-12-04, Gemini Web's skill
+upload accepts `.md` and `.json`, rejects `.cs`, `.csproj`, `.props` and `.targets`, and silently
+omits extensionless files and dotfiles; Gemini Chat blocks any skill containing a `.py` script.
+
+Build clean, uploadable copies outside the repository with:
+
+```sh
+python3 scripts/export_gemini_web.py --output /tmp/gemini-web-skills --manifest /tmp/gemini-web-skills/manifest.json
+```
+
+By default, the script exports the 10 web-usable skills (`csharp-15`, `csharp-union-types`,
+`document-requests`, `dotnet-package-api`, `editing-instructions`, `mac-agents`, `mstest`,
+`mstest-assertions`, `react-bits`, `writing-documents`) keeping `.md` and `.json` files
+byte-identical so SHA-256 digests match `plugins/ancplua/skills/`. `use-railway` (requires local
+`railway` CLI and `.py`/`.sh` scripts), `agent-outbox` (requires `claude.ai` artifact database
+tools and `outbox.html`) and `competitive-review` (runs only on the Mac, with the Gemini key Vitals
+holds, and ships `run.py`) stay excluded unless named explicitly with `--skills`. Pass
+`--wrap-examples` to wrap linked `.cs` examples as fenced `.cs.md` files with rewritten links,
+`--drop-harnesses` to drop `probes/`, `verification/`, `assets/runner-evidence/` and `scripts/`, and
+`--zip` to also write one `.zip` archive per skill.
+
 ## Upstream
 
 `upstream/anthropics-skills` is a submodule pinned to Anthropic's public `anthropics/skills`. `writing-documents`
