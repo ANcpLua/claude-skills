@@ -101,9 +101,11 @@ names the chosen reading in `result`, moves to `readings`.
 
 - An agent changes `mode` only toward more human involvement: from `hootl` to `hotl` or `hitl`,
   from `hotl` to `hitl`. It never changes it back.
-- Reserved steps are `hitl` in every row: money, posts outside GitHub, overwriting unsaved work
-  and rewriting Git history. (Releasing ANcpLua NuGet packages built from `github.com/ANcpLua`
-  repositories left this list on 2026-12-04 to match `~/.claude/CLAUDE.md`.) At a reserved step the
+- Reserved steps are `hitl` in every row: money, posts outside `github.com/ANcpLua` and a prompt at
+  the device (Touch ID, a passkey, a 2FA code, a macOS privacy prompt). Overwriting unsaved work and
+  rewriting Git history left this list on 2026-12-04 (dotfiles `a52c9f4`), and so did releasing
+  ANcpLua NuGet packages built from `github.com/ANcpLua` repositories, to match
+  `~/.claude/CLAUDE.md`. At a reserved step the
   agent does not take it. In a `hotl` or `hootl` row it writes `mode` `hitl`, `state` `waiting`,
   `question` and `waitingSince` in one update, then goes on as under "Waiting" below; a `hitl` row
   simply waits.
@@ -363,7 +365,9 @@ The owner answered Q4 to Q9 on 2026-12-03; the answers are in the sections above
 - **Q1** Can a scheduled `claude -p` on the Mac read the outbox with the Artifact tools? If yes,
   the daily job from the dotfiles spec lists queued rows each morning and mails an idle agent. If
   no, waking stays mail-based, and store-and-forward in the hosted relay is the remaining option.
-  To be measured in phase 1.
+  Measured: no. `claude -p` started with 25 tools and no Artifact or database tool (Claude Code
+  2.1.337, 2026-12-05, as on 2026-12-04), so waking stays mail-based; since Agent-Post v2 the relay
+  keeps mail for the Mac while it is off.
 - **Q2** How soon after a session closes or crashes does `agent-mail list --json` report it as not
   live? That decides how soon a claim is released before the 24-hour safeguard. To be measured in
   phase 1.
