@@ -1,6 +1,6 @@
 ---
 name: editing-instructions
-description: Use when writing or revising instructions for agents - AGENTS.md, CLAUDE.md, GEMINI.md, .agents/rules, a SKILL.md or its description, plugin manifests, or setup steps. Check each rule against the code, configuration or docs it describes, date what can change, and keep the rule with the owner it describes.
+description: Use when writing or revising instructions for agents - AGENTS.md, CLAUDE.md, GEMINI.md, a SKILL.md or its description, plugin manifests, or setup steps. Check each rule against the code, configuration or docs it describes, date what can change, and keep the rule with the owner it describes.
 ---
 
 # Editing agent instructions
