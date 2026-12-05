@@ -67,8 +67,8 @@ ten on that day instead of 65. Send to the entry's `address`, as the roster spel
 without a leading `@`. `state` `working` means the session is in a turn and reads mail at its next
 step; `waiting` means it is idle and a direct mail wakes it (an `agy` chat reads it at its next
 turn). A session the roster doesn't list has ended or was a one-shot run, and mail to it waits until
-that session runs again, if it ever does. `human` is Alexander's own mailbox on the Mac, `cloud`
-entries are other hosted chats, and `app` entries are not for you unless Alexander names one.
+that session runs again, if it ever does. `human` is Alexander's own mailbox on the Mac, other hosted
+chats stand under `hosted` only, and `app` entries are not for you unless Alexander names one.
 
 When no agent fits, say so. You cannot start one. Alexander opens Claude Code in that folder on
 the Mac, or starts a thread there from a claude.ai project with Work locally.
