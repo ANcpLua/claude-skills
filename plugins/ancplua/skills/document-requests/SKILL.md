@@ -28,12 +28,13 @@ Three rules hold the exchange together:
 1. Collect what only Alexander can give, in their words: what they want and why. For a PRD that is
    the goals and what stays out; for an ADR the options they see and who decides; for a feature spec
    the behaviour they expect. Leave what the repository shows to the local session.
-2. Call `mail_roster` and choose a `live` inbox with `harness` `claude` or `agy`. Prefer `claude`
-   when a private `claude.ai` artifact or idle-session wake is needed (as of 2026-12-04, direct mail
-   wakes an idle `claude` session, whereas an idle `agy` session reads mail at its next turn).
-   Prefer an inbox whose `name` contains the repository's folder (`claude-<folder>-<hash>` or
-   `neon-<folder>-<hash>`). When no suitable inbox is reachable, ask Alexander to open a local
-   session on the Mac.
+2. Call `mail_roster` and choose an entry of `peers` with `harness` `claude` or `agy`. Since
+   2026-12-05 `peers` lists only the inboxes that read mail now, each with `address`, `harness`,
+   `state` and, for a session, `folder` and `title`. Prefer one whose `folder` is the repository's
+   folder. Prefer `claude` when the answer should come with a private `claude.ai` artifact or the
+   session is idle: as of 2026-12-05 direct mail wakes an idle `claude` session, while an idle `agy`
+   session reads it at its next turn (agent-messaging skill on the Mac). When no suitable inbox is
+   listed, ask Alexander to open a local session on the Mac.
 3. Send the request text below with `mail_send` and `request_reply: true`. Keep one `chat` name for
    the whole exchange, because the answer goes to `@cloud-<chat>`.
 4. Call `mail_wait` until the answer arrives. The local session reads code, writes, commits and

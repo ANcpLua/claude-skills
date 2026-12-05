@@ -132,6 +132,12 @@ class ExportGeminiWebTests(unittest.TestCase):
             self.assertIn("```markdown\n[demo](examples/demo.cs)\n```", exported_md)
             self.assertIn("~~~\n[demo](examples/demo.cs)\n~~~", exported_md)
 
+    def test_every_skill_is_exported_or_excluded(self) -> None:
+        folders = {p.name for p in exporter.SKILLS_ROOT.iterdir() if (p / "SKILL.md").is_file()}
+        listed = set(exporter.DEFAULT_SKILLS) | set(exporter.EXCLUDED_SKILLS)
+        self.assertEqual(folders, listed, "add a new skill to DEFAULT_SKILLS or EXCLUDED_SKILLS")
+        self.assertFalse(set(exporter.DEFAULT_SKILLS) & set(exporter.EXCLUDED_SKILLS))
+
     def test_refuses_output_inside_plugins_and_unknown_skill(self) -> None:
         rc_inside = exporter.main(["--output", str(exporter.SKILLS_ROOT / "_exported")])
         self.assertEqual(rc_inside, 2)

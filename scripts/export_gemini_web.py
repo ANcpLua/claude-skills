@@ -38,6 +38,7 @@ WRAP_PREFIXES = ("examples", "polyfills")
 EXCLUDED_SKILLS = {
     "agent-outbox": "requires claude.ai ArtifactData database tools and ships outbox.html",
     "use-railway": "requires the local railway CLI and ships .py/.sh scripts",
+    "competitive-review": "runs only on the Mac with the Gemini key Vitals holds and ships run.py",
 }
 DEFAULT_SKILLS = (
     "csharp-15",
