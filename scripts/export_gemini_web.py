@@ -46,6 +46,7 @@ DEFAULT_SKILLS = (
     "document-requests",
     "dotnet-package-api",
     "editing-instructions",
+    "grill-me",
     "mac-agents",
     "mstest",
     "mstest-assertions",
