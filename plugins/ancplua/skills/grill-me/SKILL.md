@@ -1,6 +1,6 @@
 ---
 name: grill-me
-description: Use when Alexander says "grill me", types /grill-me, or wants a plan, design, rule set or decision questioned until both sides understand it the same way - questions in rounds, each with a recommended answer, and the decisions written into the files that own them only after Alexander confirms. Words that ask for it - grill me, grill-me, interview me, ask me the questions, stress-test my plan, go through each rule with me, one question at a time. In Claude Code the questions come as AskUserQuestion boxes; in claude.ai, Cowork, agy and Gemini as numbered questions. When the decisions land in a CLAUDE.md, GEMINI.md or SKILL.md, write them with editing-instructions; when they become a spec, decision record or report people read, with writing-documents.
+description: Use when Alexander says "grill me", types /grill-me, or wants a plan, design, rule set or decision questioned until both sides understand it the same way - questions in rounds, each with a recommended answer, and the decisions written into the files that own them only after Alexander confirms. Words that ask for it - grill me, grill-me, interview me, ask me the questions, stress-test my plan, go through each rule with me, one question at a time. In Claude Code the questions come as AskUserQuestion boxes, in agy through its ask_question tool; in claude.ai, Cowork and Gemini as numbered questions. When the decisions land in a CLAUDE.md, GEMINI.md or SKILL.md, write them with editing-instructions; when they become a spec, decision record or report people read, with writing-documents.
 ---
 
 # Grill me
@@ -41,9 +41,15 @@ Use AskUserQuestion: up to four questions per call, two to four options each.
 - With more than four frontier questions, ask the four that unlock the most and the rest in the next
   call.
 
+## A round in agy
+
+Use the `ask_question` tool, which asks one or more multiple-choice questions and waits for the
+answers (listed in a Neon probe of agy 1.5.25 on 2026-12-06), with the same rules as AskUserQuestion
+above: recommendation first, each question standalone.
+
 ## A round elsewhere
 
-In claude.ai, Cowork, agy and Gemini, write the round as numbered questions in Markdown, each with
+In claude.ai, Cowork and Gemini, write the round as numbered questions in Markdown, each with
 its recommendation, worded so that "yes" accepts the recommendation:
 
 ```
