@@ -93,7 +93,7 @@ directly, and the Mac through skill sync. To make it part of this source:
 
 `plugins/ancplua/skills/` remains the single source. Measured on 2026-12-04, Gemini Web's skill
 upload accepts `.md` and `.json`, rejects `.cs`, `.csproj`, `.props` and `.targets`, and silently
-omits extensionless files and dotfiles; Gemini Chat blocks any skill containing a `.py` script.
+omits extensionless files and dotfiles; Gemini Chat blocks any skill containing a `.py` script. Re-tested 2026-12-06: Google's help (support.google.com/gemini/answer/17094296) lists `.py` as supported and the upload accepted it, but `@`-invoking a test skill with one `scripts/probe.py` failed twice with "I encountered an error"; the same skill without the `.py` loaded, and Gemini said the session has no Python execution environment. A plain trigger phrase did not load the skill; `@skill-name` did.
 
 Build clean, uploadable copies outside the repository with:
 
