@@ -117,6 +117,10 @@ More > Replace skill, one upload per skill. On every push to `main` that changes
 `.github/workflows/gemini-web-export.yml` exports only the changed skills with `--wrap-examples
 --drop-harnesses --zip` and uploads them as the `gemini-web-skills` artifact. Its job summary names
 each skill to replace and lists changed skills that stay out of Gemini Web, with the reason.
+Measured 2026-12-06 on `debug-trace` from `ANcpLua/RefTrace`: Gemini Web's Skills > the skill > More >
+Replace skill took this exporter's `.zip` (`<skill>/SKILL.md` inside) although its upload dialog lists
+only PDF, CSV, PY, TXT and MD files and folders. It reported "Upload successful", kept one copy of the
+skill, and showed the name, description and instructions of `SKILL.md` on `main`.
 `scripts/gemini_web_changed.py` picks the skills; a change to the export itself, or
 `gh workflow run gemini-web-export.yml`, exports all of them. A new skill must be added to
 `DEFAULT_SKILLS` or `EXCLUDED_SKILLS` in `scripts/export_gemini_web.py`; a unit test fails until it is.
