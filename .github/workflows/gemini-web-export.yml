@@ -1,0 +1,65 @@
+name: Export skills for Gemini Web
+
+# Gemini Web has no marketplace sync (2026-12-06): a changed skill reaches it only through Replace skill,
+# one upload per skill. On every push to main that changes a skill, this exports only the changed skills
+# with scripts/export_gemini_web.py and offers them as one artifact; the job summary names the skills to
+# replace. A change to the export itself, or a manual start, exports every Gemini Web skill.
+on:
+  push:
+    branches: [main]
+    paths:
+      - plugins/ancplua/skills/**
+      - scripts/export_gemini_web.py
+      - scripts/gemini_web_changed.py
+      - .github/workflows/gemini-web-export.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gemini-web-export-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+      - name: Pick the changed skills
+        id: pick
+        env:
+          BEFORE: ${{ github.event_name == 'push' && github.event.before || '' }}
+        run: |
+          if [ -n "$BEFORE" ]; then
+            python3 scripts/gemini_web_changed.py pick --before "$BEFORE" --after "$GITHUB_SHA" > "$RUNNER_TEMP/pick.json"
+          else
+            python3 scripts/gemini_web_changed.py pick --all > "$RUNNER_TEMP/pick.json"
+          fi
+          cat "$RUNNER_TEMP/pick.json"
+          echo "skills=$(python3 -c 'import json,sys; print(" ".join(json.load(open(sys.argv[1]))["export"]))' "$RUNNER_TEMP/pick.json")" >> "$GITHUB_OUTPUT"
+      - name: Export for Gemini Web
+        if: steps.pick.outputs.skills != ''
+        env:
+          SKILLS: ${{ steps.pick.outputs.skills }}
+        run: |
+          read -r -a skills <<< "$SKILLS"
+          python3 scripts/export_gemini_web.py --output "$RUNNER_TEMP/gemini-web-skills" \
+            --manifest "$RUNNER_TEMP/gemini-web-skills/manifest.json" \
+            --wrap-examples --drop-harnesses --zip --skills "${skills[@]}"
+      - name: Upload the archives
+        if: steps.pick.outputs.skills != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gemini-web-skills
+          path: |
+            ${{ runner.temp }}/gemini-web-skills/*.zip
+            ${{ runner.temp }}/gemini-web-skills/manifest.json
+          if-no-files-found: error
+          retention-days: 30
+      - name: Summary
+        if: always() && steps.pick.outcome == 'success'
+        run: python3 scripts/gemini_web_changed.py summary "$RUNNER_TEMP/pick.json" "$RUNNER_TEMP/gemini-web-skills/manifest.json" >> "$GITHUB_STEP_SUMMARY"

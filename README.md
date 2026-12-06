@@ -101,8 +101,8 @@ Build clean, uploadable copies outside the repository with:
 python3 scripts/export_gemini_web.py --output /tmp/gemini-web-skills --manifest /tmp/gemini-web-skills/manifest.json
 ```
 
-By default, the script exports the 10 web-usable skills (`csharp-15`, `csharp-union-types`,
-`document-requests`, `dotnet-package-api`, `editing-instructions`, `mac-agents`, `mstest`,
+By default, the script exports the 11 web-usable skills (`csharp-15`, `csharp-union-types`,
+`document-requests`, `dotnet-package-api`, `editing-instructions`, `grill-me`, `mac-agents`, `mstest`,
 `mstest-assertions`, `react-bits`, `writing-documents`) keeping `.md` and `.json` files
 byte-identical so SHA-256 digests match `plugins/ancplua/skills/`. `use-railway` (requires local
 `railway` CLI and `.py`/`.sh` scripts), `agent-outbox` (requires `claude.ai` artifact database
@@ -111,6 +111,15 @@ holds, and ships `run.py`) stay excluded unless named explicitly with `--skills`
 `--wrap-examples` to wrap linked `.cs` examples as fenced `.cs.md` files with rewritten links,
 `--drop-harnesses` to drop `probes/`, `verification/`, `assets/runner-evidence/` and `scripts/`, and
 `--zip` to also write one `.zip` archive per skill.
+
+Gemini Web has no marketplace sync (2026-12-06): a changed skill reaches it only through the skill's
+More > Replace skill, one upload per skill. On every push to `main` that changes a skill, the workflow
+`.github/workflows/gemini-web-export.yml` exports only the changed skills with `--wrap-examples
+--drop-harnesses --zip` and uploads them as the `gemini-web-skills` artifact. Its job summary names
+each skill to replace and lists changed skills that stay out of Gemini Web, with the reason.
+`scripts/gemini_web_changed.py` picks the skills; a change to the export itself, or
+`gh workflow run gemini-web-export.yml`, exports all of them. A new skill must be added to
+`DEFAULT_SKILLS` or `EXCLUDED_SKILLS` in `scripts/export_gemini_web.py`; a unit test fails until it is.
 
 ## Upstream
 

@@ -314,7 +314,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--skills",
         nargs="+",
-        help="Specific skill folder names to export (default: the 10 web-usable skills).",
+        help="Specific skill folder names to export (default: the web-usable skills in DEFAULT_SKILLS).",
     )
     parser.add_argument(
         "--skills-root",
