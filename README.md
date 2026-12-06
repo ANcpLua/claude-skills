@@ -18,6 +18,7 @@ syncs the plugin from this repository, and every Claude surface loads it from th
 | `mac-agents` | Reaching the Claude agents on the Mac from a claude.ai chat, Cowork or a cloud session through the Mac agents connector: checklists first, the right recipient, a request that stands alone, waiting, and what a request may set in motion |
 | `agent-outbox` | A queue of requests in an artifact's database on claude.ai that survives the Mac being off: adding a request, claiming it so that exactly one agent has it, claim deadlines, and giving up after three attempts |
 | `document-requests` | Having a Claude Code session on the Mac write a feature spec, PRD or ADR that a claude.ai chat, Cowork or a cloud session asks for through the Mac agents connector, and show it as an artifact |
+| `grill-me` | Questioning Alexander about a plan, design or rule set in rounds of questions with a recommended answer each (AskUserQuestion boxes in Claude Code), until both sides understand it the same way; decisions are written down only after Alexander confirms |
 | `competitive-review` | Two Gemini 4 Neon reviewers at thinking level LOW review the day's commits for redundant logic, parameter drift and dead code, each told that it competes for a promotion; runs on the Mac only |
 
 In Claude Code the skills are namespaced `/ancplua:<skill>`. Every surface triggers them the same
