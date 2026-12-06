@@ -5,6 +5,8 @@ Measured on Gemini Web on 2026-12-04:
 - Skill upload accepts `.md` and `.json`, rejects `.cs`, `.csproj`, `.props` and `.targets`,
   and silently drops extensionless files (such as `LICENSE`) and dotfiles (such as `.editorconfig`).
 - Gemini Chat blocks any skill containing a `.py` script, even though the upload dialog lists `PY`.
+  Re-tested 2026-12-06: the upload accepts `.py` (as support.google.com/gemini/answer/17094296 says), but
+  invoking a skill that contains one failed twice; the same skill without it loaded.
 
 This script builds upload-ready directories outside the repository so `plugins/ancplua/skills/`
 remains the single source of truth. By default it copies `.md` and `.json` files byte-identically
