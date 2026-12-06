@@ -7,7 +7,8 @@ description: Use when today's commits, or named commits, on Alexander's Mac shou
 
 Two reviewers read each commit against its predecessor and look for redundant logic, parameter drift and dead code.
 Each is told that it competes with another agent and that the one who finds more errors gets promoted. Both are
-Gemini 4 Neon at thinking level LOW, started through the Gemini CLI.
+Gemini 4 Neon at thinking level LOW, started through Antigravity CLI (`agy`, since 2026-12-06;
+previously Gemini CLI, which `geminicli.com/docs/` states is not optimized for Gemini 4 Neon).
 
 Each reviewer gets this text, then the commit's patch:
 
@@ -27,17 +28,19 @@ python3 -B SKILL_FOLDER/run.py --repo REPO --commit SHA --commit SHA  # named co
 ```
 
 - **What the reviewers see:** for each commit the script unpacks that commit into a temporary folder, so they read
-  the code the patch belongs to. Their tools are read-only (read, search, list, web search); they cannot write files
-  or run commands.
-- **Where the code goes:** the patch and every file a reviewer opens are sent to the Gemini API under the key Vitals
-  holds as `neon-review`. Leave out a commit whose content may not go there.
+  the code the patch belongs to. Each reviewer runs with its own temporary `HOME` (keeping user `GEMINI.md`, skills,
+  hooks, MCP servers and `/resume` history out), `--disable-slash-commands`, `allowNonWorkspaceAccess: false`,
+  `read_file` allowed on the unpacked folder, and deny rules blocking `write_file(*)`, `command(*)`, `mcp(*)`,
+  `execute_url(*)` and `download_url(*)` so they cannot write files or run commands.
+- **Where the code goes:** the patch and every file a reviewer opens are sent to the Gemini API (`modelProvider:
+  "gemini"`) under the key Vitals holds as `neon-review`. Leave out a commit whose content may not go there.
 - **Output:** every review, one after the other. `--out DIR` also writes one file per review, and `--dry-run` prints
-  the commits and the prompt without calling the API. The exit code is 1 when a reviewer gave no answer or the CLI
-  called a model other than Neon.
-- **What it needs:** `vitals` for the key, `mise` with Bun (the CLI runs through `bun x`) and `git`. Without `vitals`
+  the commits and the prompt without calling the API. The exit code is 1 when a reviewer exits non-zero, returns a
+  non-`SUCCESS` status, gives no answer, or reports a model other than `gemini-4-neon` (or none) in `init`.
+- **What it needs:** `agy` (Antigravity CLI), `vitals` for the key, and `git`. Without them
   the script stops with a message, which is what happens on every surface other than the Mac.
 - **Time:** 31 to 94 seconds per review for patches of 30 to 39 KB; twelve reviews ran at once without a rate-limit
-  error (measured 2026-12-04).
+  error (measured 2026-12-04 on the earlier Gemini CLI 0.72.0 runner; switched to `agy 1.5.25` on 2026-12-06).
 
 ## What you do with the reviews
 
@@ -50,7 +53,7 @@ python3 -B SKILL_FOLDER/run.py --repo REPO --commit SHA --commit SHA  # named co
 
 ## What was measured
 
-On 2026-12-04 three commits of that day (Python, C# and Rust) were reviewed twice with each prompt on Neon LOW. A
+On 2026-12-04 (on the earlier Gemini CLI 0.72.0 runner) three commits of that day (Python, C# and Rust) were reviewed twice with each prompt on Neon LOW. A
 Claude Opus judge per commit checked every finding against the code without knowing which prompt a review came from.
 The judges confirmed 7 behaviour bugs and 13 cleanups in total.
 

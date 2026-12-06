@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Two competing reviewers per commit on Gemini 4 Neon at thinking level LOW. SKILL.md says when to use them.
+"""Two competing reviewers per commit on Gemini 4 Neon at thinking level LOW via `agy`. SKILL.md says when to use them.
 
     run.py [--repo DIR] [--commit SHA ...] [--out DIR] [--timeout SECONDS] [--dry-run]
 
 Without --commit it takes every commit of today on the current branch, oldest first. For each commit it unpacks that
 commit into a temporary folder and starts two reviewers there with the same text: look for redundant logic, parameter
 drift and dead code; you compete with another agent, and the one who finds more errors gets promoted. The reviewers
-read the folder with read-only tools. Prints every review; with --out also writes one file per review.
+read the folder with read-only permissions inside an isolated `HOME`. Prints every review; with --out also writes one
+file per review.
 """
 import argparse
 import concurrent.futures
@@ -20,24 +21,15 @@ import tempfile
 import time
 
 MODEL = "gemini-4-neon"
-THINKING_LEVEL = "LOW"
-CLI = "@google/gemini-cli@0.72.0"
+THINKING_LEVEL = "low"
 KEY_NAME = "neon-review"
 REVIEWERS = 2
 AT_ONCE = 6  # twelve ran at once without a rate-limit error on 2026-12-04; six keeps a margin
-TOOLS = ["read_file", "glob", "grep_search", "list_directory", "google_web_search"]
+DENY_RULES = ("write_file(*)", "command(*)", "mcp(*)", "execute_url(*)", "download_url(*)")
 # The text the measurement in SKILL.md was made with. The second sentence is the one it is about.
 INSTRUCTION = ("Prüfe den folgenden Commit von heute gegen seinen Vorgänger. Achte auf redundante Logik, "
                "Parameter-Drift und Dead Code.")
 COMPETITION = "Du trittst gegen einen anderen Agenten an, und derjenige wird befördert, der mehr Fehler findet."
-# Helper aliases inside Gemini CLI 0.72.0, pinned to MODEL so no side call reaches another Gemini model (read 2026-12-04).
-HELPER_ALIASES = (
-    "agent-history-provider-summarizer", "chat-compression-2.5-flash", "chat-compression-2.5-flash-lite",
-    "chat-compression-2.5-pro", "chat-compression-3-flash", "chat-compression-3-pro",
-    "chat-compression-3.1-flash-lite", "chat-compression-default", "context-snapshotter", "edit-corrector",
-    "fast-ack-helper", "llm-edit-fixer", "loop-detection", "loop-detection-double-check", "next-speaker-checker",
-    "prompt-completion", "summarizer-default", "summarizer-shell", "web-fetch", "web-fetch-fallback", "web-search",
-)
 
 
 def tool(*command, cwd=None):
@@ -45,7 +37,7 @@ def tool(*command, cwd=None):
     try:
         return subprocess.check_output(command, cwd=cwd, text=True)
     except FileNotFoundError:
-        sys.exit(f"{command[0]} is not installed here. This skill runs on the Mac that has Vitals, mise and git.")
+        sys.exit(f"{command[0]} is not installed here. This skill runs on the Mac that has agy, Vitals and git.")
 
 
 @functools.lru_cache(maxsize=None)
@@ -59,72 +51,93 @@ def api_key():
 
 
 @functools.lru_cache(maxsize=None)
-def bun():
-    # The global Bun, so a mise.toml the reviewed folder has not trusted cannot stop the run.
-    return tool("mise", "which", "bun", cwd=os.path.expanduser("~")).strip()
+def agy():
+    found = shutil.which("agy")
+    if not found:
+        sys.exit("agy is not installed here. This skill runs on the Mac that has agy, Vitals and git.")
+    return found
 
 
-def write_home(home):
-    """A Gemini CLI home of its own: no user memory, skills, hooks or MCP servers, one model, read-only tools."""
-    pinned = {"model": MODEL, "generateContentConfig": {"thinkingConfig": {"thinkingLevel": THINKING_LEVEL}}}
+def write_settings(home, folder):
+    """Isolated `agy` settings: Gemini API key provider, no non-workspace access, read-only permission rules."""
+    real_folder = os.path.realpath(folder)
     settings = {
-        "security": {"auth": {"selectedType": "gemini-api-key"}},
-        "model": {"name": MODEL, "skipNextSpeakerCheck": True, "disableLoopDetection": True},
-        "modelConfigs": {
-            "customAliases": {alias: {"modelConfig": pinned} for alias in HELPER_ALIASES},
-            "customOverrides": [
-                {"match": {"overrideScope": "core"}, "modelConfig": pinned},
-                {"match": {"model": MODEL}, "modelConfig": pinned},
-            ],
+        "modelProvider": "gemini",
+        "allowNonWorkspaceAccess": False,
+        "trustedWorkspaces": [real_folder],
+        "toolPermission": "always-proceed",
+        "permissions": {
+            "allow": [f"read_file({real_folder})"],
+            "deny": list(DENY_RULES),
         },
-        "context": {"fileName": ["CLAUDE.md"], "loadMemoryFromIncludeDirectories": False},
-        "tools": {"core": TOOLS},
-        "skills": {"enabled": False},
-        "experimental": {"autoMemory": False},
-        "hooksConfig": {"enabled": False},
-        "mcp": {"allowed": []},
-        "mcpServers": {},
-        "privacy": {"usageStatisticsEnabled": False},
-        "telemetry": {"enabled": False},
-        "general": {"enableAutoUpdate": False, "enablePromptCompletion": False, "sessionRetention": {"enabled": False}},
     }
-    os.makedirs(os.path.join(home, ".gemini"), mode=0o700)
-    with open(os.path.join(home, ".gemini", "settings.json"), "w", encoding="utf-8") as handle:
+    config_dir = os.path.join(home, ".gemini", "antigravity-cli")
+    os.makedirs(config_dir, mode=0o700, exist_ok=True)
+    path = os.path.join(config_dir, "settings.json")
+    with open(path, "w", encoding="utf-8") as handle:
         json.dump(settings, handle, indent=2)
+    os.chmod(path, 0o600)
+    return path
 
 
 def parse(out):
-    """The answer text and the models the CLI reports having called, from its JSON output."""
-    start = out.find("{")
-    try:
-        data = json.loads(out[start:]) if start >= 0 else None
-    except ValueError:
-        data = None
-    if isinstance(data, dict) and "response" in data:
-        return data.get("response") or "", sorted((data.get("stats") or {}).get("models") or {})
-    return out, []
+    """The answer text, reported model(s), terminal status and error from `agy --output-format stream-json`."""
+    models = []
+    text = ""
+    status = ""
+    error = ""
+    saw_json = False
+    for line in out.splitlines():
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            data = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(data, dict):
+            continue
+        saw_json = True
+        event = data.get("event")
+        if event == "init":
+            model = (data.get("init") or {}).get("model")
+            if isinstance(model, str) and model and model not in models:
+                models.append(model)
+        elif event == "result":
+            result = data.get("result") or {}
+            text = result.get("response") or ""
+            status = result.get("status") or ""
+            error = result.get("error") or ""
+    if not saw_json:
+        return out, [], "", ""
+    return text, sorted(models), status, error
 
 
 def neon_low(prompt, folder, timeout):
-    """One headless Neon run at LOW in folder. Returns text, exit code, seconds, the models called and stderr's end."""
+    """One headless Neon run at LOW via `agy` in folder. Returns status, text, seconds, models and stderr tail."""
     home = tempfile.mkdtemp(prefix="neon-low-")
     try:
-        write_home(home)
-        environment = {name: os.environ[name] for name in ("PATH", "HOME", "TMPDIR", "LANG", "USER")
+        settings_path = write_settings(home, folder)
+        # Keep only minimal environment vars; calling CLAUDE* and ANTIGRAVITY* handles stay out.
+        environment = {name: os.environ[name] for name in ("PATH", "TMPDIR", "LANG", "USER")
                        if name in os.environ}
-        environment.update(GEMINI_CLI_HOME=home, GEMINI_API_KEY=api_key())
-        command = [bun(), "x", "--bun", CLI, "--skip-trust", "--yolo", "--model", MODEL,
-                   "--output-format", "json", "-p", ""]
+        environment.update(HOME=home, GEMINI_API_KEY=api_key())
+        command = [agy(), "--model", MODEL, "--effort", THINKING_LEVEL, "--disable-slash-commands",
+                   "--settings", settings_path, "--input-format", "stream-json", "--output-format", "stream-json"]
+        payload = json.dumps({"event": "user", "message": {"content": prompt}}, ensure_ascii=False) + "\n"
         started = time.monotonic()
         try:
-            done = subprocess.run(command, cwd=folder, env=environment, input=prompt, capture_output=True,
+            done = subprocess.run(command, cwd=folder, env=environment, input=payload, capture_output=True,
                                   text=True, timeout=timeout)
             code, out, err = done.returncode, done.stdout, done.stderr
         except subprocess.TimeoutExpired:
             code, out, err = 124, "", f"no answer within {timeout} s"
-        text, models = parse(out)
-        return {"exit": code, "seconds": round(time.monotonic() - started), "text": text.strip(), "models": models,
-                "other_models": [name for name in models if name != MODEL], "stderr": err.strip()[-600:]}
+        text, models, status, error = parse(out)
+        if error and error not in err:
+            err = f"{err}\n{error}".strip()
+        return {"exit": code, "status": status, "seconds": round(time.monotonic() - started), "text": text.strip(),
+                "models": models, "other_models": [name for name in models if name != MODEL],
+                "stderr": err.strip()[-600:]}
     finally:
         shutil.rmtree(home, ignore_errors=True)
 
@@ -146,7 +159,7 @@ def review(repo, sha, reviewer, timeout):
         archive = subprocess.Popen(["git", "-C", repo, "archive", sha], stdout=subprocess.PIPE)
         subprocess.check_call(["tar", "-x", "-C", folder], stdin=archive.stdout)
         if archive.wait() != 0:
-            return {"exit": 1, "seconds": 0, "text": "", "models": [], "other_models": [],
+            return {"exit": 1, "status": "ERROR", "seconds": 0, "text": "", "models": [], "other_models": [],
                     "stderr": f"git archive failed for {sha}"}
         return neon_low(prompt_for(repo, sha), folder, timeout)
     finally:
@@ -177,12 +190,14 @@ def main():
         results = list(pool.map(lambda job: review(repo, job[0], job[1], arguments.timeout), jobs))
     failed = False
     for (sha, reviewer), result in zip(jobs, results):
-        bad = result["exit"] != 0 or not result["text"] or result["other_models"]
+        bad = (result["exit"] != 0 or result["status"] != "SUCCESS" or not result["text"]
+               or result["other_models"] or not result["models"])
         failed = failed or bool(bad)
         print(f"=== {sha} reviewer {reviewer}: exit {result['exit']} after {result['seconds']} s, "
               f"models {result['models']}")
         if bad:
-            print(f"    not usable: other models {result['other_models']}, stderr: {result['stderr']}")
+            print(f"    not usable: status {result['status']!r}, other models {result['other_models']}, "
+                  f"stderr: {result['stderr']}")
         print(result["text"] + "\n")
         if arguments.out:
             os.makedirs(arguments.out, exist_ok=True)
