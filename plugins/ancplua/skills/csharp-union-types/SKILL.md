@@ -80,6 +80,11 @@ The skill is self-contained. For ordinary use, read only the needed local refere
 - Switch on the union itself, not its object-valued `Value`. Prefer a **switch expression** covering every case, with a `null` arm wherever a default can arrive (see [Null and default](#null-and-default)). A catch-all `_` or `var` masks future cases. An external JSON discriminator is an open input and still needs unknown-value rejection.
 - Completeness diagnostics are warnings. Verify that `CS8509`, `CS8655` and `CS8846` fail the actual project build when completeness is required. A Roslyn test forcing warnings to errors does not establish production policy. None of them reports a missing `null` arm for an untracked default.
 - Switch **statements** lack that completeness guarantee. Removing their default arm can silently omit work, including serialization.
+- On SDK `11.0.100`, a `switch` **statement** over a union in which every section returns, `case null`
+  included, compiles without a diagnostic and throws `InvalidProgramException` in a Release build of a
+  non-async method. Debug builds, `async` methods, sections that `break`, a `default` section and switch
+  expressions run correctly (measured 2026-12-07 with a seven-variant repro). Until a newer SDK runs that
+  repro cleanly, end `case null:` with `break` and throw after the switch, or use a switch expression.
 - `default(U)` can contain null even when all cases are non-nullable. `U?` additionally has a nullable wrapper. Map null to a normal state only where "not set" is valid in the domain; an invalid default becomes `throw`, never a silent business state.
 - Typed patterns match contents. Untyped property/positional patterns and `var` match the wrapper. `u is { }` is not a contents-presence check on a struct union; use `u is not null`. `u is U` is not a presence check either: unless a case type can match `U`, it is error `CS8121`.
 - A declared union is a struct with object-backed storage and boxes value-type cases. Choose custom `[Union]` storage only for a concrete requirement. `HasValue`/`TryGetValue` enable non-boxing matching but do not eliminate allocations elsewhere. Measure performance claims.
