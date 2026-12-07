@@ -67,7 +67,8 @@ def summary(picked: dict, manifest: dict | None) -> str:
     else:
         lines += [
             "Download the `gemini-web-skills` artifact of this run. In Gemini Web, open Skills, then for each skill",
-            "below: the skill > More > Replace skill, and upload its `.zip`.",
+            "below: the skill > More > Replace skill, upload its `.zip`, then the skill > More > Install, because",
+            "Replace takes it out of Installed. Reload after about 10 seconds to see the change.",
             "",
             "| Skill | Files exported | Wrapped examples | Dangling links |",
             "| --- | ---: | ---: | ---: |",
