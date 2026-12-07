@@ -89,6 +89,24 @@ directly, and the Mac through skill sync. To make it part of this source:
   restart (`/reload-plugins` did not switch them on 2026-11-28 nor on 2026-12-07). Run `git pull --ff-only` in `~/RiderProjects/claude-skills` for agy, then
   start Claude Code once and run `python3 scripts/check_sync.py`.
 
+## Measuring whether a skill helps
+
+`scripts/trigger_test.py` checks that a skill loads; `scripts/ab_eval.py` checks that it improves the
+result. For each case in `evals/<skill>.json` it runs headless Claude Code twice with the same prompt:
+arm A without this plugin, arm B with it (`--plugin-dir`). Both arms hide personal settings and skills,
+switch the claude.ai sync and hooks off and deny shell, write and web tools; each run's start event
+proves the isolation, or the eval stops. The answer is graded objectively: patterns in its C# code, then
+a Release build and run of that code inside the case's harness, compared with the expected lines.
+
+```sh
+python3 scripts/ab_eval.py csharp-union-types --model sonnet --runs 2
+```
+
+Every run spends usage, so it runs on demand and not in CI. One run per arm is a sample; raise
+`--runs` before drawing a conclusion. A case states when it was written and what it depends on, such
+as a compiler bug that a later SDK fixes. The idea of comparing runs with and without a skill comes
+from Anthropic's skill-creator plugin and from `make eval` in `ANcpLua/ancplua-fprog`.
+
 ## Exporting skills for Gemini Web
 
 `plugins/ancplua/skills/` remains the single source. Measured on 2026-12-04, Gemini Web's skill
