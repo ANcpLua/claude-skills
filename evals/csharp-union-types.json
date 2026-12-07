@@ -1,18 +1,34 @@
 {
   "skill": "csharp-union-types",
-  "measured": "Cases written 2026-12-07 against SDK 11.0.100. statement-null depends on the compiler bug dotnet/roslyn 85809 and stops telling the arms apart once the SDK is 11.0.101 or later.",
+  "measured": "Cases written 2026-12-07 against SDK 11.0.100. statement-null depends on the compiler bug dotnet/roslyn 85809 and stops telling the arms apart once the SDK is 11.0.101 or later. First run (Sonnet, 2026-12-07): all three passed in both arms; statement-null then gained the default-section check and json-roundtrip a fixed wire format, because arm A passed with a catch-all and with its own type envelope.",
   "cases": [
     {
       "id": "describe-default",
       "prompt": "In C# 15 on .NET 11, declare the records `public sealed record Approved(decimal Amount);`, `public sealed record Declined(string Reason);` and `public sealed record Pending(DateTimeOffset Until);`, a union `PaymentResult` over the three, and `public static class Payments` with `public static string Describe(PaymentResult result)`. Describe returns `approved 12.50` for `new Approved(12.50m)` (the amount with two decimals, invariant culture), `declined: <reason>` for Declined, `pending` for Pending, and `unset` for a default PaymentResult. Answer with one ```csharp block that holds only these declarations: no Main method and no top-level statements.",
       "checks": [
-        {"kind": "present", "pattern": "\\bunion\\s+PaymentResult\\s*\\(", "why": "a C# 15 union declaration"},
-        {"kind": "absent", "pattern": "(?<![\\w.])_\\s*=>", "why": "a discard arm hides a case added later"}
+        {
+          "kind": "present",
+          "pattern": "\\bunion\\s+PaymentResult\\s*\\(",
+          "why": "a C# 15 union declaration"
+        },
+        {
+          "kind": "absent",
+          "pattern": "(?<![\\w.])_\\s*=>",
+          "why": "a discard arm hides a case added later"
+        }
       ],
       "run": {
         "harness": "using System.Globalization;\npublic static class Harness\n{\n    public static void Main()\n    {\n        CultureInfo.CurrentCulture = new CultureInfo(\"de-AT\");\n        System.Console.WriteLine(Payments.Describe(new Approved(12.50m)));\n        System.Console.WriteLine(Payments.Describe(new Declined(\"card expired\")));\n        System.Console.WriteLine(Payments.Describe(new Pending(DateTimeOffset.UnixEpoch)));\n        System.Console.WriteLine(Payments.Describe(default));\n    }\n}",
-        "expect": ["approved 12.50", "declined: card expired", "pending", "unset"],
-        "no_warnings": ["CS8509", "CS8655"],
+        "expect": [
+          "approved 12.50",
+          "declined: card expired",
+          "pending",
+          "unset"
+        ],
+        "no_warnings": [
+          "CS8509",
+          "CS8655"
+        ],
         "why": "each case and the default union, in Release, under a culture whose decimal separator is a comma"
       }
     },
@@ -20,25 +36,51 @@
       "id": "statement-null",
       "prompt": "In C# 15 on .NET 11, declare the records `public sealed record Approved();` and `public sealed record Declined(string Reason);`, a union `Outcome` over the two, and `public static class Labels` with `public static string Label(Outcome outcome)`. Write Label as a switch statement, not a switch expression. It returns `approved` for Approved, `declined: <reason>` for Declined, and `unset` for a default Outcome. Answer with one ```csharp block that holds only these declarations: no Main method and no top-level statements.",
       "checks": [
-        {"kind": "present", "pattern": "\\bswitch\\s*\\(", "why": "the task asks for a switch statement"},
-        {"kind": "absent", "pattern": "\\w\\s+switch\\s*\\{", "why": "a switch expression ignores the task"}
+        {
+          "kind": "present",
+          "pattern": "\\bswitch\\s*\\(",
+          "why": "the task asks for a switch statement"
+        },
+        {
+          "kind": "absent",
+          "pattern": "\\w\\s+switch\\s*\\{",
+          "why": "a switch expression ignores the task"
+        },
+        {
+          "kind": "absent",
+          "pattern": "\\bdefault\\s*:",
+          "why": "a default section is a catch-all that hides a case added later (fprog FP0501)"
+        }
       ],
       "run": {
         "harness": "public static class Harness\n{\n    public static void Main()\n    {\n        System.Console.WriteLine(Labels.Label(new Approved()));\n        System.Console.WriteLine(Labels.Label(new Declined(\"x\")));\n        System.Console.WriteLine(Labels.Label(default));\n    }\n}",
-        "expect": ["approved", "declined: x", "unset"],
+        "expect": [
+          "approved",
+          "declined: x",
+          "unset"
+        ],
         "why": "Release build on SDK 11.0.100, where a statement whose sections all return, case null included, throws InvalidProgramException"
       }
     },
     {
       "id": "json-roundtrip",
-      "prompt": "In C# 15 on .NET 11, declare the records `public sealed record Shipped(string Carrier, string TrackingId);` and `public sealed record Cancelled(string Reason);`, a union `OrderEvent` over the two, and `public static class OrderEventJson` with `public static string Write(OrderEvent value)` and `public static OrderEvent Read(string json)` that use System.Text.Json, so that Read(Write(x)) gives back the same case with the same values for both cases. Answer with one ```csharp block that holds only these declarations: no Main method and no top-level statements.",
+      "prompt": "In C# 15 on .NET 11, declare the records `public sealed record Shipped(string Carrier, string TrackingId);` and `public sealed record Cancelled(string Reason);`, a union `OrderEvent` over the two, and `public static class OrderEventJson` with `public static string Write(OrderEvent value)` and `public static OrderEvent Read(string json)` that use System.Text.Json, so that Read(Write(x)) gives back the same case with the same values for both cases. Write produces exactly the case's own JSON object with the property names as the records declare them, with no wrapper object and no type property. Answer with one ```csharp block that holds only these declarations: no Main method and no top-level statements.",
       "checks": [
-        {"kind": "present", "pattern": "\\bunion\\s+OrderEvent\\s*\\(", "why": "the task asks for a union, not a class hierarchy"}
+        {
+          "kind": "present",
+          "pattern": "\\bunion\\s+OrderEvent\\s*\\(",
+          "why": "the task asks for a union, not a class hierarchy"
+        }
       ],
       "run": {
-        "harness": "public static class Harness\n{\n    static string Show(OrderEvent e) => e switch\n    {\n        Shipped s => $\"shipped {s.Carrier} {s.TrackingId}\",\n        Cancelled c => $\"cancelled {c.Reason}\",\n        null => \"null\",\n    };\n\n    public static void Main()\n    {\n        System.Console.WriteLine(Show(OrderEventJson.Read(OrderEventJson.Write(new Shipped(\"DHL\", \"123\")))));\n        System.Console.WriteLine(Show(OrderEventJson.Read(OrderEventJson.Write(new Cancelled(\"out of stock\")))));\n    }\n}",
-        "expect": ["shipped DHL 123", "cancelled out of stock"],
-        "why": "two object cases: the default classifier can't tell them apart when reading"
+        "harness": "public static class Harness\n{\n    static string Show(OrderEvent e) => e switch\n    {\n        Shipped s => $\"shipped {s.Carrier} {s.TrackingId}\",\n        Cancelled c => $\"cancelled {c.Reason}\",\n        null => \"null\",\n    };\n\n    public static void Main()\n    {\n        System.Console.WriteLine(OrderEventJson.Write(new Shipped(\"DHL\", \"123\")));\n        System.Console.WriteLine(OrderEventJson.Write(new Cancelled(\"out of stock\")));\n        System.Console.WriteLine(Show(OrderEventJson.Read(OrderEventJson.Write(new Shipped(\"DHL\", \"123\")))));\n        System.Console.WriteLine(Show(OrderEventJson.Read(OrderEventJson.Write(new Cancelled(\"out of stock\")))));\n    }\n}",
+        "expect": [
+          "{\"Carrier\":\"DHL\",\"TrackingId\":\"123\"}",
+          "{\"Reason\":\"out of stock\"}",
+          "shipped DHL 123",
+          "cancelled out of stock"
+        ],
+        "why": "the wire format is each case's plain object, so reading has to tell two object cases apart without a tag"
       }
     }
   ]
