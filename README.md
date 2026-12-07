@@ -85,8 +85,8 @@ directly, and the Mac through skill sync. To make it part of this source:
   verifier.
 - Follow the `editing-instructions` skill for descriptions: the trigger comes first, at most
   1,024 characters, and only the six frontmatter keys of the Agent Skills spec.
-- Merge the pull request and tell Alexander at once, so they reload the open sessions
-  (`/reload-plugins`). Run `git pull --ff-only` in `~/RiderProjects/claude-skills` for agy, then
+- Merge the pull request and tell Alexander at once: open sessions keep the old skills until they
+  restart (`/reload-plugins` did not switch them on 2026-11-28 nor on 2026-12-07). Run `git pull --ff-only` in `~/RiderProjects/claude-skills` for agy, then
   start Claude Code once and run `python3 scripts/check_sync.py`.
 
 ## Exporting skills for Gemini Web

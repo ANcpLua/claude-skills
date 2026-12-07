@@ -183,8 +183,8 @@ repository yourself, for example in a cloud session:
 
 - `ANcpLua/claude-skills` and `ANcpLua/RefTrace` take a merged pull request. A ruleset refuses
   direct pushes there, because claude.ai syncs their marketplaces on a merge, not on a push. Whoever
-  merges tells Alexander at once, because open sessions keep the old skills until Alexander runs
-  `/reload-plugins` in each.
+  merges tells Alexander at once, because open sessions keep the old skills until they restart
+  (`/reload-plugins` did not switch a running session on 2026-11-28 nor on 2026-12-07).
 - Every other ANcpLua repository takes `main` after its gate, pushed at once, and no pull request.
   A pull request there waits for a merge click, and a commit left in one session's clone is
   invisible to every other session. On 2026-12-03 a cloud session that worked on a branch and

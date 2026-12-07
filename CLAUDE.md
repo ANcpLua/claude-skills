@@ -19,8 +19,10 @@ better than you found them.
   (2026-11-29 and 2026-12-01); direct pushes had not after 31 minutes (here, 2026-11-29) and
   15 minutes (`ANcpLua/RefTrace`, 2026-12-01). The README has the details. Raise `version` in
   `plugins/ancplua/.claude-plugin/plugin.json` whenever `plugins/ancplua` changes.
-- Whoever merges tells Alexander at once, because open sessions keep the old skills until
-  Alexander reloads them with `/reload-plugins`. Then run `git pull --ff-only` in
+- Whoever merges tells Alexander at once, because open sessions keep the old skills until they
+  restart; new sessions load the new version. `/reload-plugins` did not switch a running session to
+  a new synced version on 2026-11-28 nor on 2026-12-07 (Claude Code 2.1.337, with the new copy
+  already on disk). Then run `git pull --ff-only` in
   `~/RiderProjects/claude-skills`: agy reads these skills from that clone's files through
   `~/.gemini/config/skills.json` (read 2026-12-05), so a merge reaches agy only with that pull. For
   the same reason, edit on a branch in a worktree and leave that clone on a clean `main`.
