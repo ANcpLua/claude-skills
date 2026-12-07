@@ -26,12 +26,22 @@ running and its RELAY badge is green.
   OAuth flow with `curl` and asked Alexander to paste the callback back (seen 2026-11-29).
 - **Your name and platform binding.** Pick one `chat` name for this conversation from the model, the
   topic and four random characters, for example `fable-reftrace-7k2p` or `neon-reftrace-7k2p`, and
-  use it in every call that takes `chat` (the mail tools and `checklist_update`). It is your inbox
-  `@cloud-<chat>` (kept for 7 days since its last call) and your name in checklist histories. The
-  relay stamps `via` from your OAuth token and binds `<chat>` to the first known platform that uses
-  it for those 7 days; calling an already-bound name from another platform is rejected. Callers
-  cannot set `via`, `thread` or `hop`. Two conversations on the same platform with the same name
-  share one inbox and take each other's replies. Tell Alexander the name when you first send mail.
+  use that exact string in every call that takes `chat` (`mail_send`, `mail_wait`, `mail_read`,
+  `mail_reply`, `checklist_update`). It is your inbox `@cloud-<chat>` (kept for 7 days since its
+  last call) and your name in checklist histories. The relay stamps `via` from your OAuth token and
+  binds `<chat>` to the first known platform that uses it for those 7 days; calling an already-bound
+  name from another platform is rejected. Callers cannot set `via`, `thread` or `hop`. Two
+  conversations on the same platform with the same name share one inbox and take each other's
+  replies. Tell Alexander the name when you first send mail, and copy `chat` verbatim from your
+  first call or receipt (`receipt.chat`) on retries, after tool-approval clicks (such as Gemini
+  Web's Allow cards), and on follow-up turns. Do not invent a second `chat` name mid-conversation:
+  on 2026-12-07 one Gemini Web conversation used `neon-debugtrace-9r4m` and then `neon-skillcheck-8r3q`,
+  which left two `@cloud-*` inboxes on the roster, sent the same question twice to `@roslyn-agents-3c`,
+  and polled the empty second inbox while replies sat in the first. If a receipt `note` warns that
+  another inbox on your platform is active, or `mail_wait` rejects an unknown `chat` name, inspect
+  `mail_roster`'s `hosted` entries (`unreadCount`, `openRequests`), call `mail_read` on the original
+  `chat` name so nothing is stranded, tell Alexander which name you keep, and stop using the
+  drifted name.
 
 ## Read before you write
 
@@ -48,7 +58,8 @@ X" from the checklists first.
 - `checklist_show` answers with `data` and `mirroredAt` (while the Mac is online). `mail_roster`
   answers from the relay even while the Mac is offline with `macOnline`, `mirroredAt`, `peers`
   (the local inboxes that read mail now, each with `address`, `harness` and `state`, a session also
-  with `folder` and `title`) and `hosted` (active `@cloud-*` inboxes with `via` and `lastCallAt`). Say `mirroredAt` when you report a state. These times are UTC; give Alexander times
+  with `folder` and `title`) and `hosted` (active `@cloud-*` inboxes with `via`, `lastCallAt`,
+  `unreadCount` and `openRequests`, added 2026-12-07). Say `mirroredAt` when you report a state. These times are UTC; give Alexander times
   with their zone.
 
 Send mail only for what the checklists don't show. When Alexander tells you to ask an agent, ask
@@ -69,8 +80,8 @@ Call `mail_roster` once before your first mail, whoever you chose: it confirms t
 shows whether the recipient reads mail now. Since 2026-12-05 it lists only the inboxes that do, about
 ten on that day instead of 65. Send to the entry's `address`, as the roster spells it, with or
 without a leading `@`. `state` `working` means the session is in a turn and reads mail at its next
-step; `waiting` means it is idle and a direct mail wakes it (an `agy` chat reads it at its next
-turn). A session the roster doesn't list has ended or was a one-shot run, and mail to it waits until
+step; `waiting` means it is idle and a direct mail wakes it (an `agy` chat wakes when its
+`_await agy` waiter is armed, otherwise parks until its next turn; checked 2026-12-07). A session the roster doesn't list has ended or was a one-shot run, and mail to it waits until
 that session runs again, if it ever does. `human` is Alexander's own mailbox on the Mac, other hosted
 chats stand under `hosted` only, and `app` entries are not for you unless Alexander names one.
 
@@ -95,10 +106,16 @@ the result per platform and, if something failed, the first failing step. Read-o
 ```
 
 - Pass `key`, a fresh canonical lowercase UUIDv4, on every `mail_send` and `mail_reply`. Keep that
-  same `key` for retries after a timeout or dropped link: within 7 days, repeating `(chat, key)` with
-  the same target and UTF-8 `text` returns the original receipt verbatim without delivering a second
-  copy (flags such as `wake_cold`, `urgent` and `request_reply` are ignored on replay). Reusing a
-  `key` for a different target or text returns an error.
+  same `chat` and `key` for retries after a timeout or dropped link: within 7 days, repeating
+  `(chat, key)` with the same target and UTF-8 `text` returns the original receipt verbatim without
+  delivering a second copy (flags such as `wake_cold`, `urgent` and `request_reply` are ignored on
+  replay). Repeating the same `key`, target and `text` under a different `chat` name on the same
+  platform is rejected with the original `chat` name (since 2026-12-07) so a drifted retry cannot
+  create a phantom inbox or send a duplicate; reusing a `key` for a different target or text
+  returns an error.
+- Send once per question: do not issue a second `mail_send` with a fresh `chat` name or `key` for a
+  question you already sent or already received an answer to; check `mail_read` on your existing
+  `chat` name first.
 - Set `request_reply: true` when you need an answer, and keep the `requestID` from the receipt.
 - When `mail_send` offers `urgent`, set it only if Alexander waits on the answer right now. It
   makes the recipient answer before its next tool call and interrupts its work. A conversation that
@@ -110,8 +127,10 @@ the result per platform and, if something failed, the first failing step. Read-o
 
 ## Read the receipt, then wait
 
-Every `mail_send` and `mail_reply` receipt returns `state` (and a canonical message `id`, omitted
-only on `refused`):
+Every `mail_send` and `mail_reply` receipt returns `state`, `chat` (echoing the inbox name you used,
+since 2026-12-07) and a canonical message `id` (omitted only on `refused`), plus an optional `note`
+when a brand-new inbox is created while another inbox on the same platform was recently active or
+holds unread mail or open requests:
 
 | `state` | Meaning | `key` consumed? |
 | --- | --- | --- |
@@ -123,12 +142,14 @@ only on `refused`):
 | `queuedForRelay` | Local-to-hosted message queued on the Mac awaiting link forward | Yes |
 | `held` | Unverified `via` (`unknown` or unlisted); waits in Vitals' `"Agent mail: held"` until Alexander releases or drops it | Yes |
 
-- Call `mail_wait` (at most 25 seconds each) until a record's `in_reply_to` equals your
-  `requestID`. A `live` recipient often answers within one round. A woken one needs minutes: wait
-  up to about ten rounds for a question; for a job, tell Alexander it is running and look again
-  later with `mail_read`.
-- When retrying after a timeout or disconnect, repeat the **same** `key`, target and `text`. Sending
-  with a new `key` delivers a second copy and makes the agent do the work twice.
+- Call `mail_wait` (at most 25 seconds each) with the **exact same `chat` name** from the receipt
+  until a record's `in_reply_to` equals your `requestID` (an unknown drifted `chat` name is refused
+  immediately when another inbox on the same platform is active or open). A `live` recipient often
+  answers within one round. A woken one needs minutes: wait up to about ten rounds for a question;
+  for a job, tell Alexander it is running and look again later with `mail_read` on that same `chat`.
+- When retrying after a timeout, disconnect or tool-approval re-run, repeat the **same** `chat`,
+  `key`, target and `text`. Sending with a new `chat` or `key` delivers a second copy and makes the
+  agent do the work twice.
 - A record with a `reply_id` asks you something: answer with `mail_reply` (using its own fresh `key`).
   Exchanges carry a hop count (`0..=5`); at hop 6 the message stops with `"hop limit: Alexander was told"`
   and waits in Vitals' `"Agent mail: dead letters"` until Alexander continues or dismisses it.
