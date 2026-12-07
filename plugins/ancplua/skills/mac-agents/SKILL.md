@@ -205,7 +205,10 @@ repository yourself, for example in a cloud session:
 - `ANcpLua/claude-skills` and `ANcpLua/RefTrace` take a merged pull request. A ruleset refuses
   direct pushes there, because claude.ai syncs their marketplaces on a merge, not on a push. Whoever
   merges tells Alexander at once, because open sessions keep the old skills until they restart
-  (`/reload-plugins` did not switch a running session on 2026-11-28 nor on 2026-12-07).
+  (`/reload-plugins` did not switch a running session on 2026-11-28 nor on 2026-12-07). On the Mac,
+  the local clone gets `git pull --ff-only` for agy, and changed Gemini Web skills are replaced
+  through the Mac skill `gemini-web-skill-sync` (Claude in Chrome; `agy` mails a Claude Code
+  session with `Report to:`).
 - Every other ANcpLua repository takes `main` after its gate, pushed at once, and no pull request.
   A pull request there waits for a merge click, and a commit left in one session's clone is
   invisible to every other session. On 2026-12-03 a cloud session that worked on a branch and
@@ -217,11 +220,14 @@ repository yourself, for example in a cloud session:
   agents see it. It is a note, not Alexander's steering, so send a mail as well when an agent has to
   act on it.
 - Tick or untick an item only when Alexander tells you to. An agent ticks its own work.
-- When a line needs Alexander (a decision, a sign-in, a check only they can make), start it with
-  `Human:` and say the one thing to do, for example `Human: choose the release day`. Vitals collects
-  these lines from every checklist under **Waiting for you**, so Alexander sees them without
-  opening each list. A record or a result does not start that way. `checklist_show` returns
-  `forHuman` on every item (Vitals 74d6c14, 2026-11-30).
+- Add a `Human:` line only for what stays Alexander's: money, messages or public posts outside
+  `github.com/ANcpLua` in Alexander's own voice, `~/Desktop`, a device prompt or pasted secret
+  (Touch ID, passkey, 2FA code, macOS privacy prompt, client secret), or a product goal or taste
+  fork, for example `Human: confirm the passkey prompt in Chrome for the GitHub App`. Choices an
+  agent can make on its own stay agent lines under Vollmacht. Vitals collects `Human:` lines from
+  every checklist under **Waiting for you**, so Alexander sees them without opening each list. A
+  record, result or agent decision does not start that way. `checklist_show` returns `forHuman` on
+  every item (Vitals 74d6c14, 2026-11-30).
 - `checklist_update` with `assign_human` and the item's ID hands an existing item to Alexander.
   `assign_agents` hands one back; use it only when Alexander tells you to. Each new item for
   Alexander shows a banner and plays a sound on their Mac, so hand over only what they really have to

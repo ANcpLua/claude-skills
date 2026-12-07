@@ -86,8 +86,11 @@ directly, and the Mac through skill sync. To make it part of this source:
 - Follow the `editing-instructions` skill for descriptions: the trigger comes first, at most
   1,024 characters, and only the six frontmatter keys of the Agent Skills spec.
 - Merge the pull request and tell Alexander at once: open sessions keep the old skills until they
-  restart (`/reload-plugins` did not switch them on 2026-11-28 nor on 2026-12-07). Run `git pull --ff-only` in `~/RiderProjects/claude-skills` for agy, then
-  start Claude Code once and run `python3 scripts/check_sync.py`.
+  restart (`/reload-plugins` did not switch them on 2026-11-28 nor on 2026-12-07). Run
+  `git pull --ff-only` in `~/RiderProjects/claude-skills` for agy, start Claude Code once and run
+  `python3 scripts/check_sync.py`, and if a skill Gemini Web holds changed, sync it with the Mac
+  skill `gemini-web-skill-sync` (Claude in Chrome; `agy` mails a Claude Code session with
+  `Report to:`).
 
 ## Measuring whether a skill helps
 
@@ -141,6 +144,13 @@ only PDF, CSV, PY, TXT and MD files and folders. It reported "Upload successful"
 description and instructions of `SKILL.md` on `main`. Replace also moves the skill from Installed to All,
 so Gemini stops using it: install it again with the skill's More > Install. The list shows either change
 only after about 10 seconds and a reload. Measured on 2026-12-07 on the six installed skills of this plugin.
+On the Mac, an agent with Claude in Chrome runs those Replace and Install clicks through the Mac skill
+`gemini-web-skill-sync` (dotfiles `home/dot_claude/skills/gemini-web-skill-sync`), which exports the
+local clones, hashes what Gemini Web holds from inside its page, replaces only stale skills and verifies
+the hashes; `agy` has no browser, so Neon mails a Claude Code session with `Report to:`. Measured
+2026-12-08: `gemini-web-skill-sync` found 2 of 8 installed skills stale and replaced and re-installed both,
+and uploaded a new skill (`document-requests`) through Create > Upload + Save skill, which installed
+directly without a separate Install click.
 `scripts/gemini_web_changed.py` picks the skills; a change to the export itself, or
 `gh workflow run gemini-web-export.yml`, exports all of them. A new skill must be added to
 `DEFAULT_SKILLS` or `EXCLUDED_SKILLS` in `scripts/export_gemini_web.py`; a unit test fails until it is.
@@ -165,5 +175,6 @@ would trigger and then fail.
 | `agent-messaging` | dotfiles `src/skills/agent-messaging` | `~/.local/bin/agent-mail`, its SQLite mailbox, local hooks |
 | `clean-build-artifacts` | dotfiles `src/skills/clean-build-artifacts` | Local checkouts under `~/RiderProjects` |
 | `pair-sessions` | dotfiles `home/dot_claude/skills/pair-sessions` | Other agent sessions on the same Mac |
+| `gemini-web-connector`, `gemini-web-skill-sync` | dotfiles `home/dot_claude/skills/` | Claude in Chrome on this Mac (Gemini Web custom connectors and skill uploads) |
 | `vitals-checklist`, `vitals-keys` | `ANcpLua/vitals` `skills/` | The `vitals` CLI and the menu app |
 | `debug-trace` | `ANcpLua/RefTrace` marketplace | Already on the account as its own plugin |

@@ -66,9 +66,13 @@ def summary(picked: dict, manifest: dict | None) -> str:
         lines.append("No Gemini Web skill changed, so nothing needs replacing in Gemini.")
     else:
         lines += [
-            "Download the `gemini-web-skills` artifact of this run. In Gemini Web, open Skills, then for each skill",
-            "below: the skill > More > Replace skill, upload its `.zip`, then the skill > More > Install, because",
-            "Replace takes it out of Installed. Reload after about 10 seconds to see the change.",
+            "On Alexander's Mac, a Claude Code session with Claude in Chrome syncs these via the Mac skill",
+            "`gemini-web-skill-sync` (it hashes Gemini Web's installed copies, replaces only stale ones, and",
+            "verifies; `agy` mails a Claude Code session with `Report to:`).",
+            "",
+            "Manual fallback: download the `gemini-web-skills` artifact of this run. In Gemini Web, open Skills,",
+            "then for each skill below: the skill > More > Replace skill, upload its `.zip`, then the skill >",
+            "More > Install, because Replace takes it out of Installed. Reload after about 10 seconds to see the change.",
             "",
             "| Skill | Files exported | Wrapped examples | Dangling links |",
             "| --- | ---: | ---: | ---: |",

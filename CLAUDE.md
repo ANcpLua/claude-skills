@@ -24,8 +24,11 @@ better than you found them.
   a new synced version on 2026-11-28 nor on 2026-12-07 (Claude Code 2.1.337, with the new copy
   already on disk). Then run `git pull --ff-only` in
   `~/RiderProjects/claude-skills`: agy reads these skills from that clone's files through
-  `~/.gemini/config/skills.json` (read 2026-12-05), so a merge reaches agy only with that pull. For
-  the same reason, edit on a branch in a worktree and leave that clone on a clean `main`.
+  `~/.gemini/config/skills.json` (read 2026-12-08), so a merge reaches agy only with that pull. For
+  the same reason, edit on a branch in a worktree and leave that clone on a clean `main`. When a
+  skill Gemini Web holds changed, replace and install it there through the Mac skill
+  `gemini-web-skill-sync` (which uses Claude in Chrome; `agy` has no browser, so Neon mails a
+  Claude Code session with `Report to:`).
 - A skill folder is self-contained: `SKILL.md`, its references, examples and scripts, and the
   verifier that proves them. It works as an ordinary directory copy, with no other files from this
   repository.
