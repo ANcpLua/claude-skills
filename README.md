@@ -15,9 +15,9 @@ syncs the plugin from this repository, and every Claude surface loads it from th
 | `react-bits` | When and how to use Alexander's React Bits Pro (Ultimate) license: site fit, public-repo license boundary, Agent Kit mapping, static-surface and byte-budget gates, and local `bunx` setup |
 | `editing-instructions` | Writing AGENTS.md, CLAUDE.md, skills and their descriptions |
 | `writing-documents` | Writing documents people read (specs, decision records, proposals, guides) as Markdown in the repository that owns the topic |
-| `mac-agents` | Reaching the Claude agents on the Mac from a claude.ai chat, Cowork or a cloud session through the Mac agents connector: checklists first, the right recipient, a request that stands alone, waiting, and what a request may set in motion |
+| `mac-agents` | Reaching the agents on Alexander's Mac (Claude Code sessions and local Neon) from a claude.ai chat, Cowork, a cloud session or Gemini Web through the Mac agents / Agents Relay connector: checklists first, the right recipient, a request that stands alone, waiting, and what a request may set in motion |
 | `agent-outbox` | A queue of requests in an artifact's database on claude.ai that survives the Mac being off: adding a request, claiming it so that exactly one agent has it, claim deadlines, and giving up after three attempts |
-| `document-requests` | Having a Claude Code session on the Mac write a feature spec, PRD or ADR that a claude.ai chat, Cowork or a cloud session asks for through the Mac agents connector, and show it as an artifact |
+| `document-requests` | Having a local Claude Code or `agy` session on the Mac write a feature spec, PRD or ADR requested from a claude.ai chat, Cowork, a cloud session or Gemini Web through the Mac agents / Agents Relay connector, and publish it as a private artifact (on Claude surfaces) |
 | `grill-me` | Questioning Alexander about a plan, design or rule set in rounds of questions with a recommended answer each (AskUserQuestion boxes in Claude Code), until both sides understand it the same way; decisions are written down only after Alexander confirms |
 | `competitive-review` | Two Gemini 4 Neon reviewers at thinking level LOW review the day's commits for redundant logic, parameter drift and dead code, each told that it competes for a promotion; runs on the Mac only |
 
@@ -156,8 +156,9 @@ the changes to `skills/doc-coauthoring` and decide whether `writing-documents` s
 
 ## Not in this repository
 
-Skills that depend on this Mac's tools stay with those tools and load only in Claude Code on the
-Mac. In a cloud session or in chat they would trigger and then fail.
+Skills that depend on this Mac's tools stay with those tools and load only on the Mac (in Claude
+Code and, via `~/.gemini/config/skills.json`, in `agy`). In a cloud session or in web chat they
+would trigger and then fail.
 
 | Skill | Owner | Depends on |
 | --- | --- | --- |
