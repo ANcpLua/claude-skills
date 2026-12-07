@@ -88,6 +88,7 @@ class SummaryTests(unittest.TestCase):
         text = changed.summary(picked, manifest)
         self.assertIn("| `mstest` | 20 of 42 | 2 | 0 |", text)
         self.assertIn("Replace skill", text)
+        self.assertIn("More > Install", text)
         self.assertIn("- `use-railway`: needs the CLI", text)
         self.assertIn("- `new-skill`", text)
 
