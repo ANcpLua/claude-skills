@@ -44,6 +44,9 @@ better than you found them.
   the newest stable one on nuget.org (`scripts/check_pinned_versions.py`, MSTest for now): recheck the
   skill against the new version, then raise the pin. `gh workflow run verify.yml` runs all of them on demand, for example
   after raising the pinned SDK.
+- To learn whether a skill improves results, add cases to `evals/<skill>.json` and run
+  `python3 scripts/ab_eval.py <skill>` (arm A without the plugin, arm B with it, graded by Release builds
+  and patterns). It spends usage on every run, so it runs on demand, not in CI.
 - Descriptions follow the `editing-instructions` skill: the trigger comes first, at most 1,024
   characters, and only the frontmatter keys of the Agent Skills spec. After changing one, run
   `python3 scripts/trigger_test.py` and keep its cases in step with the skills.
