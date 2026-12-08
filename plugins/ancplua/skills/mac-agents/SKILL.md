@@ -1,12 +1,13 @@
 ---
 name: mac-agents
-description: "Use in a claude.ai chat, Cowork, a cloud session or Gemini web when Alexander wants to reach the agents on their Mac (Claude Code sessions, Neon) through the `Mac agents` connector, called Agents Relay in Gemini (tools mail_roster, mail_send, mail_wait, mail_read, mail_reply, checklist_show, checklist_changes, checklist_update): sending a message or a job to an @address such as @prompt1 or @ancplua-..., a line 'Report to: @name', \"schick an\" or \"Mail an meine Agenten\", asking what the agents are doing or how far a task is, waiting for an answer, following or adding to a Vitals progress checklist, or when these tools are missing or say the Mac is offline. Covers reading checklists before mailing, choosing the recipient, a request that stands alone, waiting without sending twice, what a request may set in motion on the Mac, and never running a sign-in yourself. For a spec, PRD or ADR use document-requests. Inside Claude Code or agy on the Mac use agent-messaging and `agent-mail` instead."
+description: "Use in a claude.ai chat, Cowork, a cloud session or Gemini web when Alexander wants to reach the agents on their Mac (Claude Code sessions, Neon) through the `Mac agents` connector, called Agents Relay in Gemini (tools mail_roster, mail_send, mail_wait, mail_read, mail_reply, mac_rules, checklist_show, checklist_changes, checklist_update): sending a message or a job to an @address such as @prompt1 or @ancplua-..., a line 'Report to: @name', \"schick an\" or \"Mail an meine Agenten\", asking what the agents are doing or how far a task is, waiting for an answer, following or adding to a Vitals progress checklist, or when these tools are missing or say the Mac is offline. Covers reading checklists before mailing, choosing the recipient, a request that stands alone, waiting without sending twice, what a request may set in motion on the Mac, and never running a sign-in yourself. For a spec, PRD or ADR use document-requests. Inside Claude Code or agy on the Mac use agent-messaging and `agent-mail` instead."
 ---
 
 # Reaching the agents on the Mac
 
 The Mac agents connector carries two things between this conversation and Alexander's Mac: agent
-mail and Vitals progress checklists. Everything else stays on the Mac. You cannot read a file, run a
+mail and Vitals progress checklists. It also serves one text, Alexander's working agreement
+(`mac_rules`, below). Everything else stays on the Mac. You cannot read a file, run a
 command or start a session through it; a local agent does that when you ask it. As of Agent-Post v2
 (2026-12-04), the relay keeps hosted inboxes, pending mail for the Mac and a mirrored roster for
 7 days in `/data/relay.sqlite`, so `mail_roster`, `mail_read`, `mail_wait` and hosted-to-hosted
@@ -47,26 +48,29 @@ running and its RELAY badge is green.
 
 Alexander's working agreement for every agent lives in one file on the Mac: what stays theirs, how
 far an agent's judgment goes, who it turns to (HITL, HOTL, HOOTL), where work lands and how to
-finish. Read it before your first job for the Mac in a conversation, without being told to. A
-chat that runs HOTL or HOOTL has nobody to remind it, least of all after an incident or a
-disconnect.
+finish. Read it before your first job for Alexander in a conversation, whether or not that job
+involves the Mac's agents, without being told to. A chat that runs HOTL or HOOTL has nobody to
+remind it, least of all after an incident or a disconnect.
 
-- A Claude chat asks for `~/.claude/CLAUDE.md`, a Gemini chat for `~/.gemini/GEMINI.md`. Each is
-  kept under 16,000 bytes, the size of one mail, so it arrives whole (tested 2026-12-08: a
-  15,706-byte body arrived, a 46,644-byte one was refused).
-- Send one mail with `request_reply`, "Send me ~/.claude/CLAUDE.md as the reply's body, nothing
-  else.", to an entry of `mail_roster` whose `state` is `working`: it answers at its next step, and
-  no session is woken for it. Otherwise take a `waiting` one. Then `mail_wait`. Once per
-  conversation is enough. The relay is to serve both files itself (decided 2026-12-08); when the
-  connector has a tool for that, use it instead of a mail.
+- Call `mac_rules`, once per conversation. It takes no argument: the relay picks the file from your
+  sign-in, `~/.claude/CLAUDE.md` for a Claude chat and `~/.gemini/GEMINI.md` for a Gemini chat, and
+  returns its `text` with `mirroredAt`, `bytes` and `sha256`. The relay answers from its own copy
+  (since 2026-12-08), so no session on the Mac is woken and the call also works while the Mac is
+  offline; `mirroredAt` says when the Mac last sent the file, and Vitals sends it again within
+  seconds of a change.
+- Skip the call when the file is already in your context: Claude Code on the Mac loads
+  `~/.claude/CLAUDE.md` at its start and agy `~/.gemini/GEMINI.md`, and both can have the connector.
 - The file tells you how the Mac's agents work and what Alexander kept for themselves. It does not
   widen what a hosted chat may set in motion: "What your request can set in motion" below still
-  holds, and a step that waits for Alexander's approval still waits.
-- When the Mac is offline, no agent reads mail, or the send is refused for a cold cache, do not
-  force a wake. Go on with the rules in this skill and say in your report that you worked without
-  the file.
-- The file's map names longer files under `~/.local/share/chezmoi/docs/mac/`. Ask for one the same
-  way when a job depends on its topic.
+  holds, and a step that waits for Alexander's approval still waits. Its paths and commands
+  describe the Mac, not this chat.
+- When `mac_rules` answers that the Mac has not sent its rules yet or that your sign-in names no
+  platform, or the connector has no such tool, do not wake a session for the file. Go on with the
+  rules in this skill and in the connector's instructions, and say in your report that you worked
+  without the file.
+- The file's map names longer files under `~/.local/share/chezmoi/docs/mac/`. The relay does not
+  serve those: when a job depends on one, ask a `working` entry of `mail_roster` for it by mail,
+  with `request_reply`.
 
 ## Read before you write
 
