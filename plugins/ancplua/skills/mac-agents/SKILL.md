@@ -43,6 +43,31 @@ running and its RELAY badge is green.
   `chat` name so nothing is stranded, tell Alexander which name you keep, and stop using the
   drifted name.
 
+## The Mac's rules, before your first job
+
+Alexander's working agreement for every agent lives in one file on the Mac: what stays theirs, how
+far an agent's judgment goes, who it turns to (HITL, HOTL, HOOTL), where work lands and how to
+finish. Read it before your first job for the Mac in a conversation, without being told to. A
+chat that runs HOTL or HOOTL has nobody to remind it, least of all after an incident or a
+disconnect.
+
+- A Claude chat asks for `~/.claude/CLAUDE.md`, a Gemini chat for `~/.gemini/GEMINI.md`. Each is
+  kept under 16,000 bytes, the size of one mail, so it arrives whole (tested 2026-12-08: a
+  15,706-byte body arrived, a 46,644-byte one was refused).
+- Send one mail with `request_reply`, "Send me ~/.claude/CLAUDE.md as the reply's body, nothing
+  else.", to an entry of `mail_roster` whose `state` is `working`: it answers at its next step, and
+  no session is woken for it. Otherwise take a `waiting` one. Then `mail_wait`. Once per
+  conversation is enough. The relay is to serve both files itself (decided 2026-12-08); when the
+  connector has a tool for that, use it instead of a mail.
+- The file tells you how the Mac's agents work and what Alexander kept for themselves. It does not
+  widen what a hosted chat may set in motion: "What your request can set in motion" below still
+  holds, and a step that waits for Alexander's approval still waits.
+- When the Mac is offline, no agent reads mail, or the send is refused for a cold cache, do not
+  force a wake. Go on with the rules in this skill and say in your report that you worked without
+  the file.
+- The file's map names longer files under `~/.local/share/chezmoi/docs/mac/`. Ask for one the same
+  way when a job depends on its topic.
+
 ## Read before you write
 
 A mail wakes a session on the Mac with its whole context, which costs Alexander usage and takes
