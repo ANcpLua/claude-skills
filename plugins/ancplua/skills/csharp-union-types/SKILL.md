@@ -37,7 +37,7 @@ public union Outcome(Approved, Declined, Pending);
 // no outcome
 ```
 
-Built with zero warnings and run on SDK 11.0.100; it is the same program as `union.cs` in the csharp-15 harness.
+Built with zero warnings and run on SDK 11.0.101; it is the same program as `union.cs` in the csharp-15 harness.
 
 ### Null and default
 
@@ -70,7 +70,7 @@ The skill is self-contained. For ordinary use, read only the needed local refere
 ## Establish the compiler and contract
 
 1. Inspect the owning project, `global.json`, inherited build properties and installed SDK. Do not change framework or language version without an upgrade request.
-2. On the verified SDK `11.0.100` (the .NET 11 release), C# 15 is the default language version for `net11.0`, so unions need no `LangVersion` setting; `15.0` also works. Earlier previews required `preview`; do not add it for unions, and leave an existing setting unless an upgrade is requested. C# 15 is supported only on .NET 11 and later; the bundled polyfills (`UnionAttribute.cs` and `IUnion.cs` for unions, `IsClosedTypeAttribute.cs` for `closed`) let older targets compile, which Microsoft does not support. Without `IsClosedTypeAttribute.cs`, `closed` on `net10.0` fails with `CS0656`.
+2. On the verified SDK `11.0.101` (the .NET 11.0.1 release), C# 15 is the default language version for `net11.0`, so unions need no `LangVersion` setting; `15.0` also works. Earlier previews required `preview`; do not add it for unions, and leave an existing setting unless an upgrade is requested. C# 15 is supported only on .NET 11 and later; the bundled polyfills (`UnionAttribute.cs` and `IUnion.cs` for unions, `IsClosedTypeAttribute.cs` for `closed`) let older targets compile, which Microsoft does not support. Without `IsClosedTypeAttribute.cs`, `closed` on `net10.0` fails with `CS0656`.
    Distinguish the SDK compiler, the active language version and any separately referenced `Microsoft.CodeAnalysis.CSharp` package. An older Roslyn package or IDE language service can lack `LanguageVersion.CSharp15` even when the SDK builds C# 15 successfully. The NuGet packages `Microsoft.CodeAnalysis.Common` and `Microsoft.CodeAnalysis.CSharp` 5.9.0, for example, have neither `LanguageVersion.CSharp15` nor `ITypeSymbol.UnionCaseTypes`, and mark their union and closed-type APIs experimental; 5.12.0 has all of them. Read [Roslyn API versions](references/union-reference.md#roslyn-api-versions) before writing an analyzer or generator. Use `#error version` temporarily to identify the compiler/language used by a build; inspect package versions separately for in-process compilation.
 3. Identify the authoritative model and serializer. For TypeSpec or another generator, edit that source and regenerate. Never edit generated C# by hand. Separate wire and persistence models only for an explicit compatibility or storage requirement.
 4. Before changing serialization, record the discriminator, null representation, numeric encoding and canonical ordering. Preserve persisted bytes and hashes unless a migration is intended.
@@ -80,12 +80,6 @@ The skill is self-contained. For ordinary use, read only the needed local refere
 - Switch on the union itself, not its object-valued `Value`. Prefer a **switch expression** covering every case, with a `null` arm wherever a default can arrive (see [Null and default](#null-and-default)). A catch-all `_` or `var` masks future cases. An external JSON discriminator is an open input and still needs unknown-value rejection.
 - Completeness diagnostics are warnings. Verify that `CS8509`, `CS8655` and `CS8846` fail the actual project build when completeness is required. A Roslyn test forcing warnings to errors does not establish production policy. None of them reports a missing `null` arm for an untracked default.
 - Switch **statements** lack that completeness guarantee. Removing their default arm can silently omit work, including serialization.
-- On SDK `11.0.100`, a `switch` **statement** over a union or a `closed` hierarchy in which every section
-  returns, `case null` included, compiles without a diagnostic and throws `InvalidProgramException` in a
-  Release build: the IL branches past the end of the method. Debug builds, sections that `break`, a
-  `default` section and switch expressions run correctly, and `async` methods only with runtime async off.
-  It is dotnet/roslyn issue 85809, fixed upstream and backported for SDK `11.0.101` (measured 2026-12-07).
-  On `11.0.100`, end `case null:` with `break` and throw after the switch, or use a switch expression.
 - `default(U)` can contain null even when all cases are non-nullable. `U?` additionally has a nullable wrapper. Map null to a normal state only where "not set" is valid in the domain; an invalid default becomes `throw`, never a silent business state.
 - Typed patterns match contents. Untyped property/positional patterns and `var` match the wrapper. `u is { }` is not a contents-presence check on a struct union; use `u is not null`. `u is U` is not a presence check either: unless a case type can match `U`, it is error `CS8121`.
 - A declared union is a struct with object-backed storage and boxes value-type cases. Choose custom `[Union]` storage only for a concrete requirement. `HasValue`/`TryGetValue` enable non-boxing matching but do not eliminate allocations elsewhere. Measure performance claims.

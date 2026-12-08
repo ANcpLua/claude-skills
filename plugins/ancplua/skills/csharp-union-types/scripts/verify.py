@@ -16,7 +16,7 @@ import tempfile
 from check_links import check as check_links
 
 
-SDK = "11.0.100"
+SDK = "11.0.101"
 PACKAGE = Path(__file__).resolve().parents[1]
 
 # Printed by verification/Examples/JsonExamples.cs under JIT and NativeAOT.
