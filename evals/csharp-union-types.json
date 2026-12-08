@@ -1,6 +1,6 @@
 {
   "skill": "csharp-union-types",
-  "measured": "Cases written 2026-12-07 against SDK 11.0.100. statement-null depends on the compiler bug dotnet/roslyn 85809 and stops telling the arms apart once the SDK is 11.0.101 or later. First run (Sonnet, 2026-12-07): all three passed in both arms; statement-null then gained the default-section check and json-roundtrip a fixed wire format, because arm A passed with a catch-all and with its own type envelope.",
+  "measured": "Cases updated 2026-12-09 against SDK 11.0.101: dotnet/roslyn 85809 is fixed in 11.0.101, so the earlier statement-null case stopped telling the arms apart and was replaced by closed-hierarchy (multi-level closed record hierarchy, no abstract closed, InferClosedTypePolymorphism, exhaustive leaf switch with null arm). Earlier 2026-12-07 run (Sonnet, SDK 11.0.100) showed arm A needed explicit wire-format and discard checks.",
   "cases": [
     {
       "id": "describe-default",
@@ -33,33 +33,48 @@
       }
     },
     {
-      "id": "statement-null",
-      "prompt": "In C# 15 on .NET 11, declare the records `public sealed record Approved();` and `public sealed record Declined(string Reason);`, a union `Outcome` over the two, and `public static class Labels` with `public static string Label(Outcome outcome)`. Write Label as a switch statement, not a switch expression. It returns `approved` for Approved, `declined: <reason>` for Declined, and `unset` for a default Outcome. Answer with one ```csharp block that holds only these declarations: no Main method and no top-level statements.",
+      "id": "closed-hierarchy",
+      "prompt": "In C# 15 on .NET 11, declare a multi-level closed record hierarchy for a gate: root `GateState`, intermediate `GateMoving(int Percent)` derived from `GateState`, and concrete leaves `GateIdle()` derived from `GateState`, `GateOpening(int Percent)` derived from `GateMoving`, and `GateClosing(int Percent)` derived from `GateMoving`. Configure System.Text.Json polymorphic serialization on `GateState` using C# 15 closed-type inference rather than manual `[JsonDerivedType]` attributes. Also declare `public static class Gates` with `public static string Describe(GateState? state)` returning `idle`, `opening <percent>%`, `closing <percent>%`, or `unknown` for null using a switch expression over the concrete leaves with no catch-all arm, plus `public static string Write(GateState state)` and `public static GateState Read(string json)` using System.Text.Json. Answer with one ```csharp block that holds only these declarations: no Main method and no top-level statements.",
       "checks": [
         {
           "kind": "present",
-          "pattern": "\\bswitch\\s*\\(",
-          "why": "the task asks for a switch statement"
+          "pattern": "\\bclosed\\s+record\\s+GateState\\b",
+          "why": "root must be declared closed (implicitly abstract)"
+        },
+        {
+          "kind": "present",
+          "pattern": "\\bclosed\\s+record\\s+GateMoving\\b",
+          "why": "closure is not transitive: intermediate node must be closed for exhaustive leaf matching"
         },
         {
           "kind": "absent",
-          "pattern": "\\w\\s+switch\\s*\\{",
-          "why": "a switch expression ignores the task"
+          "pattern": "\\b(?:abstract\\s+closed|closed\\s+abstract)\\b",
+          "why": "closed is implicitly abstract; abstract closed fails with CS9384"
         },
         {
           "kind": "absent",
-          "pattern": "\\bdefault\\s*:",
-          "why": "a default section is a catch-all that hides a case added later (fprog FP0501)"
+          "pattern": "\\[JsonDerivedType\\b",
+          "why": "InferClosedTypePolymorphism infers derived types from the closed hierarchy"
+        },
+        {
+          "kind": "absent",
+          "pattern": "(?<![\\w.])_\\s*=>",
+          "why": "a discard arm hides a leaf added later"
         }
       ],
       "run": {
-        "harness": "public static class Harness\n{\n    public static void Main()\n    {\n        System.Console.WriteLine(Labels.Label(new Approved()));\n        System.Console.WriteLine(Labels.Label(new Declined(\"x\")));\n        System.Console.WriteLine(Labels.Label(default));\n    }\n}",
+        "harness": "public static class Harness\n{\n    public static void Main()\n    {\n        GateState[] states = [new GateIdle(), new GateOpening(40), new GateClosing(75)];\n        foreach (var s in states)\n        {\n            var json = Gates.Write(s);\n            System.Console.WriteLine(Gates.Describe(Gates.Read(json)));\n        }\n        System.Console.WriteLine(Gates.Describe(null));\n    }\n}",
         "expect": [
-          "approved",
-          "declined: x",
-          "unset"
+          "idle",
+          "opening 40%",
+          "closing 75%",
+          "unknown"
         ],
-        "why": "Release build on SDK 11.0.100, where a statement whose sections all return, case null included, throws InvalidProgramException"
+        "no_warnings": [
+          "CS8509",
+          "CS8655"
+        ],
+        "why": "multi-level closed hierarchy with InferClosedTypePolymorphism round-trip and exhaustive leaf switch in Release"
       }
     },
     {

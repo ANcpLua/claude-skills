@@ -37,10 +37,10 @@ better than you found them.
   test the working tree with `claude --plugin-dir plugins/ancplua` on a prompt that should load the
   skill you changed, and on one that should not.
 - After changing a skill with buildable examples, run its verifier from the skill folder with SDK
-  11.0.100: `csharp-15/verify.py`, `csharp-union-types/scripts/verify.py` and
+  11.0.101: `csharp-15/verify.py`, `csharp-union-types/scripts/verify.py` and
   `mstest-assertions/scripts/verify_examples.py`. `dotnet-package-api/verify.py` needs network access
   to nuget.org and to `ANcpLua/dotnet-api-notes`. `mstest/scripts/verify_capabilities.py` takes its
-  versions as arguments (CI passes MSTest 4.5.3, SDK 11.0.100, `net11.0`, `--hosting --native-aot`);
+  versions as arguments (CI passes MSTest 4.5.3, SDK 11.0.101, `net11.0`, `--hosting --native-aot`);
   give it `--output` outside the repository.
 - CI runs a skill's verifier only when that skill's folder or `.github/workflows/verify.yml` changed,
   and all of them every Monday. The Monday run also fails when a pinned package version is no longer

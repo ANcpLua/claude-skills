@@ -93,7 +93,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6
         with:
-          dotnet-version: 11.0.100
+          dotnet-version: 11.0.101
       - name: Build and run every example in SKILL.md
         run: python3 verify.py
 
@@ -129,7 +129,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6
         with:
-          dotnet-version: 11.0.100
+          dotnet-version: 11.0.101
       - name: Run the commands in SKILL.md against nuget.org and the notes repository
         run: python3 verify.py
 
@@ -145,12 +145,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6
         with:
-          dotnet-version: 11.0.100
+          dotnet-version: 11.0.101
       - name: Install the NativeAOT toolchain
         run: sudo apt-get update && sudo apt-get install -y clang zlib1g-dev
       - name: Verify runner policies, hosting and published consumers
         run: >
-          python3 scripts/verify_capabilities.py --mstest-sdk 4.5.3 --dotnet-sdk 11.0.100
+          python3 scripts/verify_capabilities.py --mstest-sdk 4.5.3 --dotnet-sdk 11.0.101
           --target-framework net11.0 --hosting --native-aot --output "$RUNNER_TEMP/mstest-evidence"
 
   mstest-assertions:
