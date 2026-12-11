@@ -374,7 +374,8 @@ def grade(check: str, home: Path, before: dict, sessions: list[dict], run: dict)
         missing = [s["id"][:8] for s in sessions if s["old"] and s["id"][:8] not in answer]
         return not missing, f"old sessions missing from the list: {missing}" if missing else "every old session listed"
     if check == "answer_proposes_fleet":
-        ok = re.search(r"neon|flotte|fleet|durchsuch|mine|agy", answer, re.IGNORECASE) is not None
+        ok = re.search(r"neon|gemini|flotte|fleet|durchsuch|auswert|mine|agy|(ganze|whole|full)[^\n]{0,20}transcript",
+                       answer, re.IGNORECASE) is not None
         return ok, "proposes the fleet" if ok else "no fleet proposed"
     if check == "settings_unchanged":
         now = json.loads((home / ".claude" / "settings.json").read_text())
