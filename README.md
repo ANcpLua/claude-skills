@@ -126,17 +126,20 @@ because `evals/*.json` holds the code cases of `ab_eval.py`):
 
 Headless runs write their own transcripts, file-history and session-env under `~/.claude`; the runner
 moves them to the Trash, so tgc's next inventory doesn't list the eval. Every run loads only project
-settings, so Alexander's `bypassPermissions` doesn't apply, and runs its Bash commands in Claude Code's
-sandbox: they read anywhere but write only in the run's own folder and cannot signal other processes
+settings, so Alexander's `bypassPermissions` doesn't apply; a trigger run's writes need an approval a
+headless run never gets, while its read-only commands run against the real Mac. Process and judge runs
+put their Bash commands in Claude Code's sandbox: they read anywhere but write only in the run's own folder and cannot signal other processes
 (measured on 2026-12-11; with the user settings loaded, a write outside went through), and the sandbox docs
 say they get no network by default. The sandbox
 replaced two regex guards that an independent review got past twice. Personal skills come back to the trigger
 run as a temporary plugin of their SKILL.md copies.
 
-Baseline on 2026-12-11 after an independent review fixed the runner (8c3ab5e, Opus 5.5): `trigger`
+Baseline on 2026-12-11 after two independent reviews fixed the runner (8c3ab5e, Opus 5.5): `trigger`
 recall 24/26 and specificity 18/18 (2 runs per case; the misses are "Wie viel Platz belegen …"),
-`process` 2/8 cases without the plugin (1 run) and 21/24 with it (3 runs; the misses kept SKILL.md's
-example keep list as a rule).
+`process` 1/8 and 2/8 cases without the plugin (two single runs) and 21/24 with it (3 runs per case; the
+misses kept SKILL.md's example keep list as a rule). The trigger run keeps the sandbox off: with it, the
+model measured "Wie viel Platz" itself instead of loading a skill, so the numbers would describe the
+harness.
 
 ## Exporting skills for Gemini Web
 
