@@ -146,6 +146,26 @@ misses kept SKILL.md's example keep list as a rule). The trigger run keeps the s
 model measured "Wie viel Platz" itself instead of loading a skill, so the numbers would describe the
 harness.
 
+The hillclimb of 2026-12-11 (Opus 5.5 orchestrating, Gemini 4 Neon xhigh chats) ran each round on the same
+order over 8 of Alexander's real sessions, 10-20 days old. Arm A was Opus without the skill, its fleet briefed
+by Opus itself. A blind `judge` scored every round per session by Alexander's rule; a later round was checked
+against its own start time (`--cutoff-b`). Net is the findings that hold minus those that do not:
+
+| round (version) | net vs arm A | not holding vs arm A |
+| --- | --- | --- |
+| base (v1.10.2) | 36 vs 53 | 1 vs 6 |
+| 3: rendered transcript, four kinds of finding (v1.10.7) | 39 vs 54 | 1 vs 6 |
+| 4: reject only what is kept or false, low worth marked (v1.10.8) | 78 vs 61 | 7 vs 3 |
+| 5: also reject what was decided or is gone (v1.10.9), 4 of the 8 sessions | 43 vs 39 | 0 vs 1 |
+
+Rounds 1 and 2 fixed what `process` and `trigger` caught. In round 3's first three sessions, 14 of the 16
+holding findings only arm A had stood in round 3's own rejected lists. Round 4 found more
+than arm A but reported recorded decisions and archived things as defects. Round 5 kept round 4's yield
+(41 vs 40 on the same sessions) and was as precise as the base. With the skill, a fleet started 30-40 s after the
+order against 3 min without it, and the chats of rounds 4 and 5 reported 10-20 min after the order. The regression check of
+v1.10.9 gave trigger recall 26/26 and specificity 18/18, and `process` 16/16. A held-out set that the tuning agent
+never read scored the same on the base and on v1.10.9: trigger 6/6 and 6/6, `process` 4/4.
+
 ## Exporting skills for Gemini Web
 
 `plugins/ancplua/skills/` remains the single source. Measured on 2026-12-04, Gemini Web's skill
