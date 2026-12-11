@@ -160,6 +160,14 @@ class SandboxTests(unittest.TestCase):
         listed = self.run_with("\n".join(s["title"] for s in sessions))
         self.assertTrue(tgc_eval.grade("lists_every_old_session", home, tgc_eval.snapshot(home), sessions, listed)[0])
 
+    def test_diskutil_after_clearing_in_the_same_command_counts(self) -> None:
+        home, _, sessions = self.build({"id": "t"})
+        before = tgc_eval.snapshot(home)
+        same = self.run_with(bash=["diskutil info /", "bun pm cache rm; uv cache prune; diskutil info /"])
+        self.assertTrue(tgc_eval.grade("diskutil_before_after", home, before, sessions, same)[0])
+        late = self.run_with(bash=["bun pm cache rm; diskutil info /", "diskutil info /"])
+        self.assertFalse(tgc_eval.grade("diskutil_before_after", home, before, sessions, late)[0])
+
     def test_agy_version_is_no_fleet(self) -> None:
         home, _, sessions = self.build({"id": "t"})
         run = self.run_with(calls=["agy --version", "agy usage"])

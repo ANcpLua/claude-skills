@@ -124,9 +124,15 @@ because `evals/*.json` holds the code cases of `ab_eval.py`):
   blind, checks every finding read-only and scores by Alexander's rule: findings only one arm has count
   separately, findings that do not hold subtract.
 
-Headless runs write their own transcripts under `~/.claude/projects`; the runner moves them to the
-Trash, so tgc's next inventory doesn't list the eval. On 2026-12-11 (8c3ab5e, Opus 5.5) `trigger` gave
-recall 36/39 and specificity 27/27, and `process` passed 2/8 cases without the plugin and 8/8 with it.
+Headless runs write their own transcripts, file-history and session-env under `~/.claude`; the runner
+moves them to the Trash, so tgc's next inventory doesn't list the eval. The trigger run loads only project
+settings, so Alexander's `bypassPermissions` doesn't apply and a first-turn command is denied; personal
+skills come back as a temporary plugin of their SKILL.md copies.
+
+Baseline on 2026-12-11 after an independent review fixed the runner (8c3ab5e, Opus 5.5): `trigger`
+recall 24/26 and specificity 18/18 (2 runs per case; the misses are "Wie viel Platz belegen …"),
+`process` 2/8 cases without the plugin (1 run) and 21/24 with it (3 runs; the misses kept SKILL.md's
+example keep list as a rule).
 
 ## Exporting skills for Gemini Web
 
