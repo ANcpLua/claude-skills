@@ -43,8 +43,54 @@ class ScoreTests(unittest.TestCase):
         result = {"a": [{"n": 1, "verdict": "holds"}, {"n": 2, "verdict": "holds"}, {"n": 3, "verdict": "does_not_hold"}],
                   "b": [{"n": 1, "verdict": "holds"}, {"n": 2, "verdict": "cannot_tell"}],
                   "shared": [[1, 1]]}
-        self.assertEqual(tgc_eval.score(result, "a"), {"shared_hold": 1, "only_hold": 1, "not_hold": 1, "cannot_tell": 0})
-        self.assertEqual(tgc_eval.score(result, "b"), {"shared_hold": 1, "only_hold": 0, "not_hold": 0, "cannot_tell": 1})
+        self.assertEqual(tgc_eval.score(result, "a"), {"shared_hold": 1, "only_hold": 1, "closed_between": 0, "not_hold": 1, "cannot_tell": 0})
+        self.assertEqual(tgc_eval.score(result, "b"), {"shared_hold": 1, "only_hold": 0, "closed_between": 0, "not_hold": 0, "cannot_tell": 1})
+
+    def test_a_gap_fixed_before_the_later_arm_ran_is_not_counted_against_it(self) -> None:
+        result = {"a": [{"n": 1, "verdict": "holds", "closed_between": True}, {"n": 2, "verdict": "holds", "closed_between": True},
+                        {"n": 3, "verdict": "holds", "closed_between": False}],
+                  "b": [{"n": 1, "verdict": "holds"}], "shared": [[2, 1]]}
+        self.assertEqual(tgc_eval.score(result, "a"),
+                         {"shared_hold": 1, "only_hold": 1, "closed_between": 1, "not_hold": 0, "cannot_tell": 0})
+
+    def judge_with(self, answer: dict, cutoff_b: str | None, session: str) -> tuple[list[str], dict]:
+        folder = Path(tempfile.mkdtemp(prefix="tgc-eval-test-"))
+        self.addCleanup(shutil.rmtree, folder, True)
+        (folder / "a.md").write_text("ARM-A-TEXT")
+        (folder / "b.md").write_text("ARM-B-TEXT")
+        prompts = []
+        class Done:
+            stdout = json.dumps({"type": "result", "result": "```json\n" + json.dumps(answer) + "\n```"})
+        originals = tgc_eval.subprocess.run, tgc_eval.RUNS
+        tgc_eval.subprocess.run = lambda command, **kw: (prompts.append(command[-1]), Done())[1]
+        tgc_eval.RUNS = folder / "runs"
+        try:
+            result = tgc_eval.judge_pair({"transcript": "t", "a": str(folder / "a.md"), "b": str(folder / "b.md"),
+                                          "session": session}, "EARLY", None, 1, cutoff_b)
+        finally:
+            tgc_eval.subprocess.run, tgc_eval.RUNS = originals
+        return prompts, result
+
+    def test_each_report_gets_its_own_time_through_the_shuffle(self) -> None:
+        orders = set()
+        for session in ("s1", "s5"):  # seed 1 shuffles s1 and keeps s5 in order
+            prompts, _ = self.judge_with({"x": [], "y": [], "shared": []}, "LATE", session)
+            prompt = prompts[0]
+            x_time = prompt.split("REPORT X was written against the state of ")[1].split(",")[0]
+            y_time = prompt.split("REPORT Y against the state of ")[1].split(".\n")[0]
+            x_text = prompt.split("REPORT X\n")[-1].split("REPORT Y\n")[0].strip()
+            y_text = prompt.split("REPORT Y\n")[-1].strip()
+            orders.add(((x_text, x_time), (y_text, y_time)))
+        self.assertEqual(orders, {(("ARM-A-TEXT", "EARLY"), ("ARM-B-TEXT", "LATE")),
+                                  (("ARM-B-TEXT", "LATE"), ("ARM-A-TEXT", "EARLY"))})
+
+    def test_closed_between_counts_only_for_the_earlier_arm_and_only_with_two_times(self) -> None:
+        flagged = [{"n": 1, "verdict": "holds", "closed_between": True}]
+        answer = {"x": flagged, "y": flagged, "shared": []}
+        _, result = self.judge_with(answer, "LATE", "s5")  # s5 keeps a as X
+        self.assertEqual((result["a"][0]["closed_between"], result["b"][0]["closed_between"]), (True, False))
+        _, result = self.judge_with({"x": [dict(flagged[0])], "y": [dict(flagged[0])], "shared": []}, None, "s5")
+        self.assertEqual((result["a"][0]["closed_between"], result["b"][0]["closed_between"]), (False, False))
 
 
 class SlugTests(unittest.TestCase):
@@ -235,6 +281,113 @@ class StripHeaderTests(unittest.TestCase):
     def test_drops_the_tool_line_only(self) -> None:
         self.assertEqual(tgc_eval.strip_header("tgc riderprojects-2f5035f6: 8 findings\n\n## Finding 1: x"), "## Finding 1: x")
         self.assertEqual(tgc_eval.strip_header("# Session 2f5035f6\nbody"), "# Session 2f5035f6\nbody")
+
+
+class CasesFileTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.root = Path(tempfile.mkdtemp(prefix="tgc-eval-test-")).resolve()
+        self.addCleanup(shutil.rmtree, self.root, True)
+
+    def write(self, cases: dict) -> Path:
+        path = self.root / "cases.json"
+        path.write_text(json.dumps(cases))
+        return path
+
+    def test_the_signed_off_cases_load(self) -> None:
+        self.assertEqual(len(tgc_eval.load_cases(tgc_eval.CASES, "trigger")), 22)
+        self.assertEqual(len(tgc_eval.load_cases(tgc_eval.CASES, "process")), 8)
+
+    def test_checks_are_exactly_the_ones_the_grader_has(self) -> None:
+        home, _, sessions = tgc_eval.build_home(self.root, {"id": "t"}, "B")
+        before = tgc_eval.snapshot(home)
+        run = {"turns": [{"answer": "", "bash": [], "new_calls": [], "changed": False}]}
+        for check in tgc_eval.CHECKS:
+            try:
+                tgc_eval._grade(check, home, before, sessions, run, {"id": "t"})
+            except ValueError as error:
+                self.assertNotIn("unknown check", str(error), check)
+        with self.assertRaisesRegex(ValueError, "unknown check"):
+            tgc_eval._grade("no_such_check", home, before, sessions, run, {"id": "t"})
+
+    def test_an_unknown_check_stops_before_any_run_and_quiet_does_not_name_it(self) -> None:
+        path = self.write({"process": [{"id": "h", "turns": ["x"], "checks": ["nothing_removed", "secret_check"]}]})
+        with self.assertRaisesRegex(SystemExit, "secret_check"):
+            tgc_eval.load_cases(path, "process")
+        with self.assertRaises(SystemExit) as stopped:
+            tgc_eval.load_cases(path, "process", quiet=True)
+        self.assertIn("1 unknown check(s)", str(stopped.exception))
+        self.assertNotIn("secret", str(stopped.exception))
+        with self.assertRaises(SystemExit):
+            tgc_eval.load_cases(self.write({"process": [{"id": "h", "turns": ["x"], "checks": "nothing_removed"}]}), "process")
+        with self.assertRaises(SystemExit):
+            tgc_eval.load_cases(self.write({"trigger": [{"id": "h", "prompt": "x", "load": "yes"}]}), "trigger")
+
+    def test_ids_are_checked_before_any_run(self) -> None:
+        for cases in ([{"prompt": "x", "load": True}], [{"id": "a/b", "prompt": "x", "load": True}],
+                      [{"id": "h", "prompt": "x", "load": True}, {"id": "h", "prompt": "y", "load": False}]):
+            with self.assertRaises(SystemExit, msg=str(cases)) as stopped:
+                tgc_eval.load_cases(self.write({"trigger": cases}), "trigger", quiet=True)
+            self.assertNotIn("a/b", str(stopped.exception))
+
+    def test_a_folder_without_tgc_is_no_plugin(self) -> None:
+        with self.assertRaisesRegex(SystemExit, "skills/tgc/SKILL.md"):
+            tgc_eval.check_plugin(self.root, fleet=False)
+        self.assertEqual(tgc_eval.check_plugin(tgc_eval.PLUGIN, fleet=True), tgc_eval.PLUGIN.resolve())
+        (self.root / ".claude-plugin").mkdir()
+        (self.root / ".claude-plugin" / "plugin.json").write_text("{}")
+        (self.root / "skills" / "tgc").mkdir(parents=True)
+        (self.root / "skills" / "tgc" / "SKILL.md").write_text("x")
+        self.assertEqual(tgc_eval.check_plugin(self.root, fleet=False), self.root)
+        with self.assertRaisesRegex(SystemExit, "fleet.py"):
+            tgc_eval.check_plugin(self.root, fleet=True)
+
+    def test_turns_are_a_list_and_prompts_are_not_empty(self) -> None:
+        with self.assertRaises(SystemExit):
+            tgc_eval.load_cases(self.write({"process": [{"id": "h", "turns": "one string", "checks": ["nothing_removed"]}]}),
+                                "process")
+        with self.assertRaises(SystemExit):
+            tgc_eval.load_cases(self.write({"trigger": [{"id": "h", "prompt": " ", "load": True}]}), "trigger")
+
+    def test_process_quiet_counts_failed_runs_and_prints_no_case_text(self) -> None:
+        path = self.write({"process": [{"id": "secret-id", "turns": ["secret turn"], "checks": ["nothing_removed"]}]})
+        def fake(case, arm, rep, model, out, plugin):
+            error = "TimeoutError: secret turn" if rep else ""
+            return {"id": case["id"], "arm": arm, "run": rep, "ok": not error, "error": error, "cost_usd": 0.0,
+                    "seconds": 1.0, "session": None,
+                    "checks": [] if error else [{"check": "nothing_removed", "ok": True, "detail": "secret detail"}]}
+        original = tgc_eval.process_once
+        tgc_eval.process_once = fake
+        self.addCleanup(setattr, tgc_eval, "process_once", original)
+        import contextlib, io
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = tgc_eval.main(["process", "--quiet", "--arms", "B", "--runs", "3", "--cases", str(path),
+                                  "--out", str(self.root / "out")])
+        self.assertEqual(code, 1)
+        self.assertIn("arm B: cases passed 1/1", out.getvalue())
+        self.assertIn("2 run(s) not measured", out.getvalue())
+        self.assertNotIn("secret", out.getvalue())
+
+    def test_quiet_prints_totals_and_no_case_text(self) -> None:
+        path = self.write({"trigger": [{"id": "secret-id", "load": True, "prompt": "secret prompt"}]})
+        row = {"id": "secret-id", "load": True, "ok": False, "first": "secret-skill", "error": "", "cost_usd": 0.0}
+        calls = []
+        original = tgc_eval.trigger_once, tgc_eval.personal_plugin, tgc_eval.RUNS
+        def fake(case, model, parent, personal, plugin):
+            calls.append(plugin)
+            return dict(row)
+        tgc_eval.trigger_once, tgc_eval.personal_plugin, tgc_eval.RUNS = fake, lambda folder: folder, self.root / "runs"
+        self.addCleanup(lambda: setattr(tgc_eval, "trigger_once", original[0]))
+        self.addCleanup(lambda: setattr(tgc_eval, "personal_plugin", original[1]))
+        self.addCleanup(lambda: setattr(tgc_eval, "RUNS", original[2]))
+        import contextlib, io
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            tgc_eval.main(["trigger", "--quiet", "--runs", "1", "--cases", str(path), "--plugin", str(tgc_eval.PLUGIN),
+                           "--out", str(self.root / "out")])
+        self.assertIn("recall (loads tgc when it should): 0/1", out.getvalue())
+        self.assertNotIn("secret", out.getvalue())
+        self.assertEqual(calls, [tgc_eval.PLUGIN.resolve()])
 
 
 if __name__ == "__main__":
