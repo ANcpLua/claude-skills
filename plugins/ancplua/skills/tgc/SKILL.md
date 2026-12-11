@@ -1,6 +1,6 @@
 ---
 name: tgc
-description: Use when Alexander types /tgc, asks an agent about memory (what Claude or the agents keep between sessions, old session transcripts, cleanupPeriodDays), or wants caches, build output or old Claude Code transcripts on the Mac checked or cleared - words like tgc, tmux garbage collect, clear caches, Cache leeren, aufräumen, cleanup, disk full, Speicher voll, bin obj, memory, Gedächtnis, alte Sessions, transcripts. Inventories caches and old transcripts, starts one Gemini 4 Neon chat (agy, xhigh, bypass permissions) per old transcript in a tmux session to mine it for what is still worth keeping, judges and forwards the findings, and deletes transcripts only on Alexander's word. Mac only (tmux, agy on Alexander's Google sign-in). For bin/obj alone use clean-build-artifacts; for a Neon review of commits use competitive-review; for two sessions checking one result use pair-sessions.
+description: Use when Alexander types /tgc, asks an agent about memory (what Claude or the agents keep between sessions, old session transcripts, cleanupPeriodDays), or wants caches, build output or old Claude Code transcripts on the Mac checked, measured or cleared - words like tgc, tmux garbage collect, clear caches, Cache leeren, aufräumen, cleanup, disk full, Speicher voll, wie viel Platz, bin obj, memory, Gedächtnis, alte Sessions, transcripts. Inventories caches and old transcripts, starts one Gemini 4 Neon chat (agy, xhigh, bypass permissions) per old transcript in a tmux session to mine it for what is still worth keeping, judges and forwards the findings, and deletes transcripts only on Alexander's word. Mac only (tmux, agy on Alexander's Google sign-in). For bin/obj alone use clean-build-artifacts; for a Neon review of commits use competitive-review; for two sessions checking one result use pair-sessions.
 ---
 
 # tgc: tmux garbage collect
@@ -31,9 +31,11 @@ Alexander wants every list before anything is deleted, and transcripts go only o
 that an owner's command refills may be cleared once the inventory was shown.
 
 1. **Inventory, read-only.** `python3 -B fleet.py caches`, the `clean-build-artifacts` helper's `plan` for each
-   checkout under `~/RiderProjects`, and `python3 -B fleet.py transcripts --days 15 --keep nami --keep vitals ...`
-   (a `--keep` text matches the project folder or the session's working folder). Show Alexander the transcripts
-   grouped by project with their size; they pick which go to the fleet.
+   checkout under `~/RiderProjects`, and `python3 -B fleet.py transcripts --days 15`, with `--keep TEXT` only for
+   projects Alexander names in this run (a `--keep` text matches the project folder or the session's working
+   folder). On 2026-12-11 they kept nami, vitals, dotfiles and RefTrace; that was their word that day, not a
+   default: an eval run the same day took it as one and left two old RefTrace sessions out of the list. Show
+   Alexander the transcripts grouped by project with their size; they pick which go to the fleet.
 2. **Start the fleet before anything else long**: the chats take the longest, and everything below runs while they
    work. `python3 -B fleet.py prepare RUN --report-to @ADDRESS --session ID ...` writes one prompt per transcript
    into `~/.local/state/tgc/RUN/NAME/`, then `python3 -B fleet.py start RUN` opens one tmux window per prompt.
@@ -103,5 +105,8 @@ that an owner's command refills may be cleared once the inventory was shown.
   ignores case and reads `_` as `-`), and a window gets no `TMUX`, through which one chat could type into another.
   A review on 2026-12-11 showed in a temporary home that a tampered `meta.json` sent any folder to the Trash;
   `verify.py` now plants such a file, a dirty tmux server and look-alike conversations.
-- **Size:** one chat per transcript. Nine at once ran on 2026-12-11. Plan the fleet by the transcripts, not by
-  quota: Neon's allowance on the sign-in did not bind that day. `start` prints what `agy usage` reports.
+- **Size:** one chat per transcript. Nine at once ran on 2026-12-11 without touching the five-hour Gemini limit.
+  Later that day 23 chats at xhigh at once (16 of an eval, 7 fixing findings) took it from 40 % to 0 % in
+  13 minutes, and every chat stalled until the reset an hour later. Before `start`, read `agy usage` (`start`
+  prints it) and `tmux ls` on the default and the `tgc` socket: run one fleet at a time, and send fewer
+  transcripts when the five-hour limit is low.
