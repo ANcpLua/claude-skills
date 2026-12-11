@@ -63,7 +63,8 @@ that an owner's command refills may be cleared once the inventory was shown.
   `pip3 cache purge`, `brew cleanup`, `mise cache prune`. A cache whose tool is no longer installed (npm, pnpm, Yarn
   that day) goes to `~/.Trash`. Leave caches whose owner you can't find, `~/Downloads`, `~/Desktop`, Claude.app's
   `vm_bundles` (12 GB, Cowork's VM) and the Chrome profile.
-- Clearing NuGet's 14 GB means a long restore for every repository; do it when asked or when a restore is broken.
+- Clear NuGet's 14 GB only when Alexander names NuGet or a restore is broken: refilling it means a long restore for
+  every repository. "Leer die Caches" does not name it (Alexander, 2026-12-11).
 - Rider's `caches`, `index` and `resharper-host` (1.5 GB) go only while Rider is closed (`pgrep -f
   Rider.app/Contents` prints nothing); keep `LocalHistory`. A Claude Code session started in Rider's terminal ends when
   Rider quits, so such a session can't close Rider for this.
