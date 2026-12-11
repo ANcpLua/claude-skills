@@ -91,9 +91,11 @@ def wait_for(cond, seconds: float = 10.0) -> bool:
 def pure(fleet) -> None:
     check(fleet.slug("ANcpLua.NET.Sdk") == "ancplua-net-sdk", "slug folds dots and case")
     check(fleet.fold("\n\na\n\n\nb\n\n") == ["a", "", "b"], "fold keeps one blank between blocks, none at the ends")
-    trusted = ["/Users/x/riderprojects", "/Users/x"]
+    trusted = ["/Users/x/riderprojects/vitals", "/Users/x/RiderProjects", "/Users/x"]
     check(fleet.workspace("/Users/x/RiderProjects/csharp15", trusted, "/Users/x") == "/Users/x/RiderProjects",
-          "workspace climbs to the nearest trusted parent, case-insensitively")
+          "workspace climbs to the nearest trusted parent")
+    check(fleet.workspace("/Users/x/RiderProjects/vitals", trusted, "/Users/x") == "/Users/x/RiderProjects",
+          "a differently cased entry doesn't count, as in agy: it climbs to the exact parent")
     check(fleet.workspace("/private/tmp/y", trusted, "/Users/x") == "/Users/x", "workspace falls back to home")
     env = fleet.clean_env({"CLAUDE_CODE_SESSION": "1", "ANTIGRAVITY_X": "1", "GEMINI_API_KEY": "k",
                            "ANTHROPIC_API_KEY": "k", "TMUX": "s", "PATH": "/bin"})

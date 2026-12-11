@@ -210,12 +210,13 @@ def workspace(cwd: str, trusted: Iterable[str], home: str) -> str:
     """The folder a chat starts in: the session's own folder or its nearest parent that agy trusts, else home.
 
     agy 1.5.28 stops a new chat at a trust question in a folder outside trustedWorkspaces, also with
-    --dangerously-skip-permissions (2026-12-11). Paths compare case-insensitively, as on APFS, because the list
-    holds both /Users/x/riderprojects and /Users/x/RiderProjects."""
-    known = {t.rstrip("/").casefold() for t in trusted}
+    --dangerously-skip-permissions (2026-12-11), and it compares paths exactly: an eval run of 2026-12-11 had its
+    vitals chat stop at that question because the list held .../riderprojects/vitals while the chat ran in
+    .../RiderProjects/vitals. So only an exact entry counts, and a differently cased one climbs on to a parent."""
+    known = {t.rstrip("/") for t in trusted}
     path = Path(cwd) if cwd else None
     while path is not None and str(path) not in ("/", ""):
-        if str(path).casefold() in known:
+        if str(path) in known:
             return str(path)
         path = path.parent if path.parent != path else None
     return home

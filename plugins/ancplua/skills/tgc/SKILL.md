@@ -99,7 +99,8 @@ that an owner's command refills may be cleared once the inventory was shown.
   with. `verify.py` plants all of these and checks that none arrives.
 - **Trust question:** agy stops a new chat at "Do you trust the contents of this project?" in a folder outside
   `trustedWorkspaces` of `~/.gemini/antigravity-cli/settings.json`, bypass or not. `prepare` therefore starts each
-  chat in the transcript's folder or its nearest trusted parent, compared case-insensitively.
+  chat in the transcript's folder or its nearest trusted parent. agy compares the paths exactly, so does `prepare`:
+  a lowercase `.../riderprojects/vitals` entry left an eval chat at the question on 2026-12-11.
 - **A chat that exits** keeps its window (`remain-on-exit`, set in the same tmux call as the window; set by a second
   call, a chat that exits at once takes the window and its session with it). tmux's exit notice scrolls the screen
   by one line, so `peek` reads some history too.
