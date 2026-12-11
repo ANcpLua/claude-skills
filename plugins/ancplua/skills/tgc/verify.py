@@ -177,6 +177,7 @@ def integration(fleet, home: Path) -> None:
     check(prompt.startswith(f"tgc run run1, chat {m['1']['name']}: "), "the prompt opens with the run's marker")
     check(prompt.rstrip().endswith("Report to: @orchestrator") and "subagents" in prompt and "first ask" in prompt,
           "the prompt ends with Report to and names the sidecar folder and the asks")
+    check("<<'EOF'" in prompt, "the prompt has the chats mail through a quoted heredoc")
     check(str(run_folder / m["1"]["name"] / "work" / "report.md") in prompt and "## Finding N: <title>" in prompt,
           "the prompt puts the report inside the chat's work folder and fixes the finding headings")
 

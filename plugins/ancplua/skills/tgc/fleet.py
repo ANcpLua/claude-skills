@@ -111,7 +111,8 @@ nothing, however small. Do not move or delete the transcript. Alexander decides 
 with modelProvider, no claude-opus, no `vitals keys`, nothing from ~/.config/vitals. A helper run, if you need one, \
 is `neon -p` with its defaults.
 - Mail nobody but {report_to}. If you are stuck or need help, ask: agent-mail send --request-reply '{report_to}' \
-'<question>'.
+'<question>'. Send every mail through a quoted heredoc, `agent-mail send '{report_to}' <<'EOF'` ... `EOF`: inside \
+double quotes the shell runs backticks as commands, and a mail of 2026-12-11 lost every word in backticks that way.
 - Report: write the full report to {report_file}, its first line `tgc {name}: N findings` or \
 `tgc {name}: nothing found`, then the findings as above. Then send one direct agent-mail to {report_to}: the same \
 first line, one line per finding with its title, and the report file's path. The file has no length limit; a mail \
