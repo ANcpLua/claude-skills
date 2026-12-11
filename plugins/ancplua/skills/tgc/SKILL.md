@@ -102,9 +102,12 @@ that an owner's command refills may be cleared once the inventory was shown.
   end, or an announced follow-up never done). It reads the rendering whole, first to last line in sections, cites
   `[L<n>]` with a verbatim quote of at most 300 characters, gives each finding a practical example and today's state,
   and lists `## Checked and rejected` candidates, each only because an equal or better form is kept today (its
-  path:line) or because it is false (the line or command that shows it); low worth is marked, not dropped. In the
-  blind judgement of round 3 (2026-12-11), 14 of the 16 holding findings only the skill-less arm had stood in the
-  skill's own rejected lists, dropped as "already documented" or "transient detail". In a blind judgement of 2026-12-11
+  path:line; other words count, a missing number, case or step doesn't), because it is false (the line or command
+  that shows it), or because it was decided or is gone (the commit or line); low worth is marked, not dropped, and
+  needs the same proof. In the blind judgement of round 3 (2026-12-11), 14 of the 16 holding findings only the
+  skill-less arm had stood in the skill's own rejected lists, dropped as "already documented" or "transient detail".
+  Round 4 kept them and led the skill-less arm 78 to 61 net, but 7 of its 94 findings didn't hold, 6 of them low
+  worth: a recorded decision, a removed tool, a rule kept in other words. In a blind judgement of 2026-12-11
   over 8 old sessions, a fleet without the skill, briefed with such a rendering and these four kinds, found 53 net
   findings against the skill's 36 (34 against 14 that held and only one side had); the skill's chats were more
   precise (1 finding that didn't hold against 6), so the prompt keeps their example and check against today's state.

@@ -118,13 +118,17 @@ run it again. Heavy steps such as dotnet build or test go through \
 `heavy <command>` (~/.local/bin/heavy, one of two build slots); exit 75 means try again.
 5. Where it would belong (the repository and file that own the topic) and a rough size of the change.
 
-After the findings, a section `## Checked and rejected`. A candidate goes there for one of two reasons only, each \
+After the findings, a section `## Checked and rejected`. A candidate goes there for one of three reasons only, each \
 with its proof: (a) it is already kept today in an equal or better form: name the path:line (and commit) whose text \
-states the same claim, number or decision; a doc on the same topic that lacks this number or case is not enough; \
-(b) it is false: the transcript or today's state contradicts it; give the line or the command and what it showed. \
-Low worth is no reason to drop a candidate. Report it as a finding and give, in its first point, `Worth: low` and \
-one sentence why. Alexander decides what is worth keeping. Every finding still needs its evidence and its check \
-against today's state.
+states the same claim, number or decision; a doc on the same topic that lacks this number or case is not enough. The \
+same rule or fact in other words counts as kept; a gap is a missing number, case or step. (b) It is false: the \
+transcript or today's state contradicts it; give the line or the command and what it showed. (c) It was decided or \
+is gone: a recorded decision (an "accepted as is", a scope line in the owner's SKILL.md or docs, a choice Alexander \
+made in the session or later) or a tool, repository or feature removed or archived since; give the commit or line. \
+Low worth is no reason to drop a candidate. A low-worth finding needs the same proof as any other, and its check \
+against today's state includes that the thing still exists and was not decided. Report it as a finding and give, in \
+its first point, `Worth: low` and one sentence why. Alexander decides what is worth keeping. Every finding still \
+needs its evidence and its check against today's state.
 
 "Nothing found" is a valid result, but argue it: name what you checked and where the better version lives today.
 

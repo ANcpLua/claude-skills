@@ -241,9 +241,13 @@ def integration(fleet, home: Path) -> None:
           and "first to its last line" in prompt and "practical example" in prompt,
           "the prompt asks for the four kinds, whole reading, quotes, rejected candidates and an example each")
     check("worth (high, medium or low)" in prompt and "Low worth is no reason to drop a candidate" in prompt
-          and "path:line" in prompt and "it is false" in prompt and "Ten findings" not in prompt,
+          and "path:line" in prompt and "is false" in prompt and "Ten findings" not in prompt,
           "the prompt rejects a candidate only as kept elsewhere (path:line) or false, and marks low worth instead")
     check("heavy <command>" in prompt and "lockf" not in prompt, "the prompt sends heavy steps through heavy")
+    check("one of three reasons only" in prompt and "in other words counts as kept" in prompt
+          and "It was decided or is gone" in prompt and "removed or archived" in prompt
+          and "same proof as any other" in prompt and "still exists and was not decided" in prompt,
+          "the prompt rejects what is kept in other words or decided or gone, and holds low worth to the same proof")
     check(str(run_folder / m["1"]["name"] / "work" / "report.md") in prompt and "## Finding N: <title>" in prompt,
           "the prompt puts the report inside the chat's work folder and fixes the finding headings")
 
