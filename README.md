@@ -122,7 +122,8 @@ because `evals/*.json` holds the code cases of `ab_eval.py`):
   Code keeps the real home for its sign-in; its tools get the fake one.
 - `judge`: for a run of both arms on real old sessions, a fresh model reads the two reports per session
   blind, checks every finding read-only and scores by Alexander's rule: findings only one arm has count
-  separately, findings that do not hold subtract.
+  separately, findings that do not hold subtract. When one arm ran later (`--cutoff-b`), each report is checked
+  against its own time, and a finding of a gap fixed in between counts for neither arm.
 
 `trigger` and `process` take `--cases FILE` for another set of the same shape, `--plugin DIR` for the plugin
 arm B loads (a copy of an older commit, say) and `--quiet` for the totals alone. With all three, an agent that

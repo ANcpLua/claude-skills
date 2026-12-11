@@ -43,8 +43,36 @@ class ScoreTests(unittest.TestCase):
         result = {"a": [{"n": 1, "verdict": "holds"}, {"n": 2, "verdict": "holds"}, {"n": 3, "verdict": "does_not_hold"}],
                   "b": [{"n": 1, "verdict": "holds"}, {"n": 2, "verdict": "cannot_tell"}],
                   "shared": [[1, 1]]}
-        self.assertEqual(tgc_eval.score(result, "a"), {"shared_hold": 1, "only_hold": 1, "not_hold": 1, "cannot_tell": 0})
-        self.assertEqual(tgc_eval.score(result, "b"), {"shared_hold": 1, "only_hold": 0, "not_hold": 0, "cannot_tell": 1})
+        self.assertEqual(tgc_eval.score(result, "a"), {"shared_hold": 1, "only_hold": 1, "closed_between": 0, "not_hold": 1, "cannot_tell": 0})
+        self.assertEqual(tgc_eval.score(result, "b"), {"shared_hold": 1, "only_hold": 0, "closed_between": 0, "not_hold": 0, "cannot_tell": 1})
+
+    def test_a_gap_fixed_before_the_later_arm_ran_is_not_counted_against_it(self) -> None:
+        result = {"a": [{"n": 1, "verdict": "holds", "closed_between": True}, {"n": 2, "verdict": "holds", "closed_between": True},
+                        {"n": 3, "verdict": "holds", "closed_between": False}],
+                  "b": [{"n": 1, "verdict": "holds"}], "shared": [[2, 1]]}
+        self.assertEqual(tgc_eval.score(result, "a"),
+                         {"shared_hold": 1, "only_hold": 1, "closed_between": 1, "not_hold": 0, "cannot_tell": 0})
+
+    def test_each_report_gets_its_own_time_through_the_shuffle(self) -> None:
+        folder = Path(tempfile.mkdtemp(prefix="tgc-eval-test-"))
+        self.addCleanup(shutil.rmtree, folder, True)
+        (folder / "a.md").write_text("ARM-A-TEXT")
+        (folder / "b.md").write_text("ARM-B-TEXT")
+        prompts = []
+        class Done:
+            stdout = ""
+        original = tgc_eval.subprocess.run
+        tgc_eval.subprocess.run = lambda command, **kw: (prompts.append(command[-1]), Done())[1]
+        self.addCleanup(setattr, tgc_eval.subprocess, "run", original)
+        pair = {"transcript": "t", "a": str(folder / "a.md"), "b": str(folder / "b.md")}
+        for session in ("s1", "s5"):  # seed 1 shuffles s1 and keeps s5 in order
+            tgc_eval.judge_pair({**pair, "session": session}, "EARLY", None, 1, "LATE")
+        orders = set()
+        for prompt in prompts:
+            x_time = prompt.split("REPORT X was written against the state of ")[1].split(",")[0]
+            x_text = prompt.split("REPORT X\n")[-1].split("REPORT Y\n")[0].strip()
+            orders.add((x_text, x_time))
+        self.assertEqual(orders, {("ARM-A-TEXT", "EARLY"), ("ARM-B-TEXT", "LATE")})
 
 
 class SlugTests(unittest.TestCase):
