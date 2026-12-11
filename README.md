@@ -124,6 +124,10 @@ because `evals/*.json` holds the code cases of `ab_eval.py`):
   blind, checks every finding read-only and scores by Alexander's rule: findings only one arm has count
   separately, findings that do not hold subtract.
 
+`trigger` and `process` take `--cases FILE` for another set of the same shape, `--plugin DIR` for the plugin
+arm B loads (a copy of an older commit, say) and `--quiet` for the totals alone. With all three, an agent that
+tunes the skill scores a held-out set it never reads against a baseline and its last round.
+
 Headless runs write their own transcripts, file-history and session-env under `~/.claude`; the runner
 moves them to the Trash, so tgc's next inventory doesn't list the eval. Every run loads only project
 settings, so Alexander's `bypassPermissions` doesn't apply; a trigger run's writes need an approval a

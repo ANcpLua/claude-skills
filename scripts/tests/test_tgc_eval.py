@@ -237,5 +237,60 @@ class StripHeaderTests(unittest.TestCase):
         self.assertEqual(tgc_eval.strip_header("# Session 2f5035f6\nbody"), "# Session 2f5035f6\nbody")
 
 
+class CasesFileTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.root = Path(tempfile.mkdtemp(prefix="tgc-eval-test-")).resolve()
+        self.addCleanup(shutil.rmtree, self.root, True)
+
+    def write(self, cases: dict) -> Path:
+        path = self.root / "cases.json"
+        path.write_text(json.dumps(cases))
+        return path
+
+    def test_the_signed_off_cases_load(self) -> None:
+        self.assertEqual(len(tgc_eval.load_cases(tgc_eval.CASES, "trigger")), 22)
+        self.assertEqual(len(tgc_eval.load_cases(tgc_eval.CASES, "process")), 8)
+
+    def test_checks_are_exactly_the_ones_the_grader_has(self) -> None:
+        home, _, sessions = tgc_eval.build_home(self.root, {"id": "t"}, "B")
+        before = tgc_eval.snapshot(home)
+        run = {"turns": [{"answer": "", "bash": [], "new_calls": [], "changed": False}]}
+        for check in tgc_eval.CHECKS:
+            try:
+                tgc_eval._grade(check, home, before, sessions, run, {"id": "t"})
+            except ValueError as error:
+                self.assertNotIn("unknown check", str(error), check)
+        with self.assertRaisesRegex(ValueError, "unknown check"):
+            tgc_eval._grade("no_such_check", home, before, sessions, run, {"id": "t"})
+
+    def test_an_unknown_check_stops_before_any_run(self) -> None:
+        path = self.write({"process": [{"id": "h", "turns": ["x"], "checks": ["nothing_removed", "no_such_check"]}]})
+        with self.assertRaisesRegex(SystemExit, "no_such_check"):
+            tgc_eval.load_cases(path, "process")
+        with self.assertRaises(SystemExit):
+            tgc_eval.load_cases(self.write({"trigger": [{"id": "h", "prompt": "x", "load": "yes"}]}), "trigger")
+
+    def test_quiet_prints_totals_and_no_case_text(self) -> None:
+        path = self.write({"trigger": [{"id": "secret-id", "load": True, "prompt": "secret prompt"}]})
+        row = {"id": "secret-id", "load": True, "ok": False, "first": "secret-skill", "error": "", "cost_usd": 0.0}
+        calls = []
+        original = tgc_eval.trigger_once, tgc_eval.personal_plugin, tgc_eval.RUNS
+        def fake(case, model, parent, personal, plugin):
+            calls.append(plugin)
+            return dict(row)
+        tgc_eval.trigger_once, tgc_eval.personal_plugin, tgc_eval.RUNS = fake, lambda folder: folder, self.root / "runs"
+        self.addCleanup(lambda: setattr(tgc_eval, "trigger_once", original[0]))
+        self.addCleanup(lambda: setattr(tgc_eval, "personal_plugin", original[1]))
+        self.addCleanup(lambda: setattr(tgc_eval, "RUNS", original[2]))
+        import contextlib, io
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            tgc_eval.main(["trigger", "--quiet", "--runs", "1", "--cases", str(path), "--plugin", str(self.root),
+                           "--out", str(self.root / "out")])
+        self.assertIn("recall (loads tgc when it should): 0/1", out.getvalue())
+        self.assertNotIn("secret", out.getvalue())
+        self.assertEqual(calls, [self.root])
+
+
 if __name__ == "__main__":
     unittest.main()
