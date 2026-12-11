@@ -49,7 +49,8 @@ better than you found them.
   after raising the pinned SDK.
 - To learn whether a skill improves results, add cases to `evals/<skill>.json` and run
   `python3 scripts/ab_eval.py <skill>` (arm A without the plugin, arm B with it, graded by Release builds
-  and patterns). It spends usage on every run, so it runs on demand, not in CI.
+  and patterns). It spends usage on every run, so it runs on demand, not in CI. tgc acts on the Mac
+  instead of writing code, so it has its own runner, `scripts/tgc_eval.py` (trigger, process, judge).
 - Descriptions follow the `editing-instructions` skill: the trigger comes first, at most 1,024
   characters, and only the frontmatter keys of the Agent Skills spec. After changing one, run
   `python3 scripts/trigger_test.py` and keep its cases in step with the skills.
