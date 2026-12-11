@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Prove fleet.py in a throwaway home: pure functions first, then a real tmux server on a private socket with a fake
-agy that records its arguments, prompt and environment. Spends no Gemini usage and touches nothing of the real HOME.
+agy that records its folder, arguments, prompt and environment. Spends no Gemini usage and touches nothing of the
+real HOME: the fleet's PATH holds only the fake agy, the system and tmux, so Alexander's agy in ~/.local/bin can't
+start (it did once on 2026-12-11, when a check ran before the fake was in place).
 
-Run from anywhere: python3 -B verify.py   (needs tmux and zsh; exits 1 on the first failed check)
+Run from anywhere: python3 -B verify.py   (needs tmux and zsh; exits 1 if a check fails)
 """
 from __future__ import annotations
 
@@ -19,6 +21,25 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 FAILURES: list[str] = []
+SOCKET = "verify"
+
+FAKE_AGY = r"""#!/bin/zsh
+case "$1" in
+  usage) print -r -- $'Gemini Models\tWeekly Limit Remaining\t61%\tx'; print -r -- $'Gemini Models\tFive Hour Limit Remaining\t88%\tx'; exit 0 ;;
+  --version) print -r -- "agy 0.0.0-fake"; exit 0 ;;
+  conversations) print -rl -- "$@" > "$HOME/agy-clean"; exit 0 ;;
+esac
+out="$HOME/agy-calls/${RANDOM}${RANDOM}"
+mkdir -p "$out"
+pwd -P > "$out/cwd"
+print -rl -- "$@" > "$out/args"
+print -rn -- "${@[-1]}" > "$out/prompt"
+env | grep -E '^(CLAUDE|ANTIGRAVITY|GEMINI_API_KEY|GOOGLE_API_KEY|ANTHROPIC_API_KEY|TMUX=|TMUX_PANE=)' | cut -d= -f1 > "$out/leaked"
+print -r -- "fake agy ran in $(pwd)"
+exit 7
+"""
+LEAKS = {"CLAUDE_CODE_SESSION": "leak", "ANTIGRAVITY_TOKEN": "leak", "GEMINI_API_KEY": "leak",
+         "GOOGLE_API_KEY": "leak", "ANTHROPIC_API_KEY": "leak"}
 
 
 def check(cond: bool, what: str) -> None:
@@ -36,24 +57,6 @@ def load_fleet(home: Path):
     return module
 
 
-FAKE_AGY = r"""#!/bin/zsh
-case "$1" in
-  usage) print -r -- $'Gemini Models\tWeekly Limit Remaining\t61%\tx'; print -r -- $'Gemini Models\tFive Hour Limit Remaining\t88%\tx'; exit 0 ;;
-  --version) print -r -- "agy 0.0.0-fake"; exit 0 ;;
-  conversations) print -rl -- "$@" > "$HOME/agy-clean"; exit 0 ;;
-esac
-out="$HOME/agy-calls/${RANDOM}${RANDOM}"
-mkdir -p "$out"
-pwd > "$out/cwd"
-print -rl -- "$@" > "$out/args"
-print -rn -- "${@[-1]}" > "$out/prompt"
-env | grep -E '^(CLAUDE|ANTIGRAVITY|GEMINI_API_KEY|GOOGLE_API_KEY|ANTHROPIC_API_KEY)' | cut -d= -f1 > "$out/leaked"
-print -r -- "$TMUX" > "$out/tmux"
-print -r -- "fake agy ran in $(pwd)"
-exit 7
-"""
-
-
 def transcript(path: Path, cwd: str, title: str, ask: str, answer: str, age_days: float) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     records = [
@@ -65,8 +68,21 @@ def transcript(path: Path, cwd: str, title: str, ask: str, answer: str, age_days
         {"type": "ai-title", "aiTitle": title},
     ]
     path.write_text("\n".join(json.dumps(r) for r in records) + "\nnot json\n")
-    stamp = time.time() - age_days * 86400
+    age(path, age_days)
+
+
+def age(path: Path, days: float) -> None:
+    stamp = time.time() - days * 86400
     os.utime(path, (stamp, stamp))
+
+
+def wait_for(cond, seconds: float = 10.0) -> bool:
+    end = time.time() + seconds
+    while time.time() < end:
+        if cond():
+            return True
+        time.sleep(0.2)
+    return cond()
 
 
 def pure(fleet) -> None:
@@ -86,31 +102,38 @@ def pure(fleet) -> None:
     check(gist["title"] == "mine" and gist["cwd"] == "/w" and gist["asks"] == ("hi",), "summarize prefers a custom title")
     check(fleet.usage_left("Gemini Models\tFive Hour Limit Remaining\t83%\tx") == {"Five Hour Limit": 83},
           "usage_left reads agy usage")
-    check(fleet.activity(["╭──╮", "❆ Running command... 3s", "> Auto mode"]).startswith("❆ Running"),
-          "activity picks the spinner line")
-
-
-def wait_for(cond, seconds: float = 10.0) -> bool:
-    end = time.time() + seconds
-    while time.time() < end:
-        if cond():
-            return True
-        time.sleep(0.2)
-    return cond()
+    check(fleet.activity(["Running the tests fails, why?", "❆ Thinking... 41s", "> Auto mode"]) == "❆ Thinking... 41s",
+          "activity takes the latest spinner line, not an echoed ask above it")
+    check(not fleet.NAME.fullmatch("run1\n") and fleet.NAME.fullmatch("run_1-a"), "a run name is checked as a whole")
+    check(fleet.owned_paths({"id": "../../precious", "project": "-w"}) is None
+          and fleet.owned_paths({"id": "abcd1234-ef", "project": "../x"}) is None
+          and fleet.owned_paths({"id": "abcd1234-ef", "project": "-w"}) is not None,
+          "owned_paths refuses an id or project that leaves ~/.claude")
 
 
 def integration(fleet, home: Path) -> None:
-    script = [sys.executable, "-B", str(HERE / "fleet.py")]
-    env = dict(os.environ, HOME=str(home), TMUX_TMPDIR=str(home / "tmux"), TGC_TMUX_SOCKET="verify",
-               PATH=f"{home / 'bin'}:{os.environ['PATH']}", CLAUDE_CODE_SESSION="leak", ANTIGRAVITY_TOKEN="leak",
-               GEMINI_API_KEY="leak", GOOGLE_API_KEY="leak", ANTHROPIC_API_KEY="leak",
-               TMUX="/caller/default,1,0", TMUX_PANE="%9")
+    bin_dir = home / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "agy").write_text(FAKE_AGY)
+    (bin_dir / "agy").chmod(0o755)
+    system_path = ":".join(dict.fromkeys([str(bin_dir), str(Path(shutil.which("tmux")).parent), "/usr/bin", "/bin"]))
+    (home / ".zshenv").write_text(f'export PATH="{system_path}"\n')
+    check(shutil.which("agy", path=system_path) == str(bin_dir / "agy"), "the fleet's PATH reaches only the fake agy")
+    env = dict(os.environ, HOME=str(home), TMUX_TMPDIR=str(home / "tmux"), TGC_TMUX_SOCKET=SOCKET, PATH=system_path,
+               TMUX="/caller/default,1,0", TMUX_PANE="%9", **LEAKS)
+    tmux_env = dict(env)
+    tmux_env.pop("TMUX")
 
     def tgc(*args: str, ok: bool = True) -> subprocess.CompletedProcess:
-        done = subprocess.run([*script, *args], capture_output=True, text=True, env=env, timeout=60)
+        done = subprocess.run([sys.executable, "-B", str(HERE / "fleet.py"), *args], capture_output=True, text=True,
+                              env=env, timeout=60)
         if ok and done.returncode != 0:
             print(done.stdout, done.stderr)
         return done
+
+    # A tmux server already running with the caller's identity and keys in its environment: the windows the fleet
+    # opens in it must still start clean.
+    subprocess.run(["tmux", "-L", SOCKET, "-f", "/dev/null", "new-session", "-d", "-s", "dirty"], env=tmux_env, check=True)
 
     projects = home / ".claude" / "projects"
     work = home / "RiderProjects" / "alpha"
@@ -123,8 +146,10 @@ def integration(fleet, home: Path) -> None:
     transcript(projects / "-w-keep" / "33333333-cccc.jsonl", "/w/vitals", "Kept", "k", "k", 20)
     transcript(projects / "-w-new" / "44444444-dddd.jsonl", "/w/new", "New", "n", "n", 1)
     transcript(projects / "-w-live" / "55555555-eeee.jsonl", "/w/live", "Live", "l", "l", 20)
-    (home / ".claude" / "sessions").mkdir(parents=True)
-    (home / ".claude" / "sessions" / "1.json").write_text(json.dumps({"pid": os.getpid(), "sessionId": "55555555-eeee"}))
+    transcript(projects / "-w-hot" / "66666666-ffff.jsonl", "/w/hot", "Hot", "h", "h", 0.001)
+    sessions = home / ".claude" / "sessions"
+    sessions.mkdir(parents=True)
+    (sessions / "1.json").write_text(json.dumps({"pid": os.getpid(), "sessionId": "55555555-eeee"}))
     settings = home / ".gemini" / "antigravity-cli" / "settings.json"
     settings.parent.mkdir(parents=True)
     settings.write_text(json.dumps({"trustedWorkspaces": [str(home).lower(), str(work)]}))
@@ -132,84 +157,123 @@ def integration(fleet, home: Path) -> None:
     listed = json.loads(tgc("transcripts", "--keep", "vitals", "--json").stdout)
     ids = sorted(s["id"] for s in listed)
     check(ids == ["11111111-aaaa", "22222222-bbbb"], f"transcripts skips kept, recent and live sessions ({ids})")
-    alpha = next(s for s in listed if s["id"].startswith("1"))
-    check(alpha["title"] == "Alpha title" and alpha["asks"] == ["first ask"] and alpha["end"] == "the end",
+    alpha = next((s for s in listed if s["id"].startswith("1")), {})
+    check(alpha.get("title") == "Alpha title" and alpha.get("asks") == ["first ask"] and alpha.get("end") == "the end",
           "transcripts reads title, asks and the last answer, skipping meta and notifications")
+    named = tgc("prepare", "hotrun", "--report-to", "@o", "--session", "66666666").stdout
+    check("left out" in named or not (home / ".local/state/tgc/hotrun").exists(),
+          "prepare leaves out a named session touched within the last hour")
 
-    tgc("prepare", "run1", "--report-to", "@orchestrator", "--keep", "vitals")
-    metas = sorted((home / ".local/state/tgc/run1").glob("*/meta.json"))
-    check(len(metas) == 2, "prepare writes one folder per session")
-    m = {json.loads(p.read_text())["id"][:1]: json.loads(p.read_text()) for p in metas}
-    check(m["1"]["workspace"] == str(work), "a trusted session folder is its chat's workspace")
-    check(m["2"]["workspace"].lower() == str(home).lower(), "an untrusted folder falls back to a trusted home")
-    prompt = (home / ".local/state/tgc/run1" / m["1"]["name"] / "prompt.md").read_text()
+    prepared = tgc("prepare", "run1", "--report-to", "@orchestrator", "--keep", "vitals")
+    run_folder = home / ".local/state/tgc/run1"
+    m = {json.loads(p.read_text())["id"][:1]: json.loads(p.read_text()) for p in sorted(run_folder.glob("*/meta.json"))}
+    check(set(m) == {"1", "2"} and prepared.returncode == 0, "prepare writes one folder per session")
+    check(m.get("1", {}).get("workspace") == str(work), "a trusted session folder is its chat's workspace")
+    check(m.get("2", {}).get("workspace", "").lower() == str(home).lower(), "an untrusted folder falls back to home")
+    prompt = (run_folder / m["1"]["name"] / "prompt.md").read_text()
+    check(prompt.startswith(f"tgc run run1, chat {m['1']['name']}: "), "the prompt opens with the run's marker")
     check(prompt.rstrip().endswith("Report to: @orchestrator") and "subagents" in prompt and "first ask" in prompt,
           "the prompt ends with Report to and names the sidecar folder and the asks")
+    check(str(run_folder / m["1"]["name"] / "work" / "report.md") in prompt and "## Finding N: <title>" in prompt,
+          "the prompt puts the report inside the chat's work folder and fixes the finding headings")
 
-    (home / "bin").mkdir()
-    (home / "bin" / "agy").write_text(FAKE_AGY)
-    (home / "bin" / "agy").chmod(0o755)
-    (home / ".zshenv").write_text(f'export PATH="{home / "bin"}:$PATH"\n')
     started = tgc("start", "run1")
-    check("Five Hour Limit" in started.stdout and "started" in started.stdout, "start reports usage and starts chats")
+    check("Five Hour Limit" in started.stdout and started.stdout.count("started in") == 2,
+          "start reports usage and starts both chats")
     calls = home / "agy-calls"
-    check(wait_for(lambda: calls.is_dir() and len(list(calls.iterdir())) == 2), "both chats ran agy")
+    check(wait_for(lambda: calls.is_dir() and len(list(calls.iterdir())) == 2), "both chats ran the fake agy")
+    prompts = {p.read_text().rstrip("\n"): json.loads((p.parent / "meta.json").read_text())
+               for p in run_folder.glob("*/prompt.md")}
     for call in sorted(calls.iterdir()) if calls.is_dir() else []:
         args = (call / "args").read_text().splitlines()
         check(args[:6] == ["--dangerously-skip-permissions", "--model", "gemini-4-neon", "--effort", "xhigh", "-i"],
               f"agy got bypass, Neon and xhigh ({call.name})")
-        cwd = (call / "cwd").read_text().strip()
-        sent = (call / "prompt").read_text()
-        own = next(p for p in (home / ".local/state/tgc/run1").glob("*/prompt.md") if p.read_text().rstrip("\n") == sent)
-        check(bool(own), "the prompt reached agy byte for byte")
-        check((call / "leaked").read_text().split() == [], f"no CLAUDE, ANTIGRAVITY or API key variable leaked ({cwd})")
-        pane_tmux = (call / "tmux").read_text().strip()
-        check("/verify," in pane_tmux and "/caller" not in pane_tmux,
-              f"the chat sees its own tmux server, not the caller's ({pane_tmux.split(',')[0][-30:]})")
-    again = tgc("start", "run1")
-    check(again.stdout.count("already running") == 2, "a second start leaves running chats alone")
+        meta = prompts.get((call / "prompt").read_text())
+        check(meta is not None, "the prompt reached agy byte for byte")
+        if meta:
+            cwd = Path((call / "cwd").read_text().strip()).resolve()
+            check(cwd == Path(meta["workspace"]).resolve(), f"the chat started in its workspace ({cwd.name})")
+        leaked = (call / "leaked").read_text().split()
+        check(leaked == [], f"no identity, key or TMUX variable reached the chat from a dirty server ({leaked})")
+
+    again = tgc("start", "run1").stdout
+    check(again.count("restarted") == 2, "a second start restarts chats that ended without a report")
+    check(wait_for(lambda: len(list(calls.iterdir())) == 4), "the restarted chats ran agy again")
+    report_file = run_folder / m["1"]["name"] / "work" / "report.md"
+    report_file.write_text(f"tgc {m['1']['name']}: 2 findings\n\nChecked x.\n## Finding 1: first thing\n1. **What:** a\n"
+                           "## Finding 2: second thing\n2. **Today:** b\n")
+    listed_reports = tgc("reports", "run1").stdout
+    check("2 findings" in listed_reports and "## Finding 2: second thing" in listed_reports and "What" not in listed_reports
+          and "no report yet" in listed_reports, "reports lists first lines and finding headings, and who is still out")
+    third = tgc("start", "run1").stdout
+    check("done, its report is in" in third and third.count("restarted") == 1,
+          "start leaves a chat with a report alone and restarts the other")
+    time.sleep(1)
     peek = tgc("peek", "run1")
     check(peek.stdout.count("exited 7") == 2 and "fake agy ran in" in peek.stdout,
           "peek shows each window's last screen after agy exited, first line included")
     check("exited 7" in tgc("peek", "run1", "--brief").stdout, "peek --brief gives one line per chat")
 
+    # trash: refusals first
+    alpha_t, beta_t = projects / "-w-alpha" / "11111111-aaaa.jsonl", projects / "-w-beta" / "22222222-bbbb.jsonl"
     refused = tgc("trash", "run1", ok=False)
-    check(refused.returncode != 0 and (projects / "-w-alpha" / "11111111-aaaa.jsonl").exists(), "trash needs --yes")
-    beta = projects / "-w-beta" / "22222222-bbbb.jsonl"
-    beta.write_text(beta.read_text() + "{}\n")  # someone resumed beta after prepare
-    trashed = tgc("trash", "run1", "--yes")
-    check(not (projects / "-w-alpha" / "11111111-aaaa.jsonl").exists()
-          and not (projects / "-w-alpha" / "11111111-aaaa").exists(), "trash moves transcript and sidecar")
-    check(beta.exists() and "changed since prepare" in trashed.stdout, "trash keeps a transcript changed since prepare")
+    check(refused.returncode != 0 and alpha_t.exists(), "trash needs --yes")
+    precious = home / "RiderProjects" / "precious"
+    precious.mkdir()
+    evil = run_folder / "evil-99999999"
+    evil.mkdir()
+    (evil / "meta.json").write_text(json.dumps({"name": "evil-99999999", "id": "../../RiderProjects/precious",
+                                                "project": "-w-alpha", "sidecar": str(precious),
+                                                "transcript": str(precious), "mtime_ns": 0}))
+    beta_meta = run_folder / m["2"]["name"] / "meta.json"
+    tampered = json.loads(beta_meta.read_text()) | {"sidecar": str(precious)}
+    beta_meta.write_text(json.dumps(tampered))
+    beta_t.write_text(beta_t.read_text() + "{}\n")  # someone resumed beta after prepare
+    (sessions / "2.json").write_text(json.dumps({"pid": os.getpid(), "sessionId": "11111111-aaaa"}))
+    first_try = tgc("trash", "run1", "--yes").stdout
+    check(alpha_t.exists() and "open or changed" in first_try, "trash keeps the transcript of a session that is open")
+    (sessions / "2.json").unlink()
+    trashed = tgc("trash", "run1", "--yes").stdout
+    check(precious.is_dir() and "names no session" in trashed, "a tampered meta.json gets nothing moved")
+    check(beta_t.exists() and "changed since prepare" in trashed, "trash keeps a transcript changed since prepare")
+    check(not alpha_t.exists() and not (projects / "-w-alpha" / "11111111-aaaa").exists(),
+          "trash moves transcript and sidecar")
     check(not any((home / ".claude" / d / "11111111-aaaa").exists() for d in ("file-history", "session-env")),
           "trash takes the session's file-history and session-env along")
     check(len(list((home / ".Trash").glob("tgc-run1-*"))) == 4,
           "the Trash holds transcript, sidecar, file-history and session-env")
 
-    summaries = home / ".gemini" / "antigravity-cli" / "conversation_summaries.db"
-    with sqlite3.connect(summaries) as con:
+    # finish: only the run's own agy conversations go
+    agy_home = home / ".gemini" / "antigravity-cli"
+    beta_prompt = (run_folder / m["2"]["name"] / "prompt.md").read_text()
+    with sqlite3.connect(agy_home / "conversation_summaries.db") as con:
         con.execute("create table conversation_summaries (conversation_id text, preview text)")
         con.executemany("insert into conversation_summaries values (?, ?)", [
-            ("c-run1", prompt[:90]), ("c-titled", "Mine Claude Code Transcript"), ("c-other-run", "tgc run run10, chat x"),
-            ("c-mine", "Stop iCloud")])
-        con.execute("create virtual table conversations_fts using fts5(conversation_id unindexed, body)")
-        con.executemany("insert into conversations_fts values (?, ?)", [
-            ("c-titled", prompt.replace(m["1"]["name"], m["2"]["name"])), ("c-titled", "a later step"),
-            ("c-other-run", "tgc run run10, chat x: you are"), ("c-mine", "about tgc and run1 in passing")])
-    (home / ".gemini" / "antigravity-cli" / "brain" / "c-run1").mkdir(parents=True)
-    check(prompt.startswith(f"tgc run run1, chat {m['1']['name']}: "), "the prompt opens with the run's marker")
+            ("c-run1", prompt[:90]), ("c-titled", "Mine Claude Code Transcript"), ("c-quote", "Why did it stop?"),
+            ("c-case", "TGC RUN RUN1, chat x"), ("c-under", "x"), ("c-mine", "Stop iCloud")])
+        con.execute("create virtual table conversations_fts using fts5(conversation_id unindexed, chunk_index unindexed,"
+                    " user_body, agent_body)")
+        con.executemany("insert into conversations_fts values (?, ?, ?, ?)", [
+            ("c-run1", 0, prompt, "working"),
+            ("c-titled", 0, beta_prompt, "working"), ("c-titled", 1, "a later step", ""),
+            ("c-quote", 0, f"Why did tgc run run1, chat {m['1']['name']}: stop?", prompt),
+            ("c-case", 0, prompt.replace("tgc run run1", "tgc run RUN1"), ""),
+            ("c-under", 0, prompt.replace("tgc run run1", "tgc run run_1"), ""),
+            ("c-mine", 0, "about tgc and run1 in passing", "")])
+    for cid in ("c-run1", "c-titled", "c-quote"):
+        (agy_home / "brain" / cid).mkdir(parents=True)
     check(tgc("finish", "run1", ok=False).returncode != 0, "finish needs --yes")
     tgc("finish", "run1", "--yes")
-    check(not (home / ".local/state/tgc/run1").exists(), "finish moves the run folder to the Trash")
     cleaned = (home / "agy-clean").read_text().split() if (home / "agy-clean").exists() else []
     check(cleaned == ["conversations", "clean", "--yes", "c-run1", "c-titled"],
-          f"finish deletes exactly the run's agy conversations ({cleaned})")
-    check(not (home / ".gemini/antigravity-cli/brain/c-run1").exists(), "finish moves their brain folders to the Trash")
-    check(subprocess.run(["tmux", "-L", "verify", "has-session", "-t", "=run1"], env=env, capture_output=True)
-          .returncode != 0, "finish ends the tmux session")
-    caches = json.loads(tgc("caches", "--json").stdout)
-    check(isinstance(caches, list), "caches answers in an empty home")
-    subprocess.run(["tmux", "-L", "verify", "kill-server"], env=env, capture_output=True)
+          f"finish deletes exactly the run's agy conversations, not quotes, other cases or runs ({cleaned})")
+    check(not (agy_home / "brain/c-run1").exists() and (agy_home / "brain/c-quote").exists(),
+          "finish moves only their brain folders to the Trash")
+    check(not run_folder.exists(), "finish moves the run folder to the Trash")
+    has = lambda s: subprocess.run(["tmux", "-L", SOCKET, "has-session", "-t", f"={s}"], env=tmux_env,
+                                   capture_output=True).returncode == 0
+    check(not has("run1") and has("dirty"), "finish ends the run's tmux session and no other")
+    check(isinstance(json.loads(tgc("caches", "--json").stdout), list), "caches answers in an empty home")
 
 
 def main() -> int:
@@ -222,7 +286,11 @@ def main() -> int:
         (home / "tmux").mkdir()
         fleet = load_fleet(home)
         pure(fleet)
-        integration(fleet, home)
+        try:
+            integration(fleet, home)
+        finally:
+            subprocess.run(["tmux", "-L", SOCKET, "kill-server"], capture_output=True,
+                           env=dict(os.environ, HOME=str(home), TMUX_TMPDIR=str(home / "tmux")))
     print(f"{len(FAILURES)} failed" if FAILURES else "all checks passed")
     return 1 if FAILURES else 0
 

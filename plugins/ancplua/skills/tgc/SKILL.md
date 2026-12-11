@@ -21,6 +21,12 @@ kept would have taken 7 of their 33 sessions. Say that before changing it.
 
 ## The run
 
+Judge an old transcript by the fleet, not by how the session ended. On 2026-12-11 the last messages of nine old
+sessions all read "done, nothing open", and a summary built from title, first ask and last answer called them safe to
+delete. Reading them whole, subagents and tool outputs included, the chats found 44 findings, among them four scripts
+whose only copy was in a transcript, a mail-loss bug in agent-mail and a privacy gap in a public repository's capture
+scrubber. A transcript that holds the only copy of something goes only after that copy is rebuilt.
+
 Alexander wants every list before anything is deleted, and transcripts go only on their word ("löschen"). Caches
 that an owner's command refills may be cleared once the inventory was shown.
 
@@ -31,13 +37,19 @@ that an owner's command refills may be cleared once the inventory was shown.
 2. **Start the fleet before anything else long**: the chats take the longest, and everything below runs while they
    work. `python3 -B fleet.py prepare RUN --report-to @ADDRESS --session ID ...` writes one prompt per transcript
    into `~/.local/state/tgc/RUN/NAME/`, then `python3 -B fleet.py start RUN` opens one tmux window per prompt.
+   Running `start` again restarts a chat that ended without a report and leaves the others alone. On 2026-12-11
+   nine chats reported after 11 to 25 minutes, the longest on an 11 MB transcript with subagents.
    `@ADDRESS` is the agent-mail address the session-start hook gave you; each chat's report comes back to it.
 3. **Clear the caches** while the chats run (below), then the build output with the `clean-build-artifacts` helper.
-4. **Judge each report as it arrives**; don't wait for all. A report's first line is `tgc NAME: N findings` or
-   `tgc NAME: nothing found`. Run its example again in its `work/` folder and check its claim of what exists today
-   against the repository. Forward to Alexander only findings that survive, each with its example; don't answer
-   the chats. `python3 -B fleet.py peek RUN --brief` shows one line per chat; open a whole screen with
-   `peek RUN NAME` only when a report is overdue or a chat asked for help.
+4. **Judge each report as it arrives**; don't wait for all. Each chat writes its whole report to
+   `~/.local/state/tgc/RUN/NAME/work/report.md` and mails a short notice: `tgc NAME: N findings` (or `nothing found`), one
+   line per finding and the file's path. `python3 -B fleet.py reports RUN` lists every report's `## Finding N:` lines
+   and who is still out; `reports RUN NAME` prints one whole. On 2026-12-11 the reports came by mail and ran 13 to
+   28 KB, against agent-mail's limit of 16,000 bytes (`LIMIT` in `mail.py`): the 28 KB one was refused and resent
+   as a file, and each filled the orchestrating session's context through the mail hook. Run a report's example again in its `work/` folder and check its claim
+   of what exists today against the repository. Forward to Alexander only findings that survive, each with its
+   example; don't answer the chats. `python3 -B fleet.py peek RUN --brief` shows one line per chat; open a whole
+   screen with `peek RUN NAME` only when a report is overdue or a chat asked for help.
 5. **On Alexander's word**: "löschen" for a transcript is `fleet.py trash RUN NAME ... --yes` (without names, all of
    the run). It takes the session's `file-history` (the `/rewind` backups) and `session-env` folders along. A finding they call useful gets built in its owner once all reports are in; the chat that found it has
    the context, so a reply to its report is its work order. Then `fleet.py finish RUN --yes` ends the chats, deletes
@@ -84,5 +96,11 @@ that an owner's command refills may be cleared once the inventory was shown.
 - **Shared checkouts:** `start` runs `git fetch` once in every checkout under `~/RiderProjects`, and the prompt tells
   the chats not to fetch: three chats fetching in one checkout collide on its lock files. Heavy steps in the chats go
   through `~/.local/state/heavy-build.lock`.
+- **Trust boundary:** the chats run with bypass permissions on untrusted transcript text and can write anywhere in
+  `HOME`. So `trash` rebuilds every path from the session id instead of reading paths from `meta.json`, `finish`
+  deletes only agy conversations whose first message starts with the exact marker line (agy's full-text index
+  ignores case and reads `_` as `-`), and a window gets no `TMUX`, through which one chat could type into another.
+  A review on 2026-12-11 had moved `~/RiderProjects` folders to the Trash through a tampered `meta.json` before
+  this; `verify.py` now plants such a file, a dirty tmux server and look-alike conversations.
 - **Size:** one chat per transcript. Nine at once ran on 2026-12-11. Plan the fleet by the transcripts, not by
   quota: Neon's allowance on the sign-in did not bind that day. `start` prints what `agy usage` reports.

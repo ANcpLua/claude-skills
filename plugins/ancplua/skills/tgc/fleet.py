@@ -7,6 +7,7 @@
                                            one review prompt per selected session in ~/.local/state/tgc/RUN/
   start RUN                                one Gemini 4 Neon chat (agy, xhigh, bypass) per prompt, in tmux session RUN
   peek RUN [NAME] [--lines N] [--brief]    the end of each chat's screen
+  reports RUN [NAME]                       each report's first line and finding headings, or one whole report
   trash RUN [NAME ...] --yes               move the reviewed transcripts to the Trash, once Alexander said so
   finish RUN --yes                         end the chats and move RUN's folder to the Trash
 
@@ -21,6 +22,7 @@ import json
 import os
 import re
 import shlex
+import fcntl
 import shutil
 import sqlite3
 import subprocess
@@ -45,7 +47,9 @@ SOCKET = os.environ.get("TGC_TMUX_SOCKET", "tgc")
 MODEL, EFFORT = "gemini-4-neon", "xhigh"
 DROPPED_PREFIXES = ("CLAUDE", "ANTIGRAVITY")
 DROPPED_NAMES = ("GEMINI_API_KEY", "GOOGLE_API_KEY", "ANTHROPIC_API_KEY", "TMUX", "TMUX_PANE")
-NAME = re.compile(r"^[A-Za-z0-9_-]+$")
+NAME = re.compile(r"[A-Za-z0-9_-]+")
+SESSION_ID = re.compile(r"[0-9A-Fa-f-]{8,64}")  # hex and dashes only, so an id can't walk out of a folder
+RECENT = 3600  # a session touched within the last hour may still be running; prepare leaves it out
 
 # Known caches: label, path (glob allowed), the owner's command, the tool that must be installed for it.
 # "Trash" means no tool owns it any more, or the owner (Rider) must be closed first.
@@ -82,7 +86,7 @@ Task: find the most useful thing in this session that, as of {today}, does not y
 A thing can be an idea, a measurement, a rule, a technique, a script, a fix, an analysis or a lesson learned the hard \
 way. There may be several; then list them ranked, most useful first.
 
-For each finding give:
+Begin each finding with a line of its own, `## Finding N: <title>`, and give:
 1. What it is, and where in the transcript (timestamp and a short quote).
 2. What exists today instead (file path and commit, skill, doc, package version), or that nothing does, and why the \
 finding is better or missing. Check today's state yourself: the repositories under ~/RiderProjects (origin/main of \
@@ -108,9 +112,10 @@ with modelProvider, no claude-opus, no `vitals keys`, nothing from ~/.config/vit
 is `neon -p` with its defaults.
 - Mail nobody but {report_to}. If you are stuck or need help, ask: agent-mail send --request-reply '{report_to}' \
 '<question>'.
-- Report: one direct agent-mail to {report_to} whose first line is `tgc {name}: N findings` or \
-`tgc {name}: nothing found`, then the findings as above. Then stop and wait. Expect no answer to the report; you \
-may hear from {report_to} later.
+- Report: write the full report to {report_file}, its first line `tgc {name}: N findings` or \
+`tgc {name}: nothing found`, then the findings as above. Then send one direct agent-mail to {report_to}: the same \
+first line, one line per finding with its title, and the report file's path. The file has no length limit; a mail \
+stops at 16,000 bytes. Then stop and wait. Expect no answer to the report; you may hear from {report_to} later.
 
 Report to: {report_to}
 """
@@ -223,13 +228,14 @@ def human(size: float) -> str:
     return f"{size:.1f} GB"
 
 
-def prompt_text(session: Session, *, run: str, name: str, count: int, work: str, report_to: str, today: str) -> str:
+def prompt_text(session: Session, *, run: str, name: str, count: int, work: str, report_to: str, today: str,
+                report_file: str) -> str:
     sidecar = (f" Its folder {session.sidecar}/ holds the transcripts of its subagents and saved tool outputs; read "
                "them too.") if session.sidecar else ""
     return PROMPT.format(count=count, transcript=session.transcript, size=human(session.size), first=session.first,
                          last=session.last, sidecar=sidecar, cwd=session.cwd or "(unknown)", title=session.title,
                          asks=" / ".join(session.asks) or "(nothing)", end=session.end or "(nothing)", today=today,
-                         work=work, report_to=report_to, name=name, run=run)
+                         work=work, report_to=report_to, name=name, run=run, report_file=report_file)
 
 
 def clean_env(env: Mapping[str, str]) -> dict[str, str]:
@@ -246,7 +252,8 @@ def tmux(*args: str) -> list[str]:
 def window_command(prompt: Path) -> list[str]:
     # Stripped again inside the window, because a tmux server started earlier by someone else keeps its own
     # environment. zsh reads ~/.zshenv first, so agy comes from Alexander's PATH.
-    script = ("unset -m 'CLAUDE*' 'ANTIGRAVITY*'; unset GEMINI_API_KEY GOOGLE_API_KEY ANTHROPIC_API_KEY; "
+    # TMUX goes too: it points at the fleet's server, through which one chat could type into another.
+    script = ("unset -m 'CLAUDE*' 'ANTIGRAVITY*'; unset GEMINI_API_KEY GOOGLE_API_KEY ANTHROPIC_API_KEY TMUX TMUX_PANE; "
               f"exec agy --dangerously-skip-permissions --model {MODEL} --effort {EFFORT} "
               f"-i \"$(<{shlex.quote(str(prompt))})\"")
     return ["/bin/zsh", "-c", script]
@@ -261,6 +268,10 @@ def open_window(run: str, name: str, folder: str, prompt: Path, session_exists: 
     return tmux("new-session", "-d", "-s", run, "-n", name, "-c", folder, "-x", "200", "-y", "50",
                 *window_command(prompt), ";", "set-option", "-w", "remain-on-exit", "on",
                 ";", "set-option", "mouse", "on")
+
+
+def restart_window(run: str, name: str, folder: str, prompt: Path) -> list[str]:
+    return tmux("respawn-pane", "-k", "-t", f"={run}:={name}", "-c", folder, *window_command(prompt))
 
 
 def fold(screen: str) -> list[str]:
@@ -282,8 +293,9 @@ CHROME = re.compile(r"^[\s─│╭╮╰╯]*$|Auto mode|shift\+tab|Gemini 4 Ne
 
 
 def activity(lines: Sequence[str]) -> str:
-    """One line for what a chat is doing: its spinner line, else the last line that isn't frame or footer."""
-    for line in lines:
+    """One line for what a chat is doing: its latest spinner line, else the last line that isn't frame or footer.
+    From the bottom: an echoed ask higher up can contain the same words."""
+    for line in reversed(lines):
         if re.search(r"(Generating|Thinking|Running|Reading|Searching|Writing|Editing)\b", line):
             return one_line(line, 100)
     rest = [line for line in lines if line.strip() and not CHROME.search(line)]
@@ -346,6 +358,8 @@ def inventory(days: float, keep: Sequence[str], only: Sequence[str] = ()) -> lis
             continue
         if not only and now - stat.st_mtime <= days * 86400:
             continue
+        if now - stat.st_mtime < RECENT:
+            continue
         if sid in live:
             continue
         with transcript.open(errors="replace") as f:
@@ -369,7 +383,7 @@ def trusted_folders() -> list[str]:
 
 
 def run_dir(name: str) -> Path:
-    if not NAME.match(name):
+    if not NAME.fullmatch(name):
         sys.exit(f"tgc: RUN and NAME take letters, digits, - and _ only, not {name!r}")
     return STATE / name
 
@@ -447,13 +461,19 @@ def cmd_prepare(args: argparse.Namespace) -> None:
     found = inventory(args.days, args.keep, args.session)
     if not found:
         sys.exit("tgc: no session matches")
-    trusted, today = trusted_folders(), time.strftime("%Y-%m-%d")
+    if args.session and len(found) < len(args.session):
+        print(f"{len(args.session) - len(found)} named sessions left out: unknown, open, or touched within the last hour")
+    trusted, today, used = trusted_folders(), time.strftime("%Y-%m-%d"), set()
     for s in found:
         name = window_name(s)
+        if name in used:  # same folder name and the same first 8 characters of the id
+            name = f"{name.rsplit('-', 1)[0]}-{s.id[:13]}"
+        used.add(name)
         item = folder / name
         (item / "work").mkdir(parents=True, exist_ok=True)
         (item / "prompt.md").write_text(prompt_text(s, run=args.run, name=name, count=len(found), work=str(item / "work"),
-                                                    report_to=args.report_to, today=today))
+                                                    report_to=args.report_to, today=today,
+                                                    report_file=str(item / "work" / "report.md")))
         meta = asdict(s) | {"name": name, "workspace": workspace(s.cwd, trusted, str(HOME))}
         (item / "meta.json").write_text(json.dumps(meta, indent=1, ensure_ascii=False))
         print(f"{name:<34} {human(s.size):>9}  starts in {meta['workspace']}")
@@ -471,14 +491,23 @@ def cmd_start(args: argparse.Namespace) -> None:
           f"Gemini left: {usage or 'unknown'}")
     for err in fetch_all():
         print(f"fetch failed, reviewers read the older origin/main: {err}")
-    running = {w for w, _, _ in windows(args.run)} if session_exists(args.run) else set()
+    lock = (run_dir(args.run) / ".start.lock").open("w")
+    fcntl.flock(lock, fcntl.LOCK_EX)  # a second start at the same moment would open every window twice
+    state = {w: dead for w, dead, _ in windows(args.run)} if session_exists(args.run) else {}
     for it in todo:
-        if it["name"] in running:
-            print(f"{it['name']}: already running")
-            continue
         prompt = run_dir(args.run) / it["name"] / "prompt.md"
-        run(open_window(args.run, it["name"], it["workspace"], prompt, session_exists(args.run)), env=env)
-        print(f"{it['name']}: started in {it['workspace']}")
+        reported = report_path(args.run, it["name"]).exists()
+        if it["name"] in state and not state[it["name"]]:
+            print(f"{it['name']}: already running")
+        elif it["name"] in state and reported:
+            print(f"{it['name']}: done, its report is in")
+        elif it["name"] in state:
+            # The chat ended without a report (crash, sign-in loss, a closed agy): start it again on its prompt.
+            run(restart_window(args.run, it["name"], it["workspace"], prompt), env=env)
+            print(f"{it['name']}: restarted, it had ended without a report")
+        else:
+            run(open_window(args.run, it["name"], it["workspace"], prompt, session_exists(args.run)), env=env)
+            print(f"{it['name']}: started in {it['workspace']}")
     print(f"watch: tmux -L {SOCKET} attach -t {args.run}   (Ctrl-b w lists the chats, Ctrl-b d leaves)")
 
 
@@ -498,6 +527,44 @@ def cmd_peek(args: argparse.Namespace) -> None:
             print("\n".join(lines[-args.lines:]))
 
 
+def report_summary(text: str) -> list[str]:
+    """A report's first line and its `## Finding N:` lines, which the prompt asks for; free text parses unreliably."""
+    lines = text.splitlines()
+    heads = [one_line(line, 140) for line in lines if re.match(r"^#{1,4}\s*Finding\s+\d+\s*:", line)]
+    return lines[:1] + (heads or ["(no '## Finding N:' lines; read the whole report)"])
+
+
+def report_path(run_name: str, name: str) -> Path:
+    return run_dir(run_name) / name / "work" / "report.md"
+
+
+def cmd_reports(args: argparse.Namespace) -> None:
+    for it in items(args.run):
+        if args.name and it["name"] != args.name:
+            continue
+        report = report_path(args.run, it["name"])
+        if not report.exists():
+            print(f"{it['name']}: no report yet")
+        elif args.name:
+            print(report.read_text())
+        else:
+            print("\n   ".join(report_summary(report.read_text())))
+
+
+def owned_paths(it: Mapping) -> tuple[Path, Path, list[Path]] | None:
+    """Transcript, sidecar and per-session folders, rebuilt from the session id and the project folder name.
+
+    meta.json sits where the chats can write, and they run with bypass permissions on untrusted transcript text, so
+    trash takes no path from it as written: an id or project that could leave ~/.claude gets nothing moved."""
+    sid, project = str(it.get("id", "")), str(it.get("project", ""))
+    if not SESSION_ID.fullmatch(sid) or not project or "/" in project or project in (".", ".."):
+        return None
+    transcript = PROJECTS / project / f"{sid}.jsonl"
+    if transcript.resolve().parent.parent != PROJECTS.resolve():
+        return None
+    return transcript, transcript.with_suffix(""), [traces / sid for traces in SESSION_TRACES]
+
+
 def cmd_trash(args: argparse.Namespace) -> None:
     if not args.yes:
         sys.exit("tgc: trash moves transcripts to the Trash; pass --yes once Alexander said so")
@@ -505,45 +572,59 @@ def cmd_trash(args: argparse.Namespace) -> None:
     for it in items(args.run):
         if args.names and it["name"] not in args.names:
             continue
-        transcript = Path(it["transcript"])
+        owned = owned_paths(it)
+        if owned is None:
+            print(f"{it['name']}: kept, its meta.json names no session under ~/.claude/projects")
+            continue
+        transcript, sidecar, traces = owned
         if not transcript.exists():
             print(f"{it['name']}: already gone")
             continue
-        if it["id"] in live or transcript.stat().st_mtime_ns != it["mtime_ns"]:
+        if it["id"] in live or transcript.stat().st_mtime_ns != it.get("mtime_ns"):
             print(f"{it['name']}: kept, the session is open or changed since prepare")
             continue
         TRASH.mkdir(exist_ok=True)
         stamp = time.strftime("%Y%m%d-%H%M%S")
         transcript.rename(TRASH / f"tgc-{args.run}-{it['name']}-{stamp}.jsonl")
-        if it.get("sidecar") and Path(it["sidecar"]).is_dir():
-            Path(it["sidecar"]).rename(TRASH / f"tgc-{args.run}-{it['name']}-{stamp}")
-        for traces in SESSION_TRACES:
-            if (traces / it["id"]).exists():
-                (traces / it["id"]).rename(TRASH / f"tgc-{args.run}-{it['name']}-{stamp}-{traces.name}")
+        if sidecar.is_dir():
+            sidecar.rename(TRASH / f"tgc-{args.run}-{it['name']}-{stamp}")
+        for trace in traces:
+            if trace.exists():
+                trace.rename(TRASH / f"tgc-{args.run}-{it['name']}-{stamp}-{trace.parent.name}")
         moved += 1
         print(f"{it['name']}: in the Trash")
     print(f"{moved} transcripts moved")
 
 
-def fleet_conversations(run_name: str) -> list[str]:
-    """The run's agy conversations, found by the marker line their prompt opens with.
+def fleet_conversations(run_name: str, names: Iterable[str]) -> list[str]:
+    """The run's agy conversations: those whose first user message opens with `tgc run RUN, chat NAME: ` exactly, for
+    a NAME of this run.
 
-    agy's full-text index covers what a conversation said; its preview does not do: on 2026-12-11 agy 1.5.28 showed
-    the title instead of the prompt's start as the preview of 4 of 9 fleet chats."""
+    agy's full-text index (agy 1.5.28) ignores case, reads _ and - alike and also holds every later message, so it
+    only proposes candidates; the start of the first message decides. The preview alone is not enough: it showed the
+    title instead of the prompt for 4 of 9 chats on 2026-12-11."""
     db = AGY_HOME / "conversation_summaries.db"
     if not db.exists():
         return []
-    phrase = '"' + f"tgc run {run_name} chat" + '"'
+    markers = tuple(f"tgc run {run_name}, chat {name}: " for name in names)
+    found: set[str] = set()
     with sqlite3.connect(f"file:{db}?mode=ro", uri=True) as con:
+        candidates = {cid for cid, preview in con.execute("select conversation_id, preview from conversation_summaries")
+                      if (preview or "").startswith(markers)}
         try:
-            rows = con.execute("select distinct conversation_id from conversations_fts where conversations_fts match ?",
-                               (phrase,)).fetchall()
-        except sqlite3.Error:
-            rows = []
-        marker = f"tgc run {run_name}, chat "
-        rows += [(cid,) for cid, preview in con.execute("select conversation_id, preview from conversation_summaries")
-                 if (preview or "").startswith(marker)]
-    return sorted({cid for (cid,) in rows})
+            candidates |= {cid for (cid,) in con.execute(
+                "select distinct conversation_id from conversations_fts where conversations_fts match ?",
+                ('"' + f"tgc run {run_name} chat" + '"',))}
+            for cid in candidates:
+                first = con.execute("select user_body from conversations_fts where conversation_id = ? "
+                                    "order by chunk_index limit 1", (cid,)).fetchone()
+                if first and (first[0] or "").lstrip().startswith(markers):
+                    found.add(cid)
+        except sqlite3.Error as error:
+            print(f"agy's full-text index is unreadable ({error}); only previews were checked")
+            found = {cid for cid, preview in con.execute("select conversation_id, preview from conversation_summaries")
+                     if (preview or "").startswith(markers)}
+    return sorted(found)
 
 
 def cmd_finish(args: argparse.Namespace) -> None:
@@ -551,14 +632,23 @@ def cmd_finish(args: argparse.Namespace) -> None:
         sys.exit("tgc: finish ends the chats, deletes their agy conversations and moves the run folder to the Trash; "
                  "pass --yes")
     folder = run_dir(args.run)
+    names = [json.loads(m.read_text())["name"] for m in folder.glob("*/meta.json")] if folder.is_dir() else []
     if session_exists(args.run):
         run(tmux("kill-session", "-t", f"={args.run}"), check=False)
         print(f"tmux session {args.run} ended")
     # So /resume in agy lists Alexander's own conversations. agy 1.5.28 leaves the conversation's brain folder behind
     # (2026-12-11), so that goes to the Trash too.
-    ids = fleet_conversations(args.run)
+    ids = fleet_conversations(args.run, names)
     if ids:
-        run(["agy", "conversations", "clean", "--yes", *ids], check=False, env=clean_env(os.environ))
+        try:
+            done = subprocess.run(["agy", "conversations", "clean", "--yes", *ids], capture_output=True, text=True,
+                                  env=clean_env(os.environ), timeout=120)
+        except subprocess.TimeoutExpired:
+            done = None
+        if done is None or done.returncode != 0:
+            print(f"agy conversations clean failed; {len(ids)} conversations and their brain folders stay: "
+                  f"{(done.stderr or done.stdout).strip()[:200] if done else 'no answer in 120 s'}")
+            ids = []
         for cid in ids:
             brain = AGY_HOME / "brain" / cid
             if brain.is_dir():
@@ -597,6 +687,10 @@ def main(argv: Sequence[str] | None = None) -> None:
     s.add_argument("--lines", type=int, default=30)
     s.add_argument("--brief", action="store_true")
     s.set_defaults(func=cmd_peek)
+    s = sub.add_parser("reports")
+    s.add_argument("run")
+    s.add_argument("name", nargs="?")
+    s.set_defaults(func=cmd_reports)
     s = sub.add_parser("trash")
     s.add_argument("run")
     s.add_argument("names", nargs="*")
