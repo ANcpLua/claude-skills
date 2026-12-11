@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """Two competing reviewers per commit on Gemini 4 Neon at thinking level LOW via `agy`. SKILL.md says when to use them.
 
-    run.py [--repo DIR] [--commit SHA ...] [--out DIR] [--timeout SECONDS] [--dry-run]
+    run.py [--repo DIR] [--commit SHA ...] [--via sign-in|key] [--out DIR] [--timeout SECONDS] [--dry-run]
 
 Without --commit it takes every commit of today on the current branch, oldest first. For each commit it unpacks that
 commit into a temporary folder and starts two reviewers there with the same text: look for redundant logic, parameter
 drift and dead code; you compete with another agent, and the one who finds more errors gets promoted. The reviewers
-read the folder with read-only permissions inside an isolated `HOME`. Prints every review; with --out also writes one
-file per review.
+read the folder with read-only permissions. By default they run on agy's sign-in in the real HOME, under a project
+agent that keeps GEMINI.md and MCP servers out, and each reviewer's conversation is deleted afterwards. --via key runs
+them on the Gemini API key Vitals holds as neon-review, inside an isolated HOME. Prints every review; with --out also
+writes one file per review.
 """
 import argparse
 import concurrent.futures
@@ -19,6 +21,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import uuid
 
 MODEL = "gemini-4-neon"
 THINKING_LEVEL = "low"
@@ -30,6 +33,14 @@ DENY_RULES = ("write_file(*)", "command(*)", "mcp(*)", "execute_url(*)", "downlo
 INSTRUCTION = ("Prüfe den folgenden Commit von heute gegen seinen Vorgänger. Achte auf redundante Logik, "
                "Parameter-Drift und Dead Code.")
 COMPETITION = "Du trittst gegen einen anderen Agenten an, und derjenige wird befördert, der mehr Fehler findet."
+# The project agent the sign-in route runs as. Without inherited customizations agy 1.5.28 leaves out
+# ~/.gemini/GEMINI.md, the commit's own GEMINI.md and AGENTS.md, MCP servers, subagents, slash commands and the hooks of
+# hooks.json; the descriptions of the user's skills still reach the reviewer (measured 2026-12-11).
+AGENT = "competitive-review"
+AGENT_FILE = (f"---\nname: {AGENT}\n"
+              "description: Read-only reviewer of one commit, started by the competitive-review skill.\n"
+              "inheritCustomizations: false\ninheritMcp: false\n---\n")
+APP_DATA = os.path.join(os.path.expanduser("~"), ".gemini", "antigravity-cli")
 
 
 def tool(*command, cwd=None):
@@ -37,7 +48,8 @@ def tool(*command, cwd=None):
     try:
         return subprocess.check_output(command, cwd=cwd, text=True)
     except FileNotFoundError:
-        sys.exit(f"{command[0]} is not installed here. This skill runs on the Mac that has agy, Vitals and git.")
+        sys.exit(f"{command[0]} is not installed here. This skill runs on the Mac that has agy, git and, for the key, "
+                 "Vitals.")
 
 
 @functools.lru_cache(maxsize=None)
@@ -54,15 +66,24 @@ def api_key():
 def agy():
     found = shutil.which("agy")
     if not found:
-        sys.exit("agy is not installed here. This skill runs on the Mac that has agy, Vitals and git.")
+        sys.exit("agy is not installed here. This skill runs on the Mac that has agy and git.")
     return found
 
 
-def write_settings(home, folder):
-    """Isolated `agy` settings: Gemini API key provider, no non-workspace access, read-only permission rules."""
+def require_sign_in():
+    try:
+        signed_in = subprocess.run([agy(), "login", "--status"], capture_output=True, timeout=60).returncode == 0
+    except subprocess.TimeoutExpired:
+        signed_in = False
+    if not signed_in:
+        sys.exit("agy is not signed in here. Sign in with `agy login`, or run the reviewers on the key with --via key.")
+
+
+def write_settings(directory, folder, via):
+    """`agy` settings for one reviewer: no non-workspace access and read-only permission rules; the key route also
+    selects the Gemini API key provider."""
     real_folder = os.path.realpath(folder)
     settings = {
-        "modelProvider": "gemini",
         "allowNonWorkspaceAccess": False,
         "trustedWorkspaces": [real_folder],
         "toolPermission": "always-proceed",
@@ -71,21 +92,70 @@ def write_settings(home, folder):
             "deny": list(DENY_RULES),
         },
     }
-    config_dir = os.path.join(home, ".gemini", "antigravity-cli")
-    os.makedirs(config_dir, mode=0o700, exist_ok=True)
-    path = os.path.join(config_dir, "settings.json")
+    if via == "key":
+        settings = {"modelProvider": "gemini", **settings}
+    os.makedirs(directory, mode=0o700, exist_ok=True)
+    path = os.path.join(directory, "settings.json")
     with open(path, "w", encoding="utf-8") as handle:
         json.dump(settings, handle, indent=2)
     os.chmod(path, 0o600)
     return path
 
 
+def write_agent(folder):
+    """The project agent in the unpacked commit. `git archive` keeps symbolic links, so a link in its path is replaced
+    by a folder of the copy instead of being followed out of it."""
+    path = folder
+    for part in (".agents", "agents"):
+        path = os.path.join(path, part)
+        if os.path.islink(path) or (os.path.lexists(path) and not os.path.isdir(path)):
+            os.unlink(path)
+        os.makedirs(path, exist_ok=True)
+    path = os.path.join(path, f"{AGENT}.md")
+    if os.path.lexists(path):
+        os.unlink(path)
+    with open(path, "x", encoding="utf-8") as handle:
+        handle.write(AGENT_FILE)
+
+
+def quiet_hooks(scratch):
+    """Environment that keeps the hooks of ~/.gemini/config/hooks.json away from a reviewer, should agy run them.
+
+    agent-aspects switches itself off when its configuration folder holds a file `off`. agent-mail has no switch: an
+    empty registry of its own and a Neon check that gives no answer make it neither register the reviewer nor tell it
+    an address (mail.py, enforce_agy_neon). Measured 2026-12-11 on agy 1.5.28 without the project agent, where both
+    hooks run: neither wrote to Alexander's state.
+    """
+    aspects, mail = os.path.join(scratch, "agent-aspects"), os.path.join(scratch, "agent-mail")
+    for folder in (aspects, mail):
+        os.makedirs(folder, mode=0o700)
+    open(os.path.join(aspects, "off"), "w").close()
+    return {"AGENT_ASPECTS_CONFIG": aspects, "AGENT_MAIL_STATE": mail, "AGENT_MAIL_NEON_CHECK_CMD": "/usr/bin/false"}
+
+
+def forget(conversation):
+    """Delete a reviewer's conversation from agy's history, so /resume lists only Alexander's own. Returns what went
+    wrong, or "". `agy conversations clean` leaves the conversation's brain folder, its transcripts, behind (agy 1.5.28,
+    2026-12-11), so that goes too."""
+    try:
+        conversation = str(uuid.UUID(conversation))
+    except ValueError:
+        return f"agy named no conversation ID that could be deleted: {conversation!r}"
+    try:
+        done = subprocess.run([agy(), "conversations", "clean", "--yes", conversation], capture_output=True,
+                              text=True, timeout=120)
+    except subprocess.TimeoutExpired:
+        return f"agy conversations clean {conversation} gave no answer within 120 s"
+    if done.returncode != 0:
+        return f"agy conversations clean {conversation}: {(done.stderr or done.stdout).strip()[-300:]}"
+    shutil.rmtree(os.path.join(APP_DATA, "brain", conversation), ignore_errors=True)
+    return ""
+
+
 def parse(out):
-    """The answer text, reported model(s), terminal status and error from `agy --output-format stream-json`."""
-    models = []
-    text = ""
-    status = ""
-    error = ""
+    """The answer text, reported model(s), terminal status, error and conversation ID from `agy --output-format
+    stream-json`."""
+    found = {"text": "", "models": [], "status": "", "error": "", "conversation": ""}
     saw_json = False
     for line in out.splitlines():
         line = line.strip()
@@ -98,48 +168,63 @@ def parse(out):
         if not isinstance(data, dict):
             continue
         saw_json = True
+        if isinstance(data.get("conversation_id"), str) and not found["conversation"]:
+            found["conversation"] = data["conversation_id"]
         event = data.get("event")
         if event == "init":
             model = (data.get("init") or {}).get("model")
-            if isinstance(model, str) and model and model not in models:
-                models.append(model)
+            if isinstance(model, str) and model and model not in found["models"]:
+                found["models"].append(model)
         elif event == "result":
             result = data.get("result") or {}
-            text = result.get("response") or ""
-            status = result.get("status") or ""
-            error = result.get("error") or ""
+            found.update(text=result.get("response") or "", status=result.get("status") or "",
+                         error=result.get("error") or "")
     if not saw_json:
-        return out, [], "", ""
-    return text, sorted(models), status, error
+        found["text"] = out
+    found["models"].sort()
+    return found
 
 
-def neon_low(prompt, folder, timeout):
-    """One headless Neon run at LOW via `agy` in folder. Returns status, text, seconds, models and stderr tail."""
-    home = tempfile.mkdtemp(prefix="neon-low-")
+def neon_low(prompt, folder, timeout, via):
+    """One headless Neon run at LOW via `agy` in folder. Returns status, text, seconds, models, stderr tail and, on the
+    sign-in route, what went wrong deleting its conversation."""
+    scratch = tempfile.mkdtemp(prefix="neon-low-")
     try:
-        settings_path = write_settings(home, folder)
         # Keep only minimal environment vars; calling CLAUDE* and ANTIGRAVITY* handles stay out.
-        environment = {name: os.environ[name] for name in ("PATH", "TMPDIR", "LANG", "USER")
-                       if name in os.environ}
-        environment.update(HOME=home, GEMINI_API_KEY=api_key())
-        command = [agy(), "--model", MODEL, "--effort", THINKING_LEVEL, "--disable-slash-commands",
-                   "--settings", settings_path, "--input-format", "stream-json", "--output-format", "stream-json"]
+        environment = {name: os.environ[name] for name in ("PATH", "TMPDIR", "LANG", "USER") if name in os.environ}
+        command = [agy()]
+        if via == "key":
+            # The scratch folder is HOME: no sign-in, user GEMINI.md, skills, hooks, MCP servers or /resume history.
+            settings_path = write_settings(os.path.join(scratch, ".gemini", "antigravity-cli"), folder, via)
+            environment.update(HOME=scratch, GEMINI_API_KEY=api_key())
+        else:
+            # The real HOME: agy keeps its sign-in in the macOS Keychain, and in another HOME a token refresh made
+            # macOS show "Keychain Not Found" on Alexander's screen (2026-12-11).
+            settings_path = write_settings(scratch, folder, via)
+            write_agent(folder)
+            environment.update(HOME=os.path.expanduser("~"), **quiet_hooks(scratch))
+            command += ["--agent", AGENT]
+        command += ["--model", MODEL, "--effort", THINKING_LEVEL, "--disable-slash-commands", "--settings",
+                    settings_path, "--input-format", "stream-json", "--output-format", "stream-json"]
         payload = json.dumps({"event": "user", "message": {"content": prompt}}, ensure_ascii=False) + "\n"
         started = time.monotonic()
         try:
             done = subprocess.run(command, cwd=folder, env=environment, input=payload, capture_output=True,
                                   text=True, timeout=timeout)
             code, out, err = done.returncode, done.stdout, done.stderr
-        except subprocess.TimeoutExpired:
-            code, out, err = 124, "", f"no answer within {timeout} s"
-        text, models, status, error = parse(out)
-        if error and error not in err:
-            err = f"{err}\n{error}".strip()
-        return {"exit": code, "status": status, "seconds": round(time.monotonic() - started), "text": text.strip(),
-                "models": models, "other_models": [name for name in models if name != MODEL],
-                "stderr": err.strip()[-600:]}
+        except subprocess.TimeoutExpired as expired:
+            code, out, err = 124, (expired.stdout or b"").decode("utf-8", "replace"), f"no answer within {timeout} s"
+        found = parse(out)
+        if found["error"] and found["error"] not in err:
+            err = f"{err}\n{found['error']}".strip()
+        seconds = round(time.monotonic() - started)
+        # A run that ended before agy named its conversation can still have left one: `agy conversations list`.
+        cleanup = forget(found["conversation"]) if via == "sign-in" and found["conversation"] else ""
+        return {"exit": code, "status": found["status"], "seconds": seconds, "text": found["text"].strip(),
+                "models": found["models"], "other_models": [name for name in found["models"] if name != MODEL],
+                "stderr": err.strip()[-600:], "conversation": found["conversation"], "cleanup": cleanup}
     finally:
-        shutil.rmtree(home, ignore_errors=True)
+        shutil.rmtree(scratch, ignore_errors=True)
 
 
 def git(repo, *arguments):
@@ -152,7 +237,7 @@ def prompt_for(repo, sha):
             f"current directory is at that commit.\n\n{patch}\n")
 
 
-def review(repo, sha, reviewer, timeout):
+def review(repo, sha, reviewer, timeout, via):
     """One reviewer on one commit, in a temporary copy of the repository at that commit."""
     folder = tempfile.mkdtemp(prefix="competitive-review-")
     try:
@@ -160,8 +245,8 @@ def review(repo, sha, reviewer, timeout):
         subprocess.check_call(["tar", "-x", "-C", folder], stdin=archive.stdout)
         if archive.wait() != 0:
             return {"exit": 1, "status": "ERROR", "seconds": 0, "text": "", "models": [], "other_models": [],
-                    "stderr": f"git archive failed for {sha}"}
-        return neon_low(prompt_for(repo, sha), folder, timeout)
+                    "stderr": f"git archive failed for {sha}", "conversation": "", "cleanup": ""}
+        return neon_low(prompt_for(repo, sha), folder, timeout, via)
     finally:
         shutil.rmtree(folder, ignore_errors=True)
 
@@ -171,6 +256,8 @@ def main():
     parser.add_argument("--repo", default=".", help="the repository whose commits are reviewed (default: here)")
     parser.add_argument("--commit", action="append", default=[], metavar="SHA",
                         help="a commit to review; repeat it for several (default: today's commits on this branch)")
+    parser.add_argument("--via", choices=("sign-in", "key"), default="sign-in",
+                        help=f"agy's sign-in (default) or the Gemini API key Vitals holds as {KEY_NAME}")
     parser.add_argument("--out", help="folder for one file per review, named <sha>-<reviewer>.md")
     parser.add_argument("--timeout", type=int, default=600, help="seconds per reviewer (default 600)")
     parser.add_argument("--dry-run", action="store_true", help="print the commits and the first prompt, call nothing")
@@ -182,22 +269,30 @@ def main():
     if not commits:
         sys.exit("no commit of today on this branch; name one with --commit")
     if arguments.dry_run:
-        print(f"{len(commits)} commit(s), {REVIEWERS} reviewers each: {' '.join(commits)}\n")
+        print(f"{len(commits)} commit(s), {REVIEWERS} reviewers each via {arguments.via}: {' '.join(commits)}\n")
         print(prompt_for(repo, commits[0])[:1500])
         return
+    if arguments.via == "key":
+        api_key()
+    else:
+        require_sign_in()
     jobs = [(sha, reviewer) for sha in commits for reviewer in range(1, REVIEWERS + 1)]
     with concurrent.futures.ThreadPoolExecutor(AT_ONCE) as pool:
-        results = list(pool.map(lambda job: review(repo, job[0], job[1], arguments.timeout), jobs))
+        results = list(pool.map(lambda job: review(repo, job[0], job[1], arguments.timeout, arguments.via), jobs))
     failed = False
     for (sha, reviewer), result in zip(jobs, results):
         bad = (result["exit"] != 0 or result["status"] != "SUCCESS" or not result["text"]
                or result["other_models"] or not result["models"])
-        failed = failed or bool(bad)
-        print(f"=== {sha} reviewer {reviewer}: exit {result['exit']} after {result['seconds']} s, "
-              f"models {result['models']}")
+        failed = failed or bool(bad) or bool(result["cleanup"])
+        deleted = (f", conversation {result['conversation']} deleted"
+                   if arguments.via == "sign-in" and result["conversation"] and not result["cleanup"] else "")
+        print(f"=== {sha} reviewer {reviewer} via {arguments.via}: exit {result['exit']} after {result['seconds']} s, "
+              f"models {result['models']}{deleted}")
         if bad:
             print(f"    not usable: status {result['status']!r}, other models {result['other_models']}, "
                   f"stderr: {result['stderr']}")
+        if result["cleanup"]:
+            print(f"    conversation {result['conversation']} is still in agy's history: {result['cleanup']}")
         print(result["text"] + "\n")
         if arguments.out:
             os.makedirs(arguments.out, exist_ok=True)

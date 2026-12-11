@@ -127,8 +127,8 @@ By default, the script exports the 11 web-usable skills (`csharp-15`, `csharp-un
 `mstest-assertions`, `react-bits`, `writing-documents`) keeping `.md` and `.json` files
 byte-identical so SHA-256 digests match `plugins/ancplua/skills/`. `use-railway` (requires local
 `railway` CLI and `.py`/`.sh` scripts), `agent-outbox` (requires `claude.ai` artifact database
-tools and `outbox.html`) and `competitive-review` (runs only on the Mac, with the Gemini key Vitals
-holds, and ships `run.py`) stay excluded unless named explicitly with `--skills`. Pass
+tools and `outbox.html`) and `competitive-review` (runs only on the Mac, on agy's sign-in or the
+Gemini key Vitals holds, and ships `run.py`) stay excluded unless named explicitly with `--skills`. Pass
 `--wrap-examples` to wrap linked `.cs` examples as fenced `.cs.md` files with rewritten links,
 `--drop-harnesses` to drop `probes/`, `verification/`, `assets/runner-evidence/` and `scripts/`, and
 `--zip` to also write one `.zip` archive per skill.
