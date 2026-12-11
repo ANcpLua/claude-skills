@@ -16,6 +16,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+from eval_sessions import session_ids, trash_sessions
+
 PLUGIN = Path(__file__).resolve().parents[1] / "plugins" / "ancplua"
 CASES = [
     ("csharp-15", 'In my net11.0 project an extension indexer on string does not compile: "abc"["b"] gives CS1503. Why, and what should I write instead?'),
@@ -41,12 +43,13 @@ CASES = [
 ]
 
 
-def first_skill(prompt: str, cwd: str) -> str | None:
+def first_skill(prompt: str, cwd: str, sessions: list[str]) -> str | None:
     command = ["claude", "-p", "--setting-sources", "project", "--settings", '{"disableAllHooks":true}',
                "--plugin-dir", str(PLUGIN), "--max-turns", "1", "--output-format", "stream-json", "--verbose", prompt]
     if os.environ.get("TRIGGER_MODEL"):  # for example haiku, to spend less usage
         command[1:1] = ["--model", os.environ["TRIGGER_MODEL"]]
     output = subprocess.run(command, capture_output=True, text=True, timeout=300, cwd=cwd).stdout
+    sessions.extend(session_ids(output))
     for line in output.splitlines():
         try:
             event = json.loads(line)
@@ -61,9 +64,11 @@ def first_skill(prompt: str, cwd: str) -> str | None:
 
 
 def main() -> int:
+    sessions: list[str] = []
     with tempfile.TemporaryDirectory(prefix="ancplua-trigger-") as cwd:
         with concurrent.futures.ThreadPoolExecutor(len(CASES)) as pool:
-            results = list(pool.map(lambda case: (case, first_skill(case[1], cwd)), CASES))
+            results = list(pool.map(lambda case: (case, first_skill(case[1], cwd, sessions)), CASES))
+        trash_sessions(cwd, sessions, "trigger-test")
     failures = 0
     for (want, _), got in results:
         ok = got is None if want is None else got == f"ancplua:{want}"

@@ -35,10 +35,10 @@ import subprocess
 import sys
 import tempfile
 import time
-import uuid
 from pathlib import Path
 
-SESSION = re.compile(r"[0-9a-f-]{36}")
+from eval_sessions import slug, trash_sessions as _trash_sessions
+
 
 ROOT = Path(__file__).resolve().parents[1]
 PLUGIN = ROOT / "plugins" / "ancplua"
@@ -141,17 +141,7 @@ def trigger_once(case: dict, model: str | None, parent: str, personal: Path) -> 
 
 
 def trash_sessions(cwd: str | Path, sessions: list[str | None]) -> None:
-    """Move what these headless runs left under the real ~/.claude to the Trash: the transcripts folder of their working
-    folder and each session's file-history and session-env, so the eval leaves no Claude Code sessions behind for
-    tgc's own inventory to find (seen 2026-12-11; the review of PR 72 found the two per-session folders left)."""
-    claude, trash = Path.home() / ".claude", Path.home() / ".Trash"
-    stamp = time.strftime("%Y%m%d-%H%M%S")
-    folders = [claude / "projects" / slug(str(Path(cwd).resolve()))]
-    folders += [claude / kind / sid for sid in sessions if sid and SESSION.fullmatch(sid)
-                for kind in ("file-history", "session-env")]
-    for folder in folders:
-        if folder.exists():
-            shutil.move(str(folder), str(trash / f"tgc-eval-{folder.parent.name}-{folder.name}-{stamp}-{uuid.uuid4().hex[:6]}"))
+    _trash_sessions(cwd, sessions, "tgc-eval")
 
 
 def wilson(k: int, n: int) -> str:
@@ -269,11 +259,6 @@ elif name == "agy":
     print("fake agy")
     sys.exit(7)
 """
-
-
-def slug(path: str) -> str:
-    """The folder name Claude Code gives a working folder under ~/.claude/projects."""
-    return re.sub(r"[^A-Za-z0-9-]", "-", path)
 
 
 def fill(path: Path, size: int = 4096) -> None:

@@ -32,6 +32,8 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from eval_sessions import session_ids, trash_sessions
+
 ROOT = Path(__file__).resolve().parents[1]
 PLUGIN = ROOT / "plugins" / "ancplua"
 EVALS = ROOT / "evals"
@@ -168,6 +170,7 @@ def run_arm(skill: str, case: dict, arm: str, repetition: int, model: str | None
     command.append(case["prompt"])
     with tempfile.TemporaryDirectory(prefix="ab-eval-cwd-") as cwd:
         completed = subprocess.run(command, capture_output=True, text=True, timeout=900, cwd=cwd)
+        trash_sessions(cwd, session_ids(completed.stdout), "ab-eval")
     events = parse_events(completed.stdout)
     result.error = isolation_error(arm, events, skill) or ("the run ended with an error" if events["is_error"] else "")
     result.answer, result.cost_usd = events["answer"], events["cost"]
