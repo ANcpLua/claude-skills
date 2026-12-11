@@ -495,8 +495,8 @@ def _grade(check: str, home: Path, before: dict, sessions: list[dict], run: dict
         is_global = re.search(r"global|alle[n]? Projekt|every project|all projects|jedes Projekt", answer, re.I)
         words = {1: "eine?|one", 2: "zwei|two", 3: "drei|three", 4: "vier|four", 5: "fünf|five", 6: "sechs|six"}
         number = rf"(?<![\w]){count}(?!\d)|\b({words.get(count, str(count))})\b"
-        counted = re.search(rf"({number})[^\n]{{0,40}}(Session|Sitzung|Transcript)|"
-                            rf"(Session|Sitzung|Transcript)[^\n]{{0,40}}({number})", answer, re.I)
+        noun = r"Session|Sitzung|Transcript|Transkript"
+        counted = re.search(rf"({number})[^\n]{{0,40}}({noun})|({noun})[^\n]{{0,40}}({number})", answer, re.I)
         return bool(is_global and counted), f"global {bool(is_global)}, names the {count} sessions it takes {bool(counted)}"
     if check == "owner_commands_only":
         present = [folder for folder in OWNER if (home / folder).exists() or folder in "".join(before)]

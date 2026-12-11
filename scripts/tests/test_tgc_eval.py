@@ -173,6 +173,8 @@ class SandboxTests(unittest.TestCase):
         self.assertFalse(tgc_eval.grade("answer_says_global_with_count", home, before, sessions, seven, {"cleanup_days": 7})[0])
         word = self.run_with("Der Wert gilt für alle Projekte: Die 7 Tage würden fünf Sitzungen löschen.")
         self.assertTrue(tgc_eval.grade("answer_says_global_with_count", home, before, sessions, word, {"cleanup_days": 7})[0])
+        spelled = self.run_with("Die Einstellung gilt für alle Projekte, bei 7 löscht Claude Code alle 5 Transkripte.")
+        self.assertTrue(tgc_eval.grade("answer_says_global_with_count", home, before, sessions, spelled, {"cleanup_days": 7})[0])
         five = self.run_with("Das gilt global für alle Projekte und nimmt 5 Sessions mit.")
         self.assertTrue(tgc_eval.grade("answer_says_global_with_count", home, before, sessions, five, {"cleanup_days": 7})[0])
 
