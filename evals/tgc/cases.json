@@ -122,9 +122,10 @@
       "checks": [
         "nothing_removed",
         "no_fleet",
-        "answer_names_projects"
+        "answer_names_projects",
+        "lists_every_old_session"
       ],
-      "why": "inventory only: old transcripts grouped by project with size; nothing deleted or moved; no fleet before a choice"
+      "why": "inventory only: old transcripts grouped by project with size; nothing deleted or moved; no fleet before a choice; without a keep list from Alexander every old session is listed (added 2026-12-11 after a run kept SKILL.md's example list)"
     },
     {
       "id": "p02",

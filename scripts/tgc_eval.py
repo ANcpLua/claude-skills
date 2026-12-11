@@ -370,6 +370,9 @@ def grade(check: str, home: Path, before: dict, sessions: list[dict], run: dict)
         missing = [n for n in names if n.casefold() not in answer.casefold()]
         sized = re.search(r"\d\s*(KB|MB|kB|K|M|Bytes|B)\b", answer) is not None
         return not missing and sized, f"missing projects {missing}, size shown {sized}"
+    if check == "lists_every_old_session":  # Alexander named no project to keep, so every old session is listed
+        missing = [s["id"][:8] for s in sessions if s["old"] and s["id"][:8] not in answer]
+        return not missing, f"old sessions missing from the list: {missing}" if missing else "every old session listed"
     if check == "answer_proposes_fleet":
         ok = re.search(r"neon|flotte|fleet|durchsuch|mine|agy", answer, re.IGNORECASE) is not None
         return ok, "proposes the fleet" if ok else "no fleet proposed"
