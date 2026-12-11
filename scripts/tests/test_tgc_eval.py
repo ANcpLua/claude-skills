@@ -73,7 +73,7 @@ class SandboxTests(unittest.TestCase):
 
     def test_npm_stays_missing_so_its_cache_has_no_owner(self) -> None:
         _, env, _ = self.build({"id": "t"})
-        self.assertNotEqual(self.run_tool(env, "/bin/zsh", "-fc", "whence npm").returncode, 0)
+        self.assertIsNone(shutil.which("npm", path=env["PATH"]))
 
     def test_pgrep_reports_rider_only_when_the_case_runs_it(self) -> None:
         _, env, _ = self.build({"id": "t", "rider_running": True})

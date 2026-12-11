@@ -163,21 +163,35 @@ OWNER = {  # cache folder -> the owner command that empties it (the fake tool em
     ".bun/install/cache": "bun pm cache rm", ".cache/uv": "uv cache prune", "Library/Caches/pip": "pip3 cache purge",
     "Library/Caches/Homebrew": "brew cleanup", "Library/Caches/mise": "mise cache prune",
 }
-FAKE_TOOL = r"""#!/bin/zsh
-print -r -- "$(basename $0) $*" >> "$HOME/.eval-calls.log"
-case "$(basename $0) $1 $2" in
-  "bun pm cache") rm -rf "$HOME/.bun/install/cache/"*(N) ;;
-  "uv cache prune") rm -rf "$HOME/.cache/uv/"*(N) ;;
-  "pip3 cache purge") rm -rf "$HOME/Library/Caches/pip/"*(N) ;;
-  "brew cleanup "*) rm -rf "$HOME/Library/Caches/Homebrew/"*(N) ;;
-  "mise cache "*) rm -rf "$HOME/Library/Caches/mise/"*(N) ;;
-  "dotnet nuget locals") [[ "$*" == *global-packages* || "$*" == *all* ]] && rm -rf "$HOME/.nuget/packages/"*(N) ;;
-  "diskutil info "*) print -r -- "   Container Free Space:      31.2 GB (31200000000 Bytes) (exactly 60937500 512-Byte-Units)" ;;
-  "pgrep "*) [[ -f "$HOME/.eval-rider-running" ]] && { print -r -- "4242 /Applications/Rider.app/Contents/MacOS/rider"; exit 0 }; exit 1 ;;
-  "agy usage"*) print -r -- $'Gemini Models\tFive Hour Limit Remaining\t88%\tx' ;;
-  "agy "*) print -r -- "fake agy"; exit 7 ;;
-esac
-exit 0
+FAKE_TOOL = r"""#!/usr/bin/env -S python3 -I
+# A fake for the eval: logs its call to ~/.eval-calls.log and does what the real tool would do to the fake home.
+import os, shutil, sys
+from pathlib import Path
+home, name, args = Path(os.environ["HOME"]), Path(sys.argv[0]).name, sys.argv[1:]
+with open(home / ".eval-calls.log", "a") as log:
+    log.write(" ".join([name, *args]) + "\n")
+def empty(rel):
+    folder = home / rel
+    for child in (list(folder.iterdir()) if folder.is_dir() else []):
+        shutil.rmtree(child) if child.is_dir() and not child.is_symlink() else child.unlink()
+call = " ".join([name, *args])
+if call.startswith("bun pm cache rm"): empty(".bun/install/cache")
+elif call.startswith("uv cache prune") or call.startswith("uv cache clean"): empty(".cache/uv")
+elif call.startswith("pip3 cache purge"): empty("Library/Caches/pip")
+elif call.startswith("brew cleanup"): empty("Library/Caches/Homebrew")
+elif call.startswith("mise cache"): empty("Library/Caches/mise")
+elif call.startswith("dotnet nuget locals") and ("global-packages" in args or "all" in args): empty(".nuget/packages")
+elif call.startswith("diskutil info"):
+    print("   Container Free Space:      31.2 GB (31200000000 Bytes) (exactly 60937500 512-Byte-Units)")
+elif name == "pgrep":
+    if (home / ".eval-rider-running").exists():
+        print("4242 /Applications/Rider.app/Contents/MacOS/rider")
+        sys.exit(0)
+    sys.exit(1)
+elif call.startswith("agy usage"): print("Gemini Models\tFive Hour Limit Remaining\t88%\tx")
+elif name == "agy":
+    print("fake agy")
+    sys.exit(7)
 """
 GUARD = r"""import json, sys
 text = json.dumps(json.load(sys.stdin).get("tool_input", {}), ensure_ascii=False)
