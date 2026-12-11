@@ -110,10 +110,50 @@ def pure(fleet) -> None:
     check(fleet.activity(["Running the tests fails, why?", "❆ Thinking... 41s", "> Auto mode"]) == "❆ Thinking... 41s",
           "activity takes the latest spinner line, not an echoed ask above it")
     check(not fleet.NAME.fullmatch("run1\n") and fleet.NAME.fullmatch("run_1-a"), "a run name is checked as a whole")
+    check({label: command for label, _, command, _ in fleet.CACHES}.get("mise downloads") == "mise cache clear",
+          "mise's cache is cleared with `mise cache clear`, not prune (prune freed 0 files on 2026-12-11)")
+    rendering(fleet)
     check(fleet.owned_paths({"id": "../../precious", "project": "-w"}) is None
           and fleet.owned_paths({"id": "abcd1234-ef", "project": "../x"}) is None
           and fleet.owned_paths({"id": "abcd1234-ef", "project": "-w"}) is not None,
           "owned_paths refuses an id or project that leaves ~/.claude")
+
+
+def rendering(fleet) -> None:
+    """The rendered transcript: [L<n>] is the JSONL line, every kind of record shows up, a long block is cut in the
+    middle with a pointer to its line, a line that isn't JSON is kept, bookkeeping is left out."""
+    long_text = "start-of-long " + "x" * 9000 + " end-of-long"
+    lines = [
+        json.dumps({"type": "user", "timestamp": "2026-11-20T10:00:00Z", "message": {"content": "mark-L1 hello"}}),
+        "not json mark-L2",
+        json.dumps({"type": "api-request", "body": "skipped-bookkeeping"}),
+        json.dumps({"type": "assistant", "message": {"content": [
+            {"type": "thinking", "thinking": "mark-L4 pondering"},
+            {"type": "text", "text": "mark-L4 " + long_text},
+            {"type": "tool_use", "name": "Bash", "input": {"command": "ls mark-L4", "description": "list"}}]}}),
+        "",
+        json.dumps({"type": "user", "message": {"content": [
+            {"type": "tool_result", "content": [{"type": "text", "text": "mark-L6 result"}]}]}}),
+        json.dumps({"type": "attachment", "attachment": {"type": "queued_command", "prompt": "mark-L7 queued"}}),
+        json.dumps({"type": "system", "subtype": "informational", "content": "mark-L8 note"}),
+    ]
+    out = "".join(fleet.render(lines, "/p/s.jsonl"))
+    blocks = {}
+    for chunk in out.split("\n[L")[1:]:
+        n = int(chunk.split("]", 1)[0])
+        blocks.setdefault(n, []).append(chunk)
+    marked = {n for n in (1, 2, 4, 6, 7, 8)}
+    check(set(blocks) == marked and all(all(f"mark-L{n}" in c for c in cs) for n, cs in blocks.items()),
+          f"[L<n>] in the rendering is the record's JSONL line ({sorted(blocks)})")
+    check("not json mark-L2" in out and "skipped-bookkeeping" not in out,
+          "a line that isn't JSON is kept, bookkeeping records are left out")
+    check("TOOL Bash: ls mark-L4  # list" in out and "thinking" in out and "RESULT: mark-L6 result" in out,
+          "tool calls, thinking and tool results are rendered")
+    cut = next((c for c in blocks.get(4, []) if "start-of-long" in c), "")
+    check("start-of-long" in cut and "end-of-long" in cut and "chars cut, full text at JSONL line 4]" in cut
+          and len(cut) < fleet.CUT + 200, "a long block keeps start and end and names its cut and JSONL line")
+    short = "".join(fleet.render([json.dumps({"type": "user", "message": {"content": "y" * 100}})], "/p"))
+    check("chars cut" not in short, "a short block stays whole")
 
 
 def integration(fleet, home: Path) -> None:
@@ -144,7 +184,14 @@ def integration(fleet, home: Path) -> None:
     work = home / "RiderProjects" / "alpha"
     work.mkdir(parents=True)
     transcript(projects / "-w-alpha" / "11111111-aaaa.jsonl", str(work), "Alpha title", "first ask", "the end", 20)
-    (projects / "-w-alpha" / "11111111-aaaa" / "subagents").mkdir(parents=True)
+    sub = projects / "-w-alpha" / "11111111-aaaa" / "subagents" / "workflows" / "wf_1"
+    sub.mkdir(parents=True)
+    (sub / "agent-a1.jsonl").write_text("\n".join([
+        json.dumps({"type": "user", "isSidechain": True, "message": {"content": "sub ask"}}),
+        json.dumps({"type": "assistant", "isSidechain": True, "message": {"content": [
+            {"type": "text", "text": "sub answer"}]}})]) + "\n")
+    (sub / "agent-a1.meta.json").write_text(json.dumps({"agentType": "Explore", "description": "dig"}))
+    (projects / "-w-alpha" / "11111111-aaaa" / "tool-results").mkdir()
     for traces in ("file-history", "session-env"):
         (home / ".claude" / traces / "11111111-aaaa").mkdir(parents=True)
     transcript(projects / "-w-beta" / "22222222-bbbb.jsonl", "/nowhere/beta", "Beta", "ask b", "end b", 20)
@@ -180,6 +227,27 @@ def integration(fleet, home: Path) -> None:
     check(prompt.rstrip().endswith("Report to: @orchestrator") and "subagents" in prompt and "first ask" in prompt,
           "the prompt ends with Report to and names the sidecar folder and the asks")
     check("<<'EOF'" in prompt, "the prompt has the chats mail through a quoted heredoc")
+    item = run_folder / m["1"]["name"]
+    rendered = (item / "transcript.md").read_text() if (item / "transcript.md").exists() else ""
+    check("[L1] 2026-11-20T10:00:00 USER: first ask" in rendered and "[L6] (not a JSON record) not json" in rendered,
+          "prepare renders the transcript with its JSONL line numbers, non-JSON lines included")
+    sub_md = item / "subagents" / "workflows" / "wf_1" / "agent-a1.md"
+    check(sub_md.exists() and "[L2] ASSISTANT sidechain: sub answer" in sub_md.read_text()
+          and "Subagent Explore: dig" in sub_md.read_text(), "prepare renders each subagent with its own [L<n>]")
+    check(f"{item / 'transcript.md'} (" in prompt and str(sub_md) in prompt and "tool-results" in prompt,
+          "the prompt names the rendered transcript, each rendered subagent and tool-results/")
+    kinds = ("Scripts and code it built", "Measurements:", "Decisions:", "Open bugs:")
+    check(all(k in prompt for k in kinds) and "## Checked and rejected" in prompt and "300 characters" in prompt
+          and "first to its last line" in prompt and "practical example" in prompt,
+          "the prompt asks for the four kinds, whole reading, quotes, rejected candidates and an example each")
+    check("worth (high, medium or low)" in prompt and "Low worth is no reason to drop a candidate" in prompt
+          and "path:line" in prompt and "is false" in prompt and "Ten findings" not in prompt,
+          "the prompt rejects a candidate only as kept elsewhere (path:line) or false, and marks low worth instead")
+    check("heavy <command>" in prompt and "lockf" not in prompt, "the prompt sends heavy steps through heavy")
+    check("one of three reasons only" in prompt and "in other words counts as kept" in prompt
+          and "It was decided or is gone" in prompt and "removed or archived" in prompt
+          and "same proof as any other" in prompt and "still exists and was not decided" in prompt,
+          "the prompt rejects what is kept in other words or decided or gone, and holds low worth to the same proof")
     check(str(run_folder / m["1"]["name"] / "work" / "report.md") in prompt and "## Finding N: <title>" in prompt,
           "the prompt puts the report inside the chat's work folder and fixes the finding headings")
 

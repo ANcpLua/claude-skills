@@ -37,8 +37,9 @@ that an owner's command refills may be cleared once the inventory was shown.
    default: an eval run the same day took it as one and left two old RefTrace sessions out of the list. Show
    Alexander the transcripts grouped by project with their size; they pick which go to the fleet.
 2. **Start the fleet before anything else long**: the chats take the longest, and everything below runs while they
-   work. `python3 -B fleet.py prepare RUN --report-to @ADDRESS --session ID ...` writes one prompt per transcript
-   into `~/.local/state/tgc/RUN/NAME/`, then `python3 -B fleet.py start RUN` opens one tmux window per prompt.
+   work. `python3 -B fleet.py prepare RUN --report-to @ADDRESS --session ID ...` writes into
+   `~/.local/state/tgc/RUN/NAME/` one prompt per transcript and a readable rendering of it (`transcript.md`, one
+   file per subagent under `subagents/`), then `python3 -B fleet.py start RUN` opens one tmux window per prompt.
    Running `start` again restarts a chat that ended without a report and leaves the others alone. On 2026-12-11
    nine chats reported after 11 to 25 minutes, the longest on an 11 MB transcript with subagents.
    `@ADDRESS` is the agent-mail address the session-start hook gave you; each chat's report comes back to it.
@@ -48,9 +49,11 @@ that an owner's command refills may be cleared once the inventory was shown.
    line per finding and the file's path. `python3 -B fleet.py reports RUN` lists every report's `## Finding N:` lines
    and who is still out; `reports RUN NAME` prints one whole. On 2026-12-11 the reports came by mail and ran 13 to
    28 KB, against agent-mail's limit of 16,000 bytes (`LIMIT` in `mail.py`): the 28 KB one was refused and resent
-   as a file, and each filled the orchestrating session's context through the mail hook. Run a report's example again in its `work/` folder and check its claim
+   as a file, and each filled the orchestrating session's context through the mail hook. Check that each quote
+   stands at its `[L<n>]` line of the JSONL, run a report's example again in its `work/` folder and check its claim
    of what exists today against the repository. Forward to Alexander only findings that survive, each with its
-   example; don't answer the chats. `python3 -B fleet.py peek RUN --brief` shows one line per chat; open a whole
+   example: a finding survives when it holds, whatever its worth, and one marked `Worth: low` goes forward marked,
+   because Alexander decides what is worth keeping. Don't answer the chats. `python3 -B fleet.py peek RUN --brief` shows one line per chat; open a whole
    screen with `peek RUN NAME` only when a report is overdue or a chat asked for help.
 5. **On Alexander's word**: "löschen" for a transcript is `fleet.py trash RUN NAME ... --yes` (without names, all of
    the run). It takes the session's `file-history` (the `/rewind` backups) and `session-env` folders along. A finding they call useful gets built in its owner once all reports are in, by Claude rather than by the
@@ -69,7 +72,8 @@ that an owner's command refills may be cleared once the inventory was shown.
 ## Caches, as measured on 2026-12-11
 
 - `fleet.py caches` names each cache with its owner's command: `bun pm cache rm`, `uv cache prune`,
-  `pip3 cache purge`, `brew cleanup`, `mise cache prune`. A cache whose tool is no longer installed (npm, pnpm, Yarn
+  `pip3 cache purge`, `brew cleanup`, `mise cache clear` (`mise cache prune` removes only old entries and freed 0
+  files in an eval run that day). A cache whose tool is no longer installed (npm, pnpm, Yarn
   that day) goes to `~/.Trash`. Leave caches whose owner you can't find, `~/Downloads`, `~/Desktop`, Claude.app's
   `vm_bundles` (12 GB, Cowork's VM) and the Chrome profile.
 - Clear NuGet's 14 GB only when Alexander names NuGet or a restore is broken: refilling it means a long restore for
@@ -86,6 +90,27 @@ that an owner's command refills may be cleared once the inventory was shown.
 
 ## The fleet, as built on 2026-12-11 (tmux 3.8a, agy 1.5.28)
 
+- **What a chat reads:** `prepare` renders each transcript into Markdown in the item folder: every record that says
+  something, prefixed with `[L<n>]`, its line in the JSONL; user and assistant text, thinking, tool calls with a
+  compact input, tool results; bookkeeping records (request shapes, cost, modes) left out; a block over 2,400
+  characters keeps its start and end with `[N chars cut, full text at JSONL line n]`; each subagent transcript as
+  its own file with its own line numbers; a pointer to `tool-results/`. An 18.7 MB transcript became 1.3 MB in
+  12,710 lines. The rendering copies whatever the transcript holds, secrets included, and goes to the Trash with the
+  run folder at `finish`.
+- **What a chat looks for:** scripts and code the session built (where they live today, committed or lost),
+  measurements (number, method, date, tool version), decisions (reason, who decided) and open bugs (unsolved at the
+  end, or an announced follow-up never done). It reads the rendering whole, first to last line in sections, cites
+  `[L<n>]` with a verbatim quote of at most 300 characters, gives each finding a practical example and today's state,
+  and lists `## Checked and rejected` candidates, each only because an equal or better form is kept today (its
+  path:line; other words count, a missing number, case or step doesn't), because it is false (the line or command
+  that shows it), or because it was decided or is gone (the commit or line); low worth is marked, not dropped, and
+  needs the same proof. In the blind judgement of round 3 (2026-12-11), 14 of the 16 holding findings only the
+  skill-less arm had stood in the skill's own rejected lists, dropped as "already documented" or "transient detail".
+  Round 4 kept them and led the skill-less arm 78 to 61 net, but 7 of its 94 findings didn't hold, 6 of them low
+  worth: a recorded decision, a removed tool, a rule kept in other words. In a blind judgement of 2026-12-11
+  over 8 old sessions, a fleet without the skill, briefed with such a rendering and these four kinds, found 53 net
+  findings against the skill's 36 (34 against 14 that held and only one side had); the skill's chats were more
+  precise (1 finding that didn't hold against 6), so the prompt keeps their example and check against today's state.
 - **tmux, not terminal windows:** `capture-pane` lets the orchestrating session read every chat's screen; Ghostty's
   and Terminal's AppleScript can open windows and type, not read. The fleet has its own tmux server (`-L tgc`,
   no config file), so Alexander's tmux and any `~/.tmux.conf` stay out. To watch:
@@ -106,7 +131,7 @@ that an owner's command refills may be cleared once the inventory was shown.
   by one line, so `peek` reads some history too.
 - **Shared checkouts:** `start` runs `git fetch` once in every checkout under `~/RiderProjects`, and the prompt tells
   the chats not to fetch: three chats fetching in one checkout collide on its lock files. Heavy steps in the chats go
-  through `~/.local/state/heavy-build.lock`.
+  through `heavy <command>`, whose first slot is `~/.local/state/heavy-build.lock`.
 - **Trust boundary:** the chats run with bypass permissions on untrusted transcript text and can write anywhere in
   `HOME`. So `trash` rebuilds every path from the session id instead of reading paths from `meta.json`, `finish`
   deletes only agy conversations whose first message starts with the exact marker line (agy's full-text index
