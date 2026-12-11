@@ -20,6 +20,7 @@ syncs the plugin from this repository, and every Claude surface loads it from th
 | `document-requests` | Having a local Claude Code or `agy` session on the Mac write a feature spec, PRD or ADR requested from a claude.ai chat, Cowork, a cloud session or Gemini Web through the Mac agents / Agents Relay connector, and publish it as a private artifact (on Claude surfaces) |
 | `grill-me` | Questioning Alexander about a plan, design or rule set in rounds of questions with a recommended answer each (AskUserQuestion boxes in Claude Code), until both sides understand it the same way; decisions are written down only after Alexander confirms |
 | `competitive-review` | Two Gemini 4 Neon reviewers at thinking level LOW review the day's commits for redundant logic, parameter drift and dead code, each told that it competes for a promotion; runs on the Mac only |
+| `tgc` | `/tgc`, memory questions and cleanup on the Mac: inventories caches, build output and old Claude Code transcripts, has one Gemini 4 Neon chat per old transcript mine it in a tmux session, forwards what survives judging, and deletes transcripts only on Alexander's word; runs on the Mac only |
 
 In Claude Code the skills are namespaced `/ancplua:<skill>`. Every surface triggers them the same
 way, by matching the request against the skill's `description`.
@@ -127,7 +128,8 @@ By default, the script exports the 11 web-usable skills (`csharp-15`, `csharp-un
 `mstest-assertions`, `react-bits`, `writing-documents`) keeping `.md` and `.json` files
 byte-identical so SHA-256 digests match `plugins/ancplua/skills/`. `use-railway` (requires local
 `railway` CLI and `.py`/`.sh` scripts), `agent-outbox` (requires `claude.ai` artifact database
-tools and `outbox.html`) and `competitive-review` (runs only on the Mac, on agy's sign-in or the
+tools and `outbox.html`), `tgc` (runs only on the Mac, with tmux and agy on Alexander's sign-in, and ships
+`fleet.py`) and `competitive-review` (runs only on the Mac, on agy's sign-in or the
 Gemini key Vitals holds, and ships `run.py`) stay excluded unless named explicitly with `--skills`. Pass
 `--wrap-examples` to wrap linked `.cs` examples as fenced `.cs.md` files with rewritten links,
 `--drop-harnesses` to drop `probes/`, `verification/`, `assets/runner-evidence/` and `scripts/`, and
