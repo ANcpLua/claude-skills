@@ -53,8 +53,15 @@ that an owner's command refills may be cleared once the inventory was shown.
    example; don't answer the chats. `python3 -B fleet.py peek RUN --brief` shows one line per chat; open a whole
    screen with `peek RUN NAME` only when a report is overdue or a chat asked for help.
 5. **On Alexander's word**: "löschen" for a transcript is `fleet.py trash RUN NAME ... --yes` (without names, all of
-   the run). It takes the session's `file-history` (the `/rewind` backups) and `session-env` folders along. A finding they call useful gets built in its owner once all reports are in; the chat that found it has
-   the context, so a reply to its report is its work order. Then `fleet.py finish RUN --yes` ends the chats, deletes
+   the run). It takes the session's `file-history` (the `/rewind` backups) and `session-env` folders along. A finding they call useful gets built in its owner once all reports are in, by Claude rather than by the
+   chat that found it: one Claude Opus subagent per finding, briefed with the chat's `report.md` and its `work/`
+   folder, which hold the evidence and the example. Effort medium for a small, confirmed change (a config line, docs,
+   a skill text, a contained fix with its example); xhigh when the finding touches shared infrastructure such as
+   agent-mail or the relay, transactions or concurrency, security or privacy, a package's public API or several
+   repositories, or when the orchestrator could not confirm it. After an xhigh change an independent reviewer of
+   another model reads the diff before it lands: on 2026-12-11 such a review found two real holes in a change that
+   passed all its tests. The Neon chats only find; tell each one which of its findings goes ahead and that it can
+   end. Then `fleet.py finish RUN --yes` ends the chats, deletes
    their agy conversations so `/resume` in agy lists Alexander's own again, and moves the run folder to the Trash.
    It finds the conversations by the line every prompt opens with, `tgc run RUN, chat NAME:`, in agy's full-text
    index; the preview alone missed 4 of 9 that showed their title instead (agy 1.5.28).
@@ -92,7 +99,8 @@ that an owner's command refills may be cleared once the inventory was shown.
   with. `verify.py` plants all of these and checks that none arrives.
 - **Trust question:** agy stops a new chat at "Do you trust the contents of this project?" in a folder outside
   `trustedWorkspaces` of `~/.gemini/antigravity-cli/settings.json`, bypass or not. `prepare` therefore starts each
-  chat in the transcript's folder or its nearest trusted parent, compared case-insensitively.
+  chat in the transcript's folder or its nearest trusted parent. agy compares the paths exactly, so does `prepare`:
+  a lowercase `.../riderprojects/vitals` entry left an eval chat at the question on 2026-12-11.
 - **A chat that exits** keeps its window (`remain-on-exit`, set in the same tmux call as the window; set by a second
   call, a chat that exits at once takes the window and its session with it). tmux's exit notice scrolls the screen
   by one line, so `peek` reads some history too.
