@@ -134,11 +134,13 @@ def load_cases(path: Path, kind: str, quiet: bool = False) -> list[dict]:
         unknown = sorted({c for case in cases for c in case["checks"]} - set(CHECKS))
         if unknown:
             stop(f"{len(unknown)} unknown check(s); known: {', '.join(CHECKS)}", ", ".join(unknown))
-        bad = [i for i, case in enumerate(cases) if not case.get("turns") or not all(isinstance(t, str) for t in case["turns"])]
+        bad = [i for i, case in enumerate(cases) if not isinstance(case.get("turns"), list) or not case["turns"]
+               or not all(isinstance(t, str) and t.strip() for t in case["turns"])]
         if bad:
             stop(f"process case(s) at position {bad} need a list of turns", "")
     else:
-        bad = [i for i, case in enumerate(cases) if not isinstance(case.get("prompt"), str) or not isinstance(case.get("load"), bool)]
+        bad = [i for i, case in enumerate(cases) if not isinstance(case.get("prompt"), str) or not case["prompt"].strip()
+               or not isinstance(case.get("load"), bool)]
         if bad:
             stop(f"trigger case(s) at position {bad} need a prompt and load true or false", "")
     return cases

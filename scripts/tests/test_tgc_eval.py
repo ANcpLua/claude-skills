@@ -333,6 +333,20 @@ class CasesFileTests(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "skills/tgc/SKILL.md"):
             tgc_eval.check_plugin(self.root, fleet=False)
         self.assertEqual(tgc_eval.check_plugin(tgc_eval.PLUGIN, fleet=True), tgc_eval.PLUGIN.resolve())
+        (self.root / ".claude-plugin").mkdir()
+        (self.root / ".claude-plugin" / "plugin.json").write_text("{}")
+        (self.root / "skills" / "tgc").mkdir(parents=True)
+        (self.root / "skills" / "tgc" / "SKILL.md").write_text("x")
+        self.assertEqual(tgc_eval.check_plugin(self.root, fleet=False), self.root)
+        with self.assertRaisesRegex(SystemExit, "fleet.py"):
+            tgc_eval.check_plugin(self.root, fleet=True)
+
+    def test_turns_are_a_list_and_prompts_are_not_empty(self) -> None:
+        with self.assertRaises(SystemExit):
+            tgc_eval.load_cases(self.write({"process": [{"id": "h", "turns": "one string", "checks": ["nothing_removed"]}]}),
+                                "process")
+        with self.assertRaises(SystemExit):
+            tgc_eval.load_cases(self.write({"trigger": [{"id": "h", "prompt": " ", "load": True}]}), "trigger")
 
     def test_process_quiet_counts_failed_runs_and_prints_no_case_text(self) -> None:
         path = self.write({"process": [{"id": "secret-id", "turns": ["secret turn"], "checks": ["nothing_removed"]}]})
