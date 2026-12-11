@@ -8,7 +8,7 @@ Baseline: SDK `11.0.100`, the [.NET 11.0.0 release](https://github.com/dotnet/co
 
 A body permits computed properties and methods but no additional instance fields, auto-properties or field-like events. Public single-parameter constructors are reserved for case creation. Other constructors must chain to a generated constructor. A conditional between two case types does not necessarily resolve a constructor overload; prefer a factory with an explicit union return type. [unions.cs](../examples/unions.cs) includes one.
 
-A union is not a record: it adds no equality, cloning or deconstruction, `record union` does not parse, and a user-declared member must not conflict with a generated one ([union types](https://learn.microsoft.com/dotnet/csharp/language-reference/builtin-types/union), [specification](https://learn.microsoft.com/dotnet/csharp/language-reference/proposals/csharp-15.0/unions)).
+A union is not a record: it adds no equality, cloning, deconstruction or `ToString` forwarding, `record union` does not parse, and a user-declared member must not conflict with a generated one ([union types](https://learn.microsoft.com/dotnet/csharp/language-reference/builtin-types/union), [specification](https://learn.microsoft.com/dotnet/csharp/language-reference/proposals/csharp-15.0/unions)). Calling `ToString()` on a generated union without an override invokes `ValueType.ToString()` and returns the union's type name for every case and for `default`, not `Value.ToString()` (observed 2026-12-11 on SDK `11.0.101` in `QStorage`). Override `ToString()` in the union body when logs or messages need the contents.
 
 Conversions work where the target union is known. They do not chain through another union or an arbitrary user-defined conversion. `Task.FromResult<Outcome>(new Accepted(...))` works; inferred `Task<Accepted>` is not `Task<Outcome>`. Custom implicit operators can shadow union conversion. Further rules from the specification:
 
@@ -16,6 +16,7 @@ Conversions work where the target union is known. They do not chain through anot
 - There are no lifted union conversions: `int?` to a union with an `int` case is `CS0029` (checked on SDK 11.0.100). There are no explicit union conversions beyond the implicit ones. The conversion from a case to `U?` exists.
 - A cast from an interface or base type, such as `(S1)x`, is an unboxing or reference conversion, not a union conversion.
 - A type parameter is never a union type, even when constrained to one, so `u is int` on a `T : SomeUnion` does not test contents.
+- Generic method type inference does not infer `T` through union case conversions (open `dotnet/csharplang 10411`, checked 2026-12-11 on SDK `11.0.101` in `QConv`): calling `Describe<T>(GenResult<T>)` with `new GenOk<int>(42)` or `DescribeOpt<T>(GenOption<T>)` with `42` fails with `CS0411`, even though `T` is uniquely `int`. Pass `<int>` explicitly or type the argument as the union.
 
 Storage, `readonly` and lowering, observed on SDK `11.0.100` by the `QStorage` probe: the generated struct has one init-only `object` field behind `Value`, carries `[Union]` and implements `IUnion` with or without `readonly`; only `readonly union` marks the struct read-only (`IsReadOnlyAttribute`), which lets the compiler skip defensive copies of `in` parameters and readonly fields. The struct is pointer-sized (8 bytes on x64). Converting a value-type case allocates its box on every conversion (24 bytes for a one-`TimeSpan` record struct, also for an `int` case); matching an existing union allocates nothing. A `static readonly` union field boxes once. A switch expression reads the contents once and tests every arm against that read: on a custom `[Union]` with counting members, a three-arm switch with a guard made one `TryGetValue` call, or one `Value` read when no `TryGetValue` exists.
 
@@ -53,19 +54,24 @@ does not imply deep immutability of arbitrary payloads or allocation-free generi
 | List pattern | Wrapper count/indexing members; a list case alone is insufficient |
 | `var x`, `_` | Wrapper |
 
-`u is { }` does not check whether a struct union contains a value. `not null and var x` still binds the wrapper. A type pattern must be compatible with at least one case type; interfaces on the wrapper are not automatically interfaces of its contents. `u is U` therefore produces `CS8121` unless a case type can match `U`; it is not a runtime test of the wrapper. The [language reference](https://learn.microsoft.com/dotnet/csharp/language-reference/builtin-types/union#union-pattern-matching) and the [feature specification](https://learn.microsoft.com/dotnet/csharp/language-reference/proposals/csharp-15.0/unions) state the same rules.
+`u is { }` does not check whether a struct union contains a value. `not null and var x` still binds the wrapper. A type pattern must be compatible with at least one case type; interfaces on the wrapper are not automatically interfaces of its contents. `u is U` and `u is IUnion` therefore produce `CS8121` unless a case type can match them (check the wrapper interface through `(object)u is IUnion`). Union matching applies to expressions of the union type, so boxing a struct union as `object` turns it off silently: `(object)u is Case` returns `false` and `switch ((object)u)` matches no case arm, with no warning (checked 2026-12-11 on SDK `11.0.101` in `QStorage`). The [language reference](https://learn.microsoft.com/dotnet/csharp/language-reference/builtin-types/union#union-pattern-matching) and the [feature specification](https://learn.microsoft.com/dotnet/csharp/language-reference/proposals/csharp-15.0/unions) state the same rules.
 
 Logical patterns keep these distinctions. In `Dog and { Breed: "Labrador" }` the type pattern passes the matched `Dog` to the property pattern. `not` passes its input on unchanged, so `not null and var x` binds the wrapper. An `or` pattern's output is the incoming union; `1 or 2` and `3 or "a"` test the contents. List patterns use the wrapper's own count and indexer, which extension members can supply. Prefer nonrecursive declarations: in `union Pet(Cat, Dog, Pet)`, `pet is Pet` tests for a contained `Pet`, not the outer instance ([patterns, Union patterns](https://learn.microsoft.com/dotnet/csharp/language-reference/operators/patterns#union-patterns)).
 
 ## Completeness and null
 
-Only switch **expressions** receive exhaustiveness analysis. For unions and closed hierarchies, promote these diagnostics when missing cases must fail the build:
+Switch **expressions** receive exhaustiveness warnings (`CS8509`, `CS8655`, `CS8846`). For unions and closed hierarchies, promote these diagnostics when missing cases need to fail the build:
 
 ```xml
 <WarningsAsErrors>$(WarningsAsErrors);CS8509;CS8655;CS8846</WarningsAsErrors>
 ```
 
 They cover missing cases, missing null handling and coverage dependent on guards. Preserve existing warning settings and inspect effective project properties.
+
+Switch **statements** behave differently depending on control flow (measured 2026-12-11 on SDK `11.0.101` in `QSwitchStmt`):
+
+- A `void` switch statement receives no completeness check; omitting a case builds with zero diagnostics.
+- A returning, `out`-assigning or local-assigning switch statement over a union enforces reachability over every case **plus `null`** (even when all cases are non-nullable and even under `#nullable disable`, because reachability ignores nullability: open `dotnet/roslyn 85265`). Omitting `case null:` fails with `CS0161`, `CS0177` or `CS0165`. Adding `case null:` without `default:` or a trailing `throw` compiles cleanly, runs safely in Release on SDK `11.0.101` (after `dotnet/roslyn 85809`), and turns a newly added union case into a compile error (`CS0161`/`CS0177`/`CS0165`) even without `WarningsAsErrors`. A `default:` arm or a trailing `throw new UnreachableException()` keeps building silently when a case is added and routes the new case to the fallback at run time, as does a `void` switch.
 
 `default(U)` has null contents. With nonnullable case types the tracked null state of `Value` is "not null", so a default local, field, array element or argument gets no missing-null diagnostic; a nullable case type, an unconstrained type-parameter case (checked: `union Res<T>(T, Exception)`), a `U?` input or an earlier `is null` test makes it "maybe null" and a missing arm `CS8655`. Add an explicit null arm when defaults can arrive, as Microsoft Learn does. It handles the default hole without swallowing future cases. Its result is a domain decision: a value where "not set" is valid (Microsoft's examples return `"no pet"` or `""`), `throw` where a default is a bug; never translate an invalid default into a normal business state. The [Null and default](../SKILL.md#null-and-default) table lists Microsoft's examples by case.
 
@@ -76,6 +82,14 @@ A nullable generated union has two ways to be empty. With `Outcome? value` and a
 | `null` | false | true | the fallback |
 | `default(Outcome)` | true | true | the empty union |
 | `new Accepted("Stored")` | true | false | the accepted case |
+
+A conditional expression `U? value = cond ? existing : null;` can silently produce the second row instead of the first (measured 2026-12-11 on SDK `11.0.101` in `QConv`):
+
+- **Exactly one reference-type case** (e.g. `IntOrStr(int, string)`): `null` converts implicitly to `U`, so the conditional expression has natural type `U`, creates a present empty union and wraps it in `U?`. `value.HasValue` is `true`, `value ?? fallback` returns the empty union (throwing `SwitchExpressionException` in a switch without `null`), and SDK `11.0.101` reports no diagnostic even with `CS8604`, `CS8625`, `CS8509`, `CS8655` and `CS8846` as errors. `dotnet/roslyn 86225` adds a nullable warning in a later compiler (milestone 18.14, not in SDK `11.0.101`); the conversion itself follows the specification and stays.
+- **Two or more reference-type cases** (e.g. `U(A, B)`): the same ternary fails with `CS0037`.
+- **All value-type cases** (e.g. `StructPair(StructA, StructB)`): `null` cannot convert to `U`, so `value.HasValue` is `false`.
+
+Write `cond ? existing : (U?)null` (or `cond ? (U?)existing : null`) so all three shapes produce an absent `U?`.
 
 ## Custom storage
 

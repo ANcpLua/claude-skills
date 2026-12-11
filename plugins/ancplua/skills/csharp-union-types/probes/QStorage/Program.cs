@@ -37,6 +37,14 @@ Outer chained = new Leaf("y");
 #endif
 
 Console.WriteLine("no-null-arm default: " + Describe(default));
+PlainU strVal = "hi";
+PlainU defVal = default;
+Console.WriteLine($"default ToString: value='{strVal}' default='{defVal}' Value='{strVal.Value}'");
+Console.WriteLine($"(object)u is IUnion={(object)strVal is IUnion}; boxed is string={(object)strVal is string}");
+Console.WriteLine("boxed switch: " + ((object)strVal switch { string => "string", int => "int", _ => "no case arm" }));
+#if DIRECT_IUNION_IS
+Console.WriteLine(strVal is IUnion);
+#endif
 static string Describe(PlainU u) { try { return u switch { int => "int", string => "string" }; } catch (SwitchExpressionException e) { return e.GetType().Name; } }
 
 public union PlainU(int, string);

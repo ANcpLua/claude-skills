@@ -1,6 +1,6 @@
 # Compiler diagnostics and repairs
 
-This file is the local reference for the skill. No website or external repository is needed to use it. The examples and observed diagnostic codes are pinned to SDK `11.0.100`; the verification report records the actual result. Moving from RC3 (`11.0.100-rc.3.26522.148`) to this release changed no diagnostic ID, severity or message in the verified set.
+This file is the local reference for the skill. No website or external repository is needed to use it. The examples and observed diagnostic codes were pinned to SDK `11.0.100` and rechecked on SDK `11.0.101` (2026-12-11); the verification report records the actual result. Moving from RC3 (`11.0.100-rc.3.26522.148`) to `11.0.100` and `11.0.101` changed no diagnostic ID, severity or message in the verified set.
 
 ## Switches, patterns and null
 
@@ -10,9 +10,12 @@ This file is the local reference for the skill. No website or external repositor
 | CS8655 | A switch expression leaves tracked null contents uncovered. | Add a null arm or establish the required non-null state before matching. | `missing_null_is_error_when_promoted` |
 | CS8846 | A guard can fail, leaving values uncovered. | Cover the remaining values with an appropriate case arm. | `guarded_coverage_is_error_when_promoted` |
 | CS8510 | An earlier arm already covers this arm, or it is impossible. | Remove/reorder overlapping arms or correct the impossible pattern. | `duplicate_arm_is_unreachable` |
-| CS8121 | The pattern type cannot match the input's possible types. | Match an actual compatible case type. A wrapper self-type test is not a presence check. | `self_type_rejected` |
+| CS8121 | The pattern type cannot match the input's possible types. | Match an actual compatible case type. `u is U` and `u is IUnion` are not wrapper tests (cast to `(object)u` for wrapper interfaces). | `self_type_rejected`, `iunion_pattern_rejected` |
+| CS0161 / CS0177 / CS0165 | A returning, `out`-assigning or local-assigning union `switch` statement omits `case null:` (reachability ignores nullability: open `dotnet/roslyn 85265`), or misses a newly added union case. | Prefer a switch expression, or add `case null:` (not `default:` or a trailing `throw`, which hide future cases). | `switch_statement_missing_null_return`, `switch_statement_missing_null_out`, `switch_statement_missing_null_local`, `switch_statement_added_case_rejected` |
+| CS0037 | `U? = cond ? existing : null` on a union with two or more reference-type cases. (With exactly one reference-type case, SDK `11.0.101` emits no diagnostic and constructs a present empty union: `dotnet/roslyn 86225`.) | Type one branch as `U?`: `cond ? existing : (U?)null`. | `nullable_union_conditional_two_ref_rejected`, `nullable_union_conditional_null` |
+| CS0411 | Generic method type inference cannot infer `T` for `M<T>(GenericUnion<T>)` from a case value (open `dotnet/csharplang 10411`). | Specify `<T>` explicitly or type the argument as the union. | `generic_union_case_inference_rejected`, `generic_union_bare_case_inference_rejected` |
 
-CS8509, CS8655 and CS8846 are warnings unless promoted; CS8510 and CS8121 are errors. Switch **statements** do not receive the same completeness guarantee as switch expressions.
+CS8509, CS8655 and CS8846 are warnings unless promoted; CS8510, CS8121, CS0161, CS0177, CS0165, CS0037 and CS0411 are errors. Void switch **statements** receive no completeness check; returning or assigning switch statements with `case null:` fail with `CS0161`/`CS0177`/`CS0165` when a case is added, and run safely in Release on SDK `11.0.101`.
 
 Promote them in the project file, and keep the codes the setting already lists:
 

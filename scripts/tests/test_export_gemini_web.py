@@ -24,7 +24,7 @@ class ExportGeminiWebTests(unittest.TestCase):
             "dotnet-package-api": (1, 2),
             "mstest-assertions": (6, 10),
             "mstest": (29, 41),
-            "csharp-union-types": (7, 54),
+            "csharp-union-types": (7, 56),
         }
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / "out"
