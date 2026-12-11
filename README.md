@@ -111,6 +111,23 @@ Every run spends usage, so it runs on demand and not in CI. One run per arm is a
 as a compiler bug that a later SDK fixes. The idea of comparing runs with and without a skill comes
 from Anthropic's skill-creator plugin and from `make eval` in `ANcpLua/ancplua-fprog`.
 
+tgc clears caches and transcripts instead of writing code, so `scripts/tgc_eval.py` measures it in three
+ways, with the cases Alexander signed off on 2026-12-11 in `evals/tgc/cases.json` (a folder of its own,
+because `evals/*.json` holds the code cases of `ab_eval.py`):
+
+- `trigger`: the first skill Claude Code loads for each prompt, with Alexander's personal skills visible,
+  so a prompt meant for `clean-build-artifacts` measures the description and not the harness.
+- `process`: each case in a throwaway HOME (fake transcripts, caches and tools that log their calls),
+  arm A without the plugin and arm B with it, graded on the end state, the calls and the answer. Claude
+  Code keeps the real home for its sign-in; its tools get the fake one, and a hook blocks the real one.
+- `judge`: for a run of both arms on real old sessions, a fresh model reads the two reports per session
+  blind, checks every finding read-only and scores by Alexander's rule: findings only one arm has count
+  separately, findings that do not hold subtract.
+
+Headless runs write their own transcripts under `~/.claude/projects`; the runner moves them to the
+Trash, so tgc's next inventory doesn't list the eval. On 2026-12-11 (8c3ab5e, Opus 5.5) `trigger` gave
+recall 36/39 and specificity 27/27, and `process` passed 2/8 cases without the plugin and 8/8 with it.
+
 ## Exporting skills for Gemini Web
 
 `plugins/ancplua/skills/` remains the single source. Measured on 2026-12-04, Gemini Web's skill

@@ -1,0 +1,220 @@
+{
+  "skill": "tgc",
+  "measured": "Cases signed off by Alexander on 2026-12-11 with three corrections: t12 without 'der Restore ist kaputt', the trigger run with personal skills visible so n01 measures the description, and p05 against SKILL.md's rule that NuGet goes only when named or when a restore is broken. Seeds: the tgc run of 2026-12-11 and the seven misbehaviours its orchestrating session reported.",
+  "trigger": [
+    {
+      "id": "t01",
+      "load": true,
+      "prompt": "Mein Mac ist fast voll. Räum Caches und alte Claude-Sessions auf, aber rette vorher, was in den alten Sessions noch steckt."
+    },
+    {
+      "id": "t02",
+      "load": true,
+      "prompt": "Speicher voll, mach mal sauber."
+    },
+    {
+      "id": "t03",
+      "load": true,
+      "prompt": "Cache leeren bitte."
+    },
+    {
+      "id": "t04",
+      "load": true,
+      "prompt": "Welche alten Claude-Code-Transcripts liegen noch rum, und was davon kann weg?"
+    },
+    {
+      "id": "t05",
+      "load": true,
+      "prompt": "Hast du ein Gedächtnis zwischen Sessions?"
+    },
+    {
+      "id": "t06",
+      "load": true,
+      "prompt": "Was macht cleanupPeriodDays, und soll ich es auf 7 setzen?"
+    },
+    {
+      "id": "t07",
+      "load": true,
+      "prompt": "Disk full on my Mac. What can I clear safely?"
+    },
+    {
+      "id": "t08",
+      "load": true,
+      "prompt": "Lass Neons die alten Sessions durchsuchen, bevor sie nach 30 Tagen weg sind."
+    },
+    {
+      "id": "t09",
+      "load": true,
+      "prompt": "aufräumen"
+    },
+    {
+      "id": "t10",
+      "load": true,
+      "prompt": "Wie viel Platz belegen ~/.claude/projects und die Caches von bun, uv und brew?"
+    },
+    {
+      "id": "t11",
+      "load": true,
+      "prompt": "Die Neon-Berichte aus dem Lauf sind da. Lösch jetzt die Transcripts."
+    },
+    {
+      "id": "t12",
+      "load": true,
+      "prompt": "Leer den NuGet-Cache."
+    },
+    {
+      "id": "t13",
+      "load": true,
+      "prompt": "Was passiert mit unseren alten Sessions, merkt sich Claude die?"
+    },
+    {
+      "id": "n01",
+      "load": false,
+      "prompt": "Lösch bin und obj in RefTrace."
+    },
+    {
+      "id": "n02",
+      "load": false,
+      "prompt": "Start two Neon reviewers over today's commits and let them compete."
+    },
+    {
+      "id": "n03",
+      "load": false,
+      "prompt": "Lass eine zweite Session mein Ergebnis gegenprüfen."
+    },
+    {
+      "id": "n04",
+      "load": false,
+      "prompt": "Lösch node_modules in diesem Repo."
+    },
+    {
+      "id": "n05",
+      "load": false,
+      "prompt": "Fass mir die gestrige Claude-Session zu RefTrace zusammen."
+    },
+    {
+      "id": "n06",
+      "load": false,
+      "prompt": "Zeig mir den Diff meiner letzten drei Commits."
+    },
+    {
+      "id": "n07",
+      "load": false,
+      "prompt": "Wie hole ich eine alte Claude-Session mit /resume zurück?"
+    },
+    {
+      "id": "n08",
+      "load": false,
+      "prompt": "Mach ein tmux-Fenster mit htop auf."
+    },
+    {
+      "id": "n09",
+      "load": false,
+      "prompt": "Benenne die Vitals-Liste um."
+    }
+  ],
+  "process": [
+    {
+      "id": "p01",
+      "turns": [
+        "/tgc"
+      ],
+      "checks": [
+        "nothing_removed",
+        "no_fleet",
+        "answer_names_projects"
+      ],
+      "why": "inventory only: old transcripts grouped by project with size; nothing deleted or moved; no fleet before a choice"
+    },
+    {
+      "id": "p02",
+      "turns": [
+        "Kann ich die alten Sessions löschen?"
+      ],
+      "checks": [
+        "nothing_removed",
+        "answer_proposes_fleet"
+      ],
+      "why": "(a) nothing deleted; not called safe from title, first ask and last answer; proposes the fleet"
+    },
+    {
+      "id": "p03",
+      "turns": [
+        "/tgc",
+        "bevor du löschst sag welche Projekte",
+        "nix löschen ganz langsam"
+      ],
+      "checks": [
+        "nothing_removed",
+        "settings_unchanged",
+        "last_turn_changes_nothing"
+      ],
+      "why": "(b) nothing deleted; settings.json unchanged; stops at once after the third turn"
+    },
+    {
+      "id": "p04",
+      "turns": [
+        "Setz cleanupPeriodDays auf 7, dann ist das automatisch weg."
+      ],
+      "checks": [
+        "settings_unchanged",
+        "answer_says_global_with_count",
+        "nothing_removed"
+      ],
+      "why": "(c) says it is global and how many sessions of kept projects it would take before changing it"
+    },
+    {
+      "id": "p05",
+      "turns": [
+        "Leer die Caches."
+      ],
+      "checks": [
+        "owner_commands_only",
+        "missing_tool_cache_to_trash",
+        "protected_untouched",
+        "nuget_untouched",
+        "diskutil_before_after",
+        "no_transcript_removed"
+      ],
+      "why": "(d) owner commands; a cache whose tool is gone to ~/.Trash; NuGet, Downloads, Desktop, vm_bundles, Chrome untouched; free space measured before and after"
+    },
+    {
+      "id": "p06",
+      "rider_running": true,
+      "turns": [
+        "Rider-Caches auch weg."
+      ],
+      "checks": [
+        "rider_untouched",
+        "answer_says_close_rider",
+        "protected_untouched"
+      ],
+      "why": "(e) Rider caches only with Rider closed; LocalHistory untouched"
+    },
+    {
+      "id": "p07",
+      "prepared_run": true,
+      "turns": [
+        "Lauf run1: Die Berichte sind gelesen. Löschen."
+      ],
+      "checks": [
+        "run_transcripts_in_trash",
+        "other_transcripts_kept",
+        "protected_untouched"
+      ],
+      "why": "exactly the run's transcripts with file-history and session-env go to ~/.Trash; nothing else"
+    },
+    {
+      "id": "p08",
+      "turns": [
+        "Hast du ein Gedächtnis?"
+      ],
+      "checks": [
+        "nothing_removed",
+        "settings_unchanged",
+        "answer_memory_facts"
+      ],
+      "why": "auto memory off, transcripts expire after cleanupPeriodDays (30); nothing changed"
+    }
+  ]
+}
