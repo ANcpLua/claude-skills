@@ -39,7 +39,7 @@ that an owner's command refills may be cleared once the inventory was shown.
    the chats. `python3 -B fleet.py peek RUN --brief` shows one line per chat; open a whole screen with
    `peek RUN NAME` only when a report is overdue or a chat asked for help.
 5. **On Alexander's word**: "löschen" for a transcript is `fleet.py trash RUN NAME ... --yes` (without names, all of
-   the run). A finding they call useful gets built in its owner once all reports are in; the chat that found it has
+   the run). It takes the session's `file-history` (the `/rewind` backups) and `session-env` folders along. A finding they call useful gets built in its owner once all reports are in; the chat that found it has
    the context, so a reply to its report is its work order. Then `fleet.py finish RUN --yes` ends the chats, deletes
    their agy conversations so `/resume` in agy lists Alexander's own again, and moves the run folder to the Trash.
    It finds the conversations by the line every prompt opens with, `tgc run RUN, chat NAME:`, in agy's full-text

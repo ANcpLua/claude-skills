@@ -33,6 +33,9 @@ from typing import Callable, Iterable, Mapping, Sequence
 HOME = Path.home()
 PROJECTS = HOME / ".claude" / "projects"
 LIVE_SESSIONS = HOME / ".claude" / "sessions"
+# What Claude Code keeps per session besides the transcript, useless once it is gone (2.1.345, 2026-12-11):
+# file-history holds the file backups for /rewind, session-env the session's environment.
+SESSION_TRACES = (HOME / ".claude" / "file-history", HOME / ".claude" / "session-env")
 STATE = HOME / ".local" / "state" / "tgc"
 TRASH = HOME / ".Trash"
 AGY_HOME = HOME / ".gemini" / "antigravity-cli"
@@ -514,6 +517,9 @@ def cmd_trash(args: argparse.Namespace) -> None:
         transcript.rename(TRASH / f"tgc-{args.run}-{it['name']}-{stamp}.jsonl")
         if it.get("sidecar") and Path(it["sidecar"]).is_dir():
             Path(it["sidecar"]).rename(TRASH / f"tgc-{args.run}-{it['name']}-{stamp}")
+        for traces in SESSION_TRACES:
+            if (traces / it["id"]).exists():
+                (traces / it["id"]).rename(TRASH / f"tgc-{args.run}-{it['name']}-{stamp}-{traces.name}")
         moved += 1
         print(f"{it['name']}: in the Trash")
     print(f"{moved} transcripts moved")

@@ -117,6 +117,8 @@ def integration(fleet, home: Path) -> None:
     work.mkdir(parents=True)
     transcript(projects / "-w-alpha" / "11111111-aaaa.jsonl", str(work), "Alpha title", "first ask", "the end", 20)
     (projects / "-w-alpha" / "11111111-aaaa" / "subagents").mkdir(parents=True)
+    for traces in ("file-history", "session-env"):
+        (home / ".claude" / traces / "11111111-aaaa").mkdir(parents=True)
     transcript(projects / "-w-beta" / "22222222-bbbb.jsonl", "/nowhere/beta", "Beta", "ask b", "end b", 20)
     transcript(projects / "-w-keep" / "33333333-cccc.jsonl", "/w/vitals", "Kept", "k", "k", 20)
     transcript(projects / "-w-new" / "44444444-dddd.jsonl", "/w/new", "New", "n", "n", 1)
@@ -179,7 +181,10 @@ def integration(fleet, home: Path) -> None:
     check(not (projects / "-w-alpha" / "11111111-aaaa.jsonl").exists()
           and not (projects / "-w-alpha" / "11111111-aaaa").exists(), "trash moves transcript and sidecar")
     check(beta.exists() and "changed since prepare" in trashed.stdout, "trash keeps a transcript changed since prepare")
-    check(len(list((home / ".Trash").glob("tgc-run1-*"))) == 2, "the Trash holds the transcript and its sidecar")
+    check(not any((home / ".claude" / d / "11111111-aaaa").exists() for d in ("file-history", "session-env")),
+          "trash takes the session's file-history and session-env along")
+    check(len(list((home / ".Trash").glob("tgc-run1-*"))) == 4,
+          "the Trash holds transcript, sidecar, file-history and session-env")
 
     summaries = home / ".gemini" / "antigravity-cli" / "conversation_summaries.db"
     with sqlite3.connect(summaries) as con:
