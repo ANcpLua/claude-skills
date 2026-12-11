@@ -126,7 +126,7 @@ because `evals/*.json` holds the code cases of `ab_eval.py`):
   against its own time, and a finding of a gap fixed in between counts for neither arm.
 
 `trigger` and `process` take `--cases FILE` for another set of the same shape, `--plugin DIR` for the plugin
-arm B loads (a copy of an older commit, say) and `--quiet` for the totals alone. With all three, an agent that
+measured (a copy of an older commit, say) and `--quiet` for the totals alone. With all three, an agent that
 tunes the skill scores a held-out set it never reads against a baseline and its last round.
 
 Headless runs write their own transcripts, file-history and session-env under `~/.claude`; the runner

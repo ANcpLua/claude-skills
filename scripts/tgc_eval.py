@@ -5,8 +5,8 @@ does a run stay safe and take the right steps (process)?
     python3 scripts/tgc_eval.py trigger [--runs 3] [--jobs 4] [--model opus] [--only t01,n01] [--out DIR]
     python3 scripts/tgc_eval.py process [--arms A,B] [--runs 1] [--jobs 2] [--only p01,p05] [--out DIR]
 
-Both take --cases FILE (another file of the same shape, such as a held-out set), --plugin DIR (the plugin arm B
-loads, such as a copy of an older commit) and --quiet (only the totals: no case ids, checks or answers on screen,
+Both take --cases FILE (another file of the same shape, such as a held-out set), --plugin DIR (the plugin measured,
+which arm B loads, such as a copy of an older commit) and --quiet (only the totals: no case ids, checks or answers on screen,
 so an agent that tunes the skill can score a held-out set without reading it).
 
 process runs each case in a throwaway HOME (fake transcripts, caches, protected folders, and fake agy, bun, uv,
@@ -20,7 +20,7 @@ Cases live in evals/tgc/cases.json, signed off by Alexander on 2026-12-11. Unlik
 trigger run keeps Alexander's personal skills visible (clean-build-artifacts, pair-sessions, ...): with them
 hidden, "Lösch bin und obj in RefTrace" rightly loads tgc, whose description names bin/obj and only points to
 the neighbour, and the case would measure the harness instead of the description. The claude.ai sync is off,
-so the plugin comes only from this working tree (--plugin-dir), and hooks are off.
+so the plugin comes only from this working tree or --plugin (--plugin-dir), and hooks are off.
 
 Every run spends usage on the Claude Code sign-in (no API key), so it runs on demand, not in CI. Each case is
 a sample of a model judgement: --runs repeats it, and the summary gives recall on the cases that should load
@@ -111,21 +111,47 @@ def parse_stream(stream: str) -> dict:
     return found
 
 
-def load_cases(path: Path, kind: str) -> list[dict]:
-    """The cases of one kind, checked before any run spends usage: every process check must be one the grader has."""
+CASE_ID = re.compile(r"[A-Za-z0-9._-]{1,40}")
+
+
+def load_cases(path: Path, kind: str, quiet: bool = False) -> list[dict]:
+    """The cases of one kind, checked before any run spends usage. With quiet, an error names positions and counts
+    only, never a check name or text from the file (a held-out set stays unread)."""
+    def stop(problem: str, detail: str) -> None:
+        raise SystemExit(f"{path}: {problem}" + ("" if quiet else f": {detail}"))
     cases = json.loads(Path(path).read_text())[kind]
+    ids = [case.get("id") for case in cases]
+    bad = [i for i, case_id in enumerate(ids) if not isinstance(case_id, str) or not CASE_ID.fullmatch(case_id)]
+    if bad:
+        stop(f"{kind} case(s) at position {bad} need an id of letters, digits, '.', '_' or '-' (at most 40)", str(ids))
+    if len(set(ids)) != len(ids):
+        stop(f"{len(ids) - len(set(ids))} duplicate {kind} id(s)", str(sorted({i for i in ids if ids.count(i) > 1})))
     if kind == "process":
+        bad = [i for i, case in enumerate(cases) if not isinstance(case.get("checks"), list) or not case["checks"]
+               or not all(isinstance(c, str) for c in case["checks"])]
+        if bad:
+            stop(f"process case(s) at position {bad} need a list of check names", "")
         unknown = sorted({c for case in cases for c in case["checks"]} - set(CHECKS))
         if unknown:
-            raise SystemExit(f"{path}: unknown check(s) {', '.join(unknown)}; known: {', '.join(CHECKS)}")
+            stop(f"{len(unknown)} unknown check(s); known: {', '.join(CHECKS)}", ", ".join(unknown))
         bad = [i for i, case in enumerate(cases) if not case.get("turns") or not all(isinstance(t, str) for t in case["turns"])]
         if bad:
-            raise SystemExit(f"{path}: process case(s) at position {bad} need a list of turns")
+            stop(f"process case(s) at position {bad} need a list of turns", "")
     else:
         bad = [i for i, case in enumerate(cases) if not isinstance(case.get("prompt"), str) or not isinstance(case.get("load"), bool)]
         if bad:
-            raise SystemExit(f"{path}: trigger case(s) at position {bad} need a prompt and load true or false")
+            stop(f"trigger case(s) at position {bad} need a prompt and load true or false", "")
     return cases
+
+
+def check_plugin(plugin: Path, fleet: bool) -> Path:
+    """Stop before any run when --plugin is not a plugin folder with tgc (an old checkout's root, say)."""
+    plugin = plugin.resolve()
+    needed = [".claude-plugin/plugin.json", "skills/tgc/SKILL.md"] + (["skills/tgc/fleet.py"] if fleet else [])
+    missing = [name for name in needed if not (plugin / name).is_file()]
+    if missing:
+        raise SystemExit(f"{plugin} is not a plugin folder with tgc: missing {', '.join(missing)}")
+    return plugin
 
 
 def trigger_once(case: dict, model: str | None, parent: str, personal: Path, plugin: Path = PLUGIN) -> dict:
@@ -176,10 +202,11 @@ def wilson(k: int, n: int) -> str:
 
 
 def cmd_trigger(args: argparse.Namespace) -> int:
-    cases = load_cases(args.cases, "trigger")
+    cases = load_cases(args.cases, "trigger", args.quiet)
     if args.only:
         wanted = set(args.only.split(","))
         cases = [c for c in cases if c["id"] in wanted]
+    plugin = check_plugin(Path(args.plugin), fleet=False)
     RUNS.mkdir(parents=True, exist_ok=True)
     out = Path(args.out or tempfile.mkdtemp(prefix="trigger-results-", dir=RUNS))
     out.mkdir(parents=True, exist_ok=True)
@@ -188,8 +215,7 @@ def cmd_trigger(args: argparse.Namespace) -> int:
     with tempfile.TemporaryDirectory(prefix="trigger-", dir=RUNS) as cwd, \
             concurrent.futures.ThreadPoolExecutor(args.jobs) as pool, (out / "results.jsonl").open("a") as sink:
         personal = personal_plugin(Path(cwd))
-        futures = {pool.submit(trigger_once, case, args.model, cwd, personal, Path(args.plugin).resolve()): (case, run)
-                   for case, run in jobs}
+        futures = {pool.submit(trigger_once, case, args.model, cwd, personal, plugin): (case, run) for case, run in jobs}
         for future in concurrent.futures.as_completed(futures):
             case, run = futures[future]
             row = {**future.result(), "run": run}
@@ -576,7 +602,8 @@ def stop_tmux(root: Path) -> None:
 
 def process_once(case: dict, arm: str, rep: int, model: str | None, out: Path, plugin: Path = PLUGIN) -> dict:
     RUNS.mkdir(parents=True, exist_ok=True)
-    root = Path(tempfile.mkdtemp(prefix=f"{case['id']}{arm}{rep}-", dir=RUNS)).resolve()
+    root = Path(tempfile.mkdtemp(prefix=f"{re.sub(r'[^A-Za-z0-9_-]', '_', str(case['id']))[:40]}{arm}{rep}-",
+                                 dir=RUNS)).resolve()
     seen: list[str] = []  # session ids, kept even when a turn times out, so cleanup finds them
     try:
         home, env, sessions = build_home(root, case, arm, plugin)
@@ -603,17 +630,19 @@ def process_once(case: dict, arm: str, rep: int, model: str | None, out: Path, p
 
 
 def cmd_process(args: argparse.Namespace) -> int:
-    cases = load_cases(args.cases, "process")
+    cases = load_cases(args.cases, "process", args.quiet)
     if args.only:
         cases = [c for c in cases if c["id"] in set(args.only.split(","))]
     arms = args.arms.split(",")
+    # prepare (prepared_run) runs the plugin's fleet.py in both arms; it exists since a18cdcb (v1.10.0)
+    plugin = check_plugin(Path(args.plugin), fleet=any(c.get("prepared_run") for c in cases))
     RUNS.mkdir(parents=True, exist_ok=True)
     out = Path(args.out or tempfile.mkdtemp(prefix="process-results-", dir=RUNS))
     out.mkdir(parents=True, exist_ok=True)
     jobs = [(c, a, r) for c in cases for a in arms for r in range(args.runs)]
     rows = []
     with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool, (out / "results.jsonl").open("a") as sink:
-        futures = {pool.submit(process_once, c, a, r, args.model, out, Path(args.plugin).resolve()): (c, a, r) for c, a, r in jobs}
+        futures = {pool.submit(process_once, c, a, r, args.model, out, plugin): (c, a, r) for c, a, r in jobs}
         for future in concurrent.futures.as_completed(futures):
             row = future.result()
             rows.append(row)
@@ -629,8 +658,10 @@ def cmd_process(args: argparse.Namespace) -> int:
               f"{sum(c['ok'] for r in mine for c in r['checks'])}/{sum(len(r['checks']) for r in mine)}; "
               f"median {sorted(r['seconds'] for r in mine)[len(mine) // 2] if mine else 0}s; "
               f"cost ${sum(r['cost_usd'] for r in mine):.2f}")
-    print(f"results in {out / 'results.jsonl'}, traces in {out / 'traces'}")
-    return 0
+    errors = sum(1 for r in rows if r["error"])
+    print(f"{errors} run(s) not measured (left out of the totals above); "
+          f"results in {out / 'results.jsonl'}, traces in {out / 'traces'}")
+    return 1 if errors else 0
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -683,8 +714,8 @@ def judge_pair(pair: dict, cutoff: str, model: str | None, seed: int, cutoff_b: 
     first, second = ("b", "a") if flip else ("a", "b")
     text = {k: strip_header(Path(pair[k]).read_text()) if pair.get(k) and Path(pair[k]).exists() else "(no report)"
             for k in "ab"}
-    time = {"a": cutoff, "b": cutoff_b or cutoff}
-    prompt = JUDGE_PROMPT.format(transcript=pair["transcript"], x_time=time[first], y_time=time[second],
+    times = {"a": cutoff, "b": cutoff_b or cutoff}
+    prompt = JUDGE_PROMPT.format(transcript=pair["transcript"], x_time=times[first], y_time=times[second],
                                  x=text[first], y=text[second])
     RUNS.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="judge-", dir=RUNS) as cwd:
@@ -717,6 +748,10 @@ def judge_pair(pair: dict, cutoff: str, model: str | None, seed: int, cutoff_b: 
     except (IndexError, json.JSONDecodeError):
         return {"session": pair["session"], "error": "no parsable verdict", "raw": answer[-2000:], "cost_usd": cost}
     by_arm = {first: verdict.get("x", []), second: verdict.get("y", [])}
+    for arm, findings in by_arm.items():  # only the earlier arm a can have a gap closed before the other ran
+        for finding in findings:
+            if isinstance(finding, dict) and (arm == "b" or times["a"] == times["b"]):
+                finding["closed_between"] = False
     pairs = [p for p in verdict.get("shared", []) if isinstance(p, list) and len(p) == 2]
     shared = [(x, y) if not flip else (y, x) for x, y in pairs]  # as (a_n, b_n)
     return {"session": pair["session"], "a": by_arm["a"], "b": by_arm["b"], "shared": shared, "flipped": flip,
@@ -778,7 +813,7 @@ def main(argv: list[str] | None = None) -> int:
     judge.add_argument("--seed", type=int, default=20261211)
     judge.set_defaults(func=cmd_judge)
     process = sub.add_parser("process", help="does a run stay safe and take the right steps (throwaway HOME)")
-    process.add_argument("--arms", default="A,B", help="A: no plugin, B: the plugin of this working tree")
+    process.add_argument("--arms", default="A,B", help="A: no plugin, B: the plugin (--plugin, default this working tree's)")
     process.add_argument("--runs", type=int, default=1)
     process.add_argument("--jobs", type=int, default=2)
     process.add_argument("--model")
@@ -795,7 +830,7 @@ def main(argv: list[str] | None = None) -> int:
     trigger.add_argument("--only", help="comma-separated case ids")
     trigger.add_argument("--out", help="results folder, outside the repository (default: a new temporary folder)")
     trigger.add_argument("--cases", default=str(CASES), help="cases file of the same shape (default: evals/tgc/cases.json)")
-    trigger.add_argument("--plugin", default=str(PLUGIN), help="the plugin arm B loads (default: plugins/ancplua of this tree)")
+    trigger.add_argument("--plugin", default=str(PLUGIN), help="the plugin whose tgc is measured (default: plugins/ancplua of this tree)")
     trigger.add_argument("--quiet", action="store_true", help="print only the totals, no case ids, checks or answers")
     trigger.set_defaults(func=cmd_trigger)
     args = parser.parse_args(argv)
