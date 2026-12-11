@@ -29,12 +29,15 @@ case "$1" in
   --version) print -r -- "agy 0.0.0-fake"; exit 0 ;;
   conversations) print -rl -- "$@" > "$HOME/agy-clean"; exit 0 ;;
 esac
-out="$HOME/agy-calls/${RANDOM}${RANDOM}"
-mkdir -p "$out"
+id="${RANDOM}${RANDOM}"
+out="$HOME/agy-staging/$id"
+mkdir -p "$out" "$HOME/agy-calls"
 pwd -P > "$out/cwd"
 print -rl -- "$@" > "$out/args"
 print -rn -- "${@[-1]}" > "$out/prompt"
 env | grep -E '^(CLAUDE|ANTIGRAVITY|GEMINI_API_KEY|GOOGLE_API_KEY|ANTHROPIC_API_KEY|TMUX=|TMUX_PANE=)' | cut -d= -f1 > "$out/leaked"
+# Written aside and moved in whole: on CI (2026-12-11) the checks read a call before its last file existed.
+mv "$out" "$HOME/agy-calls/$id"
 print -r -- "fake agy ran in $(pwd)"
 exit 7
 """
