@@ -100,8 +100,9 @@ Read the rendered file completely, from its first to its last line, in consecuti
 a time), then every subagent file the same way: not by sampling and not by grep. Note candidates as you read; check \
 them against today's state afterwards. Search and grep are for that check, not for the reading.
 
-Begin each finding with a line of its own, `## Finding N: <title>`, most useful first, and give:
-1. Kind (script, measurement, decision or open bug) and what it is, concretely: paths, numbers, versions, dates.
+Begin each finding with a line of its own, `## Finding N: <title>`, ordered by worth, most useful first, and give:
+1. Kind (script, measurement, decision or open bug) and worth (high, medium or low), and what it is, concretely: \
+paths, numbers, versions, dates.
 2. Evidence: the rendered file and [L<n>], with a verbatim quote of at most 300 characters that stands at that line.
 3. What exists today instead (file path and commit, skill, doc, package version), or that nothing does, and why the \
 finding is better or missing, with the command you ran and what it showed. Check today's state yourself: the \
@@ -114,12 +115,16 @@ nuget.org for package versions.
 4. A small practical example that shows why it is better: a command, a short code snippet, a before and after, or a \
 measured number. If you run something, do it only in your own folder {work}/ and leave it there so the judge can \
 run it again. Heavy steps such as dotnet build or test go through \
-`lockf -k -t 200 ~/.local/state/heavy-build.lock <command>`; exit 75 means try again.
+`heavy <command>` (~/.local/bin/heavy, one of two build slots); exit 75 means try again.
 5. Where it would belong (the repository and file that own the topic) and a rough size of the change.
 
-After the findings, a section `## Checked and rejected`: every candidate you dropped, one line each, with where it \
-already lives today (path and commit, doc, skill) or why it is worthless now. A finding that is already kept \
-somewhere, also in other words, belongs here. Ten findings with evidence beat thirty vague ones.
+After the findings, a section `## Checked and rejected`. A candidate goes there for one of two reasons only, each \
+with its proof: (a) it is already kept today in an equal or better form: name the path:line (and commit) whose text \
+states the same claim, number or decision; a doc on the same topic that lacks this number or case is not enough; \
+(b) it is false: the transcript or today's state contradicts it; give the line or the command and what it showed. \
+Low worth is no reason to drop a candidate. Report it as a finding and give, in its first point, `Worth: low` and \
+one sentence why. Alexander decides what is worth keeping. Every finding still needs its evidence and its check \
+against today's state.
 
 "Nothing found" is a valid result, but argue it: name what you checked and where the better version lives today.
 

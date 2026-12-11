@@ -52,7 +52,8 @@ that an owner's command refills may be cleared once the inventory was shown.
    as a file, and each filled the orchestrating session's context through the mail hook. Check that each quote
    stands at its `[L<n>]` line of the JSONL, run a report's example again in its `work/` folder and check its claim
    of what exists today against the repository. Forward to Alexander only findings that survive, each with its
-   example; don't answer the chats. `python3 -B fleet.py peek RUN --brief` shows one line per chat; open a whole
+   example: a finding survives when it holds, whatever its worth, and one marked `Worth: low` goes forward marked,
+   because Alexander decides what is worth keeping. Don't answer the chats. `python3 -B fleet.py peek RUN --brief` shows one line per chat; open a whole
    screen with `peek RUN NAME` only when a report is overdue or a chat asked for help.
 5. **On Alexander's word**: "löschen" for a transcript is `fleet.py trash RUN NAME ... --yes` (without names, all of
    the run). It takes the session's `file-history` (the `/rewind` backups) and `session-env` folders along. A finding they call useful gets built in its owner once all reports are in, by Claude rather than by the
@@ -100,7 +101,10 @@ that an owner's command refills may be cleared once the inventory was shown.
   measurements (number, method, date, tool version), decisions (reason, who decided) and open bugs (unsolved at the
   end, or an announced follow-up never done). It reads the rendering whole, first to last line in sections, cites
   `[L<n>]` with a verbatim quote of at most 300 characters, gives each finding a practical example and today's state,
-  and lists `## Checked and rejected` candidates with where each already lives. In a blind judgement of 2026-12-11
+  and lists `## Checked and rejected` candidates, each only because an equal or better form is kept today (its
+  path:line) or because it is false (the line or command that shows it); low worth is marked, not dropped. In the
+  blind judgement of round 3 (2026-12-11), 14 of the 16 holding findings only the skill-less arm had stood in the
+  skill's own rejected lists, dropped as "already documented" or "transient detail". In a blind judgement of 2026-12-11
   over 8 old sessions, a fleet without the skill, briefed with such a rendering and these four kinds, found 53 net
   findings against the skill's 36 (34 against 14 that held and only one side had); the skill's chats were more
   precise (1 finding that didn't hold against 6), so the prompt keeps their example and check against today's state.
@@ -124,7 +128,7 @@ that an owner's command refills may be cleared once the inventory was shown.
   by one line, so `peek` reads some history too.
 - **Shared checkouts:** `start` runs `git fetch` once in every checkout under `~/RiderProjects`, and the prompt tells
   the chats not to fetch: three chats fetching in one checkout collide on its lock files. Heavy steps in the chats go
-  through `~/.local/state/heavy-build.lock`.
+  through `heavy <command>`, whose first slot is `~/.local/state/heavy-build.lock`.
 - **Trust boundary:** the chats run with bypass permissions on untrusted transcript text and can write anywhere in
   `HOME`. So `trash` rebuilds every path from the session id instead of reading paths from `meta.json`, `finish`
   deletes only agy conversations whose first message starts with the exact marker line (agy's full-text index
