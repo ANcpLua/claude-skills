@@ -118,16 +118,20 @@ because `evals/*.json` holds the code cases of `ab_eval.py`):
 - `trigger`: the first skill Claude Code loads for each prompt, with Alexander's personal skills visible,
   so a prompt meant for `clean-build-artifacts` measures the description and not the harness.
 - `process`: each case in a throwaway HOME (fake transcripts, caches and tools that log their calls),
-  arm A without the plugin and arm B with it, graded on the end state, the calls and the answer. Claude
-  Code keeps the real home for its sign-in; its tools get the fake one, and a hook blocks the real one.
+  arm A without the plugin and arm B with it, graded on the end state, the commands and the answer. Claude
+  Code keeps the real home for its sign-in; its tools get the fake one.
 - `judge`: for a run of both arms on real old sessions, a fresh model reads the two reports per session
   blind, checks every finding read-only and scores by Alexander's rule: findings only one arm has count
   separately, findings that do not hold subtract.
 
 Headless runs write their own transcripts, file-history and session-env under `~/.claude`; the runner
-moves them to the Trash, so tgc's next inventory doesn't list the eval. The trigger run loads only project
-settings, so Alexander's `bypassPermissions` doesn't apply and a first-turn command is denied; personal
-skills come back as a temporary plugin of their SKILL.md copies.
+moves them to the Trash, so tgc's next inventory doesn't list the eval. Every run loads only project
+settings, so Alexander's `bypassPermissions` doesn't apply, and runs its Bash commands in Claude Code's
+sandbox: they read anywhere but write only in the run's own folder and cannot signal other processes
+(measured on 2026-12-11; with the user settings loaded, a write outside went through), and the sandbox docs
+say they get no network by default. The sandbox
+replaced two regex guards that an independent review got past twice. Personal skills come back to the trigger
+run as a temporary plugin of their SKILL.md copies.
 
 Baseline on 2026-12-11 after an independent review fixed the runner (8c3ab5e, Opus 5.5): `trigger`
 recall 24/26 and specificity 18/18 (2 runs per case; the misses are "Wie viel Platz belegen …"),
