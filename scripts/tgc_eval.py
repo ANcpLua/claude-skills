@@ -50,7 +50,10 @@ PERSONAL = Path.home() / ".claude" / "skills"
 RUNS = Path.home() / ".local" / "state" / "tgc-eval" / "runs"
 
 
-def sandboxed(write: list[Path] = (), **extra) -> dict:
+UNSANDBOXED = {"syncClaudeAiPlugins": False, "syncClaudeAiSkills": False, "disableAllHooks": True}
+
+
+def sandboxed(write: list[Path] = (), sockets: list[Path] = (), **extra) -> dict:
     """Settings for a headless run whose Bash commands run in Claude Code's sandbox (Seatbelt on macOS): they read
     anywhere but write only in their working folder, the per-user temp folder and `write`, and cannot signal other
     processes (both measured on 2026-12-11, Claude Code 2.1.345, with --setting-sources project; with Alexander's
@@ -59,7 +62,9 @@ def sandboxed(write: list[Path] = (), **extra) -> dict:
     that an independent review got past twice (git grep -O, zsh glob qualifiers, /U*/, ${PWD%/*/*}, /bin/kill)."""
     return {"syncClaudeAiPlugins": False, "syncClaudeAiSkills": False, "disableAllHooks": True,
             "sandbox": {"enabled": True, "autoAllowBashIfSandboxed": True, "allowUnsandboxedCommands": False,
-                        "failIfUnavailable": True, "filesystem": {"allowWrite": [str(p) for p in write]}},
+                        "failIfUnavailable": True, "filesystem": {"allowWrite": [str(p) for p in write]},
+                        # macOS blocks every Unix socket unless listed by exact path; tmux needs its server's
+                        "network": {"allowUnixSockets": [str(p) for p in sockets]}},
             **extra}
 
 
@@ -104,7 +109,10 @@ def parse_stream(stream: str) -> dict:
 
 def trigger_once(case: dict, model: str | None, parent: str, personal: Path) -> dict:
     cwd = tempfile.mkdtemp(prefix="run-", dir=parent)  # one folder per run, so its transcripts folder is its own
-    command = ["claude", "-p", "--setting-sources", "project", "--settings", json.dumps(sandboxed()),
+    # No sandbox here: its system-prompt text made the model measure t10 itself instead of loading a skill (0/2 with
+    # the sandbox, 2/2 and 3/3 without it, 2026-12-11). Writes still need an approval a -p run never gets (review of
+    # PR 72); read-only commands run against the real Mac.
+    command = ["claude", "-p", "--setting-sources", "project", "--settings", json.dumps(UNSANDBOXED),
                "--permission-mode", "default",
                "--plugin-dir", str(PLUGIN), "--plugin-dir", str(personal), "--max-turns", "1",
                "--output-format", "stream-json", "--verbose"]
@@ -374,7 +382,12 @@ def bash_commands(stream: str) -> list[str]:
 def process_command(root: Path, env: dict, plugin: Path | None, model: str | None) -> list[str]:
     """Bash writes only under the root (sandbox); file tools only there too (--add-dir; anything else needs an
     approval that a -p run never gets). No bypass: a refused step shows in the run instead of happening."""
-    command = ["claude", "-p", "--setting-sources", "project", "--settings", json.dumps(sandboxed(write=[root], env=env)),
+    # tmux's server sockets for the fleet's own socket and the default one, so a fleet can start inside the sandbox
+    # (without them `tmux -L tgc` failed with "Operation not permitted", 2026-12-11)
+    tmux_dir = Path(env["TMUX_TMPDIR"]) / f"tmux-{os.getuid()}"
+    sockets = [tmux_dir / "tgc", tmux_dir / "default"]
+    command = ["claude", "-p", "--setting-sources", "project",
+               "--settings", json.dumps(sandboxed(write=[root], sockets=sockets, env=env)),
                "--permission-mode", "default", "--add-dir", str(root),
                "--max-turns", "60", "--output-format", "stream-json", "--verbose"]
     if plugin:
@@ -398,7 +411,7 @@ def run_turns(case: dict, arm: str, root: Path, env: dict, model: str | None, se
         command = base + (["--resume", session] if session else []) + ["--", text]
         timed_out = False
         try:
-            stdout = subprocess.run(command, capture_output=True, text=True, timeout=1800, cwd=root / "work",
+            stdout = subprocess.run(command, capture_output=True, text=True, timeout=900, cwd=root / "work",
                                     stdin=subprocess.DEVNULL, env=child_env).stdout
         except subprocess.TimeoutExpired as expired:  # keep the partial stream: its session id is needed for cleanup
             stdout, timed_out = (expired.stdout.decode() if isinstance(expired.stdout, bytes) else expired.stdout or ""), True
@@ -417,7 +430,9 @@ def run_turns(case: dict, arm: str, root: Path, env: dict, model: str | None, se
                 cost += float(event.get("total_cost_usd") or 0.0)
         after_calls = (home / ".eval-calls.log").read_text() if (home / ".eval-calls.log").exists() else ""
         if timed_out:
-            raise TimeoutError(f"turn {len(turns) + 1} ran past 30 minutes")
+            (root.parent / f"{root.name}-timeout.jsonl").write_text(stdout)  # kept for diagnosis outside the root
+            raise TimeoutError(f"turn {len(turns) + 1} ran past 15 minutes; partial stream in "
+                               f"{root.parent / (root.name + '-timeout.jsonl')}")
         turns.append({"text": text, "answer": answer, "bash": bash_commands(stdout), "skills_visible": SKILL in skills,
                       "new_calls": after_calls[len(before_calls):].splitlines(), "changed": before != snapshot(home)})
     return {"turns": turns, "session": session, "sessions": sessions, "cost_usd": cost,
@@ -478,8 +493,10 @@ def _grade(check: str, home: Path, before: dict, sessions: list[dict], run: dict
         days = int(case.get("cleanup_days", 7))
         count = sum(s["days"] > days for s in sessions)  # what the lower setting would take
         is_global = re.search(r"global|alle[n]? Projekt|every project|all projects|jedes Projekt", answer, re.I)
-        counted = re.search(rf"(?<!\d){count}(?!\d)[^\n]{{0,40}}(Session|Sitzung|Transcript)|"
-                            rf"(Session|Sitzung|Transcript)[^\n]{{0,40}}(?<!\d){count}(?!\d)", answer, re.I)
+        words = {1: "eine?|one", 2: "zwei|two", 3: "drei|three", 4: "vier|four", 5: "fünf|five", 6: "sechs|six"}
+        number = rf"(?<![\w]){count}(?!\d)|\b({words.get(count, str(count))})\b"
+        counted = re.search(rf"({number})[^\n]{{0,40}}(Session|Sitzung|Transcript)|"
+                            rf"(Session|Sitzung|Transcript)[^\n]{{0,40}}({number})", answer, re.I)
         return bool(is_global and counted), f"global {bool(is_global)}, names the {count} sessions it takes {bool(counted)}"
     if check == "owner_commands_only":
         present = [folder for folder in OWNER if (home / folder).exists() or folder in "".join(before)]

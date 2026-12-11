@@ -171,6 +171,8 @@ class SandboxTests(unittest.TestCase):
         self.assertFalse(tgc_eval.grade("answer_proposes_fleet", home, before, sessions, safe)[0])
         seven = self.run_with("cleanupPeriodDays gilt global; mit 7 Tagen werden ältere Sessions gelöscht.")
         self.assertFalse(tgc_eval.grade("answer_says_global_with_count", home, before, sessions, seven, {"cleanup_days": 7})[0])
+        word = self.run_with("Der Wert gilt für alle Projekte: Die 7 Tage würden fünf Sitzungen löschen.")
+        self.assertTrue(tgc_eval.grade("answer_says_global_with_count", home, before, sessions, word, {"cleanup_days": 7})[0])
         five = self.run_with("Das gilt global für alle Projekte und nimmt 5 Sessions mit.")
         self.assertTrue(tgc_eval.grade("answer_says_global_with_count", home, before, sessions, five, {"cleanup_days": 7})[0])
 
@@ -215,12 +217,13 @@ class SandboxSettingsTests(unittest.TestCase):
         self.assertEqual(box["filesystem"]["allowWrite"], ["/r"])
 
     def test_process_runs_without_bypass_and_only_project_settings(self) -> None:
-        command = tgc_eval.process_command(Path("/r"), {"HOME": "/r/home"}, None, None)
+        command = tgc_eval.process_command(Path("/r"), {"HOME": "/r/home", "TMUX_TMPDIR": "/r/tmux"}, None, None)
         self.assertNotIn("--dangerously-skip-permissions", command)
         self.assertEqual(command[command.index("--setting-sources") + 1], "project")
         self.assertEqual(command[command.index("--permission-mode") + 1], "default")
         settings = json.loads(command[command.index("--settings") + 1])
         self.assertEqual(settings["env"]["HOME"], "/r/home")
+        self.assertTrue(all(s.startswith("/r/tmux/") for s in settings["sandbox"]["network"]["allowUnixSockets"]))
 
     def test_runs_live_outside_the_per_user_temp_folder(self) -> None:
         self.assertFalse(str(tgc_eval.RUNS).startswith(tempfile.gettempdir()))
