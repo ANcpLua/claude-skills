@@ -28,6 +28,7 @@ jobs:
       mstest_assertions: ${{ steps.pick.outputs.mstest_assertions }}
       mstest: ${{ steps.pick.outputs.mstest }}
       dotnet_package_api: ${{ steps.pick.outputs.dotnet_package_api }}
+      tgc: ${{ steps.pick.outputs.tgc }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -51,7 +52,7 @@ jobs:
             echo "$changed"
             if echo "$changed" | grep -qx '.github/workflows/verify.yml'; then all=true; fi
           fi
-          for skill in csharp-15 csharp-union-types mstest-assertions mstest dotnet-package-api; do
+          for skill in csharp-15 csharp-union-types mstest-assertions mstest dotnet-package-api tgc; do
             run=$all
             if [ "$run" = false ] && echo "$changed" | grep -q "^plugins/ancplua/skills/$skill/"; then run=true; fi
             echo "$skill: $run"
@@ -168,3 +169,18 @@ jobs:
           global-json-file: plugins/ancplua/skills/mstest-assertions/examples/global.json
       - name: Run the examples and the AOT-analysis probes
         run: python3 scripts/verify_examples.py
+
+  tgc:
+    needs: changes
+    if: needs.changes.outputs.tgc == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: plugins/ancplua/skills/tgc
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Install tmux and zsh, which fleet.py drives
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq tmux zsh
+      - name: Run the fleet against a fake agy on a private tmux server
+        run: python3 -B verify.py

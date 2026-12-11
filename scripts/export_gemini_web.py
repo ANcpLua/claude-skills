@@ -41,6 +41,7 @@ EXCLUDED_SKILLS = {
     "agent-outbox": "requires claude.ai ArtifactData database tools and ships outbox.html",
     "use-railway": "requires the local railway CLI and ships .py/.sh scripts",
     "competitive-review": "runs only on the Mac, on agy's sign-in or the Gemini key Vitals holds, and ships run.py",
+    "tgc": "runs only on the Mac (tmux and agy on Alexander's sign-in) and ships fleet.py",
 }
 DEFAULT_SKILLS = (
     "csharp-15",
