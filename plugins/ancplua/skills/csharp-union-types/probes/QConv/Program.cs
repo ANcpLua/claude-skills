@@ -2,7 +2,8 @@
 // target-typing / inference contexts a service returning a union meets.
 // Builds that fail by design, one define each (dotnet build --no-incremental -p:DefineConstants=NAME):
 //   AMBIG_SIBLINGS, NULL_LITERAL, INFER_TASK, VAR_TERNARY, TASK_CASE_TO_TASK_UNION, ENUMERABLE_COVARIANCE,
-//   INFER_TWO_ARGS, NULLABLE_UNION_FROM_CASE_DEFAULT
+//   INFER_TWO_ARGS, NULLABLE_UNION_FROM_CASE_DEFAULT, COND_TWO_REF_NULL,
+//   INFER_GENERIC_UNION_CASE, INFER_GENERIC_UNION_BARE
 using System.Collections;
 
 Console.WriteLine("=== 1. Overlapping cases ===");
@@ -73,7 +74,51 @@ Console.WriteLine("=== 3. Target typing and inference ===");
 #if INFER_TWO_ARGS
     Take(new A(), new B());
 #endif
+
+    // Conditional expression `U? = cond ? existing : null` depends on how many reference-type cases U has.
+    bool never = args.Length > 99;
+    IntOrStr oneRef = 42;
+    IntOrStr oneRefFallback = "fallback";
+    IntOrStr? bareOneRef = never ? oneRef : null;
+    IntOrStr? typedOneRef = never ? oneRef : (IntOrStr?)null;
+    string bareSwitch;
+    try
+    {
+        var chosen = bareOneRef ?? oneRefFallback;
+        bareSwitch = chosen switch { int n => $"int:{n}", string s => $"str:{s}" };
+    }
+    catch (Exception ex)
+    {
+        bareSwitch = ex.GetType().Name;
+    }
+    Console.WriteLine($"cond ? one-ref-union : null => HasValue={bareOneRef.HasValue}, fallbackUsed={(bareOneRef ?? oneRefFallback) is string}, switch={bareSwitch}");
+    Console.WriteLine($"cond ? one-ref-union : (U?)null => HasValue={typedOneRef.HasValue}, fallbackUsed={(typedOneRef ?? oneRefFallback) is string}");
+
+    StructPair structOnly = new StructA(1);
+    StructPair? bareStruct = never ? structOnly : null;
+    Console.WriteLine($"cond ? struct-only-union : null => HasValue={bareStruct.HasValue}");
+
+    U twoRef = new A();
+    U? typedTwoRef = never ? twoRef : (U?)null;
+    Console.WriteLine($"cond ? two-ref-union : (U?)null => HasValue={typedTwoRef.HasValue}");
+#if COND_TWO_REF_NULL
+    U? bareTwoRef = never ? twoRef : null;
+    Console.WriteLine(bareTwoRef.HasValue);
+#endif
+
+    // Generic method type inference does not infer T through union case conversions (CS0411).
+    Console.WriteLine($"DescribeGeneric<int> : {DescribeGeneric<int>(new GenOk<int>(42))}");
+    Console.WriteLine($"DescribeOpt<int> : {DescribeOpt<int>(42)}");
+#if INFER_GENERIC_UNION_CASE
+    Console.WriteLine(DescribeGeneric(new GenOk<int>(42)));
+#endif
+#if INFER_GENERIC_UNION_BARE
+    Console.WriteLine(DescribeOpt(42));
+#endif
 }
+
+static string DescribeGeneric<T>(GenResult<T> r) => r switch { GenOk<T> s => $"ok:{s.Value}", GenErr e => $"err:{e.Reason}", null => "empty" };
+static string DescribeOpt<T>(GenOption<T> o) => o switch { T v => $"some:{v}", GenNone => "none", null => "empty" };
 
 static string Show(System.Runtime.CompilerServices.IUnion u) => u.Value is null ? "null" : u.Value is long or double or string or int ? $"{u.Value.GetType().Name} {u.Value}" : u.Value.GetType().Name;
 static T Id<T>(T t) => t;
@@ -97,3 +142,12 @@ public union OS(object, string);
 public union Sib(IFoo, IBar);
 public union OneOrMore<T>(T, IEnumerable<T>);
 public union U(A, B);
+public readonly union IntOrStr(int, string);
+public readonly record struct StructA(int Value);
+public readonly record struct StructB(int Value);
+public readonly union StructPair(StructA, StructB);
+public sealed record GenOk<T>(T Value);
+public sealed record GenErr(string Reason);
+public readonly union GenResult<T>(GenOk<T>, GenErr);
+public readonly record struct GenNone;
+public readonly union GenOption<T>(T, GenNone);

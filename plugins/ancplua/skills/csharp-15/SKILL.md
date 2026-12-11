@@ -162,6 +162,67 @@ static async Task<int> Twice(int x)
 // state machines: 0
 ```
 
+To opt one method back into state-machine generation while `runtime-async=on` is enabled,
+annotate it with `[System.Runtime.CompilerServices.RuntimeAsyncMethodGeneration(false)]`.
+The reference pack of .NET 11.0.1 (`Microsoft.NETCore.App.Ref`) does not ship that
+attribute, so declare it yourself as an internal class in `System.Runtime.CompilerServices`;
+Roslyn matches it by name (checked 2026-12-11 on SDK `11.0.101`):
+
+```csharp
+// file: runtime-async-opt-out.cs
+#:property Features=runtime-async=on
+#:property PublishAot=false
+using System.Reflection;
+using System.Runtime.CompilerServices;
+
+Console.WriteLine($"results: {await Samples.RuntimeAsync()}, {await Samples.StateMachine()}");
+Inspect(nameof(Samples.RuntimeAsync));
+Inspect(nameof(Samples.StateMachine));
+int machines = typeof(Samples).GetNestedTypes(BindingFlags.NonPublic)
+    .Count(t => typeof(IAsyncStateMachine).IsAssignableFrom(t));
+Console.WriteLine($"state machines: {machines}");
+return;
+
+static void Inspect(string name)
+{
+    var method = typeof(Samples).GetMethod(name, BindingFlags.Static | BindingFlags.Public)!;
+    bool asyncFlag = ((int)method.MethodImplementationFlags & 0x2000) != 0;
+    bool stateMachine = method.GetCustomAttribute<AsyncStateMachineAttribute>() is not null;
+    Console.WriteLine($"{name}: asyncFlag={asyncFlag} stateMachine={stateMachine}");
+}
+
+public static class Samples
+{
+    public static async Task<int> RuntimeAsync()
+    {
+        await Task.Yield();
+        return 1;
+    }
+
+    [RuntimeAsyncMethodGeneration(false)]
+    public static async Task<int> StateMachine()
+    {
+        await Task.Yield();
+        return 2;
+    }
+}
+
+namespace System.Runtime.CompilerServices
+{
+    // Not in Microsoft.NETCore.App.Ref 11.0.1; Roslyn matches the attribute by name.
+    [AttributeUsage(AttributeTargets.Method, Inherited = false)]
+    internal sealed class RuntimeAsyncMethodGenerationAttribute(bool runtimeAsync) : Attribute
+    {
+        public bool RuntimeAsync { get; } = runtimeAsync;
+    }
+}
+// Output:
+// results: 1, 2
+// RuntimeAsync: asyncFlag=True stateMachine=False
+// StateMachine: asyncFlag=False stateMachine=True
+// state machines: 1
+```
+
 ## Collection expression arguments
 
 A `with(...)` element, written first, passes arguments to the collection's constructor
@@ -337,8 +398,10 @@ member that has a pointer in its signature (`CS9363`). Nothing else is enforced 
 **Step 2: enforcement** (add the `updated-memory-safety-rules` feature). `unsafe` on a
 member makes it *requires-unsafe*: callers need an unsafe context (`CS9362`), and the
 member's own body is no longer one (`CS9360`). Every field of an explicit-layout or
-extended-layout type must be marked `safe` or `unsafe` (`CS9392`). Write the caller's
-obligations in a `<safety>` doc tag; the compiler does not require it.
+extended-layout type must be marked `safe` or `unsafe` (`CS9392`), and every `extern`
+method (such as a `[DllImport]` declaration) must be marked `safe` or `unsafe` (`CS9389`,
+where `unsafe` maps to `[RequiresUnsafe]`). Write the caller's obligations in a `<safety>`
+doc tag; the compiler does not require it.
 
 The full example uses both steps:
 
@@ -493,6 +556,27 @@ struct Bits
 // CS9392
 ```
 
+An `extern` method without `safe` or `unsafe` under step 2 fails with `CS9389`:
+
+```csharp
+// file: memory-safety-extern.cs
+#:property LangVersion=preview
+#:property AllowUnsafeBlocks=true
+#:property Features=$(Features);updated-memory-safety-rules
+using System.Runtime.InteropServices;
+
+return;
+
+public static class Native
+{
+    [DllImport("lib")] public static extern int Unmarked();
+    [DllImport("lib")] public static unsafe extern int MarkedUnsafe();
+    [DllImport("lib")] public static safe extern int MarkedSafe();
+}
+// Errors:
+// CS9389
+```
+
 ## Extended layout attribute
 
 `[ExtendedLayout]` asks the runtime for a C-compatible layout that it computes per
@@ -528,6 +612,70 @@ public struct Bits
 // 4 0x3F800000
 ```
 
+`[ExtendedLayout]` types compile cleanly even when the runtime cannot lay them out, then
+throw `TypeLoadException` on first use. On `.NET 11.0.1` (SDK `11.0.101`, checked
+2026-12-11), `CStruct` and `CUnion` both throw for reference-type fields, and `CStruct`
+also throws for nested `LayoutKind.Auto` structs (including `DateTime`, with no references)
+and for `[ExtendedLayout] ref struct` declarations (even with only an `int`). Nested
+`Sequential` (`Guid`) and `Explicit` (`decimal`) unmanaged structs load cleanly:
+
+```csharp
+// file: extended-layout-limits.cs
+#:property PublishAot=false
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+
+foreach (var name in new[]
+{
+    "CStructWithString", "CUnionWithString", "CStructWithAuto",
+    "CStructWithDateTime", "CStructRefOnlyInt", "CStructWithGuid", "CStructWithDecimal"
+})
+{
+    try
+    {
+        var type = typeof(Program).Assembly.GetType(name, throwOnError: true)!;
+        Console.WriteLine($"{name}: {RuntimeHelpers.SizeOf(type.TypeHandle)}B");
+    }
+    catch (TypeLoadException)
+    {
+        Console.WriteLine($"{name}: TypeLoadException");
+    }
+}
+return;
+
+[StructLayout(LayoutKind.Auto)]
+public struct AutoPair { public int A; public long B; }
+
+[ExtendedLayout(ExtendedLayoutKind.CStruct)]
+public struct CStructWithString { public string? S; }
+
+[ExtendedLayout(ExtendedLayoutKind.CUnion)]
+public struct CUnionWithString { public string? S; public int I; }
+
+[ExtendedLayout(ExtendedLayoutKind.CStruct)]
+public struct CStructWithAuto { public AutoPair P; }
+
+[ExtendedLayout(ExtendedLayoutKind.CStruct)]
+public struct CStructWithDateTime { public DateTime T; }
+
+[ExtendedLayout(ExtendedLayoutKind.CStruct)]
+public ref struct CStructRefOnlyInt { public int X; }
+
+[ExtendedLayout(ExtendedLayoutKind.CStruct)]
+public struct CStructWithGuid { public Guid G; }
+
+[ExtendedLayout(ExtendedLayoutKind.CStruct)]
+public struct CStructWithDecimal { public decimal M; }
+// Output:
+// CStructWithString: TypeLoadException
+// CUnionWithString: TypeLoadException
+// CStructWithAuto: TypeLoadException
+// CStructWithDateTime: TypeLoadException
+// CStructRefOnlyInt: TypeLoadException
+// CStructWithGuid: 16B
+// CStructWithDecimal: 16B
+```
+
 ## Analyzer and tooling work (Roslyn 5.12.0)
 
 SDK 11.0.100 compiles with Roslyn `5.12.0-1.26529.118` (`#error version` prints it).
@@ -552,6 +700,26 @@ same API. Reference 5.12.0 or later in analyzers, generators and tests.
   included, has an arm. A switch that covers every case of a closed hierarchy or a
   union but has no `null` arm reports false, so the property can't tell you whether a
   case is missing. Use `CS8509` for that.
+- **Memory-safety metadata lives in reference assemblies, not implementation assemblies**
+  (checked 2026-12-11 on SDK `11.0.101`, `.NET 11.0.1`, Roslyn `5.12.0`). A compilation
+  built from `TRUSTED_PLATFORM_ASSEMBLIES` loads `System.Private.CoreLib`, which reports
+  `MemorySafetyRulesVersion=Version1` and `RequiresUnsafeContext=False` on `Marshal.Copy`
+  and `Marshal.FreeHGlobal`. Load `packs/Microsoft.NETCore.App.Ref/11.0.*/ref/net11.0`
+  in analyzer tests that inspect BCL memory-safety metadata (`Version2` and `True`).
+- **`GetClosedDerivedTypeInfo` on a generic closed base** depends on the type arguments.
+  With `closed class Root<T>`, `Marked<T> : Root<T>` and `Extra<T> : Root<List<T>>`, open
+  `Root<T>` reports `IsComplete=False` with only `Marked<T>`, while `Root<int>` (`Marked`)
+  and `Root<List<int>>` (`Marked`, `Extra`) report `IsComplete=True`.
+- **A type can be closed and a union at once:** a `[Union] closed class` reports
+  `IsClosed` and `IsUnion`, and its `UnionCaseTypes` can contain the type itself. Track
+  visited types when an analyzer walks union cases or closed subtypes recursively.
+- **Emitted metadata loses what source symbols show.** From an emitted assembly (also a
+  reference assembly from `EmitOptions(metadataOnly: true, includePrivateMembers: false)`),
+  a union's `<Value>k__BackingField` has `AssociatedSymbol == null`, and the getter of a
+  `partial` auto-property carries no `[CompilerGenerated]`, so it reads like a computed
+  getter (`get => field ?? 0`); the same property declared without `partial` keeps the
+  attribute. A `CompilationReference` still has `DeclaringSyntaxReferences`, so test
+  metadata-reading analyzer code against `MetadataReference.CreateFromImage(...)` too.
 
 ```csharp
 // file: roslyn-api.cs
@@ -641,10 +809,135 @@ Console.WriteLine(symbol?.RequiresUnsafeContext);
 // RSEXPERIMENTAL006
 ```
 
+The four bullets above, as one probe (checked 2026-12-11 on SDK `11.0.101`, Roslyn 5.12.0):
+
+```csharp
+// file: roslyn-metadata-traps.cs
+#:package Microsoft.CodeAnalysis.CSharp@5.12.0
+#:property PublishAot=false
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.Emit;
+
+#pragma warning disable RSEXPERIMENTAL006
+var tpaRefs = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!)
+    .Split(Path.PathSeparator)
+    .Select(p => MetadataReference.CreateFromFile(p))
+    .ToArray();
+
+var dotnetRoot = Directory.GetParent(typeof(object).Assembly.Location)!.Parent!.Parent!.Parent!.FullName;
+var refVersion = Directory.GetDirectories(Path.Combine(dotnetRoot, "packs", "Microsoft.NETCore.App.Ref"), "11.0.*")
+    .OrderBy(p => p, StringComparer.Ordinal).Last();
+var refPackRefs = Directory.GetFiles(Path.Combine(refVersion, "ref", "net11.0"), "*.dll")
+    .Select(p => MetadataReference.CreateFromFile(p))
+    .ToArray();
+
+foreach (var (label, refs) in new[] { ("TPA", tpaRefs), ("RefPack", refPackRefs) })
+{
+    var c = CSharpCompilation.Create("m", [CSharpSyntaxTree.ParseText("class C {}", new CSharpParseOptions(LanguageVersion.Preview))],
+        refs, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+    var marshal = c.GetTypeByMetadataName("System.Runtime.InteropServices.Marshal")!;
+    var copy = marshal.GetMembers("Copy").First();
+    var free = marshal.GetMembers("FreeHGlobal").First();
+    Console.WriteLine($"{label}: rules={marshal.ContainingModule.MemorySafetyRulesVersion} Copy={copy.RequiresUnsafeContext} FreeHGlobal={free.RequiresUnsafeContext}");
+}
+#pragma warning restore RSEXPERIMENTAL006
+
+var parse = new CSharpParseOptions(LanguageVersion.CSharp15);
+const string libSource = """
+    using System.Collections.Generic;
+    using System.Runtime.CompilerServices;
+
+    public closed class Root<T>;
+    public sealed class Marked<T> : Root<T>;
+    public sealed class Extra<T> : Root<List<T>>;
+    public static class ClosedUse { public static Root<int> A = null!; public static Root<List<int>> B = null!; }
+
+    [Union]
+    public closed class HybridLink : IUnion
+    {
+        public HybridLink(HybridLink next) => Value = next;
+        public object? Value { get; }
+    }
+    public sealed class HybridLeaf(HybridLink next) : HybridLink(next);
+
+    [Union] public partial struct PartialAutoGet : IUnion
+    {
+        public PartialAutoGet(int n) => Value = n;
+        public partial object? Value { get; private set; }
+    }
+    public partial struct PartialAutoGet { public partial object? Value { get; private set => field = value; } }
+
+    [Union] public struct AutoGetCustomSet : IUnion
+    {
+        public AutoGetCustomSet(int n) => Value = n;
+        public object? Value { get; private set => field = value; }
+    }
+
+    [Union] public struct ComputedGetAutoSet : IUnion
+    {
+        public ComputedGetAutoSet(int n) => Value = n;
+        public object? Value { get => field ?? 0; private set; }
+    }
+
+    public readonly union Declared(int, string);
+    """;
+
+var lib = CSharpCompilation.Create("MetaLib", [CSharpSyntaxTree.ParseText(libSource, parse)], tpaRefs,
+    new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+
+var rootOpen = lib.GetTypeByMetadataName("Root`1")!;
+var closedUse = lib.GetTypeByMetadataName("ClosedUse")!;
+var rootInt = (INamedTypeSymbol)((IFieldSymbol)closedUse.GetMembers("A").Single()).Type;
+var rootListInt = (INamedTypeSymbol)((IFieldSymbol)closedUse.GetMembers("B").Single()).Type;
+foreach (var (label, sym) in new[] { ("Root<T>", rootOpen), ("Root<int>", rootInt), ("Root<List<int>>", rootListInt) })
+{
+    var info = sym.GetClosedDerivedTypeInfo(CancellationToken.None);
+    Console.WriteLine($"{label}: complete={info.IsComplete} derived={string.Join(",", info.ClosedDerivedTypes.Select(t => t.Name))}");
+}
+
+var hybrid = lib.GetTypeByMetadataName("HybridLink")!;
+Console.WriteLine($"HybridLink: IsClosed={hybrid.IsClosed} IsUnion={hybrid.IsUnion} cases={string.Join(",", hybrid.UnionCaseTypes.Select(t => t.Name))}");
+
+using var ms = new MemoryStream();
+lib.Emit(ms, options: new EmitOptions(metadataOnly: true, includePrivateMembers: false));
+var user = CSharpCompilation.Create("MetaUser", [CSharpSyntaxTree.ParseText("class X;", parse)],
+    [.. tpaRefs, MetadataReference.CreateFromImage(ms.ToArray())],
+    new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+
+foreach (var name in new[] { "PartialAutoGet", "AutoGetCustomSet", "ComputedGetAutoSet", "Declared" })
+{
+    var t = user.GetTypeByMetadataName(name)!;
+    var p = t.GetMembers("Value").OfType<IPropertySymbol>().Single();
+    var getCg = p.GetMethod!.GetAttributes().Any(a => a.AttributeClass?.Name == "CompilerGeneratedAttribute");
+    var backing = t.GetMembers().OfType<IFieldSymbol>().Single(f => f.Name == "<Value>k__BackingField");
+    Console.WriteLine($"{name}: getCompilerGenerated={getCg} assocNull={backing.AssociatedSymbol is null}");
+}
+
+var viaSource = CSharpCompilation.Create("MetaSourceUser", [CSharpSyntaxTree.ParseText("class X;", parse)],
+    [.. tpaRefs, lib.ToMetadataReference()], new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+Console.WriteLine($"syntax refs: CompilationReference={viaSource.GetTypeByMetadataName("Declared")!.DeclaringSyntaxReferences.Length} image={user.GetTypeByMetadataName("Declared")!.DeclaringSyntaxReferences.Length}");
+// Output:
+// TPA: rules=Version1 Copy=False FreeHGlobal=False
+// RefPack: rules=Version2 Copy=True FreeHGlobal=True
+// Root<T>: complete=False derived=Marked
+// Root<int>: complete=True derived=Marked
+// Root<List<int>>: complete=True derived=Marked,Extra
+// HybridLink: IsClosed=True IsUnion=True cases=HybridLink
+// PartialAutoGet: getCompilerGenerated=False assocNull=True
+// AutoGetCustomSet: getCompilerGenerated=True assocNull=True
+// ComputedGetAutoSet: getCompilerGenerated=False assocNull=True
+// Declared: getCompilerGenerated=True assocNull=True
+// syntax refs: CompilationReference=1 image=0
+```
+
 ## Gotchas
 
-- Exhaustiveness is a warning (`CS8509`), and only for switch **expressions**. Switch
-  statements get no check. Treat `CS8509` as an error where completeness matters.
+- For switch **expressions**, exhaustiveness is a warning (`CS8509`); treat it as an
+  error where completeness matters. Void switch statements get no check. Returning or
+  `out`/local-assigning switch statements over a union enforce reachability over every case
+  plus `null` (`CS0161`/`CS0177`/`CS0165` unless `case null:` is present; see
+  csharp-union-types).
 - On a language version below 15 (for example the `net10.0` default), `union` isn't a
   keyword. You get parse errors `CS0106`/`CS1001`, not a "feature unavailable" message.
   On `net10.0` with `LangVersion=15`, unions fail with `CS0518` (`IUnion`) and `CS0656`
@@ -652,15 +945,17 @@ Console.WriteLine(symbol?.RequiresUnsafeContext);
   you add the polyfills from csharp-union-types. With them, the compiler fills
   `IsClosedTypeAttribute.DerivedTypes` and still reports a missing case with `CS8509`.
   Labeled jumps, which are syntax only, work there.
-- `<UseRuntimeAsync>` has no effect on SDK 11.0.100, `true` or `false`. Only the `Features`
-  flag turns runtime async on, and `UseRuntimeAsync=false` doesn't turn it back off.
+- `<UseRuntimeAsync>` has no effect on SDK `11.0.100` or `11.0.101`, `true` or `false`.
+  Only `<Features>runtime-async=on</Features>` turns runtime async on; use the 3-line
+  `[RuntimeAsyncMethodGeneration(false)]` local polyfill to opt a single method back out.
 - With the updated memory-safety rules, .NET 11 marks `Marshal.Copy` and
   `Marshal.FreeHGlobal` requires-unsafe (`CS9362`), but not `Marshal.AllocHGlobal`. That is
   why Rider's own example wraps them in `unsafe` blocks.
 - `&local` inside an async method warns `CS9123`. Top-level code that contains `await` is
   an async method, so keep pointer code out of it or in a separate method.
-- A `[ExtendedLayout(CStruct)]` struct with a reference-type field compiles, then throws
-  `TypeLoadException` ("format is invalid") the first time it's used.
+- `[ExtendedLayout]` structs (`CStruct` or `CUnion`) with a reference-type field, a nested
+  `LayoutKind.Auto` struct (including `DateTime`), or a `ref struct` modifier compile with
+  zero warnings and throw `TypeLoadException` the first time they are used.
 - `Dictionary` collection expressions take `with(comparer)` with no elements. Spreads and
   `new("a", 1)` elements fail with `CS9215`, and `["a": 1]` dictionary elements are not
   C# 15 syntax (`CS1003`).
@@ -682,6 +977,7 @@ Console.WriteLine(symbol?.RequiresUnsafeContext);
 | CS9362 | Calling a requires-unsafe member outside an unsafe context (step 2) |
 | CS9363 | Calling a member with a pointer in its signature outside an unsafe context (step 1) |
 | CS9392 | Explicit- or extended-layout field marked neither `safe` nor `unsafe` (step 2) |
+| CS9389 | `extern` method (such as `[DllImport]`) marked neither `safe` nor `unsafe` (step 2) |
 | RSEXPERIMENTAL006 | Using an experimental memory-safety API from the Roslyn 5.12.0 packages |
 | CS9360 | Dereferencing (`*p`, `p->m`, `p[i]`) or calling a function pointer outside an unsafe context, including the body of an `unsafe` member |
 | CS8652 | `unsafe(expr)` without `LangVersion=preview` |

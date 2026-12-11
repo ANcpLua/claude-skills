@@ -58,7 +58,37 @@ CHECKS = [
         "static abstract provider: True, True, default is null: True",
         "HasValue provider: True, default is null: True"]},
     {"name": "target_typed_conversions", "project": "QConv", "contains": [
-        "Task.FromResult<U>(new A()) : A", "U? = null : no value"]},
+        "Task.FromResult<U>(new A()) : A", "U? = null : no value",
+        "DescribeGeneric<int> : ok:42", "DescribeOpt<int> : some:42"]},
+    {"name": "nullable_union_conditional_null", "project": "QConv",
+     "warnings_as_errors": ["CS8604", "CS8625", "CS8509", "CS8655", "CS8846"], "contains": [
+        "cond ? one-ref-union : null => HasValue=True, fallbackUsed=False, switch=SwitchExpressionException",
+        "cond ? one-ref-union : (U?)null => HasValue=False, fallbackUsed=True",
+        "cond ? struct-only-union : null => HasValue=False",
+        "cond ? two-ref-union : (U?)null => HasValue=False"]},
+    {"name": "nullable_union_conditional_two_ref_rejected", "project": "QConv",
+     "define": "COND_TWO_REF_NULL", "error": "CS0037"},
+    {"name": "generic_union_case_inference_rejected", "project": "QConv",
+     "define": "INFER_GENERIC_UNION_CASE", "error": "CS0411"},
+    {"name": "generic_union_bare_case_inference_rejected", "project": "QConv",
+     "define": "INFER_GENERIC_UNION_BARE", "error": "CS0411"},
+    {"name": "switch_statement_case_null_release", "project": "QSwitchStmt", "contains": [
+        "WithCaseNull: ok:42, err:boom, empty",
+        "AssignOut: 42, 0",
+        "LocalAssign: ok:42, empty",
+        "WithDefault: ok:42", "WithTrailingThrow: ok:42", "void:42"]},
+    {"name": "switch_statement_missing_null_return", "project": "QSwitchStmt",
+     "define": "MISSING_NULL_RETURN", "error": "CS0161"},
+    {"name": "switch_statement_missing_null_out", "project": "QSwitchStmt",
+     "define": "MISSING_NULL_OUT", "error": "CS0177"},
+    {"name": "switch_statement_missing_null_local", "project": "QSwitchStmt",
+     "define": "MISSING_NULL_LOCAL", "error": "CS0165"},
+    {"name": "switch_statement_added_case_rejected", "project": "QSwitchStmt",
+     "define": "ADDED_CASE", "errors": ["CS0161", "CS0165", "CS0177"]},
+    {"name": "switch_statement_fallbacks_hide_added_case", "project": "QSwitchStmt",
+     "define": "ADDED_CASE_CONTRAST", "warnings_as_errors": ["CS8509", "CS8655", "CS8846"], "contains": [
+        "added case: WithDefault=other", "added case: WithTrailingThrow=UnreachableException",
+        "added case: VoidSwitch printed nothing"]},
     {"name": "interface_matches_contents", "project": "QIface", "contains": [
         "open T: False (int), True (Marked : IMarker)",
         "cat is IPet: True; bird is IPet: True; default is IPet: False"]},
@@ -111,8 +141,11 @@ CHECKS = [
         "static readonly field 1000x: 0 bytes", "expression-bodied property 1000x: 24000 bytes",
         "int case 1000x: 24000 bytes", "sizeof union=8",
         "TryGetValue switch => int 7: Value=0 HasValue=0 TryGetValue(int)=1 TryGetValue(string)=0",
-        "Value-only switch => int 7: Value=1", "nested: inner x", "no-null-arm default: SwitchExpressionException"]},
+        "Value-only switch => int 7: Value=1", "nested: inner x", "no-null-arm default: SwitchExpressionException",
+        "default ToString: value='PlainU' default='PlainU' Value='hi'",
+        "(object)u is IUnion=True; boxed is string=False", "boxed switch: no case arm"]},
     {"name": "nested_union_conversion_does_not_chain", "project": "QStorage", "define": "NESTED_SEE_THROUGH", "error": "CS0029"},
+    {"name": "iunion_pattern_rejected", "project": "QStorage", "define": "DIRECT_IUNION_IS", "error": "CS8121"},
     {"name": "self_type_rejected", "project": "QLang", "define": "SELF_TYPE_TEST", "error": "CS8121"},
     {"name": "ambiguous_interfaces_rejected", "project": "QConv", "define": "AMBIG_SIBLINGS", "error": "CS0457"},
     {"name": "task_inference_rejected", "project": "QConv", "define": "INFER_TASK", "error": "CS0029"},
@@ -186,9 +219,10 @@ def check(case, workspace, env, binlogs):
     for expected in case.get("warnings", []):
         if expected not in warnings:
             failures.append("Expected build warning " + expected)
-    if "error" in case:
-        if code == 0 or errors != {case["error"]}:
-            failures.append("Expected a failed build with only " + case["error"])
+    if "error" in case or "errors" in case:
+        expected_errors = set(case.get("errors", [case.get("error")]))
+        if code == 0 or errors != expected_errors:
+            failures.append("Expected a failed build with only " + ", ".join(sorted(expected_errors)))
     elif code != 0:
         failures.append("Expected successful compilation")
     elif case.get("contains") or case.get("counts"):

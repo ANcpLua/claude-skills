@@ -30,7 +30,9 @@ The runner copies the supplied local source to a temporary directory and builds 
 | examples/json-tagged-union.cs and verification/Examples/JsonExamples.cs | A tag classifier with source-generated metadata and reflection disabled: case values and `null` written; tag first, last and escaped; unknown, missing, repeated and non-string tags, mixed fields, a missing required field, arrays and strings rejected; an array streamed through a 16-byte buffer. With `--native-aot`, the same checks in a NativeAOT executable whose publish has no IL2xxx or IL3xxx warning |
 | probes/QLang | Missing-null runtime failure and explicit null handling |
 | probes/QLang2 | Custom provider construction and default access |
-| probes/QConv | Target typing, generic Task construction and selected invalid conversions |
+| probes/QConv | Target typing, generic Task construction, `U? = cond ? existing : null` (1-ref, struct-only and 2-ref `CS0037`), generic union case inference (`CS0411`) and selected invalid conversions |
+| probes/QSwitchStmt | Returning, `out`-assigning and local-assigning union switch statements in Release with `case null:`, `CS0161`/`CS0177`/`CS0165` without `case null:` and all three when a case is added; `default:`, trailing `throw` and `void` switches silent for the added case |
+| probes/QStorage | Generated union storage, `readonly`, boxing cost, single-read switch lowering, non-flattening nested unions, default `ToString()`, `(object)u` boxing behavior and `u is IUnion` (`CS8121`) |
 | probes/QIface | Matching interfaces implemented by contents |
 | probes/QRoslyn | UnionCaseTypes for generated/custom unions and an ordinary type |
 | probes/QSrcGen | Web numeric ambiguity versus strict union JSON handling with generated metadata |
