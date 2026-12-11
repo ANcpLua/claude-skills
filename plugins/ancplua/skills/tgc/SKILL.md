@@ -100,7 +100,7 @@ that an owner's command refills may be cleared once the inventory was shown.
   `HOME`. So `trash` rebuilds every path from the session id instead of reading paths from `meta.json`, `finish`
   deletes only agy conversations whose first message starts with the exact marker line (agy's full-text index
   ignores case and reads `_` as `-`), and a window gets no `TMUX`, through which one chat could type into another.
-  A review on 2026-12-11 had moved `~/RiderProjects` folders to the Trash through a tampered `meta.json` before
-  this; `verify.py` now plants such a file, a dirty tmux server and look-alike conversations.
+  A review on 2026-12-11 showed in a temporary home that a tampered `meta.json` sent any folder to the Trash;
+  `verify.py` now plants such a file, a dirty tmux server and look-alike conversations.
 - **Size:** one chat per transcript. Nine at once ran on 2026-12-11. Plan the fleet by the transcripts, not by
   quota: Neon's allowance on the sign-in did not bind that day. `start` prints what `agy usage` reports.
