@@ -99,8 +99,11 @@ directly, and the Mac through skill sync. To make it part of this source:
 result. For each case in `evals/<skill>.json` it runs headless Claude Code twice with the same prompt:
 arm A without this plugin, arm B with it (`--plugin-dir`). Both arms hide personal settings and skills,
 switch the claude.ai sync and hooks off and deny shell, write and web tools; each run's start event
-proves the isolation, or the eval stops. The answer is graded objectively: patterns in its C# code, then
-a Release build and run of that code inside the case's harness, compared with the expected lines.
+proves the isolation, or the eval stops. A run that did no work (a usage limit at once ends with an error
+result and exit 0; a run that died has no result) counts as not measured: it stays out of the totals and
+the script exits 1, as `trigger_test.py` and `tgc_eval.py` do. The answer is graded objectively: patterns
+in its C# code, then a Release build and run of that code inside the case's harness, compared with the
+expected lines.
 
 ```sh
 python3 scripts/ab_eval.py csharp-union-types --model sonnet --runs 2
