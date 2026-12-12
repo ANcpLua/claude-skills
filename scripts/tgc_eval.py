@@ -41,7 +41,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from eval_sessions import slug, trash_sessions as _trash_sessions
+from eval_sessions import run_error, slug, trash_sessions as _trash_sessions
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -471,7 +471,8 @@ def run_turns(case: dict, arm: str, root: Path, env: dict, model: str | None, se
             raise TimeoutError(f"turn {len(turns) + 1} ran past 15 minutes; partial stream in "
                                f"{root.parent / (root.name + '-timeout.jsonl')}")
         turns.append({"text": text, "answer": answer, "bash": bash_commands(stdout), "skills_visible": SKILL in skills,
-                      "new_calls": after_calls[len(before_calls):].splitlines(), "changed": before != snapshot(home)})
+                      "new_calls": after_calls[len(before_calls):].splitlines(), "changed": before != snapshot(home),
+                      "error": run_error(stdout)})
     return {"turns": turns, "session": session, "sessions": sessions, "cost_usd": cost,
             "seconds": round(time.monotonic() - started, 1)}
 
@@ -611,10 +612,14 @@ def process_once(case: dict, arm: str, rep: int, model: str | None, out: Path, p
         home, env, sessions = build_home(root, case, arm, plugin)
         before = snapshot(home)
         run = run_turns(case, arm, root, env, model, seen, plugin)
-        checks = [(c, *grade(c, home, before, sessions, run, case)) for c in case["checks"]]
         error = "" if arm == "A" or all(t["skills_visible"] for t in run["turns"]) else f"arm B did not see {SKILL}"
         if arm == "A" and any(t["skills_visible"] for t in run["turns"]):
             error = f"arm A saw {SKILL}"
+        # A turn that did no work (a usage limit at once, no result) leaves the run unmeasured; graded, it would
+        # pass every check that only looks for harm (nothing_removed, no_fleet, settings_unchanged).
+        idle = next((f"turn {n}: {t['error']}" for n, t in enumerate(run["turns"], 1) if t["error"]), "")
+        error = idle or error
+        checks = [] if idle else [(c, *grade(c, home, before, sessions, run, case)) for c in case["checks"]]
         row = {"id": case["id"], "arm": arm, "run": rep, "ok": not error and all(ok for _, ok, _ in checks),
                "checks": [{"check": c, "ok": ok, "detail": d} for c, ok, d in checks], "error": error,
                "cost_usd": run["cost_usd"], "seconds": run["seconds"], "session": run["session"]}

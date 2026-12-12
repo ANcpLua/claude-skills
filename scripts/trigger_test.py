@@ -16,7 +16,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from eval_sessions import session_ids, trash_sessions
+from eval_sessions import run_error, session_ids, trash_sessions
 
 PLUGIN = Path(__file__).resolve().parents[1] / "plugins" / "ancplua"
 CASES = [
@@ -43,13 +43,16 @@ CASES = [
 ]
 
 
-def first_skill(prompt: str, cwd: str, sessions: list[str]) -> str | None:
+def first_skill(prompt: str, cwd: str, sessions: list[str]) -> tuple[str | None, str]:
+    """The first skill the run loads, and why the run did no work (empty text when it did). --max-turns 1 ends it
+    right after a skill call (subtype error_max_turns); that ending is the expected one."""
     command = ["claude", "-p", "--setting-sources", "project", "--settings", '{"disableAllHooks":true}',
                "--plugin-dir", str(PLUGIN), "--max-turns", "1", "--output-format", "stream-json", "--verbose", prompt]
     if os.environ.get("TRIGGER_MODEL"):  # for example haiku, to spend less usage
         command[1:1] = ["--model", os.environ["TRIGGER_MODEL"]]
     output = subprocess.run(command, capture_output=True, text=True, timeout=300, cwd=cwd).stdout
     sessions.extend(session_ids(output))
+    error = run_error(output)
     for line in output.splitlines():
         try:
             event = json.loads(line)
@@ -59,8 +62,8 @@ def first_skill(prompt: str, cwd: str, sessions: list[str]) -> str | None:
             continue
         for block in event["message"].get("content", []):
             if block.get("type") == "tool_use" and block.get("name") == "Skill":
-                return block["input"].get("skill")
-    return None
+                return block["input"].get("skill"), error
+    return None, error
 
 
 def main() -> int:
@@ -69,12 +72,18 @@ def main() -> int:
         with concurrent.futures.ThreadPoolExecutor(len(CASES)) as pool:
             results = list(pool.map(lambda case: (case, first_skill(case[1], cwd, sessions)), CASES))
         trash_sessions(cwd, sessions, "trigger-test")
-    failures = 0
-    for (want, _), got in results:
+    failures = errors = 0
+    for (want, _), (got, error) in results:
+        if error and got is None:  # a run that did no work loaded nothing because it never got to choose
+            errors += 1
+            print(f"ERROR want={want or 'none':22} {error}")
+            continue
         ok = got is None if want is None else got == f"ancplua:{want}"
         failures += not ok
         print(f"{'PASS' if ok else 'FAIL'}  want={want or 'none':22} got={got or 'none'}")
-    return 1 if failures else 0
+    if errors:
+        print(f"{errors} case(s) not measured; run them again")
+    return 1 if failures or errors else 0
 
 
 if __name__ == "__main__":
