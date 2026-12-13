@@ -41,7 +41,8 @@ that an owner's command refills may be cleared once the inventory was shown.
    work. `python3 -B fleet.py prepare RUN --report-to @ADDRESS --session ID ...` writes into
    `~/.local/state/tgc/RUN/NAME/` one prompt per transcript and a readable rendering of it (`transcript.md`, one
    file per subagent under `subagents/`), then `python3 -B fleet.py start RUN` opens one tmux window per prompt.
-   Running `start` again restarts a chat that ended without a report and leaves the others alone. On 2026-12-11
+   Running `start` again restarts a chat that ended without a report, told that it is a restart and what its
+   `work/` folder holds, and leaves the others alone. On 2026-12-11
    nine chats reported after 11 to 25 minutes, the longest on an 11 MB transcript with subagents.
    `@ADDRESS` is the agent-mail address the session-start hook gave you; each chat's report comes back to it.
    Before `start`, read [references/fleet.md](references/fleet.md): the five-hour Gemini limit and one fleet at a
