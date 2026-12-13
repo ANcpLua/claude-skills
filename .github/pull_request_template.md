@@ -4,5 +4,4 @@ anyone can read and install what you write, and a plugin listed in Claude's dire
 everyone who uses Claude. Be certain of what you change and why, and leave the skills a little
 better than you found them.
 
-- [ ] `version` raised in `plugins/ancplua/.claude-plugin/plugin.json` if `plugins/ancplua` changed
 - [ ] the changed skill's verifier and `scripts/trigger_test.py` pass

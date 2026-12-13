@@ -17,22 +17,25 @@ better than you found them.
   a push, although a push puts the same commit on `main`; the account copy would then wait for the
   next merge or for Check for updates in Customize > Plugins > Manage marketplaces. Measured: merges reached the account after 5 s
   (2026-11-29 and 2026-12-01); direct pushes had not after 31 minutes (here, 2026-11-29) and
-  15 minutes (`ANcpLua/RefTrace`, 2026-12-01). The README has the details. Raise `version` in
-  `plugins/ancplua/.claude-plugin/plugin.json` whenever `plugins/ancplua` changes.
+  15 minutes (`ANcpLua/RefTrace`, 2026-12-01). The README has the details. A change needs no raise
+  of `version` in `plugins/ancplua/.claude-plugin/plugin.json` (dropped 2026-12-13): claude.ai
+  numbers the account copy with its own counter (`ancplua` 0059 after pull request 80, 0061 after
+  82, while `plugin.json` went 1.10.10 to 1.10.12), and the plugin loading reference says the
+  manifest's `version` isn't read for a marketplace hosted on claude.ai (read 2026-12-13).
 - Whoever merges tells Alexander at once, because open sessions keep the old skills until they
   restart; new sessions load the new version. `/reload-plugins` did not switch a running session to
   a new synced version on 2026-11-28 nor on 2026-12-07 (Claude Code 2.1.337, with the new copy
-  already on disk). Then run `git pull --ff-only` in
-  `~/RiderProjects/claude-skills`: agy reads these skills from that clone's files through
-  `~/.gemini/config/skills.json` (read 2026-12-08), so a merge reaches agy only with that pull. For
-  the same reason, edit on a branch in a worktree and leave that clone on a clean `main`. When a
-  skill Gemini Web holds changed, replace and install it there through the Mac skill
-  `gemini-web-skill-sync` (which uses Claude in Chrome; `agy` has no browser, so Neon mails a
-  Claude Code session with `Report to:`).
+  already on disk), although the plugin loading reference says it does (read 2026-12-13). Then
+  run `git pull --ff-only` in `~/RiderProjects/claude-skills`: agy reads these skills from that
+  clone's files through `~/.gemini/config/skills.json` (read 2026-12-08), so a merge reaches agy
+  only with that pull. For the same reason, edit on a branch in a worktree and leave that clone on
+  a clean `main`. When a skill Gemini Web holds changed, replace and install it there through the
+  Mac skill `gemini-web-skill-sync` (which uses Claude in Chrome; `agy` has no browser, so Neon
+  mails a Claude Code session with `Report to:`).
 - A skill folder is self-contained: `SKILL.md`, its references, examples and scripts, and the
   verifier that proves them. It works as an ordinary directory copy, with no other files from this
   repository.
-- Before merging, run `python3 scripts/check_skills.py --base origin/main`, `claude plugin validate .`
+- Before merging, run `python3 scripts/check_skills.py`, `claude plugin validate .`
   and `claude plugin validate plugins/ancplua`. CI runs the first one and every skill verifier. Then
   test the working tree with `claude --plugin-dir plugins/ancplua` on a prompt that should load the
   skill you changed, and on one that should not.
@@ -55,7 +58,8 @@ better than you found them.
   characters, and only the frontmatter keys of the Agent Skills spec. After changing one, run
   `python3 scripts/trigger_test.py` and keep its cases in step with the skills.
 - After a merge, start Claude Code once and run `python3 scripts/check_sync.py`. Every line must
-  read PASS.
+  read PASS. If its no-drift line fails after a merge that changed `plugins/ancplua` without raising
+  `version`, the version raise comes back: in this file, in `check_skills.py` and in its CI step.
 - When Alexander says they created a skill on claude.ai, adopt it with
   `python3 scripts/adopt_account_skill.py <name>` and follow what it prints.
 - The repository is public. Write an outside issue in a commit message as `owner/repo 123`,

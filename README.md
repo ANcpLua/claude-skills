@@ -27,11 +27,20 @@ way, by matching the request against the skill's `description`.
 
 ## How an edit reaches each surface
 
-Merge a pull request into `main` that raises `version` in `plugins/ancplua/.claude-plugin/plugin.json`.
-CI flags a pull request that changes the plugin without raising it. A ruleset on `main` refuses a direct
-push since 2026-12-01, because a direct push to `main` puts the
-same commit there, but claude.ai starts its sync on the merge of a pull request, not on a push. After a
-direct push the account copy waits for the next merged pull request or for **Check for updates**.
+Merge a pull request into `main`. A ruleset on `main` refuses a direct push since 2026-12-01,
+because a direct push to `main` puts the same commit there, but claude.ai starts its sync on the
+merge of a pull request, not on a push. After a direct push the account copy waits for the next
+merged pull request or for **Check for updates**.
+
+The pull request needs no raise of `version` in `plugins/ancplua/.claude-plugin/plugin.json`. Until
+2026-12-13 every plugin change raised it and CI refused one that didn't. claude.ai numbers each
+synced copy with its own counter instead: `~/.claude/plugins/synced/*/manifest.json` listed
+`ancplua` at 0059 after pull request 80 and at 0061 after pull request 82, while `plugin.json` went
+from 1.10.10 to 1.10.12 (read 2026-12-13). The plugin loading reference says that for a marketplace
+hosted on claude.ai the version claude.ai records is the plugin's version and the manifest's
+`version` isn't read (code.claude.com/docs/en/plugins/loading.md, read 2026-12-13). `check_sync.py`
+after a merge shows whether the account copy followed; if it reports drift after a merge without a
+raise, the raise comes back.
 
 | Surface | Gets the new version | Source |
 | --- | --- | --- |
@@ -39,7 +48,7 @@ direct push the account copy waits for the next merged pull request or for **Che
 | claude.ai chat (web and desktop) | The next conversation | claude.com/docs/plugins/overview |
 | Cowork | The next task | claude.com/docs/plugins/overview |
 | Cloud sessions (claude.ai/code) | The next session start | code.claude.com/docs/en/plugins/loading.md |
-| Claude Code on the Mac | At the next start, as `ancplua@synced`. A session that was already running needs a restart: on 2026-11-28 `/reload-plugins` in such a session loaded none of the synced plugins | code.claude.com/docs/en/plugins/loading.md; measured |
+| Claude Code on the Mac | At the next start, as `ancplua@synced`. A session that was already running needed a restart: on 2026-11-28 `/reload-plugins` in such a session loaded none of the synced plugins, and on 2026-12-07 (Claude Code 2.1.337) it did not switch to a new synced version already on disk. The plugin loading reference says otherwise (read 2026-12-13): when the background sync at start changes a synced plugin, an interactive session shows "Plugins changed. Run /reload-plugins to activate.", and `/reload-plugins` loads the change in that session | Next start: code.claude.com/docs/en/plugins/loading.md; restart: measured |
 
 **Check for updates** in Customize > Plugins > Manage marketplaces pulls `main` by hand.
 
@@ -69,7 +78,7 @@ A skill created in chat and saved under Customize > Skills reaches chat, Cowork 
 directly, and the Mac through skill sync. To make it part of this source:
 
 1. `python3 scripts/adopt_account_skill.py <name>` copies it from `~/.claude/skills/synced` into
-   `plugins/ancplua/skills/<name>` and raises the plugin version.
+   `plugins/ancplua/skills/<name>`.
 2. Rewrite its description trigger-first, add a case to `scripts/trigger_test.py`, and merge a
    pull request.
 3. Remove the skill under Customize > Skills on claude.ai. Until then `check_sync.py` reports it
@@ -77,11 +86,11 @@ directly, and the Mac through skill sync. To make it part of this source:
 
 ## Working on a skill
 
-- Edit `plugins/ancplua/skills/<skill>/` on a branch and raise the plugin's `version`. On the Mac,
-  use a worktree: agy reads the skills from the files of `~/RiderProjects/claude-skills`.
+- Edit `plugins/ancplua/skills/<skill>/` on a branch. On the Mac, use a worktree: agy reads the
+  skills from the files of `~/RiderProjects/claude-skills`.
 - Test the working tree before merging: `claude --plugin-dir plugins/ancplua`. A `--plugin-dir`
   plugin replaces the synced copy of the same name for that session.
-- Run `python3 scripts/check_skills.py --base origin/main`, `claude plugin validate .` and
+- Run `python3 scripts/check_skills.py`, `claude plugin validate .` and
   `claude plugin validate plugins/ancplua`. CI repeats the first check and runs every skill's
   verifier.
 - Follow the `editing-instructions` skill for descriptions: the trigger comes first, at most
