@@ -40,23 +40,23 @@ that an owner's command refills may be cleared once the inventory was shown.
 2. **Start the fleet before anything else long**: the chats take the longest, and everything below runs while they
    work. `python3 -B fleet.py prepare RUN --report-to @ADDRESS --session ID ...` writes into
    `~/.local/state/tgc/RUN/NAME/` one prompt per transcript and a readable rendering of it (`transcript.md`, one
-   file per subagent under `subagents/`), then `python3 -B fleet.py start RUN` opens one tmux window per prompt.
-   Running `start` again restarts a chat that ended without a report, told that it is a restart and what its
-   `work/` folder holds, and leaves the others alone. On 2026-12-11
-   nine chats reported after 11 to 25 minutes, the longest on an 11 MB transcript with subagents.
-   `@ADDRESS` is the agent-mail address the session-start hook gave you; each chat's report comes back to it.
-   Before `start`, read [references/fleet.md](references/fleet.md): the five-hour Gemini limit and one fleet at a
-   time (its last point), agy's trust question, and how to watch the chats.
+   file per subagent under `subagents/`), and prints each chat's `starts in <workspace>` (exact match against
+   `trustedWorkspaces`). Before `start`, check `tmux ls` and `tmux -L tgc ls` so only one fleet runs at a time, and
+   check `agy usage` (`start` also prints `agy usage` before opening windows). Then `python3 -B fleet.py start RUN`
+   opens one tmux window per prompt; running `start` again restarts a chat that ended without a report, told that it
+   is a restart and what its `work/` folder holds, and leaves the others alone. After `start`, run
+   `python3 -B fleet.py peek RUN --brief` to confirm no chat stopped at an agy trust prompt. `@ADDRESS` is the
+   agent-mail address the session-start hook gave you; each chat's report comes back to it. Details, watch commands
+   and dated fleet measurements live in [references/fleet.md](references/fleet.md).
 3. **Clear the caches** while the chats run, by [references/caches.md](references/caches.md) (owner commands, what
    stays, NuGet only when named, Rider closed, free space before and after), then the build output with the
    `clean-build-artifacts` helper.
 4. **Judge each report as it arrives**; don't wait for all. Each chat writes its whole report to
    `~/.local/state/tgc/RUN/NAME/work/report.md` and mails a short notice: `tgc NAME: N findings` (or `nothing found`), one
-   line per finding and the file's path; what each chat was told to look for and reject is in
-   [references/fleet.md](references/fleet.md). `python3 -B fleet.py reports RUN` lists every report's `## Finding N:` lines
-   and who is still out; `reports RUN NAME` prints one whole. On 2026-12-11 the reports came by mail and ran 13 to
-   28 KB, against agent-mail's limit of 16,000 bytes (`LIMIT` in `mail.py`): the 28 KB one was refused and resent
-   as a file, and each filled the orchestrating session's context through the mail hook. Check that each quote
+   line per finding and the file's path (keeping reports out of agent-mail's `LIMIT` in `mail.py` and the
+   orchestrator's mail hook; what each chat looks for and the dated report-size measurement are in
+   [references/fleet.md](references/fleet.md)). `python3 -B fleet.py reports RUN` lists every report's `## Finding N:` lines
+   and who is still out; `reports RUN NAME` prints one whole. Check that each quote
    stands at its `[L<n>]` line of the JSONL, run a report's example again in its `work/` folder and check its claim
    of what exists today against the repository. Forward to Alexander only findings that survive, each with its
    example: a finding survives when it holds, whatever its worth, and one marked `Worth: low` goes forward marked,
@@ -73,5 +73,5 @@ that an owner's command refills may be cleared once the inventory was shown.
    passed all its tests. The Neon chats only find; tell each one which of its findings goes ahead and that it can
    end. Then `fleet.py finish RUN --yes` ends the chats, deletes
    their agy conversations so `/resume` in agy lists Alexander's own again, and moves the run folder to the Trash.
-   It finds the conversations by the line every prompt opens with, `tgc run RUN, chat NAME:`, in agy's full-text
-   index; the preview alone missed 4 of 9 that showed their title instead (agy 1.5.28).
+   Check the `<N> agy conversations deleted` line it prints (or `agy conversations list`) to confirm none of the
+   run's chats remain; how `finish` matches and cleans them is in [references/fleet.md](references/fleet.md).

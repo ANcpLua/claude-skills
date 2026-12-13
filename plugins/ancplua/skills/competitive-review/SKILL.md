@@ -37,14 +37,15 @@ python3 -B SKILL_FOLDER/run.py --repo REPO --via key                # on the API
 - **What a reviewer sees:** for each commit the script unpacks that commit into a temporary folder, so the reviewers
   read the code the patch belongs to. On the sign-in route the script writes a project agent
   `.agents/agents/competitive-review.md` with `inheritCustomizations: false` and `inheritMcp: false` into that
-  folder. Under it, measured 2026-12-11 on agy 1.5.28, a reviewer got agy's own system prompt, the patch, and the
-  names, paths and one-line descriptions of the 22 skills agy loads for Alexander; it did not get
+  folder. Measured (agy 1.5.28, 2026-12-11): under that agent a reviewer got agy's own system prompt, the patch, and
+  the names, paths and one-line descriptions of the 22 skills agy loads for Alexander; it did not get
   `~/.gemini/GEMINI.md`, the commit's own `GEMINI.md` or `AGENTS.md`, MCP servers, subagents or slash commands, and
   agy ran none of the hooks in `~/.gemini/config/hooks.json`. Should a later agy run them, the reviewer's
   environment keeps them out: agent-aspects finds its `off` file in `AGENT_ASPECTS_CONFIG`, and agent-mail, which has
   no off switch, gets an empty registry (`AGENT_MAIL_STATE`) and a Neon check without an answer
-  (`AGENT_MAIL_NEON_CHECK_CMD`), so it neither registers the reviewer nor tells it an address or hands it mail. On
-  the key route the temporary `HOME` keeps all of these out, skills included.
+  (`AGENT_MAIL_NEON_CHECK_CMD`), so it neither registers the reviewer nor tells it an address or hands it mail (and
+  `run.py` verifies `model` from the stream-json `init` event on every run). On the key route the temporary `HOME`
+  keeps all of these out, skills included.
 - **What a reviewer may do:** both routes run with `--disable-slash-commands`, `allowNonWorkspaceAccess: false`,
   `read_file` allowed on the unpacked folder, and deny rules blocking `write_file(*)`, `command(*)`, `mcp(*)`,
   `execute_url(*)` and `download_url(*)` so they cannot write files or run commands.
@@ -54,7 +55,7 @@ python3 -B SKILL_FOLDER/run.py --repo REPO --via key                # on the API
   stops before agy names its conversation can leave one; `agy conversations list` shows it.
 - **Keep the sign-in route in the real `HOME`:** agy keeps its sign-in in the macOS Keychain. With a copied token in
   another `HOME`, the first refresh after an hour made macOS show "Keychain Not Found" on Alexander's screen
-  (2026-12-11).
+  (agy 1.5.28, 2026-12-11).
 - **Where the code goes:** the patch and every file a reviewer opens go to Google: on the sign-in route under
   Alexander's Google account, on the key route to the Gemini API under the key's project. Leave out a commit whose
   content may not go there.

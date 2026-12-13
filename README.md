@@ -48,7 +48,7 @@ raise, the raise comes back.
 | claude.ai chat (web and desktop) | The next conversation | claude.com/docs/plugins/overview |
 | Cowork | The next task | claude.com/docs/plugins/overview |
 | Cloud sessions (claude.ai/code) | The next session start | code.claude.com/docs/en/plugins/loading.md |
-| Claude Code on the Mac | At the next start, as `ancplua@synced`. A session that was already running needed a restart: on 2026-11-28 `/reload-plugins` in such a session loaded none of the synced plugins, and on 2026-12-07 (Claude Code 2.1.337) it did not switch to a new synced version already on disk. The plugin loading reference says otherwise (read 2026-12-13): when the background sync at start changes a synced plugin, an interactive session shows "Plugins changed. Run /reload-plugins to activate.", and `/reload-plugins` loads the change in that session | Next start: code.claude.com/docs/en/plugins/loading.md; restart: measured |
+| Claude Code on the Mac | At the next start, as `ancplua@synced`. For a session already running, follow the self-checking reload step in dotfiles `docs/mac/skills.md` ("After a merge", also in [CLAUDE.md](CLAUDE.md)): run `/reload-plugins`, then compare a synced skill's `Base directory` generation (`~gN`) with `generation` in `~/.claude/plugins/synced/*/manifest.json` and restart that session if it is still older; `docs/mac/skills.md` keeps the latest measured check | code.claude.com/docs/en/plugins/loading.md; reload check: dotfiles `docs/mac/skills.md` |
 
 **Check for updates** in Customize > Plugins > Manage marketplaces pulls `main` by hand.
 
@@ -95,12 +95,13 @@ directly, and the Mac through skill sync. To make it part of this source:
   verifier.
 - Follow the `editing-instructions` skill for descriptions: the trigger comes first, at most
   1,024 characters, and only the six frontmatter keys of the Agent Skills spec.
-- Merge the pull request and tell Alexander at once: open sessions keep the old skills until they
-  restart (`/reload-plugins` did not switch them on 2026-11-28 nor on 2026-12-07). Run
-  `git pull --ff-only` in `~/RiderProjects/claude-skills` for agy, start Claude Code once and run
-  `python3 scripts/check_sync.py`, and if a skill Gemini Web holds changed, sync it with the Mac
-  skill `gemini-web-skill-sync` (Claude in Chrome; `agy` mails a Claude Code session with
-  `Report to:`).
+- Merge the pull request and follow dotfiles `docs/mac/skills.md` ("After a merge", summarized in
+  [CLAUDE.md](CLAUDE.md)): tell Alexander at once to run `/reload-plugins` in open sessions and
+  check one session's synced skill `Base directory` generation against `manifest.json` (restart if
+  older). Run `git pull --ff-only` in `~/RiderProjects/claude-skills` for agy, start Claude Code
+  once and run `python3 scripts/check_sync.py`, and if a skill Gemini Web holds changed, sync it
+  with the Mac skill `gemini-web-skill-sync` (Claude in Chrome; `agy` mails a Claude Code session
+  with `Report to:`).
 
 ## Measuring whether a skill helps
 

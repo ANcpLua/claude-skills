@@ -43,9 +43,11 @@ Use AskUserQuestion: up to four questions per call, two to four options each.
 
 ## A round in agy
 
-Use the `ask_question` tool, which asks one or more multiple-choice questions and waits for the
-answers (listed in a Neon probe of agy 1.5.25 on 2026-12-06), with the same rules as AskUserQuestion
-above: recommendation first, each question standalone.
+When `ask_question` is in your tool list, call it with one or more multiple-choice questions and
+the same rules as AskUserQuestion above: recommendation first, each question standalone (check the
+tool's schema for its current option format; if it is absent, fall back to the numbered Markdown
+format below). Last check: `ask_question` present (agy 1.5.25 probe, 2026-12-06; still present in
+agy 1.5.30, 2026-12-13).
 
 ## A round elsewhere
 
@@ -58,7 +60,8 @@ its recommendation, worded so that "yes" accepts the recommendation:
 ```
 
 agy has a built-in `/grill-me` that asks one question at a time through its `ask_question` tool
-(agy 1.5.25, 2026-12-06); this skill asks a whole round at once.
+(agy 1.5.25 probe, 2026-12-06; `/grill-me` still listed in agy 1.5.30, 2026-12-13); this skill asks
+a whole round at once.
 
 ## Answers that don't fit the options
 
