@@ -53,11 +53,12 @@ class ScoreTests(unittest.TestCase):
         self.assertEqual(tgc_eval.score(result, "a"),
                          {"shared_hold": 1, "only_hold": 1, "closed_between": 1, "not_hold": 0, "cannot_tell": 0})
 
-    def judge_with(self, answer: dict, cutoff_b: str | None, session: str) -> tuple[list[str], dict]:
+    def judge_with(self, answer: dict, cutoff_b: str | None, session: str, texts: tuple[str, str] = ("ARM-A-TEXT", "ARM-B-TEXT"),
+                   redact: tuple[str, ...] = ()) -> tuple[list[str], dict]:
         folder = Path(tempfile.mkdtemp(prefix="tgc-eval-test-"))
         self.addCleanup(shutil.rmtree, folder, True)
-        (folder / "a.md").write_text("ARM-A-TEXT")
-        (folder / "b.md").write_text("ARM-B-TEXT")
+        (folder / "a.md").write_text(texts[0])
+        (folder / "b.md").write_text(texts[1])
         prompts = []
         class Done:
             stdout = json.dumps({"type": "result", "result": "```json\n" + json.dumps(answer) + "\n```"})
@@ -66,31 +67,68 @@ class ScoreTests(unittest.TestCase):
         tgc_eval.RUNS = folder / "runs"
         try:
             result = tgc_eval.judge_pair({"transcript": "t", "a": str(folder / "a.md"), "b": str(folder / "b.md"),
-                                          "session": session}, "EARLY", None, 1, cutoff_b)
+                                          "session": session, "name": "riderprojects-2f5035f6"},
+                                         "2026-12-11 08:20 CET", None, 1, cutoff_b, redact)
         finally:
             tgc_eval.subprocess.run, tgc_eval.RUNS = originals
         return prompts, result
 
-    def test_each_report_gets_its_own_time_through_the_shuffle(self) -> None:
-        orders = set()
+    def test_the_prompt_does_not_say_which_report_was_written_when(self) -> None:
+        """Debunk D1.5 (2026-12-11): each report came with its own time, so the judge knew which one ran later."""
+        frames, orders = set(), set()
         for session in ("s1", "s5"):  # seed 1 shuffles s1 and keeps s5 in order
-            prompts, _ = self.judge_with({"x": [], "y": [], "shared": []}, "LATE", session)
-            prompt = prompts[0]
-            x_time = prompt.split("REPORT X was written against the state of ")[1].split(",")[0]
-            y_time = prompt.split("REPORT Y against the state of ")[1].split(".\n")[0]
-            x_text = prompt.split("REPORT X\n")[-1].split("REPORT Y\n")[0].strip()
-            y_text = prompt.split("REPORT Y\n")[-1].strip()
-            orders.add(((x_text, x_time), (y_text, y_time)))
-        self.assertEqual(orders, {(("ARM-A-TEXT", "EARLY"), ("ARM-B-TEXT", "LATE")),
-                                  (("ARM-B-TEXT", "LATE"), ("ARM-A-TEXT", "EARLY"))})
+            prompts, _ = self.judge_with({"x": [], "y": [], "shared": []}, "2026-12-11 11:48 CET", session)
+            frame, _, reports = prompts[0].partition("REPORT X\n")
+            frames.add(frame)
+            orders.add(tuple(part.strip() for part in reports.split("REPORT Y\n")))
+            self.assertIn("2026-12-11 08:20 CET", frame)
+            self.assertIn("2026-12-11 11:48 CET", frame)
+        self.assertEqual(len(frames), 1, "the text around the reports differs with the order, so it names an arm")
+        self.assertEqual(orders, {("ARM-A-TEXT", "ARM-B-TEXT"), ("ARM-B-TEXT", "ARM-A-TEXT")})
 
-    def test_closed_between_counts_only_for_the_earlier_arm_and_only_with_two_times(self) -> None:
-        flagged = [{"n": 1, "verdict": "holds", "closed_between": True}]
-        answer = {"x": flagged, "y": flagged, "shared": []}
-        _, result = self.judge_with(answer, "LATE", "s5")  # s5 keeps a as X
-        self.assertEqual((result["a"][0]["closed_between"], result["b"][0]["closed_between"]), (True, False))
-        _, result = self.judge_with({"x": [dict(flagged[0])], "y": [dict(flagged[0])], "shared": []}, None, "s5")
+    def test_each_arm_is_scored_at_its_own_time_after_the_judge_answered(self) -> None:
+        # holds at T1, fixed by T2: arm a found a gap that closed before arm b ran; arm b reported a fixed thing.
+        finding = {"n": 1, "at_t1": "holds", "at_t2": "does_not_hold"}
+        for session in ("s1", "s5"):
+            _, result = self.judge_with({"x": [dict(finding)], "y": [dict(finding)], "shared": []}, "2026-12-11 11:48 CET", session)
+            self.assertEqual((result["a"][0]["verdict"], result["a"][0]["closed_between"]), ("holds", True))
+            self.assertEqual((result["b"][0]["verdict"], result["b"][0]["closed_between"]), ("does_not_hold", False))
+        _, result = self.judge_with({"x": [{"n": 1, "verdict": "holds"}], "y": [{"n": 1, "verdict": "holds"}], "shared": []},
+                                    None, "s5")
         self.assertEqual((result["a"][0]["closed_between"], result["b"][0]["closed_between"]), (False, False))
+
+    def test_a_reviewers_own_folders_and_run_names_do_not_reach_the_judge(self) -> None:
+        """Debunk D1.5: r5-1211 stood 2 to 16 times in each arm-B report, arm A's scratchpad paths named the other arm."""
+        a = ("# Session 2f5035f6\nRead `/private/tmp/claude-501/s/487088006599/scratchpad/sessions/2f5035f6/transcript.md`"
+             " and `/private/tmp/.../scratchpad/ccc-docs`.")
+        b = ("tgc riderprojects-2f5035f6: 3 findings\nRepro: `/Users/someone/.local/state/tgc/r5-1211/riderprojects-2f5035f6/work/repro.sh`,"
+             " ~/.local/state/tgc/r5-1211/riderprojects-2f5035f6/transcript.md [L12]; chat riderprojects-2f5035f6 of run r5-1211.")
+        prompts, result = self.judge_with({"x": [], "y": [], "shared": []}, None, "s5", (a, b), ("r5-1211",))
+        for leak in ("r5-1211", ".local/state/tgc", "scratchpad", "487088006599", "riderprojects-2f5035f6", "tgc riderprojects"):
+            self.assertNotIn(leak, prompts[0])
+        self.assertIn("<own folder>/work/repro.sh", prompts[0])
+        self.assertIn("<own folder>/sessions/2f5035f6/transcript.md", prompts[0])
+        self.assertEqual((result["hidden"]["a"] > 0, result["hidden"]["b"] > 0), (True, True))
+
+    def test_a_cutoff_with_words_next_to_the_time_is_refused(self) -> None:
+        for good in ("2026-12-11 08:20 CET", "2026-12-11", "2026-12-11T08:20", "2026-12-11 08:20 +01:00"):
+            self.assertEqual(tgc_eval.bare_time(good), good)
+        for bad in ("2026-12-11 08:20 CET (before either arm started)", "11:48 when this later run started", ""):
+            with self.assertRaises(Exception):
+                tgc_eval.bare_time(bad)
+
+    def test_the_seed_is_drawn_per_run_and_recorded(self) -> None:
+        parser_args = ["judge", "--pairs", "p", "--cutoff", "2026-12-11", "--out", "o"]
+        seen = []
+        original = tgc_eval.cmd_judge
+        tgc_eval.cmd_judge = lambda args: seen.append(args.seed) or 0
+        try:
+            tgc_eval.main(parser_args)
+        finally:
+            tgc_eval.cmd_judge = original
+        self.assertEqual(seen, [None])
+        _, result = self.judge_with({"x": [], "y": [], "shared": []}, None, "s5")
+        self.assertEqual(result["seed"], 1)
 
 
 class SlugTests(unittest.TestCase):
@@ -282,6 +320,11 @@ class StripHeaderTests(unittest.TestCase):
         self.assertEqual(tgc_eval.strip_header("tgc riderprojects-2f5035f6: 8 findings\n\n## Finding 1: x"), "## Finding 1: x")
         self.assertEqual(tgc_eval.strip_header("# Session 2f5035f6\nbody"), "# Session 2f5035f6\nbody")
 
+    def test_hide_counts_what_it_replaced(self) -> None:
+        text, hidden = tgc_eval.hide("see ~/.local/state/tgc/r5/chat-1/work/x and run r5", ("r5",))
+        self.assertEqual(text, "see <own folder>/work/x and run <run>")
+        self.assertEqual(hidden, 2)
+
 
 class CasesFileTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -294,7 +337,8 @@ class CasesFileTests(unittest.TestCase):
         return path
 
     def test_the_signed_off_cases_load(self) -> None:
-        self.assertEqual(len(tgc_eval.load_cases(tgc_eval.CASES, "trigger")), 22)
+        # 22 signed off on 2026-12-11, 10 added on 2026-12-13 after debunk D1.1 (questions without the word memory)
+        self.assertEqual(len(tgc_eval.load_cases(tgc_eval.CASES, "trigger")), 32)
         self.assertEqual(len(tgc_eval.load_cases(tgc_eval.CASES, "process")), 8)
 
     def test_checks_are_exactly_the_ones_the_grader_has(self) -> None:

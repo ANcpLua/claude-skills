@@ -125,8 +125,14 @@ because `evals/*.json` holds the code cases of `ab_eval.py`):
   Code keeps the real home for its sign-in; its tools get the fake one.
 - `judge`: for a run of both arms on real old sessions, a fresh model reads the two reports per session
   blind, checks every finding read-only and scores by Alexander's rule: findings only one arm has count
-  separately, findings that do not hold subtract. When one arm ran later (`--cutoff-b`), each report is checked
-  against its own time, and a finding of a gap fixed in between counts for neither arm.
+  separately, findings that do not hold subtract. Blind means nothing in the prompt names an arm: the order is
+  drawn per session from a seed drawn per run, each reviewer's own folders (the fleet's
+  `~/.local/state/tgc/<run>/<chat>/`, a session's scratchpad) and the names given with `--redact` are hidden,
+  and `--cutoff` takes a bare time. When one arm ran later (`--cutoff-b`), the judge checks every finding at both
+  times without being told which report was written when; the script then scores each arm at its own time, and
+  a gap fixed in between counts for neither arm. Each prompt is saved next to its verdict. Until 2026-12-13 each
+  report came with its own time and the run name stood in arm B's reports (debunk D1.5), so the rounds in the
+  table below were not blind in this sense.
 
 `trigger` and `process` take `--cases FILE` for another set of the same shape, `--plugin DIR` for the plugin
 measured (a copy of an older commit, say) and `--quiet` for the totals alone. With all three, an agent that
@@ -168,6 +174,11 @@ than arm A but reported recorded decisions and archived things as defects. Round
 order against 3 min without it, and the chats of rounds 4 and 5 reported 10-20 min after the order. The regression check of
 v1.10.9 gave trigger recall 26/26 and specificity 18/18, and `process` 16/16. A held-out set that the tuning agent
 never read scored the same on the base and on v1.10.9: trigger 6/6 and 6/6, `process` 4/4.
+
+On 2026-12-13 ten trigger cases without the word memory joined the set (t14-t20, n10-n12; t14 and t16 are the
+debunk's prompts). On v1.10.9 they gave recall 15/21 and specificity 9/9 (3 runs each): "Weißt du noch, was wir
+letzte Woche zu nami besprochen haben?" and its English twin missed 3/3. With "what it remembers of earlier
+chats" in the description (v1.10.10): 21/21 and 9/9, and the 22 earlier cases 26/26 and 18/18 (2 runs each).
 
 ## Exporting skills for Gemini Web
 
