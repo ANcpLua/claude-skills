@@ -22,10 +22,12 @@ better than you found them.
   numbers the account copy with its own counter (`ancplua` 0059 after pull request 80, 0061 after
   82, while `plugin.json` went 1.10.10 to 1.10.12), and the plugin loading reference says the
   manifest's `version` isn't read for a marketplace hosted on claude.ai (read 2026-12-13).
-- Whoever merges tells Alexander at once, because open sessions keep the old skills until they
-  restart; new sessions load the new version. `/reload-plugins` did not switch a running session to
-  a new synced version on 2026-11-28 nor on 2026-12-07 (Claude Code 2.1.337, with the new copy
-  already on disk), although the plugin loading reference says it does (read 2026-12-13). Then
+- Whoever merges tells Alexander at once to type `/reload-plugins` in each open session; new
+  sessions load the new version. Then check one session: a synced skill's `Base directory` line
+  names its generation (`~gN`); compare it with `generation` in
+  `~/.claude/plugins/synced/*/manifest.json`. The same one means done, an older one means restart
+  that session. The plugin docs say the reload switches it (read 2026-12-13). Last check, replaced
+  by the next one that differs: Claude Code 2.1.346, 2026-12-13, not switched. Then
   run `git pull --ff-only` in `~/RiderProjects/claude-skills`: agy reads these skills from that
   clone's files through `~/.gemini/config/skills.json` (read 2026-12-08), so a merge reaches agy
   only with that pull. For the same reason, edit on a branch in a worktree and leave that clone on
