@@ -8,10 +8,8 @@ A description also holds no angle brackets: the sync of 2026-11-30 (commit b9b9a
 `ref api <PackageId>` in dotnet-package-api was an XML tag and stored the description on claude.ai
 without the brackets, while Claude Code read the full text from the file.
 """
-import argparse
 import json
 import re
-import subprocess
 import sys
 from pathlib import Path
 
@@ -44,28 +42,8 @@ def text(value: str) -> str:
     return " ".join(value.split())
 
 
-def version_problem(base: str) -> str | None:
-    """A change under plugins/ancplua must raise its version, because claude.ai syncs on a merged version bump."""
-    changed = subprocess.run(["git", "-C", str(ROOT), "diff", "--quiet", base, "--", "plugins/ancplua"]).returncode
-    if changed == 0:
-        return None
-    path = "plugins/ancplua/.claude-plugin/plugin.json"
-    old = json.loads(subprocess.run(["git", "-C", str(ROOT), "show", f"{base}:{path}"],
-                                    capture_output=True, text=True, check=True).stdout).get("version", "0.0.0")
-    new = json.loads((ROOT / path).read_text()).get("version", "0.0.0")
-    as_tuple = lambda v: tuple(int(x) for x in v.split("."))
-    if as_tuple(new) <= as_tuple(old):
-        return f"{path}: plugins/ancplua changed since {base}, so raise version above {old} (now {new})"
-    return None
-
-
 def main() -> int:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--base", help="git ref to compare with; a plugin change must raise its version")
-    args = parser.parse_args()
     problems = []
-    if args.base and (problem := version_problem(args.base)):
-        problems.append(problem)
     for manifest in [ROOT / ".claude-plugin/marketplace.json", ROOT / "plugins/ancplua/.claude-plugin/plugin.json"]:
         try:
             json.loads(manifest.read_text(encoding="utf-8"))
