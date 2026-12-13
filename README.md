@@ -2,7 +2,8 @@
 
 The single source for ANcpLua's portable Claude skills. The repository is a plugin marketplace
 named `ancplua` that offers one plugin, also named `ancplua`, at `plugins/ancplua`. claude.ai
-syncs the plugin from this repository, and every Claude surface loads it from the account.
+syncs the plugin from this repository, and every Claude surface loads it from the account, except
+Claude Code and agy on Alexander's Mac, which read the clone.
 
 | Skill | Use it for |
 | --- | --- |
@@ -22,7 +23,8 @@ syncs the plugin from this repository, and every Claude surface loads it from th
 | `competitive-review` | Two Gemini 4 Neon reviewers at thinking level LOW review the day's commits for redundant logic, parameter drift and dead code, each told that it competes for a promotion; runs on the Mac only |
 | `tgc` | `/tgc`, memory questions and cleanup on the Mac: inventories caches, build output and old Claude Code transcripts, has one Gemini 4 Neon chat per old transcript mine it in a tmux session, forwards what survives judging, and deletes transcripts only on Alexander's word; runs on the Mac only |
 
-In Claude Code the skills are namespaced `/ancplua:<skill>`. Every surface triggers them the same
+Where they load from the plugin they are namespaced `/ancplua:<skill>`; on the Mac, as personal
+skills, plain `/<skill>`. Every surface triggers them the same
 way, by matching the request against the skill's `description`.
 
 ## How an edit reaches each surface
@@ -48,7 +50,7 @@ raise, the raise comes back.
 | claude.ai chat (web and desktop) | The next conversation | claude.com/docs/plugins/overview |
 | Cowork | The next task | claude.com/docs/plugins/overview |
 | Cloud sessions (claude.ai/code) | The next session start | code.claude.com/docs/en/plugins/loading.md |
-| Claude Code on the Mac | At the next start, as `ancplua@synced`. For a session already running, follow the self-checking reload step in dotfiles `docs/mac/skills.md` ("After a merge", also in [CLAUDE.md](CLAUDE.md)): run `/reload-plugins`, then compare a synced skill's `Base directory` generation (`~gN`) with `generation` in `~/.claude/plugins/synced/*/manifest.json` and restart that session if it is still older; `docs/mac/skills.md` keeps the latest measured check | code.claude.com/docs/en/plugins/loading.md; reload check: dotfiles `docs/mac/skills.md` |
+| Claude Code and agy on the Mac | At the `git pull --ff-only` of the clone after the merge, open sessions included: `~/.claude/skills/<skill>` links to the clone's folder, Claude Code picks up a `SKILL.md` edit there within a running session, and `ancplua@synced` is off (since 2026-12-13; measured that day) | code.claude.com/docs/en/skills; dotfiles `docs/mac/skills.md` ("After a merge") |
 
 **Check for updates** in Customize > Plugins > Manage marketplaces pulls `main` by hand.
 
@@ -63,10 +65,13 @@ raise, the raise comes back.
    Code skill or only work in the desktop app, and `enabledPlugins` turns off a synced plugin that
    overlaps Claude Code (`mattpocock-skills@synced`) and any marketplace copy of a synced plugin
    (`debug-trace@reftrace`).
-4. Remove every personal copy of these skills from `~/.claude/skills`.
+4. On the Mac, `~/.claude/skills/<skill>` links to each skill folder of the clone (`link-skills`,
+   run by every `chezmoi apply` of the dotfiles), and `claude plugin disable ancplua@synced` keeps
+   the account copy from loading beside them. No other personal copy of these skills belongs there.
 
-`python3 scripts/check_sync.py` checks the result: both syncs on, `ancplua` only from the account,
-the account copy equal to `origin/main`, no personal skill of the same name, and no skill on the
+`python3 scripts/check_sync.py` checks the result: both syncs on, the Mac reading the clone (every
+skill linked, `ancplua@synced` off), the account copy equal to `origin/main`, the clone at
+`origin/main`, no other personal skill of the same name, and no skill on the
 account that isn't Anthropic's or this repository's, no settings entry that points at nothing, and no
 memory: auto memory off, no memory files, and the declined `import-memory` skill neither on the account
 nor runnable on the Mac. It also names synced plugins that run hooks, MCP or LSP servers or executables
@@ -96,10 +101,8 @@ directly, and the Mac through skill sync. To make it part of this source:
 - Follow the `editing-instructions` skill for descriptions: the trigger comes first, at most
   1,024 characters, and only the six frontmatter keys of the Agent Skills spec.
 - Merge the pull request and follow dotfiles `docs/mac/skills.md` ("After a merge", summarized in
-  [CLAUDE.md](CLAUDE.md)): tell Alexander at once to run `/reload-plugins` in open sessions and
-  check one session's synced skill `Base directory` generation against `manifest.json` (restart if
-  older). Run `git pull --ff-only` in `~/RiderProjects/claude-skills` for agy, start Claude Code
-  once and run `python3 scripts/check_sync.py`, and if a skill Gemini Web holds changed, sync it
+  [CLAUDE.md](CLAUDE.md)): run `git pull --ff-only` in `~/RiderProjects/claude-skills`, which open
+  Mac sessions and agy read live, start Claude Code once and run `python3 scripts/check_sync.py`, and if a skill Gemini Web holds changed, sync it
   with the Mac skill `gemini-web-skill-sync` (Claude in Chrome; `agy` mails a Claude Code session
   with `Report to:`).
 

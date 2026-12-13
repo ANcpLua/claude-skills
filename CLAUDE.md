@@ -1,7 +1,8 @@
 # claude-skills: instructions for agents
 
 This repository is the only source of the skills in `plugins/ancplua/skills/`. claude.ai syncs it
-from `main`, and every Claude surface loads the account's copy. [README.md](README.md) explains how
+from `main`, and every Claude surface loads the account's copy, except Claude Code and agy on the
+Mac, which read this clone. [README.md](README.md) explains how
 an edit travels and lists the skills that stay elsewhere because they need this Mac.
 
 Before you change anything here, take a moment. A change reaches every Claude session that loads
@@ -22,14 +23,12 @@ better than you found them.
   numbers the account copy with its own counter (`ancplua` 0059 after pull request 80, 0061 after
   82, while `plugin.json` went 1.10.10 to 1.10.12), and the plugin loading reference says the
   manifest's `version` isn't read for a marketplace hosted on claude.ai (read 2026-12-13).
-- A merge that changes only skills needs no word to Alexander: the plugin holds only skills
-  (2026-12-13), new sessions load the new version, and in a running session the Mac's agent-aspects
-  names the live `SKILL.md` when a skill was loaded from an older generation. A merge that adds
-  commands, agents, hooks or MCP servers, which load at start, is told to Alexander with a restart
-  of the open sessions (dotfiles `docs/mac/skills.md`, After a merge). Then
-  run `git pull --ff-only` in `~/RiderProjects/claude-skills`: agy reads these skills from that
-  clone's files through `~/.gemini/config/skills.json` (read 2026-12-08), so a merge reaches agy
-  only with that pull. For the same reason, edit on a branch in a worktree and leave that clone on
+- Whoever merges runs `git pull --ff-only` in `~/RiderProjects/claude-skills` at once: since
+  2026-12-13 Claude Code on the Mac reads these skills from that clone through links in
+  `~/.claude/skills`, with `ancplua@synced` off, and open sessions pick up the edit live; agy reads
+  the clone through `~/.gemini/config/skills.json` (read 2026-12-08). A skill change needs no word
+  to Alexander; a merge that adds commands, agents, hooks or MCP servers, which load at start, is
+  told to them with a restart (dotfiles `docs/mac/skills.md`, After a merge). For the same reason, edit on a branch in a worktree and leave that clone on
   a clean `main`. When a skill Gemini Web holds changed, replace and install it there through the
   Mac skill `gemini-web-skill-sync` (which uses Claude in Chrome; `agy` has no browser, so Neon
   mails a Claude Code session with `Report to:`).
@@ -58,7 +57,8 @@ better than you found them.
 - Descriptions follow the `editing-instructions` skill: the trigger comes first, at most 1,024
   characters, and only the frontmatter keys of the Agent Skills spec. After changing one, run
   `python3 scripts/trigger_test.py` and keep its cases in step with the skills.
-- After a merge, start Claude Code once and run `python3 scripts/check_sync.py`. Every line must
+- After a merge and that pull, start Claude Code once (the account copy, which the other surfaces
+  load, reaches the Mac only at a start) and run `python3 scripts/check_sync.py`. Every line must
   read PASS. If its no-drift line fails after a merge that changed `plugins/ancplua` without raising
   `version`, the version raise comes back: in this file, in `check_skills.py` and in its CI step.
 - When Alexander says they created a skill on claude.ai, adopt it with
