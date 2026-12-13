@@ -232,9 +232,9 @@ The same holds for a local agent doing your request and for you, when you work i
 repository yourself, for example in a cloud session:
 
 - `ANcpLua/claude-skills` and `ANcpLua/RefTrace` take a merged pull request. A ruleset refuses
-  direct pushes there, because claude.ai syncs their marketplaces on a merge, not on a push. Whoever
-  merges tells Alexander at once, because open sessions keep the old skills until they restart
-  (`/reload-plugins` did not switch a running session on 2026-11-28 nor on 2026-12-07). On the Mac,
+  direct pushes there, because claude.ai syncs their marketplaces on a merge, not on a push. A merge
+  that changes only skills needs no word to Alexander; one that adds commands, agents, hooks or MCP
+  servers is told to them (the Mac's `docs/mac/skills.md`, After a merge). On the Mac,
   the local clone gets `git pull --ff-only` for agy, and changed Gemini Web skills are replaced
   through the Mac skill `gemini-web-skill-sync` (Claude in Chrome; `agy` mails a Claude Code
   session with `Report to:`).
