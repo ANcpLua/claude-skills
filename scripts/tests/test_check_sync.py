@@ -55,5 +55,36 @@ class LoadedSkillsTests(unittest.TestCase):
         self.assertFalse(check_sync.duplicates(["tgc"], [])[0])
 
 
+
+class MacReadsTheCloneTests(unittest.TestCase):
+    """Since 2026-12-13 the Mac reads the skills from the clone through links in ~/.claude/skills,
+    with ancplua@synced off: Claude Code picks up a SKILL.md edit there within a running session."""
+
+    def setUp(self) -> None:
+        import tempfile
+        self.root = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(__import__("shutil").rmtree, self.root)
+        self.clone = self.root / "claude-skills"
+        self.skills_dir = self.root / "skills"
+        self.skills_dir.mkdir()
+        for name in ("tgc", "grill-me"):
+            (self.clone / "plugins/ancplua/skills" / name).mkdir(parents=True)
+
+    def test_every_skill_linked_to_the_clone_passes(self) -> None:
+        for name in ("tgc", "grill-me"):
+            (self.skills_dir / name).symlink_to(self.clone / "plugins/ancplua/skills" / name)
+        self.assertEqual(check_sync.unlinked({"tgc", "grill-me"}, self.skills_dir, self.clone), [])
+
+    def test_a_missing_link_or_a_copy_is_named(self) -> None:
+        (self.skills_dir / "grill-me").mkdir()
+        self.assertEqual(check_sync.unlinked({"tgc", "grill-me"}, self.skills_dir, self.clone), ["grill-me", "tgc"])
+
+    def test_the_synced_plugin_loading_beside_the_links_is_a_duplicate(self) -> None:
+        ok, line = check_sync.duplicates([], ["tgc", "ancplua:tgc"])
+        self.assertFalse(ok)
+        self.assertIn("claude plugin disable ancplua@synced", line)
+        self.assertTrue(check_sync.duplicates([], ["tgc", "grill-me"])[0])
+
+
 if __name__ == "__main__":
     unittest.main()

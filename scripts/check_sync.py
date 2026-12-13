@@ -1,15 +1,22 @@
 #!/usr/bin/env python3
-"""Check on the Mac that every skill of this repository loads exactly once, from the account copy of `main`.
+"""Check on the Mac that every skill of this repository loads exactly once: on the Mac from this clone, elsewhere
+from the account copy of `main`.
 
 Invariants, each reported as PASS or FAIL:
 
 1. Settings: plugin sync and skill sync are both on in ~/.claude/settings.json, so everything
    the account holds also reaches Claude Code.
-2. One pipe: the plugin `ancplua` arrives only as `ancplua@synced`; no enabled plugin of any synced
-   name also comes from a marketplace on this Mac.
-3. No drift: the synced `ancplua` files equal `plugins/ancplua` at `origin/main`.
-4. No duplicates: no personal skill in ~/.claude/skills has the name of a skill in the plugin, and no
-   synced Anthropic skill that Claude Code loads has the name of one it ships itself (deep-research).
+2. One pipe: since 2026-12-13 the Mac reads the skills from the clone `~/RiderProjects/claude-skills`:
+   each skill folder is linked into ~/.claude/skills (`link-skills` in the dotfiles), `ancplua@synced`
+   is off, and no enabled plugin of a synced name comes from a marketplace on this Mac. Claude Code
+   picks up a SKILL.md edit behind such a link within a running session (code.claude.com/docs/en/skills,
+   read and measured 2026-12-13), while a synced plugin changes only at the next start.
+3. No drift: the synced `ancplua` files, the account copy the other surfaces load, equal
+   `plugins/ancplua` at `origin/main`; Claude Code still downloads them while the plugin is off
+   (measured 2026-12-13: 0062 to 0063 at one start). The clone is on `main` at `origin/main`.
+4. No duplicates: no personal skill in ~/.claude/skills other than those links has the name of a
+   skill in the plugin, `ancplua@synced` doesn't load beside them, and no synced Anthropic skill that
+   Claude Code loads has the name of one it ships itself (deep-research).
 5. No account-only skills: every skill on the account is either Anthropic's or comes from this
    repository. A skill created and saved on claude.ai is adopted with scripts/adopt_account_skill.py
    and then removed from Customize > Skills.
@@ -35,6 +42,8 @@ DECLINED = {"import-memory", "doc-coauthoring"}  # removed for good on 2026-11-2
 REPO = Path(__file__).resolve().parents[1]
 PLUGIN = "ancplua"
 SYNCED = HOME / ".claude/plugins/synced"
+CLONE = Path(os.environ.get("CHECK_SYNC_CLONE") or HOME / "RiderProjects/claude-skills")
+SKILLS_DIR = HOME / ".claude/skills"
 IGNORED = {".in_use", ".DS_Store"}
 EXECUTABLE_PARTS = ["hooks", ".mcp.json", ".lsp.json", "bin", "monitors"]
 
@@ -80,15 +89,26 @@ def loaded_skill_names() -> list[str] | None:
     return None
 
 
+def unlinked(skills: set[str], skills_dir: Path, clone: Path) -> list[str]:
+    """The plugin skills that ~/.claude/skills doesn't link to their folder in the clone."""
+    folder = (clone / f"plugins/{PLUGIN}/skills").resolve()
+    return sorted(name for name in skills
+                  if not ((skills_dir / name).is_symlink() and (skills_dir / name).resolve() == folder / name))
+
+
 def duplicates(personal: list[str], loaded: list[str] | None) -> tuple[bool, str]:
-    """Invariant 4 from the personal skills that share a plugin skill's name and the skills Claude Code loads."""
+    """Invariant 4 from the personal skills that share a plugin skill's name without being its link to the
+    clone, and the skills Claude Code loads."""
     names = set(loaded or [])
     twice = sorted(name.split(":", 1)[1] for name in names
                    if name.startswith("anthropic-skills:") and name.split(":", 1)[1] in names)
-    return (loaded is not None and not personal and not twice,
-            "no duplicates: no personal skill shares a name with the plugin, no synced skill repeats a bundled one"
+    beside = sorted(name.split(":", 1)[1] for name in names
+                    if name.startswith(f"{PLUGIN}:") and name.split(":", 1)[1] in names)
+    return (loaded is not None and not personal and not twice and not beside,
+            "no duplicates: no personal skill but the clone's links shares a name with the plugin, no synced skill repeats a bundled one"
             + ("; could not read the loaded skills: `claude -p` ended before its init event" if loaded is None else "")
             + (f"; remove ~/.claude/skills/{{{','.join(personal)}}}" if personal else "")
+            + (f"; {PLUGIN}@synced loads beside the links ({', '.join(beside[:3])}): claude plugin disable {PLUGIN}@synced" if beside else "")
             + (f"; set skillOverrides \"anthropic-skills:{twice[0]}\": \"off\"" + (f" (also {', '.join(twice[1:])})" if twice[1:] else "") if twice else ""))
 
 
@@ -116,8 +136,14 @@ def main() -> int:
     synced = synced_plugins()
     doubles = sorted(key for key, on in enabled.items()
                      if on and "@" in key and not key.endswith("@synced") and key.split("@")[0] in synced)
-    results.append((PLUGIN in synced and not doubles,
-                    f"one pipe: {PLUGIN}@synced present" + (f"; also enabled from a marketplace: {', '.join(doubles)}" if doubles else "")
+    skills = {p.parent.name for p in (REPO / f"plugins/{PLUGIN}/skills").glob("*/SKILL.md")}
+    missing = unlinked(skills, SKILLS_DIR, CLONE)
+    off = enabled.get(f"{PLUGIN}@synced") is False
+    results.append((PLUGIN in synced and off and not missing and not doubles,
+                    f"one pipe: the Mac reads the clone (every skill linked into ~/.claude/skills, {PLUGIN}@synced off)"
+                    + (f"; not linked: {', '.join(missing[:5])} (run link-skills)" if missing else "")
+                    + ("" if off else f"; claude plugin disable {PLUGIN}@synced")
+                    + (f"; also enabled from a marketplace: {', '.join(doubles)}" if doubles else "")
                     + ("" if PLUGIN in synced else f"; {PLUGIN} has not synced yet (is it on in Customize > Plugins?)")))
 
     if PLUGIN in synced:
@@ -129,9 +155,15 @@ def main() -> int:
                                      + (f"; differs in {len(changed)} file(s): {', '.join(changed[:5])}" if changed else "")))
     else:
         results.append((False, "no drift: nothing to compare until the plugin syncs"))
+    head = subprocess.run(["git", "-C", str(CLONE), "rev-parse", "HEAD", "origin/main"], capture_output=True, text=True).stdout.split()
+    branch = subprocess.run(["git", "-C", str(CLONE), "symbolic-ref", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
+    dirty = subprocess.run(["git", "-C", str(CLONE), "status", "--porcelain", "--untracked-files=no"],
+                           capture_output=True, text=True).stdout.strip()
+    current = len(head) == 2 and head[0] == head[1] and branch == "main" and not dirty
+    results.append((current, f"clone current: {CLONE} on main at origin/main, no changes"
+                             + ("" if current else "; git pull --ff-only there, on a clean main")))
 
-    skills = {p.parent.name for p in (REPO / f"plugins/{PLUGIN}/skills").glob("*/SKILL.md")}
-    personal = sorted(name for name in skills if (HOME / ".claude/skills" / name).exists())
+    personal = sorted(name for name in skills if os.path.lexists(SKILLS_DIR / name) and unlinked({name}, SKILLS_DIR, CLONE))
     results.append(duplicates(personal, loaded_skill_names()))
 
     account = [entry for manifest in (HOME / ".claude/skills/synced").glob("*/manifest.json")
