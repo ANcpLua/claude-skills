@@ -6,8 +6,11 @@ to 5), and why. Keep it in step with `fleet.py` and `verify.py`.
 - **What a chat reads:** `prepare` renders each transcript into Markdown in the item folder: every record that says
   something, prefixed with `[L<n>]`, its line in the JSONL; user and assistant text, thinking, tool calls with a
   compact input, tool results; bookkeeping records (request shapes, cost, modes) left out; a block over 2,400
-  characters keeps its start and end with `[N chars cut, full text at JSONL line n]`; each subagent transcript as
-  its own file with its own line numbers; a pointer to `tool-results/`. An 18.7 MB transcript became 1.3 MB in
+  characters keeps its start and end with `[N chars cut, full text at JSONL line n]`, and the prompt has the chat
+  read that line in windows of 40,000 characters (`sed -n '<n>p' <file> | cut -c 1-40000`): in the 40 newest
+  transcripts of 2026-12-13, 235 lines ran over 46,080 characters, the longest to 1.95 million, more than a
+  command's output shows; each subagent transcript as its own file with its own line numbers; a pointer to
+  `tool-results/`. An 18.7 MB transcript became 1.3 MB in
   12,710 lines. The rendering copies whatever the transcript holds, secrets included, and goes to the Trash with the
   run folder at `finish`.
 - **What a chat looks for:** scripts and code the session built (where they live today, committed or lost),
@@ -41,7 +44,10 @@ to 5), and why. Keep it in step with `fleet.py` and `verify.py`.
   a lowercase `.../riderprojects/vitals` entry left an eval chat at the question on 2026-12-11.
 - **A chat that exits** keeps its window (`remain-on-exit`, set in the same tmux call as the window; set by a second
   call, a chat that exits at once takes the window and its session with it). tmux's exit notice scrolls the screen
-  by one line, so `peek` reads some history too.
+  by one line, so `peek` reads some history too. Running `start` again restarts such a chat when it left no
+  `work/report.md`, on `restart.md`: its prompt with a note after the first paragraph that it is a restart and
+  which files its `work/` folder holds, so it goes on from the last line its `notes.md` names instead of reading
+  from line 1 again.
 - **Shared checkouts:** `start` runs `git fetch` once in every checkout under `~/RiderProjects`, and the prompt tells
   the chats not to fetch: three chats fetching in one checkout collide on its lock files. Heavy steps in the chats go
   through `heavy <command>`, whose first slot is `~/.local/state/heavy-build.lock`.

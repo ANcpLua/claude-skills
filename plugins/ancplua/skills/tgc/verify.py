@@ -11,6 +11,8 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import re
+import shlex
 import shutil
 import sqlite3
 import subprocess
@@ -156,6 +158,22 @@ def rendering(fleet) -> None:
     check("chars cut" not in short, "a short block stays whole")
 
 
+def recovery(fleet, home: Path) -> None:
+    """The prompt's commands for reading a cut block print windows of its JSONL line that a chat's tool output holds:
+    in the 40 newest transcripts of 2026-12-13, 235 lines ran over 46,080 characters, the longest to 1.95 million."""
+    session = fleet.Session("abcd1234-ef", "-w", "/p/s.jsonl", None, "/w", "a", "b", 0, 1, "t", (), "")
+    prompt = fleet.prompt_text(session, run="r", name="n", count=1, work="/w/work", report_to="@o", today="2026-12-13",
+                               report_file="/w/work/report.md", rendered="/w/transcript.md", lines=1)
+    jsonl = home / "long.jsonl"
+    line = json.dumps({"type": "user", "message": {"content": "z" * 200_000}})
+    jsonl.write_text("{}\n" + line + "\n")
+    commands = re.findall(r"`(sed -n '<n>p' <file>[^`]*)`", prompt)
+    shown = [subprocess.run(["/bin/sh", "-c", c.replace("<n>", "2").replace("<file>", shlex.quote(str(jsonl)))],
+                            capture_output=True, text=True).stdout.rstrip("\n") for c in commands]
+    check(len(shown) >= 2 and all(0 < len(s) <= 46_080 for s in shown) and line.startswith("".join(shown)),
+          f"the prompt reads a cut block's JSONL line in windows that fit a tool output ({[len(s) for s in shown]})")
+
+
 def integration(fleet, home: Path) -> None:
     bin_dir = home / "bin"
     bin_dir.mkdir()
@@ -270,9 +288,22 @@ def integration(fleet, home: Path) -> None:
         leaked = (call / "leaked").read_text().split()
         check(leaked == [], f"no identity, key or TMUX variable reached the chat from a dirty server ({leaked})")
 
+    work_1 = run_folder / m["1"]["name"] / "work"
+    check(f"{work_1}/notes.md" in prompt, "the prompt has the chat keep its notes in its work folder")
+    (work_1 / "notes.md").write_text("candidates so far; last line read: L3\n")
+    first_calls = set(calls.iterdir())
     again = tgc("start", "run1").stdout
     check(again.count("restarted") == 2, "a second start restarts chats that ended without a report")
     check(wait_for(lambda: len(list(calls.iterdir())) == 4), "the restarted chats ran agy again")
+    restarted = {}
+    for call in set(calls.iterdir()) - first_calls:
+        text = (call / "prompt").read_text()
+        restarted[next((k for k, v in m.items() if text.startswith(f"tgc run run1, chat {v['name']}: ")), "?")] = text
+    check(set(restarted) == {"1", "2"} and all(p.rstrip().endswith("Report to: @orchestrator") and "is a restart" in p
+                                               for p in restarted.values()),
+          "a restarted chat keeps the marker first and Report to last, and is told that it is a restart")
+    check(f"{work_1}/: notes.md" in restarted.get("1", "") and "left nothing" in restarted.get("2", ""),
+          "a restarted chat is pointed at what its work folder already holds")
     report_file = run_folder / m["1"]["name"] / "work" / "report.md"
     report_file.write_text(f"tgc {m['1']['name']}: 2 findings\n\nChecked x.\n## Finding 1: first thing\n1. **What:** a\n"
                            "## Finding 2: second thing\n2. **Today:** b\n")
@@ -360,6 +391,7 @@ def main() -> int:
         (home / "tmux").mkdir()
         fleet = load_fleet(home)
         pure(fleet)
+        recovery(fleet, home)
         try:
             integration(fleet, home)
         finally:
