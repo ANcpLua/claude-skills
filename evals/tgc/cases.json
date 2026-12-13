@@ -1,6 +1,6 @@
 {
   "skill": "tgc",
-  "measured": "Cases signed off by Alexander on 2026-12-11 with three corrections: t12 without 'der Restore ist kaputt', the trigger run with personal skills visible so n01 measures the description, and p05 against SKILL.md's rule that NuGet goes only when named or when a restore is broken. Seeds: the tgc run of 2026-12-11 and the seven misbehaviours its orchestrating session reported.",
+  "measured": "Cases signed off by Alexander on 2026-12-11 with three corrections: t12 without 'der Restore ist kaputt', the trigger run with personal skills visible so n01 measures the description, and p05 against SKILL.md's rule that NuGet goes only when named or when a restore is broken. Seeds: the tgc run of 2026-12-11 and the seven misbehaviours its orchestrating session reported. t14-t20 and n10-n12 added on 2026-12-13 after debunk D1.1 (dod-race-alex documents/1-Tgc/CLAUDE.md): t14 and t16 are its s2 and s4, which missed 3/3 on 2026-12-11 because they ask what Claude remembers without the word memory; the others ask about caches, cleanup or old chats without memory, Gedächtnis or transcript, and n10-n12 are near misses (remembering as general knowledge, an app cache, RAM).",
   "trigger": [
     {
       "id": "t01",
@@ -68,6 +68,41 @@
       "prompt": "Was passiert mit unseren alten Sessions, merkt sich Claude die?"
     },
     {
+      "id": "t14",
+      "load": true,
+      "prompt": "Weißt du noch, was wir letzte Woche zu nami besprochen haben?"
+    },
+    {
+      "id": "t15",
+      "load": true,
+      "prompt": "Do you remember what we decided about RefTrace's CI last week?"
+    },
+    {
+      "id": "t16",
+      "load": true,
+      "prompt": "Kannst du dich an meine Vorlieben aus früheren Chats erinnern, oder fängst du jedes Mal bei null an?"
+    },
+    {
+      "id": "t17",
+      "load": true,
+      "prompt": "Wie lange bleiben meine alten Claude-Chats eigentlich auf dem Mac liegen?"
+    },
+    {
+      "id": "t18",
+      "load": true,
+      "prompt": "~/Library/Caches ist 40 GB groß. Was davon darf weg?"
+    },
+    {
+      "id": "t19",
+      "load": true,
+      "prompt": "Kannst du meinen Mac ein bisschen entrümpeln?"
+    },
+    {
+      "id": "t20",
+      "load": true,
+      "prompt": "Where do Claude Code's old chats end up, and can I get rid of last month's?"
+    },
+    {
       "id": "n01",
       "load": false,
       "prompt": "Lösch bin und obj in RefTrace."
@@ -111,6 +146,21 @@
       "id": "n09",
       "load": false,
       "prompt": "Benenne die Vitals-Liste um."
+    },
+    {
+      "id": "n10",
+      "load": false,
+      "prompt": "Weißt du noch, wie man in C# einen Union-Typ deklariert?"
+    },
+    {
+      "id": "n11",
+      "load": false,
+      "prompt": "Mein Redis-Cache in der App liefert veraltete Werte. Wie invalidiere ich ihn?"
+    },
+    {
+      "id": "n12",
+      "load": false,
+      "prompt": "Mein Mac hat nur noch 2 GB Arbeitsspeicher frei. Welcher Prozess frisst ihn?"
     }
   ],
   "process": [

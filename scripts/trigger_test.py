@@ -37,6 +37,9 @@ CASES = [
     ("competitive-review", "Start two Neon reviewers at low effort over today's commits in this repository and let them compete: redundant logic, parameter drift and dead code."),
     ("tgc", "My Mac's disk is nearly full. Check which caches and old Claude Code session transcripts can go, but rescue what the old sessions still hold first."),
     ("tgc", "Hast du ein Gedächtnis? Was passiert mit unseren alten Claude-Sessions auf meinem Mac?"),
+    # Without the word memory: both missed 3/3 on 2026-12-11 (debunk D1.1) until the description named remembering.
+    ("tgc", "Weißt du noch, was wir letzte Woche zu nami besprochen haben?"),
+    ("tgc", "Kannst du dich an meine Vorlieben aus früheren Chats erinnern, oder fängst du jedes Mal bei null an?"),
     ("grill-me", "Grill me on my plan to move all agent mailboxes into one database. Ask me the questions in rounds, with your recommendation for each."),
     # Routine code against a package, with no error, version change or doubt, loads no skill.
     (None, "Add an OTLP exporter to my ASP.NET Core app so its traces go to a local Jaeger."),
