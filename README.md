@@ -13,7 +13,6 @@ Claude Code and agy on Alexander's Mac, which read the clone.
 | `mstest-assertions` | Picking the most precise MSTest 4.5 assertion for a test contract |
 | `dotnet-package-api` | When a build, a version raise or contradicting documentation casts doubt on a NuGet package's API: reading the API the version really has, and what changed, with RefTrace and the notes in `ANcpLua/dotnet-api-notes` |
 | `use-railway` | Operating Railway projects, services, databases, deployments and traces |
-| `react-bits` | When and how to use Alexander's React Bits Pro (Ultimate) license: site fit, public-repo license boundary, Agent Kit mapping, static-surface and byte-budget gates, and local `bunx` setup |
 | `editing-instructions` | Writing AGENTS.md, CLAUDE.md, skills and their descriptions |
 | `writing-documents` | Writing documents people read (specs, decision records, proposals, guides) as Markdown in the repository that owns the topic |
 | `mac-agents` | Reaching the agents on Alexander's Mac (Claude Code sessions and local Neon) from a claude.ai chat, Cowork, a cloud session or Gemini Web through the Mac agents / Agents Relay connector: checklists first, the right recipient, a request that stands alone, waiting, and what a request may set in motion |
@@ -205,9 +204,9 @@ Build clean, uploadable copies outside the repository with:
 python3 scripts/export_gemini_web.py --output /tmp/gemini-web-skills --manifest /tmp/gemini-web-skills/manifest.json
 ```
 
-By default, the script exports the 11 web-usable skills (`csharp-15`, `csharp-union-types`,
+By default, the script exports the 10 web-usable skills (`csharp-15`, `csharp-union-types`,
 `document-requests`, `dotnet-package-api`, `editing-instructions`, `grill-me`, `mac-agents`, `mstest`,
-`mstest-assertions`, `react-bits`, `writing-documents`) keeping `.md` and `.json` files
+`mstest-assertions`, `writing-documents`) keeping `.md` and `.json` files
 byte-identical so SHA-256 digests match `plugins/ancplua/skills/`. `use-railway` (requires local
 `railway` CLI and `.py`/`.sh` scripts), `agent-outbox` (requires `claude.ai` artifact database
 tools and `outbox.html`), `tgc` (runs only on the Mac, with tmux and agy on Alexander's sign-in, and ships

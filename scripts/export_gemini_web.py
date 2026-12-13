@@ -53,7 +53,6 @@ DEFAULT_SKILLS = (
     "mac-agents",
     "mstest",
     "mstest-assertions",
-    "react-bits",
     "writing-documents",
 )
 KEBAB_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
