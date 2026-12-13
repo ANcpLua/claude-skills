@@ -32,7 +32,7 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from eval_sessions import session_ids, trash_sessions
+from eval_sessions import run_error, session_ids, trash_sessions
 
 ROOT = Path(__file__).resolve().parents[1]
 PLUGIN = ROOT / "plugins" / "ancplua"
@@ -172,7 +172,9 @@ def run_arm(skill: str, case: dict, arm: str, repetition: int, model: str | None
         completed = subprocess.run(command, capture_output=True, text=True, timeout=900, cwd=cwd)
         trash_sessions(cwd, session_ids(completed.stdout), "ab-eval")
     events = parse_events(completed.stdout)
-    result.error = isolation_error(arm, events, skill) or ("the run ended with an error" if events["is_error"] else "")
+    # A run without its result event did no work; graded, its empty answer would count as a failed one.
+    result.error = (isolation_error(arm, events, skill) or ("the run ended with an error" if events["is_error"] else "")
+                    or run_error(completed.stdout))
     result.answer, result.cost_usd = events["answer"], events["cost"]
     result.skill_loaded = f"ancplua:{skill}" in events["used"]
     if result.error:
@@ -205,12 +207,12 @@ def main(argv: list[str] | None = None) -> int:
         print(f"STOP  {stop.error}", file=sys.stderr)
         return 2
     print(f"{'case':24} {'A passed':>9} {'B passed':>9} {'B loaded skill':>15}")
-    for case in cases:
-        a = [r for r in runs if r.case == case["id"] and r.arm == "A"]
-        b = [r for r in runs if r.case == case["id"] and r.arm == "B"]
+    for case in cases:  # a run that ended in an error measured nothing, so the totals leave it out
+        a = [r for r in runs if r.case == case["id"] and r.arm == "A" and not r.error]
+        b = [r for r in runs if r.case == case["id"] and r.arm == "B" and not r.error]
         print(f"{case['id']:24} {sum(r.passed for r in a):>4}/{len(a):<4} {sum(r.passed for r in b):>4}/{len(b):<4} "
               f"{sum(r.skill_loaded for r in b):>10}/{len(b)}")
-        for r in a + b:
+        for r in (r for r in runs if r.case == case["id"]):
             for check in r.checks:
                 if not check["ok"]:
                     print(f"    {r.arm}{r.repetition} FAIL {check['check']}: {check['why']}")
@@ -218,8 +220,11 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"    {r.arm}{r.repetition} ERROR {r.error}")
     total = sum(r.cost_usd for r in runs)
     (output / "report.json").write_text(json.dumps([r.__dict__ for r in runs], indent=2))
+    errors = sum(1 for r in runs if r.error)
     print(f"\n{len(runs)} runs, ${total:.2f} reported by Claude Code. Report and answer code: {output}")
-    return 0
+    if errors:
+        print(f"{errors} run(s) not measured (left out of the totals above)")
+    return 1 if errors else 0
 
 
 if __name__ == "__main__":

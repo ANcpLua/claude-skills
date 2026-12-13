@@ -2,10 +2,16 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
+import shutil
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 SCRIPTS_DIR = Path(__file__).resolve().parents[1]
 if str(SCRIPTS_DIR) not in sys.path:
@@ -82,6 +88,38 @@ class CaseFileTests(unittest.TestCase):
                 if "run" in case:
                     self.assertIn("class Harness", case["run"]["harness"], case["id"])
                     self.assertTrue(case["run"]["expect"], case["id"])
+
+
+
+class NoWorkRunTests(unittest.TestCase):
+    """A run that ended without its result event did no work: it is no failed answer, and a report with such runs
+    is no complete measurement."""
+
+    def test_a_run_without_a_result_is_an_error_and_not_graded(self) -> None:
+        done = subprocess.CompletedProcess(["claude"], 0, stdout=stream({"type": "system", "subtype": "init",
+                                                                         "plugins": [], "skills": []}), stderr="")
+        with mock.patch.object(ab_eval.subprocess, "run", return_value=done), mock.patch.object(ab_eval, "trash_sessions"):
+            run = ab_eval.run_arm("csharp-union-types", {"id": "c", "prompt": "p", "checks": []}, "A", 1, None, None)
+        self.assertIn("no result", run.error)
+        self.assertEqual(run.checks, [])
+
+    def test_errored_runs_stay_out_of_the_totals_and_fail_the_report(self) -> None:
+        folder = Path(tempfile.mkdtemp(prefix="ab-eval-test-"))
+        self.addCleanup(shutil.rmtree, folder, True)
+        (folder / "s.json").write_text(json.dumps({"skill": "s", "cases": [{"id": "c", "prompt": "p"}]}))
+        ok = [{"check": "x", "why": "", "ok": True}]
+        def fake(skill, case, arm, repetition, model, keep):
+            if repetition == 2:
+                return ab_eval.Run(case=case["id"], arm=arm, repetition=repetition,
+                                   error="the run ended with an error: API Error: 400 usage limits")
+            return ab_eval.Run(case=case["id"], arm=arm, repetition=repetition, checks=ok, skill_loaded=arm == "B")
+        out = io.StringIO()
+        with mock.patch.object(ab_eval, "EVALS", folder), mock.patch.object(ab_eval, "run_arm", side_effect=fake), \
+                contextlib.redirect_stdout(out):
+            code = ab_eval.main(["s", "--runs", "2", "--output", str(folder / "out")])
+        self.assertEqual(code, 1)
+        self.assertRegex(out.getvalue(), r"c\s+1/1\s+1/1\s+1/1")
+        self.assertIn("2 run(s) not measured", out.getvalue())
 
 
 if __name__ == "__main__":

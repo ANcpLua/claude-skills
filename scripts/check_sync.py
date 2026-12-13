@@ -60,8 +60,9 @@ def synced_plugins() -> dict[str, tuple[Path, dict]]:
     return found
 
 
-def loaded_skill_names() -> list[str]:
-    """The skill names a fresh Claude Code session reports in its init event, read before any model call."""
+def loaded_skill_names() -> list[str] | None:
+    """The skill names a fresh Claude Code session reports in its init event, read before any model call. None when
+    the session ended before that event (an error, a prompt), so nothing was read."""
     command = ["claude", "-p", "--max-turns", "1", "--output-format", "stream-json", "--verbose",
                "--settings", '{"disableAllHooks":true}', "ok"]
     with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
@@ -76,7 +77,19 @@ def loaded_skill_names() -> list[str]:
                     return [s if isinstance(s, str) else s.get("name", "") for s in event.get("skills", [])]
         finally:
             process.kill()
-    return []
+    return None
+
+
+def duplicates(personal: list[str], loaded: list[str] | None) -> tuple[bool, str]:
+    """Invariant 4 from the personal skills that share a plugin skill's name and the skills Claude Code loads."""
+    names = set(loaded or [])
+    twice = sorted(name.split(":", 1)[1] for name in names
+                   if name.startswith("anthropic-skills:") and name.split(":", 1)[1] in names)
+    return (loaded is not None and not personal and not twice,
+            "no duplicates: no personal skill shares a name with the plugin, no synced skill repeats a bundled one"
+            + ("; could not read the loaded skills: `claude -p` ended before its init event" if loaded is None else "")
+            + (f"; remove ~/.claude/skills/{{{','.join(personal)}}}" if personal else "")
+            + (f"; set skillOverrides \"anthropic-skills:{twice[0]}\": \"off\"" + (f" (also {', '.join(twice[1:])})" if twice[1:] else "") if twice else ""))
 
 
 def files(root: Path) -> dict[str, bytes]:
@@ -119,13 +132,7 @@ def main() -> int:
 
     skills = {p.parent.name for p in (REPO / f"plugins/{PLUGIN}/skills").glob("*/SKILL.md")}
     personal = sorted(name for name in skills if (HOME / ".claude/skills" / name).exists())
-    loaded = set(loaded_skill_names())
-    twice = sorted(name.split(":", 1)[1] for name in loaded
-                   if name.startswith("anthropic-skills:") and name.split(":", 1)[1] in loaded)
-    results.append((not personal and not twice, "no duplicates: no personal skill shares a name with the plugin, "
-                    "no synced skill repeats a bundled one"
-                    + (f"; remove ~/.claude/skills/{{{','.join(personal)}}}" if personal else "")
-                    + (f"; set skillOverrides \"anthropic-skills:{twice[0]}\": \"off\"" + (f" (also {', '.join(twice[1:])})" if twice[1:] else "") if twice else "")))
+    results.append(duplicates(personal, loaded_skill_names()))
 
     account = [entry for manifest in (HOME / ".claude/skills/synced").glob("*/manifest.json")
                for entry in json.loads(manifest.read_text()).get("skills", [])]

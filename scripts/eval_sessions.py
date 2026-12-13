@@ -38,6 +38,28 @@ def session_ids(stream: str) -> list[str]:
     return found
 
 
+def run_error(stream: str) -> str:
+    """Why a `claude -p` run in stream-json did no work, or empty text when it ended with its answer.
+
+    A run that hits a usage limit at once exits 0 and ends with a result event whose is_error is true while its
+    subtype stays "success": the API error is its whole answer (the LaunchAgent run of 2026-12-10 logged "exited
+    with 0"). A run that dies early leaves no result event. --max-turns ends a run with subtype error_max_turns
+    after it worked, so that ending is no error here."""
+    result = None
+    for line in stream.splitlines():
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(event, dict) and event.get("type") == "result":
+            result = event
+    if result is None:
+        return "the run ended with no result event"
+    if result.get("is_error") and result.get("subtype") != "error_max_turns":
+        return f"the run ended with an error: {str(result.get('result') or result.get('subtype'))[:200]}"
+    return ""
+
+
 def trash_sessions(cwd: str | Path, sessions: Iterable[str | None], label: str) -> None:
     """Move the transcripts folder of `cwd` and each session's file-history and session-env to the Trash."""
     claude, trash = Path.home() / ".claude", Path.home() / ".Trash"
