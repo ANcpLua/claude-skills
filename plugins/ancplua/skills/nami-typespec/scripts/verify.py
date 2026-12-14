@@ -208,7 +208,8 @@ def check_nami(nami: Path, problems: list[str], pinned: str) -> None:
             if span in seen:
                 continue
             seen.add(span)
-            if span.startswith(NAMI_ROOTS) and not re.search(r"[<>*{}\s]", span):
+            # node_modules exists only after an install, which a fresh checkout on CI has not had.
+            if span.startswith(NAMI_ROOTS) and not re.search(r"[<>*{}\s]", span) and "node_modules" not in span:
                 path = span.split(":", 1)[0]
                 if not (nami / path).exists():
                     fail(problems, f"{doc.name}: `{span}` is not in nami")
