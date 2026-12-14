@@ -78,12 +78,13 @@ role has one text for both kinds. A role names the work, not a rank (Delegation,
    orchestrator's. The window starts through zsh, which reads `~/.zshenv` again and so keeps
    `CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS=1`; without it a Claude thread stops at an `rm`
    over a variable or glob. Tested 2026-12-14: `env -i` with `zsh -c` keeps the variable, with `sh -c` it
-   is gone.
+   is gone. `threads` passes it explicitly to Claude threads, so the launch path doesn't matter.
 3. Report: the report arrives in the orchestrator's inbox by agent-mail. `threads ls` shows which work
    orders still owe one.
 4. Dispose: the thread is stopped gently first (an interrupt, a short wait) so `heavy` slots and child
    processes are released, then its tmux window ends, the Vitals line is ticked, and its scratch files and
-   disposable agy chats go to the Trash, as `fleet.py finish` does for tgc. A sweep finds threads whose
+   disposable agy chats are removed with `agy conversations clean --yes <id>` once the agy process has
+   exited, as `fleet.py finish` does for tgc. A sweep finds threads whose
    orchestrator is gone and disposes of them the same way.
 
 ## What exists, and whether it moves
@@ -116,6 +117,9 @@ replaced through `gemini-web-skill-sync` for the skills that belong there.
 - The "1 notice" claude.ai shows after a merge that changes scripts asks for nothing (dotfiles
   `docs/mac/skills.md`, seen 2026-12-09); `ancplua` already ships 17 scripts. It is no reason to keep
   `threads` out of this repository.
+- Once `threads` ships agents or hooks, Claude Code loads it as a plugin; its skill is then not also
+  linked into `~/.claude/skills`, because two copies of one skill break `check_sync.py`'s no-duplicates
+  check. agy gets the skill through `~/.gemini/config/skills`.
 - A merge that adds commands, agents or hooks is told to Alexander with a restart, because those load at
   start.
 - Gemini Web gets only skills that work without the Mac. The thread skill needs tmux, agy and agent-mail, so
@@ -131,8 +135,10 @@ replaced through `gemini-web-skill-sync` for the skills that belong there.
   do not take the same name. Interactive agy hangs on the folder trust prompt unless the folder is an exact
   entry of `trustedWorkspaces` in `~/.gemini/antigravity-cli/settings.json` (reported for agy 1.5.30; check
   before relying on it). Name allocation runs under a lock (`lockf` on a file in
-  `~/.local/state/threads/`) over the live tmux windows and the live agent-mail addresses, not over Vitals
-  lists, which keep finished work forever. Threads stay detached by default; `threads attach` shows them.
+  `~/.local/state/threads/`) over the live tmux windows and the agent-mail addresses, not over Vitals
+  lists, which keep finished work forever. Names only count up within a day: agent-mail keeps an ended
+  chat's address for 24 hours (`references/addresses.md` of agent-messaging), so a reused name would make
+  `agent-mail send` ambiguous. Threads stay detached by default; `threads attach` shows them.
 - Where `doc-reads` and the A/B harness end up, and the cleanup that runs every 100 sessions (Sources).
 
 ## First slice
