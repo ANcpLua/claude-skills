@@ -1,6 +1,6 @@
 ---
 name: document-requests
-description: "Use when a feature spec, PRD or ADR for a project on Alexander's Mac is requested, or one is to be changed, from a place that cannot reach the Mac's files: a claude.ai or gemini.google.com chat, Cowork or a cloud session with the Mac agents or Agents Relay connector. Also use in Claude Code or agy on the Mac when agent-mail delivers a message whose first line is `Document request` or `Change request`. Covers the request text, which local session receives it, what that session writes, commits and publishes as an artifact (skipped on agy or for Gemini Web), and what it answers. Writing a document directly in the repository at hand, with no relay between sessions, is writing-documents."
+description: "Use when a feature spec, PRD or ADR for a project on Alexander's Mac is requested or to be changed from a place that cannot reach the Mac's files: a claude.ai or gemini.google.com chat, Cowork or a cloud session with the Mac agents or Agents Relay connector. Also in Claude Code or agy on the Mac when agent-mail delivers a message whose first line is `Document request` or `Change request`. Covers the request, the local session that writes, commits and publishes the document as an artifact, and its answer. Writing a document directly in the repository at hand, with no relay between sessions, is writing-documents."
 ---
 
 # Document requests between hosted chats and the Mac

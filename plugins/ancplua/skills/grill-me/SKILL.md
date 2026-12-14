@@ -1,6 +1,6 @@
 ---
 name: grill-me
-description: Use when Alexander says "grill me", types /grill-me, or wants a plan, design, rule set or decision questioned until both sides understand it the same way - questions in rounds, each with a recommended answer, and the decisions written into the files that own them only after Alexander confirms. Words that ask for it - grill me, grill-me, interview me, ask me the questions, stress-test my plan, go through each rule with me, one question at a time. In Claude Code the questions come as AskUserQuestion boxes, in agy through its ask_question tool; in claude.ai, Cowork and Gemini as numbered questions. When the decisions land in a CLAUDE.md, GEMINI.md or SKILL.md, write them with editing-instructions; when they become a spec, decision record or report people read, with writing-documents.
+description: "Use when Alexander says \"grill me\", types /grill-me, or wants a plan, design, rule set or decision questioned until both sides understand it the same way: questions in rounds, each with a recommended answer, and the decisions written into the files that own them only after Alexander confirms. Words that ask for it - grill me, grill-me, interview me, ask me the questions, stress-test my plan, go through each rule with me, one question at a time. Decisions bound for a CLAUDE.md, GEMINI.md or SKILL.md are written with editing-instructions; a spec, decision record or report people read, with writing-documents."
 ---
 
 # Grill me

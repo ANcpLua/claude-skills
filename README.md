@@ -19,7 +19,7 @@ Claude Code and agy on Alexander's Mac, which read the clone.
 | `agent-outbox` | A queue of requests in an artifact's database on claude.ai that survives the Mac being off: adding a request, claiming it so that exactly one agent has it, claim deadlines, and giving up after three attempts |
 | `document-requests` | Having a local Claude Code or `agy` session on the Mac write a feature spec, PRD or ADR requested from a claude.ai chat, Cowork, a cloud session or Gemini Web through the Mac agents / Agents Relay connector, and publish it as a private artifact (on Claude surfaces) |
 | `grill-me` | Questioning Alexander about a plan, design or rule set in rounds of questions with a recommended answer each (AskUserQuestion boxes in Claude Code), until both sides understand it the same way; decisions are written down only after Alexander confirms |
-| `competitive-review` | Two Gemini 4 Neon reviewers at thinking level LOW review the day's commits for redundant logic, parameter drift and dead code, each told that it competes for a promotion; runs on the Mac only |
+| `competitive-review` | Two Gemini 4 Neon reviewers at thinking level LOW review the day's commits, code or instructions, for redundant logic, parameter drift and dead code (in instructions: copies of a rule that drift apart), each told that it competes for a promotion; runs on the Mac only |
 | `tgc` | `/tgc`, memory questions and cleanup on the Mac: inventories caches, build output and old Claude Code transcripts, has one Gemini 4 Neon chat per old transcript mine it in a tmux session, forwards what survives judging, and deletes transcripts only on Alexander's word; runs on the Mac only |
 
 Where they load from the plugin they are namespaced `/ancplua:<skill>`; on the Mac, as personal

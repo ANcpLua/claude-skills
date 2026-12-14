@@ -38,6 +38,20 @@ class ParseStreamTests(unittest.TestCase):
         self.assertTrue(found["is_error"])
 
 
+class PersonalPluginTests(unittest.TestCase):
+    def test_leaves_out_the_skills_of_the_measured_plugin(self) -> None:
+        root = Path(tempfile.mkdtemp(prefix="tgc-eval-test-"))
+        self.addCleanup(shutil.rmtree, root, True)
+        for folder in (root / "home" / "tgc", root / "home" / "clean-build-artifacts", root / "measured" / "skills" / "tgc"):
+            folder.mkdir(parents=True)
+            (folder / "SKILL.md").write_text(f"---\nname: {folder.name}\n---\n")
+        original = tgc_eval.PERSONAL
+        tgc_eval.PERSONAL = root / "home"
+        self.addCleanup(setattr, tgc_eval, "PERSONAL", original)
+        plugin = tgc_eval.personal_plugin(root / "run", root / "measured")
+        self.assertEqual(sorted(p.name for p in (plugin / "skills").iterdir()), ["clean-build-artifacts"])
+
+
 class ScoreTests(unittest.TestCase):
     def test_only_one_arm_counts_separately_and_not_holding_subtracts(self) -> None:
         result = {"a": [{"n": 1, "verdict": "holds"}, {"n": 2, "verdict": "holds"}, {"n": 3, "verdict": "does_not_hold"}],
@@ -420,7 +434,7 @@ class CasesFileTests(unittest.TestCase):
         def fake(case, model, parent, personal, plugin):
             calls.append(plugin)
             return dict(row)
-        tgc_eval.trigger_once, tgc_eval.personal_plugin, tgc_eval.RUNS = fake, lambda folder: folder, self.root / "runs"
+        tgc_eval.trigger_once, tgc_eval.personal_plugin, tgc_eval.RUNS = fake, lambda folder, measured: folder, self.root / "runs"
         self.addCleanup(lambda: setattr(tgc_eval, "trigger_once", original[0]))
         self.addCleanup(lambda: setattr(tgc_eval, "personal_plugin", original[1]))
         self.addCleanup(lambda: setattr(tgc_eval, "RUNS", original[2]))

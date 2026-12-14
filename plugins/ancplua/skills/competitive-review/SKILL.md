@@ -1,12 +1,14 @@
 ---
 name: competitive-review
-description: Use when today's commits, or named commits, on Alexander's Mac should get a cheap second look before they are pushed, handed over or built on - a review for redundant logic, parameter drift and dead code by two Gemini 4 Neon reviewers at thinking level LOW, each told that it competes with another agent and that the one who finds more errors gets promoted. Words that ask for it - neon review, neon low, competing reviewers, competitive review, promotion prompt, review today's commits, dead code, parameter drift. It runs only on the Mac, because it needs agy signed in to Alexander's Google account (or the Gemini key Vitals holds as neon-review), and the calling session checks each finding before acting on it. For a bug review by Claude subagents use /code-review; for two sessions that work through one result together use pair-sessions.
+description: "Use when today's commits, or named commits, on Alexander's Mac should get a cheap second look before they are pushed, handed over or built on, in code or in instructions (CLAUDE.md, SKILL.md): two Gemini 4 Neon reviewers at thinking level LOW compete for a promotion by finding redundant logic, parameter drift, dead code and copies of one rule that drift apart, and the calling session checks each finding before acting on it. Words that ask for it - neon review, neon low, competing reviewers, competitive review, promotion prompt, review today's commits, review my CLAUDE.md or SKILL.md edit, dead code, parameter drift. Mac only: needs agy signed in to Alexander's Google account, or the neon-review key in Vitals. For a bug review by Claude subagents use /code-review; for two sessions working through one result together use pair-sessions; for checking a rule against its source use editing-instructions."
 ---
 
 # Competitive review on Neon LOW
 
 Two reviewers read each commit against its predecessor and look for redundant logic, parameter drift and dead code.
-Each is told that it competes with another agent and that the one who finds more errors gets promoted. Both are
+A commit that changes instructions (`CLAUDE.md`, a `SKILL.md`, a README) goes through `run.py` like one that changes
+code; [Instruction edits](#instruction-edits) says what the reviewers found and missed there. Each reviewer is told
+that it competes with another agent and that the one who finds more errors gets promoted. Both are
 Gemini 4 Neon at thinking level LOW, started through Antigravity CLI (`agy`, since 2026-12-06;
 previously Gemini CLI, which `geminicli.com/docs/` states is not optimized for Gemini 4 Neon). They run on agy's
 Google AI Ultra sign-in by default: on 2026-12-11 that allowance had 56 % of its week left (`agy usage`), while the
@@ -69,13 +71,15 @@ python3 -B SKILL_FOLDER/run.py --repo REPO --via key                # on the API
 - **Time:** 31 to 94 seconds per review for patches of 30 to 39 KB; twelve reviews ran at once without a rate-limit
   error (measured 2026-12-04 on the earlier Gemini CLI 0.72.0 runner with the key; switched to `agy 1.5.25` on
   2026-12-06). On the sign-in route two reviews of a 3 KB patch ran at once in 23 to 43 seconds, in two runs
-  (agy 1.5.28, 2026-12-11).
+  (agy 1.5.28, 2026-12-11), and eight reviews of patches of 5 to 28 KB, six at a time, took 27 to 38 seconds each
+  (agy 1.5.30, 2026-12-14).
 
 ## What you do with the reviews
 
-1. Check each finding against the code before you act on it or pass it on. In the measurement below no finding on a
-   commit was wrong, but the reviewers are rewarded for the number of findings, and on plans the same competition
-   sentence produced wrong claims.
+1. Check each finding against the code before you act on it or pass it on. In the measurement of 2026-12-04 no
+   finding on a commit was wrong; on 2026-12-14, 4 of 42 were wrong or irrelevant (see Instruction edits). The
+   reviewers are rewarded for the number of findings, and on plans the same competition sentence produced wrong
+   claims.
 2. Merge what both reviewers found. Report cleanups and behaviour bugs separately, and say which findings you checked.
 3. For bugs, run a plain bug review as well, for example `/code-review`. This prompt aims at cleanups; the bugs it
    finds are a by-product and uneven from run to run.
@@ -100,3 +104,26 @@ The judges confirmed 7 behaviour bugs and 13 cleanups in total.
   with that sentence gives leads to check, not findings.
 - The measurement is small: two runs per prompt and target, one judge per target. Measure again before you rely on
   these numbers for another model or thinking level.
+
+## Instruction edits
+
+On 2026-12-14 (agy 1.5.30, this prompt, `run.py` unchanged) the reviewers read the commits that had put a claim
+into `CLAUDE.md` or `README.md` of `ANcpLua/claude-skills` which a fix of 2026-12-13 corrected (fixes b8fb9c7, 23b2889
+and 5511ee4). `git blame -w` on each fix's parent named 516fc4a, 5511ee4, e300953 and ee0e1c7; two reviewers read each.
+
+- Found, by both reviewers of 516fc4a: the commit added the 2026-12-07 measurement of `/reload-plugins` to
+  `CLAUDE.md`, the README's merge steps and `mac-agents`, while the README's table row kept only 2026-11-28; the same
+  measurement now stood in four places, and they proposed one place with pointers from the others. 5511ee4 then
+  updated that row, and b8fb9c7 replaced the README's copies with a pointer to one self-checking step.
+- Missed: that the restart claim contradicted the plugin loading reference (corrected in 23b2889), that the rule to
+  raise `version` with every plugin change had no measurement of the version's effect behind it (introduced in
+  e300953, dropped in 5511ee4), and that a README row cited that reference for a restart claim the page contradicts
+  (ee0e1c7). The reviewers cannot open URLs (`execute_url` and `download_url` are denied), and the prompt asks about
+  redundancy, drift and dead code, so they compare the repository with itself.
+- Of 42 findings, 4 were wrong or irrelevant on checking: twice that `fetch-depth: 0` was left over in CI, although
+  the same job's unit tests read `HEAD~1`, and twice that a script should pass `--base` to a version check whose
+  condition that script had just met itself.
+
+So on an instruction edit the reviews point to copies of a rule that disagree; whether a claim still holds against
+its source stays with the calling session, as `editing-instructions` describes. One case in three is a small sample:
+measure again before relying on it for another kind of instruction.
