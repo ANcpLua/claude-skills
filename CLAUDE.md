@@ -52,7 +52,8 @@ better than you found them.
   skill against the new version, then raise the pin. `nami-typespec` follows nami instead of npm: its
   verifier fails when nami pins another TypeSpec version than the skill was checked with. A daily job
   (`.github/workflows/typespec-watch.yml`, `scripts/typespec_watch.py`) keeps one issue per TypeSpec
-  release, labelled `typespec-watch`: a preview of which probes a new release changes, then, once nami
+  release, labelled `typespec-watch`: a preview of which probes a new release changes, with the release notes of the packages nami installs
+  (entries that name something in nami's contract sources are marked), then, once nami
   has taken it and every probe passes, a pushed branch `typespec/<version>` with the three mechanical
   edits and a link to open the pull request. It stays green by design; `gh issue list --label
   typespec-watch` shows what waits. `gh workflow run verify.yml` runs all of them on demand, for example

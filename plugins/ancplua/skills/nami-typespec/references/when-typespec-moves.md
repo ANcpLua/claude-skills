@@ -5,7 +5,11 @@ for it. They share one tool, the probes, and one order: nami first.
 
 A daily job in `ANcpLua/claude-skills` keeps one issue per release there, titled
 `nami-typespec: TypeSpec <version>` and labelled `typespec-watch`. It holds the probe result for
-that release and the steps below as a checklist, so start by reading it.
+that release and the steps below as a checklist, so start by reading it. It also quotes the release
+notes of the packages nami installs and marks each entry that names something found in nami's
+contract sources. A failing probe concerns nami by construction; a mark is a pointer for reading,
+since an entry can matter without sharing a name, and whether nami adopts a new feature is decided
+in nami.
 
 ## In nami
 
