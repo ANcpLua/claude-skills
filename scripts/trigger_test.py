@@ -34,6 +34,7 @@ CASES = [
     ("agent-outbox", "My Mac will be off for a few hours. Put a request into the Agent Outbox so that whichever agent is free later runs the tests of my vitals repository and writes the result there."),
     ("document-requests", "I am in a claude.ai chat with the Mac agents connector. Have a Claude Code agent on my Mac write a feature spec for the Markdown import in my PRD app and show it to me as an artifact."),
     ("competitive-review", "Start two Neon reviewers at low effort over today's commits in this repository and let them compete: redundant logic, parameter drift and dead code."),
+    ("competitive-review", "Before I push, have the competing Neon reviewers look over today's commits that changed CLAUDE.md and two SKILL.md files."),
     ("tgc", "My Mac's disk is nearly full. Check which caches and old Claude Code session transcripts can go, but rescue what the old sessions still hold first."),
     ("tgc", "Hast du ein Gedächtnis? Was passiert mit unseren alten Claude-Sessions auf meinem Mac?"),
     # Without the word memory: both missed 3/3 on 2026-12-11 (debunk D1.1) until the description named remembering.
