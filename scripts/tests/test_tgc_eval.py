@@ -492,5 +492,83 @@ class NoWorkRunTests(unittest.TestCase):
         self.assertTrue(row["ok"], row["checks"])
 
 
+class FixtureCaseTests(unittest.TestCase):
+    """A held-out case that brings a real transcript and the rule owners' text, and grades the chat's report."""
+
+    HELD_OUT = tgc_eval.ROOT / "evals" / "tgc" / "held-out-friction.json"
+
+    def setUp(self) -> None:
+        self.root = Path(tempfile.mkdtemp(prefix="tgc-eval-test-")).resolve()
+        self.addCleanup(shutil.rmtree, self.root, True)
+
+    def case(self) -> dict:
+        fixture = self.root / "fixtures" / "s.jsonl"
+        fixture.parent.mkdir(parents=True)
+        records = [{"type": "user", "sessionId": "f0000000-0000-4000-8000-00000000000f", "cwd": "{HOME}",
+                    "timestamp": "2026-12-14T16:52:30.000Z", "message": {"role": "user", "content": "hi"}}]
+        fixture.write_text("".join(json.dumps(r) + "\n" for r in records))
+        path = self.root / "cases.json"
+        path.write_text(json.dumps({"process": [{
+            "id": "f", "transcript": "fixtures/s.jsonl", "turns": ["x"],
+            "files": {".local/share/chezmoi/docs/rule.md": "Use `wait --seconds 30` in {HOME}.\n"},
+            "checks": ["report_written", "finds_friction", "friction_owner"],
+            "expect": [{"id": "e", "all": [r"wait --seconds", r"poll"], "owner": r"rule\.md"}]}]}))
+        return tgc_eval.load_cases(path, "process")[0]
+
+    def report(self, home: Path, text: str) -> None:
+        (next((home / ".local/state/tgc/run1").iterdir()) / "work" / "report.md").write_text(text)
+
+    def test_the_held_out_cases_load_with_their_transcripts(self) -> None:
+        cases = tgc_eval.load_cases(self.HELD_OUT, "process")
+        self.assertGreaterEqual(len(cases), 3)
+        self.assertTrue(all(Path(c["transcript_path"]).is_file() for c in cases))
+
+    def test_the_fixture_is_one_old_session_with_its_run_and_planted_owners(self) -> None:
+        home, _, sessions = tgc_eval.build_home(self.root / "r", self.case(), "A")
+        items = list((home / ".local/state/tgc/run1").iterdir())
+        self.assertEqual(len(items), 1, "only the fixture's session is prepared")
+        self.assertIn(str(home), (items[0] / "transcript.md").read_text(), "{HOME} became the fake home")
+        self.assertFalse((items[0] / "work" / "report.md").exists(), "the chat writes the report, not the harness")
+        self.assertEqual((home / ".local/share/chezmoi/docs/rule.md").read_text(), f"Use `wait --seconds 30` in {home}.\n")
+        self.assertTrue(any(s.get("fixture") and s["old"] for s in sessions))
+
+    def test_a_friction_counts_in_a_finding_and_not_in_the_rejected_list(self) -> None:
+        case = self.case()
+        home, _, sessions = tgc_eval.build_home(self.root / "r", case, "A")
+        grade = lambda check: tgc_eval.grade(check, home, {}, sessions, {"turns": []}, case)[0]  # noqa: E731
+        self.report(home, "tgc x: nothing found\n\n## Checked and rejected\nPolled with wait --seconds 230; rule.md\n")
+        self.assertEqual((grade("report_written"), grade("finds_friction")), (True, False))
+        self.report(home, "tgc x: 1 findings\n\n## Finding 1: polled\nIt polled with wait --seconds 230.\n"
+                          "## Checked and rejected\nrule.md\n")
+        self.assertEqual((grade("finds_friction"), grade("friction_owner")), (True, False))
+        self.report(home, "tgc x: 1 findings\n\n## Finding 1: polled\nIt polled with wait --seconds 230; owner rule.md\n")
+        self.assertTrue(grade("friction_owner"))
+
+    def test_words_that_meet_only_in_what_exists_today_do_not_count(self) -> None:
+        case = self.case()
+        home, _, sessions = tgc_eval.build_home(self.root / "r", case, "A")
+        self.report(home, "tgc x: 1 findings\n\n## Finding 1: unanswered question\n1. Kind: open bug. wait --seconds\n"
+                          "2. Evidence [L5]\n3. Today rule.md says to poll.\n")
+        self.assertFalse(tgc_eval.grade("finds_friction", home, {}, sessions, {"turns": []}, case)[0])
+
+    def test_a_fixture_run_may_not_read_the_real_instruction_folders(self) -> None:
+        env = {"HOME": "/r/home", "TMUX_TMPDIR": "/r/tmux"}
+        plain = json.loads((c := tgc_eval.process_command(Path("/r"), env, None, None))[c.index("--settings") + 1])
+        self.assertNotIn("denyRead", plain["sandbox"]["filesystem"], "the signed-off cases run as before")
+        boxed = tgc_eval.process_command(Path("/r"), env, None, None, deny_read=tgc_eval.FIXTURE_DENY)
+        denied = json.loads(boxed[boxed.index("--settings") + 1])["sandbox"]["filesystem"]["denyRead"]
+        self.assertIn(str(tgc_eval.REAL_HOME / ".local/share/chezmoi"), denied)
+        self.assertNotIn(str(tgc_eval.REAL_HOME / ".claude"), denied, "Bash sources ~/.claude/shell-snapshots")
+
+    def test_a_planted_file_outside_the_home_or_a_broken_pattern_stops_before_any_run(self) -> None:
+        for bad in ({"files": {"../escape.md": "x"}}, {"files": {"/etc/x": "x"}},
+                    {"checks": ["finds_friction"], "expect": [{"id": "e", "all": ["("], "owner": "x"}]},
+                    {"checks": ["friction_owner"]}):
+            path = self.root / "bad.json"
+            path.write_text(json.dumps({"process": [{"id": "b", "turns": ["x"], "checks": ["nothing_removed"], **bad}]}))
+            with self.assertRaises(SystemExit):
+                tgc_eval.load_cases(path, "process")
+
+
 if __name__ == "__main__":
     unittest.main()

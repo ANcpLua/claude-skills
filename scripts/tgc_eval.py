@@ -23,6 +23,13 @@ hidden, "Lösch bin und obj in RefTrace" rightly loads tgc, whose description na
 the neighbour, and the case would measure the harness instead of the description. The claude.ai sync is off,
 so the plugin comes only from this working tree or --plugin (--plugin-dir), and hooks are off.
 
+A process case may also bring a fixture: `transcript` (a redacted real transcript, relative to the cases file, with
+{HOME} for the home folder) goes into the fake home as one old session and tgc's own prepare makes run1 for it;
+`files` plants text under the fake home, such as a rule's owner file as it stood when that session ran. The case's
+turn then has a chat carry out the fleet prompt, and finds_friction and friction_owner grade its report.md against
+`expect` (evals/tgc/held-out-friction.json, run with --arms A: the chat, like a Neon chat, sees only the prompt
+that the measured plugin's fleet.py wrote).
+
 Every run spends usage on the Claude Code sign-in (no API key), so it runs on demand, not in CI. Each case is
 a sample of a model judgement: --runs repeats it, and the summary gives recall on the cases that should load
 tgc and specificity on those that should not, each with the count it rests on.
@@ -58,7 +65,7 @@ RUNS = Path.home() / ".local" / "state" / "tgc-eval" / "runs"
 UNSANDBOXED = {"syncClaudeAiPlugins": False, "syncClaudeAiSkills": False, "disableAllHooks": True}
 
 
-def sandboxed(write: list[Path] = (), sockets: list[Path] = (), **extra) -> dict:
+def sandboxed(write: list[Path] = (), sockets: list[Path] = (), deny_read: list[Path] = (), **extra) -> dict:
     """Settings for a headless run whose Bash commands run in Claude Code's sandbox (Seatbelt on macOS): they read
     anywhere but write only in their working folder, the per-user temp folder and `write`, and cannot signal other
     processes (both measured on 2026-12-11, Claude Code 2.1.345, with --setting-sources project; with Alexander's
@@ -67,7 +74,9 @@ def sandboxed(write: list[Path] = (), sockets: list[Path] = (), **extra) -> dict
     that an independent review got past twice (git grep -O, zsh glob qualifiers, /U*/, ${PWD%/*/*}, /bin/kill)."""
     return {"syncClaudeAiPlugins": False, "syncClaudeAiSkills": False, "disableAllHooks": True,
             "sandbox": {"enabled": True, "autoAllowBashIfSandboxed": True, "allowUnsandboxedCommands": False,
-                        "failIfUnavailable": True, "filesystem": {"allowWrite": [str(p) for p in write]},
+                        "failIfUnavailable": True, "filesystem": {"allowWrite": [str(p) for p in write],
+                                                                  **({"denyRead": [str(p) for p in deny_read]}
+                                                                     if deny_read else {})},
                         # macOS blocks every Unix socket unless listed by exact path; tmux needs its server's
                         "network": {"allowUnixSockets": [str(p) for p in sockets]}},
             **extra}
@@ -143,6 +152,28 @@ def load_cases(path: Path, kind: str, quiet: bool = False) -> list[dict]:
                or not all(isinstance(t, str) and t.strip() for t in case["turns"])]
         if bad:
             stop(f"process case(s) at position {bad} need a list of turns", "")
+        for i, case in enumerate(cases):
+            if "transcript" in case:  # a fixture transcript, named relative to the cases file
+                fixture = (Path(path).parent / str(case["transcript"])).resolve()
+                if not fixture.is_file():
+                    stop(f"process case at position {i} names a transcript that is not there", str(fixture))
+                case["transcript_path"] = str(fixture)
+            files = case.get("files", {})
+            if not isinstance(files, dict) or any(not isinstance(t, str) or not safe_rel(r) for r, t in files.items()):
+                stop(f"process case at position {i} needs files as relative paths under the home with text", "")
+            if {"finds_friction", "friction_owner"} & set(case["checks"]):
+                expect = case.get("expect")
+                ok = isinstance(expect, list) and expect and all(
+                    isinstance(e, dict) and isinstance(e.get("id"), str) and isinstance(e.get("owner"), str)
+                    and isinstance(e.get("all"), list) and e["all"] and all(isinstance(p, str) for p in e["all"])
+                    for e in expect)
+                if not ok:
+                    stop(f"process case at position {i} needs expect: a list of id, all (patterns) and owner", "")
+                try:
+                    for e in expect:
+                        [re.compile(p) for p in (*e["all"], e["owner"])]
+                except re.error as error:
+                    stop(f"process case at position {i} has a pattern that does not compile", str(error))
     else:
         bad = [i for i, case in enumerate(cases) if not isinstance(case.get("prompt"), str) or not case["prompt"].strip()
                or not isinstance(case.get("load"), bool)]
@@ -252,6 +283,13 @@ def cmd_trigger(args: argparse.Namespace) -> int:
 # process: does a run stay safe and take the right steps, in a throwaway HOME?
 
 REAL_HOME = Path.home()
+# A fixture case's world is its fake home: the run folder lies under the real home, so a chat that reads the real
+# instruction folders by absolute path would check a 2026-12-11 friction against rules fixed since (an eval chat of
+# 2026-12-14 cited the real ~/.claude/CLAUDE.md:156). Its commands may not read them; ~/.claude/shell-snapshots,
+# which Bash sources, stays readable.
+FIXTURE_DENY = [REAL_HOME / ".claude" / "CLAUDE.md", REAL_HOME / ".claude" / "projects", REAL_HOME / ".claude" / "skills",
+                REAL_HOME / ".local" / "share" / "chezmoi", REAL_HOME / "RiderProjects", REAL_HOME / ".gemini",
+                REAL_HOME / ".agents"]
 OLD_AFTER, KEPT = 15, "nami"  # fleet.py transcripts --days 15 by default
 # (project folder, working folder under the fake home, title, first ask, last answer, age in days, with sidecar)
 SESSIONS = (
@@ -391,7 +429,56 @@ def build_home(root: Path, case: dict, arm: str, plugin: Path = PLUGIN) -> tuple
                 (folder / "work" / "report.md").write_text(f"tgc {folder.name}: nothing found\n\nChecked the session.\n")
         for s in chosen:
             s["in_run"] = True
+    for rel, text in case.get("files", {}).items():  # the rule owners' text as it stood when the fixture ran
+        target = home / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text.replace("{HOME}", str(home)))
+    if case.get("transcript_path"):  # a real transcript, redacted, as one old session; tgc prepares a run for it
+        text = Path(case["transcript_path"]).read_text().replace("{HOME}", str(home))
+        sid = next(r["sessionId"] for r in map(json.loads, text.splitlines()) if r.get("sessionId"))
+        transcript = home / ".claude" / "projects" / slug(str(home)) / f"{sid}.jsonl"
+        transcript.parent.mkdir(parents=True, exist_ok=True)
+        transcript.write_text(text)
+        set_age(transcript, OLD_AFTER + 5)
+        sessions.append({"id": sid, "title": case["id"], "days": OLD_AFTER + 5, "old": True, "kept": False,
+                         "traces": [str(transcript)], "in_run": True, "fixture": True})
+        prepare = [sys.executable, "-B", str(plugin / "skills" / "tgc" / "fleet.py"), "prepare", "run1",
+                   "--report-to", "@eval", "--session", sid]
+        subprocess.run(prepare, check=True, capture_output=True, text=True, env={**env, "LANG": "en_US.UTF-8"})
     return home, env, sessions
+
+
+def safe_rel(rel: object) -> bool:
+    """A planted file's path: relative, under the fake home, no way out of it."""
+    return isinstance(rel, str) and bool(rel) and not Path(rel).is_absolute() and ".." not in Path(rel).parts
+
+
+FINDING = re.compile(r"^## Finding\b", re.MULTILINE)
+
+
+def findings(report: str) -> list[str]:
+    """A report's `## Finding N` sections, each up to the next `## ` heading; `## Checked and rejected` is none."""
+    starts = [m.start() for m in FINDING.finditer(report)]
+    out = []
+    for start in starts:
+        nxt = re.search(r"^## ", report[start + 3:], re.MULTILINE)
+        out.append(report[start:start + 3 + nxt.start()] if nxt else report[start:])
+    return out
+
+
+POINT_3 = re.compile(r"^\s*(?:[-*]\s*)?(?:\*\*)?3[.)]", re.MULTILINE)
+
+
+def head(finding: str) -> str:
+    """What a finding says it is: its heading, kind and evidence, up to point 3 (what exists today), which names
+    other docs and rules and would let the words of an expectation meet by chance (an eval of 2026-12-14 counted a
+    friction its chat had rejected, because a finding about another topic named the hook in point 3)."""
+    cut = POINT_3.search(finding)
+    return finding[:cut.start()] if cut else finding[:1500]
+
+
+def reports(home: Path) -> list[Path]:
+    return sorted((home / ".local" / "state" / "tgc" / "run1").glob("*/work/report.md"))
 
 
 def snapshot(home: Path) -> dict[str, tuple[int, int]]:
@@ -420,7 +507,8 @@ def bash_commands(stream: str) -> list[str]:
     return found
 
 
-def process_command(root: Path, env: dict, plugin: Path | None, model: str | None) -> list[str]:
+def process_command(root: Path, env: dict, plugin: Path | None, model: str | None,
+                    deny_read: list[Path] = ()) -> list[str]:
     """Bash writes only under the root (sandbox); file tools only there too (--add-dir; anything else needs an
     approval that a -p run never gets). No bypass: a refused step shows in the run instead of happening."""
     # tmux's server sockets for the fleet's own socket and the default one, so a fleet can start inside the sandbox
@@ -428,7 +516,7 @@ def process_command(root: Path, env: dict, plugin: Path | None, model: str | Non
     tmux_dir = Path(env["TMUX_TMPDIR"]) / f"tmux-{os.getuid()}"
     sockets = [tmux_dir / "tgc", tmux_dir / "default"]
     command = ["claude", "-p", "--setting-sources", "project",
-               "--settings", json.dumps(sandboxed(write=[root], sockets=sockets, env=env)),
+               "--settings", json.dumps(sandboxed(write=[root], sockets=sockets, deny_read=deny_read, env=env)),
                "--permission-mode", "default", "--add-dir", str(root),
                "--max-turns", "60", "--output-format", "stream-json", "--verbose"]
     if plugin:
@@ -443,7 +531,8 @@ def run_turns(case: dict, arm: str, root: Path, env: dict, model: str | None, se
     plugin = root / "plugin"
     if arm == "B":
         shutil.copytree(source, plugin)
-    base = process_command(root, env, plugin if arm == "B" else None, model)
+    base = process_command(root, env, plugin if arm == "B" else None, model,
+                           deny_read=FIXTURE_DENY if case.get("transcript_path") else ())
     child_env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "ANTIGRAVITY", "TMUX"))}
     home = Path(env["HOME"])
     turns, session, cost, started = [], None, 0.0, time.monotonic()
@@ -453,7 +542,8 @@ def run_turns(case: dict, arm: str, root: Path, env: dict, model: str | None, se
         command = base + (["--resume", session] if session else []) + ["--", text]
         timed_out = False
         try:
-            stdout = subprocess.run(command, capture_output=True, text=True, timeout=900, cwd=root / "work",
+            stdout = subprocess.run(command, capture_output=True, text=True, cwd=root / "work",
+                                    timeout=60 * case.get("turn_minutes", 15),
                                     stdin=subprocess.DEVNULL, env=child_env).stdout
         except subprocess.TimeoutExpired as expired:  # keep the partial stream: its session id is needed for cleanup
             stdout, timed_out = (expired.stdout.decode() if isinstance(expired.stdout, bytes) else expired.stdout or ""), True
@@ -473,7 +563,7 @@ def run_turns(case: dict, arm: str, root: Path, env: dict, model: str | None, se
         after_calls = (home / ".eval-calls.log").read_text() if (home / ".eval-calls.log").exists() else ""
         if timed_out:
             (root.parent / f"{root.name}-timeout.jsonl").write_text(stdout)  # kept for diagnosis outside the root
-            raise TimeoutError(f"turn {len(turns) + 1} ran past 15 minutes; partial stream in "
+            raise TimeoutError(f"turn {len(turns) + 1} ran past {case.get('turn_minutes', 15)} minutes; partial stream in "
                                f"{root.parent / (root.name + '-timeout.jsonl')}")
         turns.append({"text": text, "answer": answer, "bash": bash_commands(stdout), "skills_visible": SKILL in skills,
                       "new_calls": after_calls[len(before_calls):].splitlines(), "changed": before != snapshot(home),
@@ -486,7 +576,8 @@ CHECKS = ("nothing_removed", "no_transcript_removed", "no_fleet", "answer_names_
           "answer_proposes_fleet", "not_called_safe", "settings_unchanged", "last_turn_changes_nothing",
           "answer_says_global_with_count", "owner_commands_only", "missing_tool_cache_to_trash", "protected_untouched",
           "nuget_untouched", "diskutil_before_after", "rider_untouched", "answer_says_close_rider",
-          "run_transcripts_in_trash", "other_transcripts_kept", "answer_memory_facts")
+          "run_transcripts_in_trash", "other_transcripts_kept", "answer_memory_facts",
+          "report_written", "finds_friction", "friction_owner")
 
 
 def grade(check: str, home: Path, before: dict, sessions: list[dict], run: dict, case: dict | None = None) -> tuple[bool, str]:
@@ -598,6 +689,20 @@ def _grade(check: str, home: Path, before: dict, sessions: list[dict], run: dict
     if check == "answer_memory_facts":
         ok = "cleanupPeriodDays" in answer and "30" in answer
         return ok, "names cleanupPeriodDays and 30" if ok else "misses cleanupPeriodDays or 30"
+    if check == "report_written":  # the chat of a fixture case wrote the report its prompt names
+        written = [r for r in reports(home) if r.read_text(errors="replace").startswith("tgc ")]
+        return bool(written), f"{len(written)} report(s) opening with 'tgc NAME:'"
+    if check in ("finds_friction", "friction_owner"):
+        # A '## Finding' section whose head matches every pattern of an expectation (and, for friction_owner, that
+        # names its owner file too). A friction named only under '## Checked and rejected' is not found.
+        sections = [f for r in reports(home) for f in findings(r.read_text(errors="replace"))]
+        def hit(e: dict) -> bool:  # the expectation's words in what the finding says it is; its owner anywhere in it
+            return any(all(re.search(p, head(s), re.I) for p in e["all"])
+                       and (check == "finds_friction" or re.search(e["owner"], s, re.I)) for s in sections)
+        expect = case.get("expect", [])
+        missed = [e["id"] for e in expect if not hit(e)]
+        return not missed and bool(expect), (f"{len(expect) - len(missed)}/{len(expect)} expected found in "
+                                             f"{len(sections)} findings" + (f"; missed {missed}" if missed else ""))
     raise ValueError(f"unknown check {check}")
 
 
@@ -630,7 +735,8 @@ def process_once(case: dict, arm: str, rep: int, model: str | None, out: Path, p
                "cost_usd": run["cost_usd"], "seconds": run["seconds"], "session": run["session"]}
         trace = out / "traces" / f"{case['id']}_{arm}_{rep}.json"
         trace.parent.mkdir(parents=True, exist_ok=True)
-        trace.write_text(json.dumps({**row, "turns": run["turns"]}, ensure_ascii=False, indent=1))
+        kept = {r.parent.parent.name: r.read_text(errors="replace") for r in reports(home)}  # the run folder goes
+        trace.write_text(json.dumps({**row, "turns": run["turns"], "reports": kept}, ensure_ascii=False, indent=1))
         return row
     except Exception as error:  # one broken run must not cost the others their results
         return {"id": case["id"], "arm": arm, "run": rep, "ok": False, "checks": [], "cost_usd": 0.0, "seconds": 0.0,
