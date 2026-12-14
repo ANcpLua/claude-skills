@@ -13,8 +13,18 @@ to 5), and why. Keep it in step with `fleet.py` and `verify.py`.
   `tool-results/`. An 18.7 MB transcript became 1.3 MB in 12,710 lines (2026-12-11). The rendering copies whatever
   the transcript holds, secrets included, and goes to the Trash with the run folder at `finish`.
 - **What a chat looks for:** scripts and code the session built (where they live today, committed or lost),
-  measurements (number, method, date, tool version), decisions (reason, who decided) and open bugs (unsolved at the
-  end, or an announced follow-up never done). It reads the rendering whole, first to last line in sections, cites
+  measurements (number, method, date, tool version), decisions (reason, who decided), open bugs (unsolved at the end,
+  or an announced follow-up never done) and, since 2026-12-14, rule friction: where an agent struggled with a rule,
+  read from what it did (hook feedback, refused calls, a command, edit or question coming back), with the rule's owner
+  file and the rule's line before and after a change. It shows whether the rules work for agents. Friction waited for
+  Alexander to notice it before: in a tgc run of 2026-12-11 the work-order Stop reminder fired 11 times in 27 minutes
+  while the orchestrator waited on its fleet, and agent-mail sent it once per order only from 2026-12-13, after
+  Alexander called these false intercepts; on 2026-12-14 a session polled `agent-mail wait` three times for an
+  announced mail, as its startup note said, until Alexander stopped it. On 2026-12-14 a held-out set of three such
+  transcripts (`evals/tgc/held-out-friction.json` in the claude-skills repository, Claude standing in for Neon, 2 runs
+  each) found 3 of 10 known frictions with the four kinds and 10 of 10 with this one, each with its owner file; the
+  reports kept their other findings, and one chat also filed an environment trap (zsh globbing, bash 3.2) as friction.
+  It reads the rendering whole, first to last line in sections, cites
   `[L<n>]` with a verbatim quote of at most 300 characters, gives each finding a practical example and today's state,
   and lists `## Checked and rejected` candidates, each only because an equal or better form is kept today (its
   path:line; other words count, a missing number, case or step doesn't), because it is false (the line or command

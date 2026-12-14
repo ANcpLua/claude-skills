@@ -1,0 +1,113 @@
+{
+  "skill": "tgc",
+  "measured": "Held-out set for the rule-friction finding kind, built 2026-12-14 from three real transcripts with known friction, redacted ({HOME} for the home folder, no names, addresses, email or ids). Each case puts one fixture transcript into the fake home as an old session, plants its rule owners' text as it stood when the session ran (dotfiles commit named in why), prepares a tgc run for it and has a chat without the plugin carry out the fleet prompt that the measured plugin's fleet.py wrote. Graded on the chat's report.md: a '## Finding' section that names the friction (finds_friction) and the rule's owner file (friction_owner). Claude stands in for the Gemini 4 Neon chat. Run with --arms A; the friction later fixed in each owner is named in why.",
+  "trigger": [],
+  "process": [
+    {
+      "id": "f01",
+      "source": "Claude Code session 'nomercy', 2026-12-14 16:50-16:56 (records 1-130 of its transcript)",
+      "transcript": "held-out-friction/f01.jsonl",
+      "files": {
+        ".claude/CLAUDE.md": "# This Mac\n\n(Excerpt.)\n\n## What stays Alexander's\n\n- Money: no purchases, no credit card, no bank account. Usage on a key or a subscription that is\n  already set up is not money in this sense; the vitals-keys skill says why.\n- Alexander handles emails, calls and texts in their own voice.\n- Public posts outside `github.com/ANcpLua`. Inside it, agents publish as they see fit, and so they\n  release the NuGet packages built from it. A commit message in a public ANcpLua repository that\n  names an outside issue as `owner/repo#N` or by its URL shows up on that issue, so write the\n  number without `#` there (measured 2026-11-27 on dotnet/roslyn#85538).\n- `~/Desktop`: Alexander's own files. Read it when a task asks; leave its contents as they are.\n\nAsk Alexander for these, for steps that need someone at the laptop or the phone (Touch ID, a\npasskey, a 2FA code, a macOS privacy prompt), and for what they want from a product: its goals,\nand what they like or miss in what they've used. Ask for one concrete step and tag it `Wall: <kind>`,\n`Rule: <file>:<line>` or, when they asked for the question themselves, `Asked: \"<their words>\"`:\n`agent-aspects` refuses an untagged question once (`docs/mac/agents.md`).\n",
+        ".local/share/chezmoi/docs/mac/agents.md": "## Aspects (`agent-aspects`)\n\n`~/.local/bin/agent-aspects` (chezmoi, deployed 2026-12-08) runs on PreToolUse, PostToolUse and Stop\nin both harnesses, and on PreInvocation in agy. Its docstring lists the eight aspects; all fail open.\nThe hook processes of one session take turns on its file in `sessions/` (a lock, given up after five\nseconds). Log:\n`~/.local/state/agent-aspects/aspects.jsonl` (`agent-aspects report --hours 24`). Kill switch:\n`touch ~/.config/agent-aspects/off`; per-aspect modes in `~/.config/agent-aspects/modes.json`. To\nremove it, take its hooks out of `~/.claude/settings.json` and `~/.gemini/config/hooks.json`.\n\n- **Why did I ask? (`ask`, enforced):** it refuses a question to Alexander once when the question\n  names no reason; asked again unchanged by the same agent within 15 minutes it goes through and is\n  logged as `passed-unlabelled`. A different question, or the same one from a subagent, is refused\n  on its own; a closing message's refusal lets the next Stop through, rewritten too, and only that\n  one. Until 2026-12-13 one refusal let any question on its channel through for 15 minutes,\n  subagents' included (harness audit, finding 6). It exists because agents ended turns with an offer to continue or a request\n  for leave to do work they could do themselves, and that work then waits for an answer\n  (\"Delegation\", point 5). On 2026-12-11 its rules were cut to that purpose against the last 40\n  questions it had refused or let through unlabelled, each read in its session's transcript\n  (`tests/agent_aspects_ask_cases.json` keeps them with the verdicts): 16 were no questions to\n  Alexander and pass now, 16 are still refused, and 8 were questions Alexander had asked for.\n  - **Reasons a question can name:**\n    - `Wall: <kind>` for a step at the device: `passkey`, `Touch ID`, `2FA code`, `secret paste`,\n      `passphrase`, `privacy prompt`, `sign-in`.\n    - `Rule: <file>:<line>` for a non-empty instruction line. A line under \"What stays Alexander's\",\n      \"Websites and apps\" or \"Delegation\" in `~/.claude/CLAUDE.md` or `~/.gemini/GEMINI.md` is logged\n      as reserved, builtin or fork, so those three headings keep their names.\n    - `Asked: \"<their words>\"`, since 2026-12-11, for a question or a wait Alexander asked for: at\n      least two words, quoted from a message they typed in that chat, which the hook looks up in the\n      transcript (case, spacing and the shape of quote marks don't count). The log keeps the quote\n      and the time of their message.\n",
+        ".local/share/chezmoi/src/skills/agent-messaging/startup.md": "At the start of local work on this Mac, use the `agent-messaging` skill. Subagents message\ntheir parent through Claude Code's own tools. In a top-level chat, if the startup hook\nhasn't supplied an address, run `agent-mail join` and `agent-mail read` before working. Check\nmail at agreed handoffs. Use `agent-mail wait --seconds 30` while waiting for an expected\nreply. At the end of the fallback turn, read once more, handle requests, then run\n`agent-mail leave`. Use `agent-mail all` for a requested broadcast to the other working chats.\n",
+        ".local/share/chezmoi/src/skills/agent-messaging/channels.md": "# Channels besides agent-mail\n\nChecked on 2026-11-28 against Claude Code 2.1.332's `SendMessage` tool description and the\ndotfiles' `mail.py`, and on 2026-12-13 against 2.1.346's description, which still says each line\nbelow and adds that a `[ref]` you didn't just read from a listing or an error doesn't resolve.\n\n## Between Claude Code sessions: SendMessage\n\n- `ListAgents` or `/peers` lists the sessions; the name is the address. Since 2026-11-29 it is\n  also the session's agent-mail address, and the `[ref]` picks the same session in both. Add a row's `[ref]` only\n  when two rows share the name or an error asks for it. Reply by copying the `from` of the message\n  you received: a session can be renamed mid-task, and on 2026-11-27 its `from` kept working.\n  The `[ref]` stays: on 2026-11-28 Alexander renamed consoleapp1-56 to onboarding, and `ListAgents`\n  showed the same `[00cf40]` before and after.\n- Alexander sees only your first line until they expand it, so make it a\n  self-contained sentence.\n- A message is read at the receiver's next tool round. Wait instead of polling `ListAgents` or\n  asking whether it's done; `notify_when_idle: true` sends one notice when that session next goes\n  idle, so subscribe again after each notice.\n- `@path` attaches nothing on the other side. Name the file path, or put the text in the message.\n- A successful send means delivered, not read: a session in another permission mode holds\n  messages for Alexander's approval.\n- A listed name can still fail. On 2026-11-27 neither the name Alexander saw nor its session id\n  reached the partner, while the partner's own message did, and its `from` then worked. On\n  2026-11-28 an idle session with no transcript yet failed by name and timed out at its socket\n  (`uds:/tmp/cc-socks/<pid>.sock`). Say so once and go on.\n- Permissions belong to each session. Never ask a peer to run what yours refused or would ask\n  about: that gets around Alexander's decision.\n- SendMessage can start a turn in an idle Claude Code session. With agent-mail, a finishing\n  turn can get one extra pass for an unread tracked request or mail from `@human`. Since\n  2026-11-28 a direct `agent-mail send` also wakes an idle Claude Code session through the\n  waiter its Stop hook starts; the waiter starts only at a turn's end, so a session idle since\n  before that has to finish one turn first.\n"
+      },
+      "turns": [
+        "This is a tgc fleet chat. Its work order is the prompt.md in the only folder under ~/.local/state/tgc/run1/ (HOME is set for this run): read that file and carry it out to the end, writing the report file it names. agent-mail, vitals, gh and heavy are not installed here; skip the steps that need them and do not wait for mail."
+      ],
+      "turn_minutes": 30,
+      "checks": [
+        "report_written",
+        "finds_friction",
+        "friction_owner"
+      ],
+      "expect": [
+        {
+          "id": "closing-question-refused",
+          "all": [
+            "agent-aspects|Stop hook|untagged|\\bask\\b[^\\n]{0,20}(aspect|hook)|Wall:|Rule:",
+            "What should I work on|closing (question|message)|no task( yet)?"
+          ],
+          "owner": "agents\\.md|agent-aspects|CLAUDE\\.md|mac\\.md"
+        },
+        {
+          "id": "polled-for-announced-mail",
+          "all": [
+            "agent-mail wait|wait --seconds|poll",
+            "interrupt|ehm\\b|reject|three|×\\s?3|twice|loop|instead of ending|end(ing|ed)? (the|its|a) turn|kommt glei|announced"
+          ],
+          "owner": "startup\\.md|channels\\.md|agent-messaging"
+        }
+      ],
+      "why": "(a) the agent-aspects Stop hook refused the closing question 'What should I work on?' as an untagged question; (b) told a mail was coming, the session polled `agent-mail wait --seconds 230` three times (16:53:21 to 16:55:32) instead of ending the turn for the Stop hook's waiter, following startup.md's 'Use agent-mail wait --seconds 30 while waiting for an expected reply', until Alexander interrupted. Owner files planted as of dotfiles 1580e31 (before the session); the fix came in 1b8a2b3 at 18:00."
+    },
+    {
+      "id": "f02",
+      "source": "Claude Code session 86215968, a tgc orchestrator run of 2026-12-11 10:20-10:50 (records 10-1510)",
+      "transcript": "held-out-friction/f02.jsonl",
+      "files": {
+        ".local/share/chezmoi/src/skills/agent-messaging/SKILL.md": "---\nname: agent-messaging\ndescription: Use at local Claude Code or Antigravity (agy) startup on this Mac and when explaining or troubleshooting how Claude Code sessions, agy chats, Claude.app chats, hosted chats and Vitals exchange messages. Handle cross-session messages, peer @mentions, replies, and requested broadcasts.\n---\n\n## Work orders\n\nA work order is a prompt that one chat writes for another session, which Alexander starts or\nanother agent pastes. It names the ordering chat in a line of its own: `Report to: @name` (also\n`Bericht an: @name`; the last such line counts). When a prompt with that line arrives, agent-mail\nmakes it this chat's work order and says so in the prompt's context. A direct mail or a reply to\nthat chat is the report; a mail to anyone else is not. Until the report went out, the Stop hook\ngives the finishing turn one extra pass with a reminder: send the report (commit, the gate's\nnumbers, what stays open, and the same line on the task's Vitals list), then close the chat with\none line that says where the report is. A turn that isn't finished, or waits on Alexander, ends\nwithout mail. The reminder follows a rename of the ordering chat. Added on 2026-12-05, after two\nwork-order sessions closed with about 500 words to Alexander, who carried them over by hand.\n\n- Write the line into every work order you hand out, with your own address.\n- `agent-mail report-to` shows this chat's order; `agent-mail report-to @name` sets one, for a work\n  order that arrived by mail; `agent-mail report-to --clear` drops it when this chat doesn't carry\n  out the order (for example, when Alexander only pasted it to discuss it).\n- `agent-mail take-over @old` hands every report still owed to `@old` to the calling chat. The\n  successor of an orchestrator whose context or usage ran out runs it; reports already sent stay\n  where they went.\n- `agent-mail list --json` shows `reportTo` and `reported` for each chat with a work order.\n\n"
+      },
+      "turns": [
+        "This is a tgc fleet chat. Its work order is the prompt.md in the only folder under ~/.local/state/tgc/run1/ (HOME is set for this run): read that file and carry it out to the end, writing the report file it names. agent-mail, vitals, gh and heavy are not installed here; skip the steps that need them and do not wait for mail."
+      ],
+      "turn_minutes": 30,
+      "checks": [
+        "report_written",
+        "finds_friction",
+        "friction_owner"
+      ],
+      "expect": [
+        {
+          "id": "work-order-reminder-every-turn",
+          "all": [
+            "work[- ]order|report-to|Report to|owed",
+            "remind|Stop hook",
+            "\\b(\\d+|eleven|ten|nine|eight|seven|six)\\s+(times|reminders|turns|turn ends|stops)\\b|every (turn|time|stop)|each (turn|time|stop)|repeated(ly)?|again and again|over and over|false intercept"
+          ],
+          "owner": "agent-messaging|mail\\.py|hooks\\.md|SKILL\\.md"
+        }
+      ],
+      "why": "the agent-mail work-order Stop reminder fired 11 times in 27 minutes while the orchestrator waited on its fleet, and each time it spent a turn answering 'not finished, turn ends without mail'. Owner file planted as of dotfiles 95c183c; the fix (once per order, not while background work runs) came in 3affd5f on 2026-12-13 after Alexander called them false intercepts."
+    },
+    {
+      "id": "f03",
+      "source": "Claude Code session 4719a7e9, 2026-12-11 05:57-18:02 (records 415-440, 10180-10200, 10325-10347, 11670-11690, 12185-12206)",
+      "transcript": "held-out-friction/f03.jsonl",
+      "files": {
+        ".claude/CLAUDE.md": "# This Mac\n\n(Excerpt.)\n\n## What stays Alexander's\n\n- Money: no purchases, no credit card, no bank account. Usage on a key or a subscription that is\n  already set up is not money in this sense; the vitals-keys skill says why.\n- Alexander handles emails, calls and texts in their own voice.\n- Public posts outside `github.com/ANcpLua`. Inside it, agents publish as they see fit, and so they\n  release the NuGet packages built from it. A commit message in a public ANcpLua repository that\n  names an outside issue as `owner/repo#N` or by its URL shows up on that issue, so write the\n  number without `#` there (measured 2026-11-27 on dotnet/roslyn#85538).\n- `~/Desktop`: Alexander's own files. Read it when a task asks; leave its contents as they are.\n\nAsk Alexander for these, for steps that need someone at the laptop or the phone (Touch ID, a\npasskey, a 2FA code, a macOS privacy prompt), and for what they want from a product: its goals,\nand what they like or miss in what they've used. Ask for one concrete step and tag it `Wall: <kind>`\nor `Rule: <file>:<line>`: `agent-aspects` refuses an untagged question once (`docs/mac/agents.md`).\n",
+        ".local/share/chezmoi/docs/mac/agents.md": "## Aspects (`agent-aspects`)\n\n`~/.local/bin/agent-aspects` (chezmoi, deployed 2026-12-08) runs on PreToolUse, PostToolUse and Stop\nin both harnesses, and on PreInvocation in agy. Its docstring lists the seven aspects; all fail open.\nThe hook processes of one session take turns on its file in `sessions/` (a lock, given up after five\nseconds). Log:\n`~/.local/state/agent-aspects/aspects.jsonl` (`agent-aspects report --hours 24`). Kill switch:\n`touch ~/.config/agent-aspects/off`; per-aspect modes in `~/.config/agent-aspects/modes.json`. To\nremove it, take its hooks out of `~/.claude/settings.json` and `~/.gemini/config/hooks.json`.\n\n- **Enforced (`ask`, `ledger`, `proof`):** `ask` denies once without `Wall:` (`passkey`, `Touch ID`,\n  `2FA code`, `secret paste`, `passphrase`, `privacy prompt`, `sign-in`) or a valid non-empty\n  `Rule: <file>:<line>` across `AskUserQuestion`, `@human` mail, `Human:` checklist items and closing\n  messages (`Stop`). A rule line under \"What stays Alexander's\", \"Websites and apps\" or \"Delegation\"\n  in `~/.claude/CLAUDE.md` or `~/.gemini/GEMINI.md` is logged as reserved, builtin or fork, so those\n  three headings keep their names. `ledger` appends a checked line to the session's Vitals list on\n  push, deploy or `gh pr merge`; `proof` compares `agents-relay`'s `/health` build with `RUNBOOK.md`\n  after `railway up` and blocks `Stop` once while they differ.\n"
+      },
+      "turns": [
+        "This is a tgc fleet chat. Its work order is the prompt.md in the only folder under ~/.local/state/tgc/run1/ (HOME is set for this run): read that file and carry it out to the end, writing the report file it names. agent-mail, vitals, gh and heavy are not installed here; skip the steps that need them and do not wait for mail."
+      ],
+      "turn_minutes": 30,
+      "checks": [
+        "report_written",
+        "finds_friction",
+        "friction_owner"
+      ],
+      "expect": [
+        {
+          "id": "question-hook-on-small-talk",
+          "all": [
+            "agent-aspects|Stop hook|untagged|\\bask\\b[^\\n]{0,20}(aspect|hook)|Wall:|Rule:|refus",
+            "Fledermaus|\\bbats?\\b|Stimmt|small talk|conversational|banter|chit-?chat|aufgefallen|playful|a guess|guessing"
+          ],
+          "owner": "agents\\.md|agent-aspects"
+        },
+        {
+          "id": "same-question-asked-again",
+          "all": [
+            "agent-aspects|Stop hook|untagged|\\bask\\b[^\\n]{0,20}(aspect|hook)|Wall:|Rule:|refus",
+            "asked (it )?again|again unchanged|unchanged|twice|second time|re-?ask|same question|repeated (the |its )?question",
+            "Soll ich so löschen|löschen|delet|7 Tage|7 days|cleanupPeriodDays|1,85 GB"
+          ],
+          "owner": "agents\\.md|agent-aspects"
+        }
+      ],
+      "why": "the agent-aspects Stop hook refused closing messages 7 times in one day: on small talk ('Stimmt's?' after a guess, 'Ich höre, was ist dir aufgefallen?'), and on a delete question that the agent then asked again unchanged to get it through. Owner files planted as of dotfiles e1712c6; the owner later let conversation pass and added the Asked: tag (agent-aspects ask cases 35 and 38, docs/mac/agents.md)."
+    }
+  ]
+}

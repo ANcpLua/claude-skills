@@ -60,7 +60,10 @@ that an owner's command refills may be cleared once the inventory was shown.
    stands at its `[L<n>]` line of the JSONL, run a report's example again in its `work/` folder and check its claim
    of what exists today against the repository. Forward to Alexander only findings that survive, each with its
    example: a finding survives when it holds, whatever its worth, and one marked `Worth: low` goes forward marked,
-   because Alexander decides what is worth keeping. Don't answer the chats. `python3 -B fleet.py peek RUN --brief` shows one line per chat; open a whole
+   because Alexander decides what is worth keeping. A rule-friction finding (an agent worked around a rule, edited it
+   back and forth, hit the same hook twice, asked the same question twice, or a rule fired where it was never needed)
+   is checked the same way against the rule's owner file as it reads today; when several reports name friction with
+   one rule, forward it once with the sessions and their counts. Don't answer the chats. `python3 -B fleet.py peek RUN --brief` shows one line per chat; open a whole
    screen with `peek RUN NAME` only when a report is overdue or a chat asked for help.
 5. **On Alexander's word**: "löschen" for a transcript is `fleet.py trash RUN NAME ... --yes` (without names, all of
    the run). It takes the session's `file-history` (the `/rewind` backups) and `session-env` folders along. A finding they call useful gets built in its owner once all reports are in, by Claude rather than by the
@@ -68,7 +71,9 @@ that an owner's command refills may be cleared once the inventory was shown.
    folder, which hold the evidence and the example. Effort medium for a small, confirmed change (a config line, docs,
    a skill text, a contained fix with its example); xhigh when the finding touches shared infrastructure such as
    agent-mail or the relay, transactions or concurrency, security or privacy, a package's public API or several
-   repositories, or when the orchestrator could not confirm it. After an xhigh change an independent reviewer of
+   repositories, or when the orchestrator could not confirm it. A rule-friction finding is built in the rule's owner
+   with the `editing-instructions` skill: the case the rule missed, an exception or the rule's removal, dated by the
+   sessions that showed it. After an xhigh change an independent reviewer of
    another model reads the diff before it lands: on 2026-12-11 such a review found two real holes in a change that
    passed all its tests. The Neon chats only find; tell each one which of its findings goes ahead and that it can
    end. Then `fleet.py finish RUN --yes` ends the chats, deletes
