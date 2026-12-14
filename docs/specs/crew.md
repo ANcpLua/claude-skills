@@ -1,0 +1,187 @@
+---
+type: spec
+status: draft
+date: "2026-12-14"
+---
+
+# crew: the plugin a coordinator uses to run its workers
+
+## Goal
+
+A coordinator on Alexander's Mac starts workers (Claude Code or Neon sessions that build), hands each a
+work order, gets every report back by mail, and disposes of each worker so that nothing is left behind. The
+parts for this exist today in five places, and each coordinator so far rebuilt its own launcher in a
+scratch folder (`launch.zsh` and `launch-arm.sh` on 2026-12-11, `worker` on 2026-12-14). `crew` puts them
+in one plugin that the next coordinator loads instead of rebuilding.
+
+Decided with Alexander on 2026-12-14 in the session `orchestrator1` (Opus 5.5). This file is also the
+onboarding for the coordinator that builds it: read "Before you start" first.
+
+## Names
+
+| What | Name | Why |
+| --- | --- | --- |
+| The plugin, its CLI, its tmux socket, its state folder | `crew` (`crew …`, `tmux -L crew`, `~/.local/state/crew/`) | a coordinator and its workers are a crew; the word is free on the Mac (PATH, `~/.claude/skills`, both harnesses' commands; checked 2026-12-14), where `team` reads as Claude Code's agent teams and agy's `/teamwork`, and `fleet` is tgc's |
+| A coordinator | `coord1`, `coord2`, … | Cowork calls the role Coordinator; Alexander starts each one |
+| A worker | `worker1`, `worker2`, … | "thread" is taken three times on the CLI: agent-mail's `thread` field, comment threads, OS threads |
+| A worker's model | a column in `crew ls`, not part of the name | a name that carries the model invites comparisons and breaks when the model changes |
+
+Numbers only count up within a day: agent-mail keeps an ended chat's address for 24 hours
+(`references/addresses.md` of agent-messaging), so a reused name would make `agent-mail send` ambiguous.
+A skill's `name` must not contain "claude" or "anthropic" (Anthropic's skill authoring guide), which ruled
+out `claudeneon`.
+
+## Before you start
+
+You coordinate; workers build. Alexander starts every coordinator themself (four to six a day); no agent
+starts one. Your hands touch the report path and this design; everything settled goes to workers as a work
+order.
+
+How Alexander works with a coordinator, as they said it on 2026-12-14:
+
+- A message from them in chat asks for an answer, not for work. "What does your tool do and how do you keep
+  it for the next coordinator?" checks whether you left a rushed one-off behind.
+- There is no deadline. Slow down, answer briefly, and wait when they say they are reading.
+- Persist before you build: a tool is done when it is committed, tested, deployed and named where the next
+  coordinator reads. A script in a scratch or state folder is lost work.
+- Evidence beats agreement. When they push back, check whether they are right; do not rewrite until
+  they are pleased, and do not keep a claim you have not measured.
+- A design stays a mind map until it is settled (the doc linked under Sources). Do not polish it.
+- Keep a 1:1 log of what you change, with the command that reverts it, when they ask for one.
+
+Traps this design comes out of, each seen on 2026-12-14:
+
+- Polling `agent-mail wait` for announced mail holds your turn open; end the turn, and the Stop hook's
+  waiter wakes you.
+- A question to Alexander needs its tag (`Wall:`, `Rule:`, `Asked:`) or agent-aspects stops it once.
+- A number is measured before it is reported (a byte budget was claimed to fit and was 16 bytes over).
+- An author is no reviewer of its own text: dotfiles `07baa2b` put an unasked rule into CLAUDE.md that
+  stood 166 hours, because the coordinator that wrote it was also its second reader.
+- This repository is public: a transcript fixture is redacted before it lands (a Mac user name was).
+- Rarely read is not useless: `doc-reads` counts reads on this Mac only.
+
+## Two kinds of agents
+
+The plugin defines two kinds of agents, and the difference decides how each one reports.
+
+| | Subagent | Worker |
+| --- | --- | --- |
+| Defined in | `agents/<role>.md` of the plugin (Claude Code's agent format) | a work order `crew worker` hands to a new session |
+| Runs | inside the coordinator's session (the Agent tool) | in its own session, a window in the tmux server `crew` |
+| Harness | Claude only | Claude Code or agy (Neon) |
+| Address | none; it shares its parent's mailbox | its own agent-mail address, `@worker<n>` |
+| Reports by | its final message, returned to the parent | mail to its `Report to:` chat, tracked in the roster (`reportTo`, `reported`) and reminded once by the Stop hook |
+| Use for | short or narrow work whose result the coordinator needs in context | building, long or parallel work, anything Neon does |
+
+A worker runs in one of two modes: one-shot (`claude -p`, `agy -p`: one order, one report, then it exits)
+or interactive (a named session that joins agent-mail and takes several orders). One-shot works today;
+interactive is a later step.
+
+A role (writer, reviewer, evaluator) is a prompt in `skills/crew/roles/<role>.md`. A subagent's
+`agents/<role>.md` is a thin wrapper that points to that prompt, and a worker's work order quotes it, so one
+role has one text for both kinds. A role names the work, not a rank (Delegation, point 3).
+
+## Commands
+
+- `crew coord` starts a coordinator for Alexander and attaches to it when run from a terminal.
+- `crew worker [--neon] [--model M] [--effort E] [--dir DIR] < order` starts the next free `worker<n>`,
+  detached, and prints its name.
+- `crew ls` lists coordinators and workers: name, harness, model, folder, running or exited, and whether
+  its work order still owes a report.
+- `crew peek <name>` prints the end of a worker's screen; `crew attach` shows the tmux server.
+- `crew stop <name> | --all` disposes of workers (below).
+
+## Lifecycle of a worker
+
+1. Start: harness (Claude or Neon), model and effort, folder, work order. The order gets a line
+   `Worker: worker<n>`, which tools that read transcripts (doc-reads) use to skip the session, and a line
+   `Report to: @<coordinator>` when it has none. A line on the task's Vitals list says what runs and how to
+   see that it finished.
+2. Work: the worker runs in its tmux window with a clean environment (only `HOME`, `USER`, `LOGNAME`,
+   `SHELL`, `TERM`, `LANG`, `PATH`, `TMPDIR`), so it runs on the sign-in under its own identity, not the
+   coordinator's. The window starts through zsh, which reads `~/.zshenv` again and so keeps
+   `CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS=1`; without it a Claude worker stops at an `rm`
+   over a variable or glob. Tested 2026-12-14: `env -i` with `zsh -c` keeps the variable, with `sh -c` it
+   is gone. `crew` passes it explicitly to Claude workers, so the launch path doesn't matter.
+3. Report: the report arrives in the coordinator's inbox by agent-mail. `crew ls` shows which work orders
+   still owe one.
+4. Dispose (`crew stop`): the worker is stopped gently first (an interrupt, a short wait) so `heavy` slots
+   and child processes are released; its tmux window ends; it signs out of agent-mail at once, so it does
+   not stay in the roster as live until its lease runs out (two such entries stood there for up to an hour
+   on 2026-12-14); the Vitals line is ticked; its scratch files go to the Trash and a disposable agy chat is
+   removed with `agy conversations clean --yes <id>` once the agy process has exited, as `fleet.py finish`
+   does for tgc. A sweep finds workers whose coordinator is gone and disposes of them the same way.
+
+## What exists, and whether it moves
+
+| Part | Where it is (2026-12-14) | Tests | Decision |
+| --- | --- | --- | --- |
+| agent-mail: mail, work orders, `Report to:`, Stop reminder, relay bridge | dotfiles `src/skills/agent-messaging/mail.py` | dotfiles gate | stays; `crew` calls the `agent-mail` CLI |
+| A Neon's `Report to:` read from its prompt | dotfiles `dfc33b5` | 4 tests | done; Claude and Neon workers are tracked alike |
+| A Neon's name in agent-mail | missing: agy 1.5.30 has no `--name` | none | prerequisite: `agent-mail join --name`, which sets the agy chat's title and keeps `neon-<folder>-<hash>` as an alias |
+| Vitals checklists | vitals repository, `vitals checklist` CLI | vitals' own | stays; `crew` calls the CLI |
+| Launcher draft (`start`, `ls`, `peek`, `stop`) | `~/Downloads/second-opinion/nomercy/worker-draft.py` | none, never run | moves in as `scripts/crew`, with tests |
+| tmux fleet for tgc | this repository, `plugins/ancplua/skills/tgc/fleet.py` | `tgc/verify.py` | stays in tgc; later uses the `crew` core |
+| Read coverage of instructions, `doc-reads` | dotfiles `home/dot_local/bin/executable_doc-reads` | 5 tests | moves in; skips sessions with a `Worker:` line |
+| CLAUDE.md A/B harness | dotfiles `evals/claude_md_ab.py` | none (spends usage) | open |
+| Pre-push review of CLAUDE.md edits | dotfiles `githooks/` | 6 tests | stays with the file it reviews |
+| Eval runners (`ab_eval.py`, `trigger_test.py`, `tgc_eval.py`) | this repository, `scripts/` | `scripts/tests` | stay; learn the second plugin |
+
+## Distribution
+
+`crew` lives in this repository as `plugins/crew`, beside `ancplua`, and travels the same way: a merged pull
+request, the claude.ai account copy within seconds, the clone on the Mac pulled at once, Gemini Web replaced
+through `gemini-web-skill-sync` for the skills that belong there.
+
+- Until the first slice works, `plugins/crew` is not listed in `.claude-plugin/marketplace.json` and
+  `link-skills` does not link it, so nothing loads it.
+- `check_skills.py`, `export_gemini_web.py`, `check_sync.py`, `trigger_test.py` and `link-skills` name
+  `plugins/ancplua` today and have to learn `plugins/crew`.
+- Alexander chose this repository on 2026-12-14, against a proposal to keep the Mac-only code in the
+  dotfiles so that claude.ai stays clean: one repository keeps one review and sync path, and `ancplua`
+  already carries Mac-only skills (tgc, competitive-review) that do nothing elsewhere.
+- The "1 notice" claude.ai shows after a merge that changes scripts asks for nothing (dotfiles
+  `docs/mac/skills.md`, seen 2026-12-09); `ancplua` already ships 17 scripts. It is no reason to keep
+  `crew` out of this repository.
+- Once `crew` ships agents or hooks, Claude Code loads it as a plugin; its skill is then not also linked
+  into `~/.claude/skills`, because two copies of one skill break `check_sync.py`'s no-duplicates check. agy
+  gets the skill through `~/.gemini/config/skills/crew`.
+- A merge that adds commands, agents or hooks is told to Alexander with a restart, because those load at
+  start.
+- Gemini Web gets only skills that work without the Mac. The crew skill needs tmux, agy and agent-mail, so
+  it stays out of the export; agy reads the clone directly.
+
+## Open decisions
+
+- Mods: a hook module could count reads live instead of from transcripts and draw a status line. Check the
+  Mods API on the installed Claude Code first (`claude --version`; 2.1.347 was installed on 2026-12-14, the
+  session that wrote this ran 2.1.346). Logic stays in `scripts/`, because Neon cannot run a Mod.
+- Interactive workers: a named session that joins agent-mail (`agent-mail join --name`), a `--wait` until
+  it is reachable, and names allocated under a lock (`lockf` on `~/.local/state/crew/spawn.lock`) over the
+  live tmux windows and the agent-mail addresses, not over Vitals lists, which keep finished work forever.
+  Interactive agy hangs on the folder trust prompt unless the folder is an exact entry of
+  `trustedWorkspaces` in `~/.gemini/antigravity-cli/settings.json` (reported for agy 1.5.30; check before
+  relying on it), so `crew` resolves the folder to its real path and checks it first.
+- Where `doc-reads` and the A/B harness end up, and the cleanup that runs every 100 sessions (Sources).
+
+## First slice
+
+Done when a coordinator can run this and nothing is left behind:
+
+1. `plugins/crew` with `.claude-plugin/plugin.json`, `skills/crew/SKILL.md` and `scripts/crew` (from the
+   draft), with unit tests for the parts that build commands, allocate names and read the roster.
+2. `crew worker [--neon]` with an order on stdin; `crew ls`; `crew peek <name>`; `crew stop <name> | --all`.
+3. The check: one Claude and one Neon one-shot worker get an order that does not ask for a report. Both
+   reports reach the coordinator through the Stop reminder, `crew ls` shows both as reported, and
+   `crew stop --all` leaves no tmux window, no live roster entry, no scratch file and no test chat outside
+   the Trash.
+4. Then `marketplace.json` lists `crew`, it loads as a plugin in Claude Code and through
+   `~/.gemini/config/skills/crew` in agy, the checks above learn it, and Alexander hears about the restart.
+
+## Sources
+
+- The mind map of 2026-12-14 (private claude.ai doc): https://claude.ai/artifact/Tpk1jZNwsWe5JuXKw8y7mT
+- The report path test of 2026-12-14: a Claude worker was tracked by its `Report to:` line, a Neon worker
+  was not until dotfiles `dfc33b5`.
+- How `07baa2b` got through: the coordinator's and the writer's transcripts of 2026-12-05, traced on
+  2026-12-14 (the coordinator wrote the line into the writer's work order and read the commit itself).

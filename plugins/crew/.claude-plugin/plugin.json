@@ -1,0 +1,7 @@
+{
+  "name": "crew",
+  "description": "What a coordinator on Alexander's Mac uses to run its workers: start Claude Code or Neon sessions with a work order, get every report back by agent-mail, and dispose of each worker so nothing is left behind. Draft: see docs/specs/crew.md.",
+  "author": {
+    "name": "ANcpLua"
+  }
+}
