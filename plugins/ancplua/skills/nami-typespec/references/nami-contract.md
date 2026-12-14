@@ -184,15 +184,15 @@ off, that has no reason, or that suppresses `suppression-reason` itself.
 ## What the C# emitter makes of unions and enums
 
 Read from `contracts/emitters/csharp/src/` (`emitter.ts`, `mixed-union.ts`, `type-map.ts`) on
-2026-12-14, not compiled for this file.
+2026-12-14; the two mixed-union rows were also compiled through the emitter that day.
 
 | TypeSpec | C# |
 | --- | --- |
 | named union under `@discriminated(#{ envelope: "none", discriminatorPropertyName: "kind" })` | `public readonly union` with a streaming JSON converter; the form for tagged wire unions |
 | `alias Fields = { ... };` spread into each variant | no base type; each variant owns the fields. nami shares fields between variants this way, since a C# union needs no base class. Variants that share nothing but the tag need no alias. |
-| named union of primitives, an array and exactly one tagged object | `public closed class` with sealed leaves (`AttributeValue`) |
+| named union in the shape of `AttributeValue`: `null`, `string`, `boolean`, an array of itself and a tagged union | `public closed class` with sealed leaves |
 | union of literals only (`"traces" \| "metrics"`) | `string`, `bool` or `double` |
-| inline union mixing primitives and a model (`x: string \| float64 \| Other`) | `object`, without a diagnostic; avoid |
+| any other union that mixes primitives with a model, named or inline: a `float64` variant beside the tagged union, or a model without a tag | `object`, without a diagnostic; avoid |
 | `@slotValue union` | a struct with overlapping storage, for ingestion values that should not box |
 
 An enum member goes on the wire under its `@encodedName` for `application/json` when it has one,
