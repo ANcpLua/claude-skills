@@ -40,6 +40,8 @@ CASES = [
     # Without the word memory: both missed 3/3 on 2026-12-11 (debunk D1.1) until the description named remembering.
     ("tgc", "Weißt du noch, was wir letzte Woche zu nami besprochen haben?"),
     ("tgc", "Kannst du dich an meine Vorlieben aus früheren Chats erinnern, oder fängst du jedes Mal bei null an?"),
+    ("nami-typespec", "In ANcpLua/nami I need a new optional field on the stored span that also shows up in the traces_get tool result. Which .tsp files do I touch, and how do I regenerate the C# and TypeScript from the contract?"),
+    ("nami-typespec", "Renovate raised @typespec/compiler in nami's contracts and bun run compile now fails in emit-schemas.mjs. What do I check before I accept the new TypeSpec version?"),
     ("grill-me", "Grill me on my plan to move all agent mailboxes into one database. Ask me the questions in rounds, with your recommendation for each."),
     # Routine code against a package, with no error, version change or doubt, loads no skill.
     (None, "Add an OTLP exporter to my ASP.NET Core app so its traces go to a local Jaeger."),

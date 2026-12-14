@@ -44,11 +44,13 @@ better than you found them.
   `mstest-assertions/scripts/verify_examples.py`. `dotnet-package-api/verify.py` needs network access
   to nuget.org and to `ANcpLua/dotnet-api-notes`. `mstest/scripts/verify_capabilities.py` takes its
   versions as arguments (CI passes MSTest 4.5.3, SDK 11.0.101, `net11.0`, `--hosting --native-aot`);
-  give it `--output` outside the repository.
+  give it `--output` outside the repository. `nami-typespec/scripts/verify.py` needs bun and the npm
+  registry; with `--nami <checkout>` it also compares the names the skill uses with `ANcpLua/nami`.
 - CI runs a skill's verifier only when that skill's folder or `.github/workflows/verify.yml` changed,
   and all of them every Monday. The Monday run also fails when a pinned package version is no longer
   the newest stable one on nuget.org (`scripts/check_pinned_versions.py`, MSTest for now): recheck the
-  skill against the new version, then raise the pin. `gh workflow run verify.yml` runs all of them on demand, for example
+  skill against the new version, then raise the pin. `nami-typespec` follows nami instead of npm: its
+  verifier fails when nami pins another TypeSpec version than the skill was checked with. `gh workflow run verify.yml` runs all of them on demand, for example
   after raising the pinned SDK.
 - To learn whether a skill improves results, add cases to `evals/<skill>.json` and run
   `python3 scripts/ab_eval.py <skill>` (arm A without the plugin, arm B with it, graded by Release builds
