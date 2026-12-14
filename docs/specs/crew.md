@@ -112,6 +112,31 @@ role has one text for both kinds. A role names the work, not a rank (Delegation,
    removed with `agy conversations clean --yes <id>` once the agy process has exited, as `fleet.py finish`
    does for tgc. A sweep finds workers whose coordinator is gone and disposes of them the same way.
 
+## Built to last
+
+`crew` stands on tools it doesn't own: tmux, agy, Claude Code, agent-mail, Vitals. Each assumption it makes
+about them is written down with its date and checked by a test, so a change upstream shows up as a red
+check instead of a silent break.
+
+- `crew doctor` checks the plugin's assumptions on this Mac and prints one PASS or FAIL line per
+  assumption: tmux is there; the agy version, and whether `--settings` still lets interactive agy skip the
+  folder trust prompt; `agent-mail list --json` still has the fields `crew ls` reads (`address`,
+  `reportTo`, `reported`); `agent-mail leave @name` exists; the Claude Code version for Mods. It also lists
+  leftovers: dead tmux sockets, lock files, roster entries marked live with no process behind them.
+  `mac-versions` runs it with the other owners' checks every day.
+- A harness quirk the plugin works around gets a canary test, like dotfiles
+  `tests/test_upstream_canaries.py`: it switches the workaround off, expects the quirk, and turns red
+  when upstream fixes it, so the workaround can go. Quirks known on 2026-12-14: agy 1.5.30 renames skills
+  whose path contains `/plugins/`; `/rename` fails in `agy -p`; `env -i` with `sh -c` loses the skip
+  variable.
+- `crew` reads other tools only through their command lines (`agent-mail`, `vitals checklist`, `tmux`,
+  `agy`, `claude`), never through their databases or private files, so their internals can change.
+- No model, effort or timeout is fixed in behaviour: each is a default with a flag, kept in one place.
+  Dates live in the docs only.
+- The plugin measures itself: its references are in `doc-reads`' scope, its skill has cases in
+  `scripts/trigger_test.py`, and its verifier runs in CI when its folder changes and every Monday.
+- A lesson from a run goes into this spec or into a test, not into a memory file or a scratch script.
+
 ## What exists, and whether it moves
 
 | Part | Where it is (2026-12-14) | Tests | Decision |
@@ -145,7 +170,9 @@ through `gemini-web-skill-sync` for the skills that belong there.
   `crew` out of this repository.
 - Once `crew` ships agents or hooks, Claude Code loads it as a plugin; its skill is then not also linked
   into `~/.claude/skills`, because two copies of one skill break `check_sync.py`'s no-duplicates check. agy
-  gets the skill through `~/.gemini/config/skills/crew`.
+  gets the skill through the link `~/.gemini/config/skills/crew` to
+  `~/RiderProjects/claude-skills/plugins/crew/skills/crew`, never through a `skills.json` entry under
+  `plugins/`: agy 1.5.30 renames such skills (fixed for this Mac in dotfiles `13c34a9`, 2026-12-14).
 - A merge that adds commands, agents or hooks is told to Alexander with a restart, because those load at
   start.
 - Gemini Web gets only skills that work without the Mac. The crew skill needs tmux, agy and agent-mail, so
@@ -160,8 +187,10 @@ through `gemini-web-skill-sync` for the skills that belong there.
   it is reachable, and names allocated under a lock (`lockf` on `~/.local/state/crew/spawn.lock`) over the
   live tmux windows and the agent-mail addresses, not over Vitals lists, which keep finished work forever.
   Interactive agy hangs on the folder trust prompt unless the folder is an exact entry of
-  `trustedWorkspaces` in `~/.gemini/antigravity-cli/settings.json` (reported for agy 1.5.30; check before
-  relying on it), so `crew` resolves the folder to its real path and checks it first.
+  `trustedWorkspaces` in `~/.gemini/antigravity-cli/settings.json`; subfolders don't count. Passing
+  `--settings '{"trustedWorkspaces":["<real path>"]}'` skipped the prompt without changing that file
+  (threadneon1, agy 1.5.30, 2026-12-14), so `crew` resolves the folder to its real path and passes it that
+  way.
 - Where `doc-reads` and the A/B harness end up, and the cleanup that runs every 100 sessions (Sources).
 
 ## First slice
