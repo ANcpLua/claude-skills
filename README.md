@@ -12,6 +12,7 @@ Claude Code and agy on Alexander's Mac, which read the clone.
 | `mstest` | Writing, running, reviewing and troubleshooting MSTest tests on Microsoft.Testing.Platform: projects, selection and filters, lifecycle, data rows, extensions, reviews, Native AOT |
 | `mstest-assertions` | Picking the most precise MSTest 4.5 assertion for a test contract |
 | `dotnet-package-api` | When a build, a version raise or contradicting documentation casts doubt on a NuGet package's API: reading the API the version really has, and what changed, with RefTrace and the notes in `ANcpLua/dotnet-api-notes` |
+| `nami-typespec` | Maintaining the TypeSpec contract of `ANcpLua/nami` (models, emitters, lint rules, schema pipeline) and raising its TypeSpec version; its TypeSpec statements are probes that CI compiles against the pinned release |
 | `use-railway` | Operating Railway projects, services, databases, deployments and traces |
 | `editing-instructions` | Writing AGENTS.md, CLAUDE.md, skills and their descriptions |
 | `writing-documents` | Writing documents people read (specs, decision records, proposals, guides) as Markdown in the repository that owns the topic |
@@ -204,9 +205,9 @@ Build clean, uploadable copies outside the repository with:
 python3 scripts/export_gemini_web.py --output /tmp/gemini-web-skills --manifest /tmp/gemini-web-skills/manifest.json
 ```
 
-By default, the script exports the 10 web-usable skills (`csharp-15`, `csharp-union-types`,
+By default, the script exports the 11 web-usable skills (`csharp-15`, `csharp-union-types`,
 `document-requests`, `dotnet-package-api`, `editing-instructions`, `grill-me`, `mac-agents`, `mstest`,
-`mstest-assertions`, `writing-documents`) keeping `.md` and `.json` files
+`mstest-assertions`, `nami-typespec`, `writing-documents`) keeping `.md` and `.json` files
 byte-identical so SHA-256 digests match `plugins/ancplua/skills/`. `use-railway` (requires local
 `railway` CLI and `.py`/`.sh` scripts), `agent-outbox` (requires `claude.ai` artifact database
 tools and `outbox.html`), `tgc` (runs only on the Mac, with tmux and agy on Alexander's sign-in, and ships

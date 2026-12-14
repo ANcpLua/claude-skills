@@ -1,0 +1,13 @@
+{
+  "name": "nami-typespec-probes",
+  "private": true,
+  "type": "module",
+  "description": "The TypeSpec packages verify.py compiles this skill's probes with. Raise the pins together after the probes pass on the new release.",
+  "dependencies": {
+    "@typespec/compiler": "1.19.0",
+    "@typespec/json-schema": "1.19.0",
+    "@typespec/openapi3": "1.19.0",
+    "@typespec/http": "1.19.0",
+    "@typespec/openapi": "1.19.0"
+  }
+}

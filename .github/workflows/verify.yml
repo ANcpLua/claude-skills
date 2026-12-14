@@ -29,6 +29,7 @@ jobs:
       mstest: ${{ steps.pick.outputs.mstest }}
       dotnet_package_api: ${{ steps.pick.outputs.dotnet_package_api }}
       tgc: ${{ steps.pick.outputs.tgc }}
+      nami_typespec: ${{ steps.pick.outputs.nami_typespec }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -52,7 +53,7 @@ jobs:
             echo "$changed"
             if echo "$changed" | grep -qx '.github/workflows/verify.yml'; then all=true; fi
           fi
-          for skill in csharp-15 csharp-union-types mstest-assertions mstest dotnet-package-api tgc; do
+          for skill in csharp-15 csharp-union-types mstest-assertions mstest dotnet-package-api tgc nami-typespec; do
             run=$all
             if [ "$run" = false ] && echo "$changed" | grep -q "^plugins/ancplua/skills/$skill/"; then run=true; fi
             echo "$skill: $run"
@@ -77,7 +78,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - name: Compare the pinned MSTest version with the newest stable one on nuget.org
+      - name: Compare the pinned MSTest and TypeSpec versions with the newest stable ones on nuget.org and npm
         run: python3 scripts/check_pinned_versions.py
 
   csharp-15:
@@ -182,3 +183,24 @@ jobs:
         run: sudo apt-get update -qq && sudo apt-get install -y -qq tmux zsh
       - name: Run the fleet against a fake agy on a private tmux server
         run: python3 -B verify.py
+
+  nami-typespec:
+    needs: changes
+    if: needs.changes.outputs.nami_typespec == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: plugins/ancplua/skills/nami-typespec
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Check out nami, whose files, tasks and TypeSpec pin the skill names
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: ANcpLua/nami
+          path: nami
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.5
+      - name: Compile every probe with the pinned TypeSpec release and compare the skill with nami
+        run: python3 scripts/verify.py --nami "$GITHUB_WORKSPACE/nami"
