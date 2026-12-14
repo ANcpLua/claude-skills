@@ -5,6 +5,11 @@ description: Use when writing or revising instructions for agents - AGENTS.md, C
 
 # Editing agent instructions
 
+The reasons behind these rules (interpretation as a side effect, deciding by evidence and reversibility,
+halting with a budget, the shared ledger, testing an instruction on its reader) are in
+[references/agent-maintained-systems.md](references/agent-maintained-systems.md). Read it when a rule
+here seems to get in the way, before working around it.
+
 Read the current instruction and the source it describes. Check paths, commands and installed behavior. When the evidence has changed, correct or remove the original line and any copies that point readers elsewhere.
 
 Keep recurring procedures in a skill that loads when that work starts. Keep product facts with the code, machine-wide setup in the dotfiles, and a short pointer wherever a reader needs to find the owner. Link each harness to the canonical skill directory.
