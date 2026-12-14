@@ -38,8 +38,9 @@ report is still owed. All four workers of the checks on 2026-12-14 reported from
   stream-json, whose first line names the agy conversation; the window shows it as text. Its address is
   `@neon-<folder>-<hash>`; crew does not rename it yet.
 - An order may start with `-`: both agents take it as the prompt, not as an option.
-- The worker starts with only `HOME USER LOGNAME SHELL TERM LANG PATH TMPDIR` from your environment, so it
-  runs on the sign-in under its own identity; zsh reads `~/.zshenv` again. A Claude worker also gets
+- The worker starts with only `HOME USER LOGNAME SHELL LANG PATH TMPDIR` from your environment, so it
+  runs on the sign-in under its own identity; zsh reads `~/.zshenv` again. `TERM` is the one tmux gives
+  the pane, and `CREW_WORKER` is the mark `crew stop` finds its processes by. A Claude worker also gets
   `CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS=1`, without which it stops at an `rm` over a
   variable or glob.
 
@@ -48,7 +49,8 @@ report is still owed. All four workers of the checks on 2026-12-14 reported from
 - `crew ls [--json]`: each worker's harness, model, window state (`running`, `exited <status>`), report
   (`owes @coord1 a report`, `reported to @coord1`) and agent-mail address. A window that another launcher
   started shows as `started outside crew`.
-- `crew peek NAME [--lines N]`: the end of the worker's screen, or of its log once the window is gone.
+- `crew peek NAME [--lines N]`: the last N lines (1 or more, default 40) of the worker's screen, or of its
+  log once the window is gone.
 - `crew attach`: the tmux server `crew` in your terminal (Ctrl-b w lists the windows, Ctrl-b d leaves).
 
 The report arrives in your inbox. An interactive coordinator ends its turn and lets the Stop hook's
@@ -66,14 +68,16 @@ For each worker, one after another:
 
 1. An interrupt (Ctrl-c), then up to `--grace` seconds (default 10) for the agent to end, so `heavy` slots,
    child processes and its own end hooks get their turn. Then the window ends.
-2. Its processes go: every process whose environment carries the worker's `CREW_WORKER` mark, and every
-   process below one, also one it left in the background or in a session of its own. crew waits up to
-   `--grace` seconds again, then sends SIGTERM and SIGKILL, 3 seconds each, and compares each process's
-   start time before a signal, so a process ID the system gave to another process is left alone. A shared
-   server the worker started first (a tmux server, the Roslyn compiler server, an MSBuild node) carries the
-   mark too, but other sessions use it: crew leaves it and everything below it running and names it. On
-   macOS `ps` shows no environment for Apple's own programs (seen 2026-12-14), so one such as `sleep` whose
-   parent already ended is not found.
+2. Its processes go: the window's processes, taken before the interrupt, every process whose environment
+   carries the worker's `CREW_WORKER` mark, and every process below one, also one it left in the
+   background or in a session of its own. crew waits up to `--grace` seconds again, then sends SIGTERM and
+   SIGKILL, 3 seconds each, and compares each process's start time before a signal, so a process ID the
+   system gave to another process is left alone. crew's own tmux server is never a worker's process. A
+   shared server or daemon the worker started first (a tmux server, the Roslyn or Razor compiler server,
+   an MSBuild node, a Gradle or Kotlin daemon, gpg-agent, ssh-agent, an ssh connection master, git's
+   fsmonitor daemon) carries the mark too, but other sessions use it: crew leaves it and everything below
+   it running and names it. On macOS `ps` shows no environment for Apple's own programs (seen 2026-12-14),
+   so one such as `sleep` whose parent already ended is not found.
 3. `agent-mail leave @address [ref]` signs it out of the roster at once.
 4. A Neon worker's conversation is deleted with `agy conversations clean --yes <id>`, and the brain folder
    agy 1.5.30 leaves behind goes to the Trash.

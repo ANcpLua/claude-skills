@@ -97,9 +97,11 @@ role has one text for both kinds. A role names the work, not a rank (Delegation,
    `Worker: worker<n>`, which tools that read transcripts (doc-reads) use to skip the session, and a line
    `Report to: @<coordinator>` when it has none. A line on the task's Vitals list says what runs and how to
    see that it finished.
-2. Work: the worker runs in its tmux window with a clean environment (only `HOME`, `USER`, `LOGNAME`,
-   `SHELL`, `TERM`, `LANG`, `PATH`, `TMPDIR`), so it runs on the sign-in under its own identity, not the
-   coordinator's. The window starts through zsh, which reads `~/.zshenv` again and so keeps
+2. Work: the worker runs in its tmux window with a clean environment, so it runs on the sign-in under its
+   own identity, not the coordinator's: `HOME`, `USER`, `LOGNAME`, `SHELL`, `LANG`, `PATH` and `TMPDIR`
+   from the caller, `TERM` as tmux sets it for the pane (the caller's names the caller's terminal), and
+   `CREW_WORKER=worker<n>/<random token>`, the mark `crew stop` finds the worker's processes by. The
+   window starts through zsh, which reads `~/.zshenv` again and so keeps
    `CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS=1`; without it a Claude worker stops at an `rm`
    over a variable or glob. Tested 2026-12-14: `env -i` with `zsh -c` keeps the variable, with `sh -c` it
    is gone. `crew` passes it explicitly to Claude workers, so the launch path doesn't matter.
@@ -137,8 +139,11 @@ check instead of a silent break.
   removes. These two are the only files of other tools that `crew` touches.
 - `crew` reads other tools only through their command lines (`agent-mail`, `vitals checklist`, `tmux`,
   `agy`, `claude`), never through their databases or private files, so their internals can change.
-- No model, effort or timeout is fixed in behaviour: each is a default with a flag, kept in one place.
-  Dates live in the docs only.
+- No model, effort, timeout or window size is fixed in behaviour: each is a default in `DEFAULTS` of
+  `scripts/crew`. Model, effort and `stop`'s grace shape a worker and have flags; the timeouts of the tools
+  crew calls, the waits after SIGTERM and SIGKILL, and the window size, which tmux takes once when its
+  server starts, keep crew itself working and have none. Dates and versions live in the docs only; a
+  comment in the code points here.
 - The plugin measures itself: its references are in `doc-reads`' scope, its skill has cases in
   `scripts/trigger_test.py`, and its verifier runs in CI when its folder changes and every Monday.
 - A lesson from a run goes into this spec or into a test, not into a memory file or a scratch script.
@@ -242,6 +247,36 @@ in the tmux session `crew`. What that run measured:
   of the fixes found two more, both fixed with tests: a tmux or compiler server a worker starts first
   inherits its mark, so `stop` now leaves shared servers and what runs below them; and the socket check
   took a missing `tmux` for an ended server, so it now connects to the socket.
+- Further facts the code relies on, moved here from its comments: tmux 3.8a expands `#` in
+  `new-window -c` (2026-12-14), so the window enters the folder with `cd --`; `remain-on-exit` set by a
+  second tmux call comes too late for a window whose command exits at once (tmux 3.8a, tgc's fleet,
+  2026-12-11), so crew sets it in the call that makes the window; tgc's fleet keeps `CREW_*` in its tmux
+  server and the Roslyn compiler server serves every later build (both seen 2026-12-14); agy left the
+  conversation's brain folder after `conversations clean` on 1.5.28 (tgc) and 1.5.30 (2026-12-14).
+
+### Third review: pull request 105 (2026-12-15)
+
+- On macOS the tmux server keeps the command line of the client that started it for its whole life
+  (tmux 3.8a, measured 2026-12-15: the running `crew` server showed `new-session … -n worker11 …
+  /usr/bin/env -i …` with that worker's mark). `crew stop` reads command lines for the mark, so it counted
+  the server as the first worker's process, and only the name check for shared servers kept every other
+  worker's window alive. Now the session starts with a window `crew-start` that runs `true` and carries
+  no mark, which goes once the first worker's window exists, and `crew stop` never counts the server's
+  pid (`tmux display-message -p '#{pid}'`). Tests: the server's command line, and stopping `worker1`
+  with the shared-server check switched off while `worker2` runs.
+- A daemon a worker starts first inherits its mark. `crew stop` ends the window's processes, taken before
+  the interrupt, and every marked process with what runs below it, except the shared servers and per-user
+  daemons in `SHARED` of `scripts/crew`: tmux servers, the Roslyn and Razor compiler servers, MSBuild
+  nodes, Gradle and Kotlin daemons, gpg-agent and its helpers, ssh-agent, ssh connection masters and git's
+  fsmonitor daemon. Those stay with what runs below them, and `stop` names them. The alternative, listing
+  every marked process outside the window instead of ending it, was rejected: the process tree doesn't
+  tell a daemon from a forgotten dev server (both run in a session of their own under launchd), listing
+  both would leave every forgotten server holding its port until someone ends it, and the daemons worth
+  keeping are a short list of programs. A daemon is matched by its program, not the whole command line,
+  because an agent's command line carries its order (an order that named `VBCSCompiler` spared the
+  worker before).
+- agent-mail's `Report to:` pattern lives in `mail_addressing.py` of agent-messaging; crew's copy is
+  compared with it by a test when agent-messaging is installed.
 
 ## Sources
 

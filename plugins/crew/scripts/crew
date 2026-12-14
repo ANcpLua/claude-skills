@@ -41,25 +41,37 @@ SOCKET = os.environ.get("CREW_SOCKET", "crew")  # a test runs its own server; ev
 SESSION = "crew"
 SELF = Path(__file__).resolve()
 
-# Every default a worker's behaviour depends on, in one place; each has a flag.
+# Every default crew's behaviour depends on, in one place. Model, effort and grace shape a worker and have flags;
+# the rest keep crew from waiting forever on a tool or are fixed when the tmux server starts, so they have none.
 DEFAULTS = {
     "claude_model": "opus",
     "neon_model": "gemini-4-neon",
     "neon_effort": "xhigh",
     "grace": 10.0,  # seconds `stop` waits after the interrupt, and again for the processes after the window ends
+    "signal_wait": 3.0,  # seconds `stop` waits after SIGTERM, and again after SIGKILL
+    "tool_timeout": 60.0,  # seconds a call of tmux, ps or agent-mail may take
+    "agy_clean_timeout": 120.0,  # seconds `agy conversations clean` may take
+    "window": ("200", "50"),  # columns and rows of the workers' windows, set when crew's tmux server starts
 }
 
-# The only variables a worker inherits: it runs on the sign-in under its own identity, never the caller's.
-KEEP_ENV = ("HOME", "USER", "LOGNAME", "SHELL", "TERM", "LANG", "PATH", "TMPDIR")
+# The only variables a worker takes from the caller: it runs on the sign-in under its own identity, never the
+# caller's. TERM comes from tmux (ENTER); crew adds the mark and, for Claude, the skip variable.
+KEEP_ENV = ("HOME", "USER", "LOGNAME", "SHELL", "LANG", "PATH", "TMPDIR")
 # Without it a Claude worker stops at an `rm` over a variable or glob. Passed explicitly, so the launch path doesn't
-# matter: `env -i` with `sh -c` drops it, with `zsh -c` ~/.zshenv sets it again (measured 2026-12-14).
+# matter: `env -i` with `sh -c` drops it, with `zsh -c` ~/.zshenv sets it again (docs/specs/crew.md, Lifecycle).
 CLAUDE_SKIP = {"CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS": "1"}
 # Every process of a worker inherits this variable, also one it started in the background or in a session of its
-# own, so `crew stop` finds them all by it. The value carries a random token, which crew puts on no command line.
+# own, so `crew stop` finds them all by it. The value carries a random token, which crew puts on no command line
+# that lasts: only the short-lived tmux client and the window's first command, which execs zsh, see it.
 MARK = "CREW_WORKER"
+# The session's first window, which runs `true` and carries no mark. On macOS the tmux server keeps the command
+# line of the client that started it for its whole life, and `crew stop` reads command lines for the mark, so no
+# worker's command may start the server.
+START = "crew-start"
 
-# agent-mail's own pattern for a work order's line (WORK_ORDER in agent-messaging's mail.py, read 2026-12-14).
-# The same pattern, so crew adds a line exactly when agent-mail would find none; agent-mail takes the last one.
+# A copy of agent-mail's own pattern for a work order's line, WORK_ORDER in agent-messaging's mail_addressing.py,
+# so crew adds a line exactly when agent-mail would find none; agent-mail takes the last one. test_crew.py compares
+# the two when agent-messaging is installed.
 REPORT_LINE = re.compile(
     r"^[ \t>*_-]*(?:report[ _-]?to|bericht[ _-]an)[ \t*_]*:[ \t*_`]*"
     r"(@(?:\"[^\"\n]+\"|[^\s,;`*\"]+)(?: \[[0-9A-Fa-f]+\])?)",
@@ -67,21 +79,44 @@ REPORT_LINE = re.compile(
 )
 WORKER = re.compile(r"worker([1-9][0-9]*)")
 ADDRESS = re.compile(r"@?[^\s@]+")
+# A Claude session or agy conversation id becomes a folder name and an argument of agy, so only a UUID counts.
+UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 # Model and effort go to tmux as arguments; one ending in ';' would split tmux's command.
 FLAG_VALUE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]*")
 
+# The window starts with sh, which reads the TERM tmux gave the pane before `env -i` clears everything else: the
+# caller's TERM names the caller's terminal, not tmux's.
+ENTER = 'exec /usr/bin/env -i "TERM=$TERM" "$@"'
 # The window's shell line is constant; every value reaches it as an argument, so nothing is quoted by hand.
-# The folder is entered with cd, because tmux expands #-sequences in `new-window -c` (tmux 3.8a, 2026-12-14).
+# The folder is entered with cd, because tmux expands #-sequences in `new-window -c`.
 # zsh `$(<file)` reads the order; the agent's output also goes to the log; the window keeps the agent's status.
-# Claude takes the prompt after `--`, so an order that starts with '-' is no option (Claude Code 2.1.347).
+# Claude takes the prompt after `--`, so an order that starts with '-' is no option.
 RUN_CLAUDE = ('log=$1 order=$2 dir=$3; shift 3; cd -- "$dir" || exit 111; '
               '"$@" -- "$(<$order)" 2>&1 | tee "$log"; exit $pipestatus[1]')
-# agy takes the prompt as the value of -p, attached with '=' as its own error message advises (agy 1.5.30). It
-# prints stream-json, whose first line names the conversation; the window shows it as text, and if the renderer
+# agy takes the prompt as the value of -p, attached with '=' as its own error message advises. It prints
+# stream-json, whose first line names the conversation; the window shows it as text, and if the renderer
 # fails, cat drains the rest so agy and the log carry on.
 RUN_NEON = ('log=$1 order=$2 dir=$3 py=$4 crew=$5; shift 5; cd -- "$dir" || exit 111; '
             '"$@" "-p=$(<$order)" 2>&1 | tee "$log" | { "$py" "$crew" _render; cat >/dev/null; }; '
             'exit $pipestatus[1]')
+
+# Shared servers and per-user daemons: a worker that starts one first passes its mark on to it, but it outlives
+# the worker to serve every later session, and ending it would break their builds or connections. Each is
+# (what it is, its program's file name, a pattern its arguments match or None), matched on the program and not on
+# the whole command line, because an agent's command line carries its order.
+SHARED = (
+    ("tmux server", r"tmux:?", None),
+    ("Roslyn compiler server", r"VBCSCompiler", None),
+    ("Roslyn compiler server", r"dotnet", r"(?:^|[\s/])VBCSCompiler\.dll(?:\s|$)"),
+    ("MSBuild node", r"MSBuild|dotnet", r"(?:^|\s)[/-]nodemode:"),
+    ("Razor compiler server", r"dotnet", r"(?:^|[\s/])rzc\.dll(?:\s|$)"),
+    ("Gradle daemon", r"java", r"\bGradleDaemon\b"),
+    ("Kotlin daemon", r"java", r"\bKotlinCompileDaemon\b"),
+    ("gpg-agent", r"gpg-agent|keyboxd|scdaemon|dirmngr", None),
+    ("ssh-agent", r"ssh-agent", None),
+    ("ssh connection master", r"ssh:?", r"\[mux\]|Control(?:Master|Persist)|(?:^|\s)-M(?:\s|$)"),
+    ("git fsmonitor daemon", r"git", r"^fsmonitor--daemon(?:\s|$)"),
+)
 
 
 # --- pure parts ------------------------------------------------------------------------------------------------
@@ -126,23 +161,25 @@ def agent_argv(neon: bool, model: str | None, effort: str | None, session_id: st
 
 
 def clean_env(environ) -> dict[str, str]:
-    env = {k: environ[k] for k in KEEP_ENV if environ.get(k)}
-    env.setdefault("TERM", "xterm-256color")
-    return env
+    return {k: environ[k] for k in KEEP_ENV if environ.get(k)}
+
+
+def tool_env(environ) -> dict[str, str]:
+    """The environment of the tools crew calls (tmux, agent-mail, agy): the clean one with the caller's TERM."""
+    return clean_env(environ) | {"TERM": environ.get("TERM") or "xterm-256color"}
 
 
 def window_argv(neon: bool, agent: list[str], log: Path, order: Path, folder: Path, mark: str, environ,
                 python: str = sys.executable, crew: Path = SELF) -> list[str]:
-    """What the tmux window runs: a clean environment, zsh (which reads ~/.zshenv), the agent, its log."""
+    """What the tmux window runs: tmux's TERM and a clean environment, zsh (which reads ~/.zshenv), the agent, its
+    log."""
     name, _, value = mark.partition("=")
     env = clean_env(environ) | ({} if neon else CLAUDE_SKIP) | {name: value}
-    pairs = [f"{k}={v}" for k, v in env.items()]
+    head = ["/bin/sh", "-c", ENTER, "crew-env", *[f"{k}={v}" for k, v in env.items()], "/bin/zsh", "-c"]
     if neon:
-        argv = ["/usr/bin/env", "-i", *pairs, "/bin/zsh", "-c", RUN_NEON, "crew-worker", str(log), str(order),
-                str(folder), python, str(crew), *agent]
+        argv = [*head, RUN_NEON, "crew-worker", str(log), str(order), str(folder), python, str(crew), *agent]
     else:
-        argv = ["/usr/bin/env", "-i", *pairs, "/bin/zsh", "-c", RUN_CLAUDE, "crew-worker", str(log), str(order),
-                str(folder), *agent]
+        argv = [*head, RUN_CLAUDE, "crew-worker", str(log), str(order), str(folder), *agent]
     if split := [a for a in argv if a.endswith(";")]:
         raise SystemExit(f"crew: {split[0]!r} ends in ';', which would split tmux's command")
     return argv
@@ -164,15 +201,21 @@ def next_number(today: str, counter: str, windows, roster: list[dict], known) ->
     return max(taken, default=0) + 1
 
 
+def session_id(value) -> str | None:
+    """value as a lower-case UUID, or None when it is none."""
+    value = str(value or "").lower()
+    return value if UUID.fullmatch(value) else None
+
+
 def conversation_id(log_lines) -> str | None:
-    """The agy conversation from the stream-json log: its first `init` event names it."""
+    """The agy conversation from the stream-json log: its first `init` event names it, if the name is a UUID."""
     for line in log_lines:
         try:
             event = json.loads(line)
         except (json.JSONDecodeError, TypeError):
             continue
         if isinstance(event, dict) and event.get("event") == "init" and event.get("conversation_id"):
-            return str(event["conversation_id"]).lower()
+            return session_id(event["conversation_id"])
     return None
 
 
@@ -239,16 +282,15 @@ def start_times(ps_lines) -> dict[int, str]:
 
 
 def shared_server(command: str) -> str | None:
-    """What a shared server is, by its command line, or None. A worker that starts one first passes its mark on to
-    it, but other sessions use it too: tgc's fleet keeps CREW_* in its tmux server, and the Roslyn compiler server
-    serves every later build (both seen 2026-12-14). crew stop leaves these, and everything below them, running."""
+    """What a shared server or daemon is (SHARED), by its command line, or None. crew stop leaves these, and
+    everything below them, running, and names them."""
     words = command.split()
-    if words and Path(words[0]).name == "tmux":
-        return "tmux server"
-    if "VBCSCompiler" in command:
-        return "Roslyn compiler server"
-    if re.search(r"[/-]nodemode:", command, re.IGNORECASE):
-        return "MSBuild node"
+    if not words:
+        return None
+    program, arguments = Path(words[0]).name, " ".join(words[1:])
+    for label, name, pattern in SHARED:
+        if re.fullmatch(name, program) and (pattern is None or re.search(pattern, arguments)):
+            return label
     return None
 
 
@@ -273,9 +315,23 @@ def marked_in_ps(ps_lines, mark: str) -> set[int]:
     return found
 
 
+def select_processes(table, hits, own, server: int | None) -> tuple[set[int], dict[int, str]]:
+    """(the pids to end, pid -> shared server left running), from `ps -A -o pid=,ppid=,command=` lines: hits and
+    every process below one, except crew's tmux server, crew itself and its callers, and shared servers with what
+    runs below them. The tmux server is the parent of every worker's window, so it is no worker's process, whatever
+    its command line or environment carries."""
+    hits = set(hits) - {server}
+    candidates = descendants(table, hits) - set(own) - {server}
+    names = commands(table)
+    shared = {pid: label for pid in candidates if (label := shared_server(names.get(pid, "")))}
+    return candidates - descendants(table, shared), shared
+
+
 def screen_tail(lines: list[str], n: int) -> list[str]:
-    """The last n lines of a captured screen without the empty rows below the output: tmux 3.8 writes its
+    """The last n lines of a captured screen without the empty rows below the output: tmux writes its
     "Pane is dead" line on the pane's last row, after the empty rest of the screen."""
+    if n < 1:
+        return []
     lines = [line.rstrip() for line in lines]
     dead = lines.pop() if lines and lines[-1].startswith("Pane is dead") else None
     while lines and not lines[-1]:
@@ -324,7 +380,8 @@ def render(lines, out) -> None:
 
 # --- the tools crew stands on ------------------------------------------------------------------------------------
 
-def run(argv: list[str], *, env: dict[str, str] | None = None, timeout: float = 60) -> subprocess.CompletedProcess:
+def run(argv: list[str], *, env: dict[str, str] | None = None,
+        timeout: float = DEFAULTS["tool_timeout"]) -> subprocess.CompletedProcess:
     """A command's result; a tool that is missing or hangs is a failed result, not an exception."""
     try:
         return subprocess.run(argv, capture_output=True, text=True, env=env, timeout=timeout)
@@ -340,7 +397,14 @@ def failure(done: subprocess.CompletedProcess) -> str:
 
 def tmux(*args: str) -> subprocess.CompletedProcess:
     # Its own socket and no config file, so Alexander's tmux server stays out of it.
-    return run(["tmux", "-L", SOCKET, "-f", "/dev/null", *args], env=clean_env(os.environ))
+    return run(["tmux", "-L", SOCKET, "-f", "/dev/null", *args], env=tool_env(os.environ))
+
+
+def server_pid() -> int | None:
+    """The pid of crew's tmux server, or None when none runs."""
+    done = tmux("display-message", "-p", "-t", f"={SESSION}", "#{pid}")
+    value = done.stdout.strip()
+    return int(value) if done.returncode == 0 and value.isdigit() else None
 
 
 def socket_path() -> Path:
@@ -417,7 +481,7 @@ def known_workers() -> dict[str, dict]:
 
 def session_of(meta: dict) -> str | None:
     if meta.get("harness") == "claude":
-        return meta.get("session")
+        return session_id(meta.get("session"))
     try:
         with open(STATE / f"{meta.get('name')}.log", errors="replace") as log:
             return conversation_id(line for _, line in zip(range(50), log))
@@ -429,10 +493,10 @@ def processes() -> list[str]:
     return run(["ps", "-A", "-o", "pid=,ppid="]).stdout.splitlines()
 
 
-def worker_processes(mark: str | None, roots=()) -> tuple[dict[int, str], dict[int, str]]:
-    """(pid -> start time, pid -> shared server left running): every process whose environment holds mark, and every
-    process below one or below roots, crew itself and its callers left out. macOS's ps shows no environment for
-    Apple's own programs (/bin/sleep, /bin/zsh; seen 2026-12-14), so those count through their parent; one whose
+def worker_processes(mark: str | None, roots=(), server: int | None = None) -> tuple[dict[int, str], dict[int, str]]:
+    """(pid -> start time, pid -> shared server left running): every process whose environment holds mark, roots,
+    and every process below one, as select_processes leaves them. macOS's ps shows no environment for Apple's own
+    programs (/bin/sleep, /bin/zsh), so those count through their parent or the window's processes; one whose
     parent ended before the stop goes unseen."""
     starts = start_times(run(["ps", "-A", "-o", "pid=,lstart="]).stdout.splitlines())
     hits: set[int] = set(roots)
@@ -447,12 +511,8 @@ def worker_processes(mark: str | None, roots=()) -> tuple[dict[int, str], dict[i
                     pass
     elif mark:
         hits |= marked_in_ps(run(["ps", "-A", "-E", "-ww", "-o", "pid=,command="]).stdout.splitlines(), mark)
-    table = run(["ps", "-A", "-o", "pid=,ppid=,command="]).stdout.splitlines()
-    names = commands(table)
-    shared = {pid: label for pid in hits if (label := shared_server(names.get(pid, "")))}
-    spared = descendants(table, shared)
-    own = ancestors(table, os.getpid())
-    take = descendants(table, hits - spared) - spared - own
+    table = run(["ps", "-A", "-ww", "-o", "pid=,ppid=,command="]).stdout.splitlines()
+    take, shared = select_processes(table, hits, ancestors(table, os.getpid()), server)
     return {pid: starts[pid] for pid in take if pid in starts}, shared
 
 
@@ -512,13 +572,19 @@ def cmd_worker(args) -> int:
             "dir": str(folder), "session": None if args.neon else session, "token": token,
             "started": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
         }, indent=1) + "\n")
-        # remain-on-exit in the same call: set by a second call, a worker that exits at once takes its window with
-        # it before its last screen can be read (tmux 3.8a, 2026-12-11, tgc's fleet).
-        keep = (";", "set-option", "-w", "-t", f"={SESSION}:={name}", "remain-on-exit", "on")
-        if tmux("has-session", "-t", f"={SESSION}").returncode == 0:
-            done = tmux("new-window", "-d", "-t", f"={SESSION}:", "-n", name, *command, *keep)
-        else:
-            done = tmux("new-session", "-d", "-s", SESSION, "-n", name, "-x", "200", "-y", "50", *command, *keep)
+        # remain-on-exit in the same call: set by a second call, a window whose command exits at once is gone
+        # before its last screen can be read. The server starts with START, which keeps the session until the
+        # worker's window exists, so no worker's command line becomes the server's (START).
+        def keep(window):
+            return ";", "set-option", "-w", "-t", f"={SESSION}:={window}", "remain-on-exit", "on"
+        started = tmux("has-session", "-t", f"={SESSION}").returncode != 0
+        if started:
+            width, height = DEFAULTS["window"]
+            done = tmux("new-session", "-d", "-s", SESSION, "-n", START, "-x", width, "-y", height, "true", *keep(START))
+        if not started or done.returncode == 0:
+            done = tmux("new-window", "-d", "-t", f"={SESSION}:", "-n", name, *command, *keep(name))
+        if started:
+            tmux("kill-window", "-t", f"={SESSION}:={START}")
         if done.returncode:
             for path in (meta, order_file):
                 path.unlink(missing_ok=True)
@@ -589,10 +655,12 @@ def stop_one(name: str, meta: dict, grace: float, mail: list[dict] | None) -> No
     harness, notes = meta.get("harness"), []
     win = windows().get(name)  # read again: an earlier stop of --all may have taken a while
     mark = f"{MARK}={name}/{meta['token']}" if meta.get("token") else None
-    # A worker without a mark (another launcher's, or an older record) is followed through its window's processes,
-    # taken before the interrupt, while the window still holds them.
-    roots = [win["pid"]] if win and not win["dead"] and win["pid"] and not mark else []
-    first, _ = worker_processes(None, roots) if roots else ({}, {})
+    server = server_pid()
+    # The window's processes, taken before the interrupt while the window still holds them, count with the marked
+    # ones: ps shows no environment for Apple's programs on macOS (the window's zsh, tee), and a worker without a
+    # mark (another launcher's, or an older record) has nothing else to follow them by.
+    pane = win["pid"] if win and not win["dead"] and win["pid"] else None
+    tree, _ = worker_processes(None, [pane], server) if pane else ({}, {})
     if win is not None:
         if not win["dead"]:
             # Gently first, so heavy slots, child processes and the agent's own end hooks get their turn. A pane
@@ -607,7 +675,8 @@ def stop_one(name: str, meta: dict, grace: float, mail: list[dict] | None) -> No
     spared: dict[int, str] = {}
     # Two rounds: the second catches a process a marked one started while the first was being ended.
     for rounds in range(2):
-        found, shared = worker_processes(mark) if mark else (first if rounds == 0 else {}, {})
+        roots = list(still_running(tree))
+        found, shared = worker_processes(mark, roots, server) if mark or roots else ({}, {})
         spared |= shared
         procs = wait_gone(found, grace if rounds == 0 else 0)
         for sig in (signal.SIGTERM, signal.SIGKILL):
@@ -616,7 +685,7 @@ def stop_one(name: str, meta: dict, grace: float, mail: list[dict] | None) -> No
                     os.kill(pid, sig)
                 except OSError as error:
                     notes.append(f"{sig.name} to {pid}: {error.strerror}")
-            procs = wait_gone(procs, 3)
+            procs = wait_gone(procs, DEFAULTS["signal_wait"])
         left |= procs
     if spared:
         notes.append("left running, shared with other sessions: "
@@ -624,14 +693,14 @@ def stop_one(name: str, meta: dict, grace: float, mail: list[dict] | None) -> No
     if left:
         notes.append(f"processes {sorted(left)} still run, files kept for another stop")
     if not mark:
-        notes.append("no process mark; followed its window's processes" if roots else
+        notes.append("no process mark; followed its window's processes" if pane else
                      "no process mark and no running window; no process was looked for")
     session = session_of(meta)
     entry = roster_entry(mail or [], harness, session)
     if entry:
         # Signed out at once, so the worker doesn't stay in the roster until its lease ends (dotfiles 36c925c).
         target = leave_target(entry)
-        done = run(["agent-mail", "leave", target], env=clean_env(os.environ))
+        done = run(["agent-mail", "leave", target], env=tool_env(os.environ))
         try:
             answer = json.loads(done.stdout)
         except json.JSONDecodeError:
@@ -648,10 +717,11 @@ def stop_one(name: str, meta: dict, grace: float, mail: list[dict] | None) -> No
         elif left:
             notes.append(f"agy conversation {session} kept, its process still runs")
         else:
-            done = run(["agy", "conversations", "clean", "--yes", session], env=clean_env(os.environ), timeout=120)
+            done = run(["agy", "conversations", "clean", "--yes", session], env=tool_env(os.environ),
+                       timeout=DEFAULTS["agy_clean_timeout"])
             if done.returncode == 0:
                 notes.append(f"agy conversation {session} deleted")
-                # agy 1.5.30 leaves the conversation's brain folder behind (seen 2026-12-14, as tgc saw on 1.5.28).
+                # agy's clean leaves the conversation's brain folder behind (docs/specs/crew.md, Built to last).
                 brain = AGY_BRAIN / session
                 if brain.is_dir() and (stayed := to_trash(brain, f"{name}-agy-brain-{session}")):
                     notes.append(stayed)
@@ -665,8 +735,6 @@ def stop_one(name: str, meta: dict, grace: float, mail: list[dict] | None) -> No
 
 
 def cmd_stop(args) -> int:
-    if args.name and not WORKER.fullmatch(args.name):
-        raise SystemExit(f"crew: {args.name} is no worker name (worker1, worker2, ...)")
     wins, known = windows(), known_workers()
     names = sorted(set(known) | {w for w in wins if WORKER.fullmatch(w)}, key=lambda n: int(n[6:])) \
         if args.all else [args.name]
@@ -689,8 +757,10 @@ def cmd_stop(args) -> int:
         stop_one(name, known.get(name, {"name": name}), args.grace, mail)
     if args.all:
         with spawn_lock():
-            # tmux 3.8a leaves an ended server's socket file behind (seen 2026-12-14). Under the lock no worker
-            # starts a new server meanwhile, and a refused connection means no server uses the file.
+            # Under the lock no worker starts meanwhile, so a START window is one a failed start left behind.
+            tmux("kill-window", "-t", f"={SESSION}:={START}")
+            # tmux leaves an ended server's socket file behind (docs/specs/crew.md, Built to last). A refused
+            # connection means no server uses the file.
             path = socket_path()
             if path.is_socket() and not socket_answers(path):
                 path.unlink()
@@ -714,6 +784,23 @@ def cmd_render(args) -> int:
     return 0
 
 
+def worker_name(value: str) -> str:
+    """A worker's name as an argument: it becomes a tmux target and a file name, so only worker<n> passes."""
+    if not WORKER.fullmatch(value):
+        raise argparse.ArgumentTypeError(f"{value!r} is no worker name (worker1, worker2, ...)")
+    return value
+
+
+def line_count(value: str) -> int:
+    try:
+        number = int(value)
+    except ValueError:
+        number = 0
+    if number < 1:
+        raise argparse.ArgumentTypeError(f"{value!r} is no number of lines (1 or more)")
+    return number
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="crew", description=__doc__.split("\n\n")[0])
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -726,10 +813,10 @@ def main(argv: list[str] | None = None) -> int:
     ls = sub.add_parser("ls", help="every worker and its report")
     ls.add_argument("--json", action="store_true")
     peek = sub.add_parser("peek", help="the end of a worker's screen")
-    peek.add_argument("name")
-    peek.add_argument("--lines", type=int, default=40)
+    peek.add_argument("name", type=worker_name)
+    peek.add_argument("--lines", type=line_count, default=40)
     stop = sub.add_parser("stop", help="dispose of one worker or all")
-    stop.add_argument("name", nargs="?")
+    stop.add_argument("name", nargs="?", type=worker_name)
     stop.add_argument("--all", action="store_true")
     stop.add_argument("--grace", type=float, default=DEFAULTS["grace"],
                       help=f"seconds to wait after the interrupt, and again for the worker's processes before "
