@@ -1,6 +1,6 @@
 ---
 name: agent-outbox
-description: "Use when work for the agents on Alexander's Mac has to survive the Mac being off, or may be taken by whichever agent is free: adding a request to the Agent Outbox artifact on claude.ai, claiming a queued request, extending or finishing a claim, taking over a claim whose time ran out, or giving up a request that keeps failing. Also when a message or Alexander points you at a row of the Agent Outbox, or asks what waits there. Covers the row's fields, pinned writes, the claim deadline, the limit of three attempts and what may be deleted. Requires claude.ai artifact storage (Artifact, ArtifactData or db_write); in Gemini Web and agy use mac-agents, agent-mail or Vitals checklists instead. For one awake named agent use mac-agents or agent-messaging; for a spec, PRD or ADR use document-requests."
+description: "Use when work for the agents on Alexander's Mac has to survive the Mac being off, or may be taken by whichever agent is free: adding a request to the Agent Outbox artifact on claude.ai, claiming a queued request, extending or finishing a claim, taking over an expired one, giving up a request that keeps failing, or when a message or Alexander points at an Agent Outbox row or asks what waits there. Needs claude.ai artifact storage (Artifact, ArtifactData or db_write); in Gemini Web and agy use mac-agents, agent-mail or Vitals checklists. For one awake named agent use mac-agents or agent-messaging; for a spec, PRD or ADR use document-requests."
 ---
 
 # The Agent Outbox
