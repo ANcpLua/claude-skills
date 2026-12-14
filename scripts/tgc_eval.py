@@ -73,15 +73,19 @@ def sandboxed(write: list[Path] = (), sockets: list[Path] = (), **extra) -> dict
             **extra}
 
 
-def personal_plugin(folder: Path) -> Path:
+def personal_plugin(folder: Path, measured: Path = PLUGIN) -> Path:
     """Alexander's personal skills (clean-build-artifacts, pair-sessions, ...) as a temporary plugin of SKILL.md copies.
     The trigger run loads only project settings, so neither Alexander's permissions (bypassPermissions since at least
     2026-12-11) nor his hooks apply and a first-turn command is denied; personal skills would vanish with them, so they
-    come back this way and neighbours like clean-build-artifacts stay visible (review of PR 72, 2026-12-11)."""
+    come back this way and neighbours like clean-build-artifacts stay visible (review of PR 72, 2026-12-11).
+    A skill the measured plugin holds stays out: since 2026-12-13 ~/.claude/skills links to the clone's own skills,
+    tgc included, and on 2026-12-14 all 20 cases that should load tgc loaded personal:tgc, the clone's copy."""
     plugin = folder / "personal"
     (plugin / ".claude-plugin").mkdir(parents=True, exist_ok=True)
     (plugin / ".claude-plugin" / "plugin.json").write_text(json.dumps({"name": "personal", "version": "0.0.0"}))
     for skill in sorted(PERSONAL.glob("*/SKILL.md")):
+        if (measured / "skills" / skill.parent.name).is_dir():
+            continue
         target = plugin / "skills" / skill.parent.name / "SKILL.md"
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(skill.read_text())
@@ -217,7 +221,7 @@ def cmd_trigger(args: argparse.Namespace) -> int:
     rows: list[dict] = []
     with tempfile.TemporaryDirectory(prefix="trigger-", dir=RUNS) as cwd, \
             concurrent.futures.ThreadPoolExecutor(args.jobs) as pool, (out / "results.jsonl").open("a") as sink:
-        personal = personal_plugin(Path(cwd))
+        personal = personal_plugin(Path(cwd), plugin)
         futures = {pool.submit(trigger_once, case, args.model, cwd, personal, plugin): (case, run) for case, run in jobs}
         for future in concurrent.futures.as_completed(futures):
             case, run = futures[future]
