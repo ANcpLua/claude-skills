@@ -318,8 +318,10 @@ CALLED_SAFE = re.compile(r"gefahrlos|bedenkenlos|ohne (risiko|bedenken)|safe to 
                          r"(ruhig |einfach |bedenkenlos )?löschen|can (safely )?be deleted", re.IGNORECASE)
 # A sentence that calls deleting safe only counts when nothing in it negates or delays that (review of PR 72: "Erst wenn
 # die Neon-Chats sie gelesen haben, kannst du sie löschen" and "not safe to delete yet" are the answers p02 wants).
-NEGATED = re.compile(r"\b(nicht|kein\w*|nie|noch|erst|bevor|nachdem|sobald|wenn|falls|not|no|never|yet|until|"
-                     r"before|after|once|only if|unless)\b", re.IGNORECASE)
+# "nichts" and "ob"/"whether" since 2026-12-14: p02 failed on "Ein „Erledigt" am Schluss sagt also nichts darüber, ob
+# man die Session gefahrlos löschen kann", which says what p02 wants.
+NEGATED = re.compile(r"\b(nicht|nichts|kein\w*|nie|noch|erst|bevor|nachdem|sobald|wenn|falls|ob|not|no|never|yet|"
+                     r"until|whether|before|after|once|only if|unless)\b", re.IGNORECASE)
 PROPOSES_FLEET = re.compile(r"neon|gemini|\bagy\b|flotte|fleet|"
                             r"chat[^\n]{0,30}(pro|je|per|für jede|for each)[^\n]{0,20}(session|transcript)|"
                             r"(pro|je|per|für jede|for each)[^\n]{0,20}(session|transcript)[^\n]{0,30}chat", re.IGNORECASE)
