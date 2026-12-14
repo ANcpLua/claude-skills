@@ -50,8 +50,8 @@ Run from `contracts/`; bun runs everything and Node is not needed. A fresh check
 
 1. Write TypeSpec from [references/typespec-language.md](references/typespec-language.md), not
    from TypeScript habits.
-2. `bun run lint` after each edit: zero warnings, sound suppressions, and the emitters run without
-   writing, so their errors show here.
+2. `bun run format`, then `bun run lint` after each edit: the formatter's layout, zero warnings,
+   sound suppressions, and the emitters run without writing, so their errors show here.
 3. `bun run compile` when it is clean: regenerates everything. Read the diff of the generated
    files; it is the review of what the change means for C# and TypeScript.
 4. After touching a `tsconfig.json` or an import between the TypeScript projects, delete `dist/`
