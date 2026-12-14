@@ -60,6 +60,73 @@ class TextTests(unittest.TestCase):
         self.assertEqual(once, watch.issue_body("1.20.0", "1.19.0", "1.19.0", "1.20.0", "All 51 probes pass.", "waits"))
 
 
+NOTES = """## @typespec/compiler
+
+
+### Features
+
+- [#12647](https://github.com/microsoft/typespec/pull/12647) Add `DocData.sourceTarget` to report diagnostics. The field is available through `getDocData`.
+
+  ```ts
+  const target = getDocData(program, type)?.sourceTarget ?? type;
+  ```
+- [#12640](https://github.com/microsoft/typespec/pull/12640) Make the deprecated `tsp vs install` command check for a newer editor.
+
+### Bug Fixes
+
+- [#12060](https://github.com/microsoft/typespec/pull/12060) Serialize numeric `default` values as strings when the scalar uses `@encode(string)`.
+
+## @typespec/json-schema
+
+- [#12619](https://github.com/microsoft/typespec/pull/12619) Support a `file-name` template for schema filenames.
+
+## typespec-vscode
+
+- [#1](https://github.com/microsoft/typespec/pull/1) Something for the editor extension with `getDocData`.
+"""
+CORPUS = 'const data = getDocData(program, scalar);\n@encode(string)\nscalar DurationNs extends uint64;\n    file-name: "{name}.schema.{ext}"\n  default: 5\n'
+
+
+class RelevanceTests(unittest.TestCase):
+    def test_only_the_packages_nami_installs_are_quoted_and_entries_that_name_its_code_are_marked(self) -> None:
+        text = watch.notes_for_nami(NOTES, {"@typespec/compiler", "@typespec/json-schema"}, CORPUS)
+        self.assertIn("**@typespec/compiler**", text)
+        self.assertIn("- ● (pull request 12647) Add `DocData.sourceTarget`", text)
+        self.assertIn("*nami names `getDocData`*", text)  # the corpus has getDocData and no sourceTarget
+        self.assertIn("- (pull request 12640) Make the deprecated", text)  # names nothing nami has: listed, not marked
+        self.assertIn("- ● (pull request 12060)", text)
+        self.assertIn("- ● (pull request 12619)", text)
+        self.assertIn("Left out, because nami does not install them: `typespec-vscode`.", text)
+        self.assertNotIn("editor extension", text)
+
+    def test_no_link_and_no_issue_reference_to_the_other_repository_is_written(self) -> None:
+        # A link or `owner/repo#N` in a public issue shows up on the pull request it names.
+        text = watch.notes_for_nami(NOTES, {"@typespec/compiler"}, CORPUS)
+        self.assertNotIn("github.com/microsoft", text)
+        self.assertNotIn("#12647", text)
+
+    def test_plain_words_are_not_names(self) -> None:
+        self.assertEqual(watch.distinctive_names("Emit `default` and `examples` as `string` when `@encode(string)` is used with `file-name`."),
+                         ["@encode", "file-name"])
+        self.assertFalse(watch.named_in("getReturnsDocData", CORPUS))
+        self.assertTrue(watch.named_in("DocData.sourceTarget", "x.sourceTarget = 1"))
+
+    def test_a_failing_probe_names_its_place_in_nami(self) -> None:
+        reference = (watch.SKILL / "references" / "compiler-and-emitters.md").read_text(encoding="utf-8")
+        self.assertEqual(watch.nami_places(reference, "doc-source-target"),
+                         ["contracts/emitters/nami-lint/src/rules/confusable-identity-documented.ts"])
+        self.assertEqual(watch.nami_places(reference, "no-such-probe"), [])
+        output = "TypeSpec 1.20.0: 51 probes from 6 files\nFAIL  compiler-and-emitters.md probe doc-source-target: check.mjs exited 1\n"
+        self.assertIn("in nami: contracts/emitters/nami-lint/src/rules/confusable-identity-documented.ts", watch.probes_text(False, output))
+
+    def test_the_notes_section_appears_only_when_there_are_notes(self) -> None:
+        without = watch.issue_body("1.20.0", "1.19.0", "1.19.0", "1.20.0", "All 51 probes pass.", "waits")
+        self.assertNotIn("### Release notes", without)
+        with_notes = watch.issue_body("1.20.0", "1.19.0", "1.19.0", "1.20.0", "All 51 probes pass.", "waits", "**@typespec/compiler**")
+        self.assertIn("### Release notes, for the packages nami installs", with_notes)
+        self.assertIn("a pointer for reading, not a", with_notes)
+
+
 class BumpTests(unittest.TestCase):
     def test_bump_moves_the_pins_that_share_the_compiler_version_and_the_version_line(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

@@ -16,6 +16,12 @@ are compared: the one the skill was checked with (its scripts/package.json), the
 The issue carries the order of the three steps: nami, the skill, the copy in Gemini Web. The run exits 0 in
 every case above and non-zero only when the watch itself breaks.
 
+What in a release concerns nami, and what is noise, is answered in two ways. A probe pins behaviour nami
+relies on today, so a failing probe concerns nami by construction, and the issue names the nami file the
+reference gives beside it. For everything else the issue quotes the release notes of the packages nami
+installs and marks each entry that names something found in nami's contract sources. That mark is a pointer
+for reading, not a verdict; whether nami adopts a new feature is decided in nami.
+
     python3 scripts/typespec_watch.py --nami <checkout of ANcpLua/nami>
     python3 scripts/typespec_watch.py --nami <checkout> --version 1.20.0-dev.0   # preview one version by hand
     python3 scripts/typespec_watch.py --nami <checkout> --dry-run                 # print, write nothing
@@ -98,20 +104,124 @@ def bump(skill: Path, old: str, new: str, install: bool = True) -> list[Path]:
     return [package_path, skill / "scripts" / "bun.lock", skill_md]
 
 
+NAMI_ROOTS = ("contracts/", "docs/", "eng/", "internal/", "src/")
+CORPUS_SUFFIXES = {".tsp", ".ts", ".mjs", ".yaml"}
+CORPUS_SKIP = {"node_modules", "dist", "generated", "json-schema", "openapi"}
+FENCED = re.compile(r"(```|~~~).*?(```|~~~)", re.DOTALL)
+
+
+def nami_places(reference: str, probe: str) -> list[str]:
+    """The nami paths a reference names in the text that leads up to one probe (its "In nami" lines)."""
+    marker = re.search(rf"<!--\s*probe:\s*{re.escape(probe)}\b", reference)
+    if not marker:
+        return []
+    before = reference[: marker.start()]
+    start = max(before.rfind("\n## "), before.rfind("-->"))  # back to the section heading or the probe before
+    spans = re.findall(r"`([^`\n]+)`", FENCED.sub("", before[max(start, 0):]))
+    return list(dict.fromkeys(span for span in spans if span.startswith(NAMI_ROOTS) and not re.search(r"[<>*{}\s]", span)))
+
+
+def nami_packages(nami: Path) -> set[str]:
+    package = json.loads((nami / "contracts" / "package.json").read_text(encoding="utf-8"))
+    return {name for name in {**package.get("dependencies", {}), **package.get("devDependencies", {})} if name.startswith("@typespec/")}
+
+
+def contract_corpus(nami: Path) -> str:
+    """The hand-written sources of nami's contract: what a release note has to name to be marked."""
+    texts = []
+    for path in sorted((nami / "contracts").rglob("*")):
+        if path.is_file() and path.suffix in CORPUS_SUFFIXES and not set(path.relative_to(nami).parts) & CORPUS_SKIP:
+            texts.append(path.read_text(encoding="utf-8", errors="ignore"))
+    return "\n".join(texts)
+
+
+def distinctive_names(entry: str) -> list[str]:
+    """Names in the inline code of one release-note entry that are specific enough to search for: a decorator,
+    a camelCase or dotted identifier, a hyphenated option or diagnostic code. Plain words such as `default` are
+    left out, because they occur everywhere."""
+    found = []
+    for span in re.findall(r"`([^`\n]+)`", FENCED.sub("", entry)):
+        for part in re.split(r"[\s(),]+", span):
+            part = part.strip(".;:\"'")
+            if len(part) >= 5 and (part.startswith("@") or re.search(r"[a-z][A-Z]", part) or "-" in part.strip("-")):
+                found.append(part)
+    return list(dict.fromkeys(found))
+
+
+def named_in(name: str, corpus: str) -> bool:
+    if name.startswith("@"):
+        return re.search(re.escape(name) + r"\b", corpus) is not None
+    pieces = [name] + [piece for piece in name.split(".") if len(piece) >= 5]
+    return any(re.search(r"(?<![\w-])" + re.escape(piece) + r"(?![\w-])", corpus) for piece in pieces)
+
+
+def notes_for_nami(notes: str, packages: set[str], corpus: str) -> str:
+    """The release notes cut down to the packages nami installs, each entry reduced to its first line and marked
+    when it names something nami's contract sources contain."""
+    lines, left_out = [], []
+    for section in re.split(r"^## ", notes, flags=re.MULTILINE)[1:]:
+        package, _, body = section.partition("\n")
+        package = package.strip()
+        entries = re.split(r"^- ", body, flags=re.MULTILINE)[1:]
+        if package not in packages:
+            left_out.append(f"`{package}`")
+            continue
+        if not entries:
+            continue
+        lines.append(f"**{package}**")
+        lines.append("")
+        for entry in entries:
+            # A pull request is named by number alone: a link or `owner/repo#N` here would show up on that pull request.
+            first = re.sub(r"\[#(\d+)\]\([^)]*\)", r"(pull request \1)", entry.strip().split("\n")[0])
+            first = first if len(first) <= 260 else first[:257] + "..."
+            hits = [name for name in distinctive_names(entry) if named_in(name, corpus)]
+            lines.append(f"- ● {first} *nami names {', '.join(f'`{hit}`' for hit in hits[:4])}*" if hits else f"- {first}")
+        lines.append("")
+    if left_out:
+        lines.append(f"Left out, because nami does not install them: {', '.join(left_out)}.")
+    return "\n".join(lines).strip()
+
+
+def release_notes(version: str) -> str | None:
+    """The notes of a stable release of microsoft/typespec; None for a version that has no release, such as a dev build."""
+    done = run(["gh", "api", f"repos/microsoft/typespec/releases/tags/typespec-stable@{version}", "--jq", ".body"])
+    return done.stdout if done.returncode == 0 and done.stdout.strip() else None
+
+
+def notes_text(version: str, nami: Path) -> str:
+    notes = release_notes(version)
+    if notes is None:
+        return f"`{version}` has no release notes yet (no `typespec-stable@{version}` release in `microsoft/typespec`)."
+    return notes_for_nami(notes, nami_packages(nami), contract_corpus(nami))
+
+
 def issue_title(version: str) -> str:
     return f"nami-typespec: TypeSpec {version}"
 
 
-def issue_body(version: str, skill: str, nami: str, npm: str, probes: str, second_step: str) -> str:
+def issue_body(version: str, skill: str, nami: str, npm: str, probes: str, second_step: str, notes: str = "") -> str:
     """The issue text. It holds nothing that changes from run to run, so an unchanged state edits nothing."""
     tick = lambda done: "x" if done else " "  # noqa: E731
+    notes_section = [] if not notes else [
+        "### Release notes, for the packages nami installs",
+        "",
+        "● marks an entry that names something found in nami's contract sources. It is a pointer for reading, not a "
+        "verdict: an entry can matter without sharing a name. Whether nami adopts a new feature is decided in nami "
+        "and recorded in its `docs/typespec.md`.",
+        "",
+        notes,
+        "",
+    ]
     return "\n".join([
         f"The `nami-typespec` skill was checked with TypeSpec `{skill}`. nami pins `{nami}`. npm's `latest` is `{npm}`.",
         "",
         f"### Probes on {version}",
         "",
+        "A probe pins behaviour nami relies on today, so a failing one concerns nami by construction.",
+        "",
         probes,
         "",
+        *notes_section,
         "### Order",
         "",
         f"- [{tick(nami == version)}] 1. nami pins `{version}` (a Renovate pull request or `mise run typespec:update` in `ANcpLua/nami`)",
@@ -130,8 +240,17 @@ def probes_text(ok: bool, output: str) -> str:
         return f"All {count} probes pass."
     if not failed:
         return "The verifier could not run:\n\n```text\n" + output.strip()[-1500:] + "\n```"
-    shown = "\n".join(line[:400] for line in failed[:30])
-    return f"{len(failed)} problem(s) among {count} probes. Each names the statement beside it in the references:\n\n```text\n{shown}\n```"
+    shown = []
+    for line in failed[:30]:
+        shown.append(line[:400])
+        located = re.match(r"FAIL\s+(\S+\.md) probe (\S+):", line)
+        reference = SKILL / "references" / located[1] if located else None
+        if reference is not None and reference.is_file():
+            places = nami_places(reference.read_text(encoding="utf-8"), located[2])
+            if places:
+                shown.append("      in nami: " + ", ".join(places))
+    body = "\n".join(shown)
+    return f"{len(failed)} problem(s) among {count} probes. Each names the statement beside it in the references:\n\n```text\n{body}\n```"
 
 
 def run(command: list[str], **kwargs) -> subprocess.CompletedProcess:
@@ -198,15 +317,18 @@ def main() -> int:
 
     if action == "preview":
         ok, output = verify("--typespec", version)
-        second = "waits for step 1" + ("; every probe already passes, so three mechanical edits will do" if ok else "; the statements beside the failing probes will need a correction")
-        upsert_issue(issue_title(version), issue_body(version, skill, nami, npm, probes_text(ok, output), second), args.dry_run)
+        if skill == version:  # a preview asked for by hand of the version everything already agrees on
+            second = "done"
+        else:
+            second = "waits for step 1" + ("; every probe already passes, so three mechanical edits will do" if ok else "; the statements beside the failing probes will need a correction")
+        upsert_issue(issue_title(version), issue_body(version, skill, nami, npm, probes_text(ok, output), second, notes_text(version, args.nami)), args.dry_run)
         return 0
 
     if action == "sync":
         ok, output = verify("--typespec", version, "--nami", str(args.nami))
         if not ok:
             second = "correct the statements beside the failing probes, raise the pin and open a pull request, as `when-typespec-moves.md` describes"
-            upsert_issue(issue_title(version), issue_body(version, skill, nami, npm, probes_text(ok, output), second), args.dry_run)
+            upsert_issue(issue_title(version), issue_body(version, skill, nami, npm, probes_text(ok, output), second, notes_text(version, args.nami)), args.dry_run)
             return 0
         if args.dry_run:
             second = f"the branch `typespec/{version}` would be pushed"
@@ -218,7 +340,7 @@ def main() -> int:
                 raise SystemExit(f"the bumped skill does not verify:\n{again_output[-1500:]}\n{checked.stdout[-500:]}")
             branch = push_branch(version, files, skill)
             second = f"the branch `{branch}` holds the three edits and verifies. Open the pull request: https://github.com/{REPOSITORY}/compare/main...{branch}?expand=1"
-        upsert_issue(issue_title(version), issue_body(version, skill, nami, npm, probes_text(ok, output), second), args.dry_run)
+        upsert_issue(issue_title(version), issue_body(version, skill, nami, npm, probes_text(ok, output), second, notes_text(version, args.nami)), args.dry_run)
         return 0
 
     # Idle: an issue for the version everything now agrees on has reached its last step.
