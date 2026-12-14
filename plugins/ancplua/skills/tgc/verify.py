@@ -254,10 +254,10 @@ def integration(fleet, home: Path) -> None:
           and "Subagent Explore: dig" in sub_md.read_text(), "prepare renders each subagent with its own [L<n>]")
     check(f"{item / 'transcript.md'} (" in prompt and str(sub_md) in prompt and "tool-results" in prompt,
           "the prompt names the rendered transcript, each rendered subagent and tool-results/")
-    kinds = ("Scripts and code it built", "Measurements:", "Decisions:", "Open bugs:")
+    kinds = ("Scripts and code it built", "Measurements:", "Decisions:", "Open bugs:", "Rule friction:")
     check(all(k in prompt for k in kinds) and "## Checked and rejected" in prompt and "300 characters" in prompt
           and "first to its last line" in prompt and "practical example" in prompt,
-          "the prompt asks for the four kinds, whole reading, quotes, rejected candidates and an example each")
+          "the prompt asks for the five kinds, whole reading, quotes, rejected candidates and an example each")
     check("worth (high, medium or low)" in prompt and "Low worth is no reason to drop a candidate" in prompt
           and "path:line" in prompt and "is false" in prompt and "Ten findings" not in prompt,
           "the prompt rejects a candidate only as kept elsewhere (path:line) or false, and marks low worth instead")
