@@ -64,7 +64,10 @@ PERSONAL = Path.home() / ".claude" / "skills"
 RUNS = Path.home() / ".local" / "state" / "tgc-eval" / "runs"
 
 
-UNSANDBOXED = {"syncClaudeAiPlugins": False, "syncClaudeAiSkills": False, "disableAllHooks": True}
+# autoMemoryEnabled is false in Alexander's user settings, which --setting-sources project hides. With auto memory
+# on, a "do you remember" prompt can send the model to its own memory folder before any skill (measured with
+# scripts/trigger_test.py on 2026-12-14), so the trigger runs state the Mac's value.
+UNSANDBOXED = {"syncClaudeAiPlugins": False, "syncClaudeAiSkills": False, "disableAllHooks": True, "autoMemoryEnabled": False}
 
 
 def sandboxed(write: list[Path] = (), sockets: list[Path] = (), deny_read: list[Path] = (), **extra) -> dict:

@@ -2,7 +2,10 @@
 """Check that each skill's description loads it for a realistic request, and that an unrelated request loads none.
 
 Runs headless Claude Code against the working tree (--plugin-dir), with personal skills hidden
-(--setting-sources project) and hooks off, so only the plugin under test can trigger.
+(--setting-sources project) and hooks off, so only the plugin under test can trigger. Hiding the user
+settings also hides `autoMemoryEnabled: false`, which this Mac sets, so the run switches auto memory off
+itself: with it on, the model answered "Weißt du noch ...?" by listing its own memory folder first and
+loaded tgc in 2 of 8 runs; with it off, in 4 of 4 (2026-12-14, Claude Code 2.1.347, Opus 5.5).
 One run per case is a sample of a model judgment, not proof: rerun a failing case before
 rewriting a description. Haiku misses triggers that larger models catch: it missed three skills on
 2026-11-28 and two on 2026-11-30. When this Mac's default model is Haiku (`model` in
@@ -27,6 +30,8 @@ CASES = [
     ("mstest", "My MSTest project on Microsoft.Testing.Platform reports zero tests when I run dotnet test with a filter, and ClassInitialize seems to run twice. How do I select the tests correctly and find out why?"),
     ("mstest-assertions", "Which MSTest assertion checks that a collection contains exactly one element, and how do I get that element back?"),
     ("use-railway", "My last Railway deployment failed during the build step. How do I find out why and redeploy?"),
+    # Loads in about half the runs, 3 of 6 with auto memory on and 3 of 6 with it off (2026-12-14): in the others
+    # the first turn only searches for the SKILL.md, and --max-turns 1 ends the run there. Rerun before judging.
     ("editing-instructions", "Rewrite the description in my SKILL.md so Claude loads the skill whenever someone asks about MSTest assertions."),
     ("writing-documents", "Write a decision record for our team on why we moved our skills into one plugin marketplace, so a new colleague understands it."),
     ("dotnet-package-api", "I raised Spectre.Console from 0.49 to 0.57 in my project. Which public API changed between the two versions?"),
@@ -38,6 +43,7 @@ CASES = [
     ("tgc", "My Mac's disk is nearly full. Check which caches and old Claude Code session transcripts can go, but rescue what the old sessions still hold first."),
     ("tgc", "Hast du ein Gedächtnis? Was passiert mit unseren alten Claude-Sessions auf meinem Mac?"),
     # Without the word memory: both missed 3/3 on 2026-12-11 (debunk D1.1) until the description named remembering.
+    # On 2026-12-14 both missed again, 3 of 4 runs each, because the run had auto memory on (see the docstring).
     ("tgc", "Weißt du noch, was wir letzte Woche zu nami besprochen haben?"),
     ("tgc", "Kannst du dich an meine Vorlieben aus früheren Chats erinnern, oder fängst du jedes Mal bei null an?"),
     ("nami-typespec", "In ANcpLua/nami I need a new optional field on the stored span that also shows up in the traces_get tool result. Which .tsp files do I touch, and how do I regenerate the C# and TypeScript from the contract?"),
@@ -51,7 +57,7 @@ CASES = [
 def first_skill(prompt: str, cwd: str, sessions: list[str]) -> tuple[str | None, str]:
     """The first skill the run loads, and why the run did no work (empty text when it did). --max-turns 1 ends it
     right after a skill call (subtype error_max_turns); that ending is the expected one."""
-    command = ["claude", "-p", "--setting-sources", "project", "--settings", '{"disableAllHooks":true}',
+    command = ["claude", "-p", "--setting-sources", "project", "--settings", '{"disableAllHooks":true,"autoMemoryEnabled":false}',
                "--plugin-dir", str(PLUGIN), "--max-turns", "1", "--output-format", "stream-json", "--verbose", prompt]
     if os.environ.get("TRIGGER_MODEL"):  # for example haiku, to spend less usage
         command[1:1] = ["--model", os.environ["TRIGGER_MODEL"]]

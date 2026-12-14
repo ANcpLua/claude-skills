@@ -1,6 +1,7 @@
 # The nami contract: layout, pipeline and what a change touches
 
-Read from `ANcpLua/nami` at commit `71ed3d9` on 2026-12-14. nami changes more often than this file,
+Read from `ANcpLua/nami` at commit `71ed3d9` on 2026-12-14, with the formatting check of `6edb8c8`
+added the same day. nami changes more often than this file,
 so each topic names the file in nami that owns it; where that file and this one disagree, the file
 is right and this one needs a pull request. `scripts/verify.py --nami <checkout>` checks that every
 path, mise task and package script named here still exists; it cannot check what a sentence says
@@ -36,6 +37,7 @@ contracts/*.tsp + contracts/emit-config.tsp
 
 | Stage | What it does |
 | --- | --- |
+| `bun run format:check` | fails on a `.tsp` file the formatter would change |
 | `tsc -b` | builds the emitters, the lint library and agent-control in project-reference order |
 | `bun test` | unit tests of `contracts/scripts/lib/` and the lint rules; the rule tests load the built `dist/`, so they test the last build |
 | `contracts/scripts/check-suppressions.mjs` | compiles with the full ruleset, runs every emitter against a host that discards the output, and judges every `#suppress` |
@@ -73,7 +75,7 @@ repository-wide lock; a second caller gets `VERIFICATION BUSY` and exit 2.
 
 | Command | Proves |
 | --- | --- |
-| `bun run lint` in `contracts/` (`mise run lint:tsp`) | the contract compiles with zero warnings and the suppressions are sound. It writes nothing, yet its suppression check runs the emitters, so an emitter error already shows here. |
+| `bun run lint` in `contracts/` (`mise run lint:tsp`) | every `.tsp` is in the formatter's layout, the contract compiles with zero warnings and the suppressions are sound. It writes nothing, yet its suppression check runs the emitters, so an emitter error already shows here. |
 | `bun run compile` in `contracts/` | everything in [Pipeline](#pipeline); rewrites the generated files |
 | `mise run contracts:verify` | the generated files on disk are what the contract produces: it generates twice, compares, and restores the files it found. `./eng/build.sh Contracts` is the variant that keeps the new output. |
 | `bun run test:lint` in `contracts/` | the lint rules' tests |
@@ -82,8 +84,8 @@ repository-wide lock; a second caller gets `VERIFICATION BUSY` and exit 2.
 | `mise agent -- codefixes`, `mise agent -- tsp-plan <entry> <code> <fix>` | lists and plans lint code fixes. On 2026-12-14 the planner accepted one pair only: `@ancplua/typespec-nami-lint/wire-name-snake-case` with `nami-add-wire-name` (`contracts/agent-control/src/query.ts`). |
 | `./eng/build.sh Check --Configuration Release` | the repository gate that CI runs: contracts, the .NET build, warnings, the native publish and the tests |
 
-`bun run format` rewrites every `.tsp` under `contracts/`. On 2026-12-14 the formatter wanted to
-change about half of them, so it belongs in a change of its own, not in a contract change.
+`bun run format` puts every `.tsp` under `contracts/` into the layout `tsp format` gives it. Run it
+before `bun run lint`: lint and compile fail on a file the formatter would change.
 
 ## A field from ingestion to a tool result
 
@@ -140,6 +142,7 @@ Read the diff of the generated files after `bun run compile`; these are the effe
 
 | The message | Stage and fix |
 | --- | --- |
+| `<n> need format` | a `.tsp` file is not in the formatter's layout; `bun run format` in `contracts/` |
 | `TS2307` on CI, green locally | a `tsconfig.json` lacks a project reference that stale build output hid; add it, delete `dist/` and `*.tsbuildinfo` under `contracts/`, compile |
 | `<feature>-disabled`, `config-project-only-option`, `invalid-ref`, `expect-value` and other bare codes | the TypeSpec compiler; the probes in [typespec-language.md](typespec-language.md) and [compiler-and-emitters.md](compiler-and-emitters.md) show each |
 | `@ancplua/typespec-nami-lint/<rule>` | a lint rule; the rule's file under `contracts/emitters/nami-lint/src/rules/` holds its message and reason |
