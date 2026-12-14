@@ -58,7 +58,9 @@ CASES = ROOT / "evals" / "tgc" / "cases.json"
 SKILL = "ancplua:tgc"
 PERSONAL = Path.home() / ".claude" / "skills"
 # Runs live outside the per-user temp folder, which Claude Code's sandbox always lets commands write: there one run
-# could reach another's folder.
+# could reach another's folder. Under the home, a run also loads ~/.claude/CLAUDE.md, which Claude Code finds in a
+# parent folder (probed 2026-12-14 on 2.1.346 with --setting-sources project: from a folder here it quoted that file,
+# from /private/tmp it did not); a Neon chat likewise has ~/.gemini/GEMINI.md, so both arms read today's Mac rules.
 RUNS = Path.home() / ".local" / "state" / "tgc-eval" / "runs"
 
 
