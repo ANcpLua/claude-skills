@@ -1,6 +1,6 @@
 ---
 name: editing-instructions
-description: Use when writing or revising instructions for agents - AGENTS.md, CLAUDE.md, GEMINI.md, a SKILL.md or its description, plugin manifests, or setup steps. Check each rule against the code, configuration or docs it describes, date what can change, and keep the rule with the owner it describes.
+description: "Use when writing or revising instructions for agents: AGENTS.md, CLAUDE.md, GEMINI.md, a SKILL.md, a skill's description or frontmatter, a plugin manifest, setup steps. Also when a skill does not load and its description has to trigger better - words like skill description, trigger, loads the skill, rule file. Load it before drafting, also for a description pasted into the chat: it holds what harnesses enforce (1,024 characters, the allowed frontmatter keys, how a skill is chosen) and how a rule stays true (checked against its source, dated, kept with its owner). For documents people read use writing-documents."
 ---
 
 # Editing agent instructions

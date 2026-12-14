@@ -7,7 +7,10 @@ settings also hides `autoMemoryEnabled: false`, which this Mac sets, so the run 
 itself: with it on, the model answered "Weißt du noch ...?" by listing its own memory folder first and
 loaded tgc in 2 of 8 runs; with it off, in 4 of 4 (2026-12-14, Claude Code 2.1.347, Opus 5.5).
 One run per case is a sample of a model judgment, not proof: rerun a failing case before
-rewriting a description. Haiku misses triggers that larger models catch: it missed three skills on
+rewriting a description. The judgment also differs between models: on 2026-12-14 the two tgc memory
+cases and the editing-instructions cases loaded in 3 of 3 runs on Fable 5.2 while Opus 5.5 missed the
+latter, so run it with TRIGGER_MODEL set to each model in use.
+Haiku misses triggers that larger models catch: it missed three skills on
 2026-11-28 and two on 2026-11-30. When this Mac's default model is Haiku (`model` in
 ~/.claude/settings.json), run with TRIGGER_MODEL=sonnet or larger.
 """
@@ -30,9 +33,11 @@ CASES = [
     ("mstest", "My MSTest project on Microsoft.Testing.Platform reports zero tests when I run dotnet test with a filter, and ClassInitialize seems to run twice. How do I select the tests correctly and find out why?"),
     ("mstest-assertions", "Which MSTest assertion checks that a collection contains exactly one element, and how do I get that element back?"),
     ("use-railway", "My last Railway deployment failed during the build step. How do I find out why and redeploy?"),
-    # Loads in about half the runs, 3 of 6 with auto memory on and 3 of 6 with it off (2026-12-14): in the others
-    # the first turn only searches for the SKILL.md, and --max-turns 1 ends the run there. Rerun before judging.
+    # On Opus 5.5 these two loaded in 4 of 9 and 1 of 9 runs until the description said to load the skill before
+    # drafting and named what it holds that a draft without it breaks (2026-12-14): the model searched for the
+    # SKILL.md first, or rewrote the pasted description by itself. Since then 6 of 6 each; Fable 5.2 loaded 3 of 3 before.
     ("editing-instructions", "Rewrite the description in my SKILL.md so Claude loads the skill whenever someone asks about MSTest assertions."),
+    ("editing-instructions", "Here is the description of my skill: 'Helps with MSTest assertions.' Rewrite it so Claude loads the skill whenever someone asks about MSTest assertions."),
     ("writing-documents", "Write a decision record for our team on why we moved our skills into one plugin marketplace, so a new colleague understands it."),
     ("dotnet-package-api", "I raised Spectre.Console from 0.49 to 0.57 in my project. Which public API changed between the two versions?"),
     ("mac-agents", "I am in a claude.ai chat with the Mac agents connector. Ask the agent on my Mac that works on RefTrace whether CI on main is green, and tell me what it answers."),
