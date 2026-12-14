@@ -1,7 +1,0 @@
-{
-  "name": "threads",
-  "description": "What an orchestrator on Alexander's Mac uses to run its threads: start Claude Code or Neon sessions with a work order, get every report back by agent-mail, and dispose of each thread. Draft: see docs/specs/threads.md.",
-  "author": {
-    "name": "ANcpLua"
-  }
-}
