@@ -84,12 +84,14 @@ role has one text for both kinds. A role names the work, not a rank (Delegation,
 ## Commands
 
 - `crew coord` starts a coordinator for Alexander and attaches to it when run from a terminal.
-- `crew worker [--neon] [--model M] [--effort E] [--dir DIR] [--report-to @ADDR] < order` starts the next
-  free `worker<n>`, detached, and prints its name.
+- `crew worker [--neon] [--model M] [--effort E] [--dir DIR] [--report-to @ADDR] [--shared] < order`
+  starts the next free `worker<n>`, detached, and prints its name. It refuses a git checkout a running
+  worker works in unless `--shared`.
 - `crew ls` lists coordinators and workers: name, harness, model, folder, running or exited, and whether
   its work order still owes a report.
 - `crew peek <name> [--lines N]` prints the end of a worker's screen; `crew attach` shows the tmux server.
-- `crew stop <name> | --all [--grace S]` disposes of workers (below).
+- `crew stop <name> | --all [--owner @ADDR | --any-owner] [--grace S]` disposes of workers (below);
+  `--all` takes the workers of one coordinator, and `stop` exits 1 when something stayed behind.
 
 ## Lifecycle of a worker
 
@@ -275,6 +277,19 @@ in the tmux session `crew`. What that run measured:
   keeping are a short list of programs. A daemon is matched by its program, not the whole command line,
   because an agent's command line carries its order (an order that named `VBCSCompiler` spared the
   worker before).
+- `crew stop --all` stopped every worker on the Mac, also other coordinators'. A worker's record now
+  keeps where it reports (`report_to`, the order's last `Report to:` line, which agent-mail takes) and the
+  chat that started it (`started_by`, found in agent-mail's roster by the caller's
+  `CLAUDE_CODE_SESSION_ID` or `ANTIGRAVITY_CONVERSATION_ID`). `--all` takes the workers of `--owner`, or
+  else of the calling chat and `$CREW_REPORT_TO`; a shell with neither, such as Alexander's terminal,
+  stops nothing until it passes `--owner @ADDR` or `--any-owner`, so no worker is stopped by guess.
+- A stop that left something behind (a process, the sign-out, the agy conversation, a file) exited 0; it
+  exits 1 now, and says what stayed.
+- Two workers in one checkout change each other's files, branch and index. `crew worker` refuses a git
+  checkout (`git rev-parse --show-toplevel`) a running worker works in, unless `--shared`, and says to
+  give the new worker its own worktree. crew creates no worktrees itself: which branch a worktree takes,
+  and what happens to it after the worker, is the coordinator's call, and a worktree crew made would be
+  one more thing `stop` has to dispose of.
 - agent-mail's `Report to:` pattern lives in `mail_addressing.py` of agent-messaging; crew's copy is
   compared with it by a test when agent-messaging is installed.
 

@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """crew: start Claude Code or Neon (agy) workers with a work order, see which still owe a report, dispose of them.
 
-    crew worker [--neon] [--model M] [--effort E] [--dir DIR] [--report-to @ADDR] < order
+    crew worker [--neon] [--model M] [--effort E] [--dir DIR] [--report-to @ADDR] [--shared] < order
     crew ls [--json]             every worker: harness, model, folder, running or exited, its report
     crew peek NAME [--lines N]   the end of a worker's screen
-    crew stop NAME | --all       interrupt, end the window, sign out of agent-mail, clean up
+    crew stop NAME | --all [--owner @ADDR | --any-owner]
+                                 interrupt, end the window, sign out of agent-mail, clean up; exit 1 if
+                                 something stayed behind
     crew attach                  the tmux server the workers run in
 
 A worker is a one-shot session (`claude -p`, `agy -p`) in a window of its own tmux server (`tmux -L crew`). It
@@ -138,6 +140,44 @@ def order_text(order: str, name: str, report_to: str | None) -> str:
     if not report_to:
         raise SystemExit("crew: the order has no 'Report to:' line; pass --report-to @ADDR or set CREW_REPORT_TO")
     return text + f"Report to: {address(report_to)}\n"
+
+
+def report_target(order: str, report_to: str | None) -> str:
+    """The address the worker reports to: the order's last Report to line, which agent-mail takes, or report_to."""
+    found = REPORT_LINE.findall(order)
+    return found[-1] if found else address(report_to or "")
+
+
+def address_key(value) -> str:
+    """An address as crew compares owners: without its [ref], its @ and quotes, in lower case."""
+    value = re.sub(r"\s*\[[0-9A-Fa-f]+\]$", "", str(value or "").strip())
+    return value.removeprefix("@").strip('"').lower()
+
+
+def address_forms(value, roster: list[dict]) -> set[str]:
+    """Every name the chat at value answers to: value, and the address, original name, label and aliases of the
+    roster entries that carry it."""
+    key = address_key(value)
+    forms = {key} if key else set()
+    for entry in roster:
+        names = {address_key(n) for n in (entry.get("address"), entry.get("name"), entry.get("label"),
+                                          *(entry.get("aliases") or [])) if n}
+        if key and key in names:
+            forms |= names
+    return forms
+
+
+def caller_entry(roster: list[dict], environ) -> dict | None:
+    """The roster entry of the chat crew runs in, by the session its harness puts in the environment."""
+    for harness, variable in (("claude", "CLAUDE_CODE_SESSION_ID"), ("agy", "ANTIGRAVITY_CONVERSATION_ID")):
+        if entry := roster_entry(roster, harness, (environ.get(variable) or "").strip()):
+            return entry
+    return None
+
+
+def owns(meta: dict, forms: set[str]) -> bool:
+    """Whether the worker of meta belongs to the chat with forms: it reports there, or that chat started it."""
+    return bool(forms & {address_key(meta.get("report_to")), address_key(meta.get("started_by"))} - {""})
 
 
 def flag_value(value: str, what: str) -> str:
@@ -489,6 +529,23 @@ def session_of(meta: dict) -> str | None:
         return None
 
 
+def checkout(folder: Path) -> str | None:
+    """The top folder of the git checkout folder is in, or None outside git (or without git)."""
+    done = run(["git", "-C", str(folder), "rev-parse", "--show-toplevel"], env=tool_env(os.environ))
+    top = done.stdout.strip()
+    return str(Path(top).resolve()) if done.returncode == 0 and top else None
+
+
+def checkout_holder(top: str, wins: dict[str, dict], known: dict[str, dict]) -> str | None:
+    """The running worker that works in the checkout top, or None."""
+    for name, meta in known.items():
+        win = wins.get(name)
+        if win and not win["dead"] and meta.get("dir"):
+            if (meta.get("checkout") or checkout(Path(meta["dir"]))) == top:
+                return name
+    return None
+
+
 def processes() -> list[str]:
     return run(["ps", "-A", "-o", "pid=,ppid="]).stdout.splitlines()
 
@@ -556,11 +613,18 @@ def cmd_worker(args) -> int:
     for tool in ("tmux", "agy" if args.neon else "claude"):
         if not shutil.which(tool, path=clean_env(os.environ).get("PATH")):
             raise SystemExit(f"crew: {tool} is not on PATH")
+    top = checkout(folder)
     mail = roster()
+    me = caller_entry(mail or [], os.environ)
     with spawn_lock() as lock:
         # The name is taken once its window exists, so the lock holds until then.
+        wins = windows()
+        # Two workers in one checkout change each other's files, branch and index; a worktree each keeps them apart.
+        if top and not args.shared and (holder := checkout_holder(top, wins, known_workers())):
+            raise SystemExit(f"crew: {holder} runs in the checkout {top}; give this worker a worktree of its own "
+                             f"(git worktree add) and pass it with --dir, or pass --shared to start it there anyway")
         today = dt.date.today().isoformat()
-        n = next_number(today, lock.read(), windows(), mail or [], state_names())
+        n = next_number(today, lock.read(), wins, mail or [], state_names())
         name, session, token = f"worker{n}", str(uuid.uuid4()), uuid.uuid4().hex
         meta, order_file, log = files_of(name)
         agent = agent_argv(args.neon, args.model, args.effort, session, name)
@@ -569,7 +633,9 @@ def cmd_worker(args) -> int:
         meta.write_text(json.dumps({
             "name": name, "harness": "agy" if args.neon else "claude", "model": agent[agent.index("--model") + 1],
             "effort": agent[agent.index("--effort") + 1] if "--effort" in agent else None,
-            "dir": str(folder), "session": None if args.neon else session, "token": token,
+            "dir": str(folder), "checkout": top, "session": None if args.neon else session, "token": token,
+            # Whose worker it is, for `stop --all`: where it reports, and the chat that started it.
+            "report_to": report_target(order, report_to), "started_by": f"@{me['address']}" if me else None,
             "started": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
         }, indent=1) + "\n")
         # remain-on-exit in the same call: set by a second call, a window whose command exits at once is gone
@@ -609,7 +675,8 @@ def rows() -> list[dict]:
         entry = roster_entry(mail or [], harness, session_of(meta))
         result.append({
             "name": name, "harness": harness, "model": meta.get("model"), "effort": meta.get("effort"),
-            "dir": meta.get("dir"), "started": meta.get("started"),
+            "dir": meta.get("dir"), "started": meta.get("started"), "report_to": meta.get("report_to"),
+            "started_by": meta.get("started_by"),
             "state": "no window" if win is None else (f"exited {win['status']}" if win["dead"] else "running"),
             "address": "@" + entry["address"] if entry else None,
             "live": entry.get("live") if entry else None,
@@ -651,8 +718,10 @@ def cmd_peek(args) -> int:
     return 0
 
 
-def stop_one(name: str, meta: dict, grace: float, mail: list[dict] | None) -> None:
-    harness, notes = meta.get("harness"), []
+def stop_one(name: str, meta: dict, grace: float, mail: list[dict] | None) -> bool:
+    """Dispose of one worker and print what happened; False when something stayed behind: a process, the
+    agent-mail sign-out, the agy conversation or a file."""
+    harness, notes, failed = meta.get("harness"), [], False
     win = windows().get(name)  # read again: an earlier stop of --all may have taken a while
     mark = f"{MARK}={name}/{meta['token']}" if meta.get("token") else None
     server = server_pid()
@@ -691,6 +760,7 @@ def stop_one(name: str, meta: dict, grace: float, mail: list[dict] | None) -> No
         notes.append("left running, shared with other sessions: "
                      + ", ".join(f"{label} {pid}" for pid, label in sorted(spared.items())))
     if left:
+        failed = True
         notes.append(f"processes {sorted(left)} still run, files kept for another stop")
     if not mark:
         notes.append("no process mark; followed its window's processes" if pane else
@@ -708,8 +778,10 @@ def stop_one(name: str, meta: dict, grace: float, mail: list[dict] | None) -> No
         if done.returncode == 0 and str(answer.get("session", "")).lower() == session.lower():
             notes.append(f"signed out of agent-mail ({target})")
         else:
+            failed = True
             notes.append(f"agent-mail leave {target} failed: {failure(done)}")
     elif harness in ("claude", "agy"):
+        failed |= mail is None
         notes.append("agent-mail did not answer, not signed out" if mail is None else "not in agent-mail")
     if harness == "agy":
         if not session:
@@ -724,29 +796,61 @@ def stop_one(name: str, meta: dict, grace: float, mail: list[dict] | None) -> No
                 # agy's clean leaves the conversation's brain folder behind (docs/specs/crew.md, Built to last).
                 brain = AGY_BRAIN / session
                 if brain.is_dir() and (stayed := to_trash(brain, f"{name}-agy-brain-{session}")):
+                    failed = True
                     notes.append(stayed)
             else:
+                failed = True
                 notes.append(f"agy conversations clean failed: {failure(done)}")
     elif harness == "claude" and session:
         notes.append(f"Claude Code keeps its transcript, session {session}")
     if not left:
-        notes += [stayed for path in files_of(name) if path.exists() and (stayed := to_trash(path, path.name))]
+        kept = [note for path in files_of(name) if path.exists() and (note := to_trash(path, path.name))]
+        failed |= bool(kept)
+        notes += kept
     print(f"{name}: stopped; " + "; ".join(notes))
+    return not failed
+
+
+def stop_owner(args, mail: list[dict] | None, environ) -> set[str] | None:
+    """The names of the chat whose workers `stop --all` takes, or None for every worker. --owner names it; without
+    it, the chat crew runs in (found in agent-mail by its session) and $CREW_REPORT_TO, which workers started from
+    this shell report to. A shell that has neither stops nothing until it passes --owner or --any-owner."""
+    if args.any_owner:
+        return None
+    roster_now = mail or []
+    if args.owner:
+        return address_forms(address(args.owner), roster_now)
+    forms = set()
+    if me := caller_entry(roster_now, environ):
+        forms |= address_forms(me["address"], roster_now)
+    if environ.get("CREW_REPORT_TO"):
+        forms |= address_forms(address(environ["CREW_REPORT_TO"]), roster_now)
+    if not forms:
+        why = "agent-mail did not answer" if mail is None else "this shell is no chat agent-mail knows"
+        raise SystemExit(f"crew: stop --all takes the workers of one coordinator, and {why} and CREW_REPORT_TO is "
+                         f"not set; pass --owner @ADDR for the workers that report to ADDR, or --any-owner for every "
+                         f"worker")
+    return forms
 
 
 def cmd_stop(args) -> int:
     wins, known = windows(), known_workers()
-    names = sorted(set(known) | {w for w in wins if WORKER.fullmatch(w)}, key=lambda n: int(n[6:])) \
-        if args.all else [args.name]
     if not args.all and args.name not in known and args.name not in wins:
         raise SystemExit(f"crew: no worker {args.name}")
+    mail = roster()
+    names, others = [args.name], []
+    if args.all:
+        forms = stop_owner(args, mail, os.environ)
+        every = sorted(set(known) | {w for w in wins if WORKER.fullmatch(w)}, key=lambda n: int(n[6:]))
+        names = [n for n in every if forms is None or owns(known.get(n, {}), forms)]
+        others = [n for n in every if n not in names]
     # A worker that runs crew itself (a coordinator started as a worker) never stops its own window, so without a
     # process list to find that window in, nothing is stopped.
     table = processes()
     if not table:
         raise SystemExit("crew: ps gave no process list; nothing stopped")
     own = ancestors(table, os.getpid())
-    mail = roster()
+    unfinished = []
     for name in names:
         win = wins.get(name)
         if win is not None and win["pid"] in own:
@@ -754,7 +858,11 @@ def cmd_stop(args) -> int:
                 raise SystemExit(f"crew: {name} is the window this command runs in")
             print(f"{name}: left running, crew runs in it")
             continue
-        stop_one(name, known.get(name, {"name": name}), args.grace, mail)
+        if not stop_one(name, known.get(name, {"name": name}), args.grace, mail):
+            unfinished.append(name)
+    if others:
+        print("crew: left the workers of other coordinators: " + ", ".join(
+            f"{n} ({known.get(n, {}).get('report_to') or 'no owner'})" for n in others))
     if args.all:
         with spawn_lock():
             # Under the lock no worker starts meanwhile, so a START window is one a failed start left behind.
@@ -765,7 +873,10 @@ def cmd_stop(args) -> int:
             if path.is_socket() and not socket_answers(path):
                 path.unlink()
     if not names:
-        print("crew: no workers")
+        print("crew: no workers" + (" of this coordinator" if others else ""))
+    if unfinished:
+        print(f"crew: {', '.join(unfinished)} not fully stopped; the notes above say what stayed", file=sys.stderr)
+        return 1
     return 0
 
 
@@ -810,6 +921,8 @@ def main(argv: list[str] | None = None) -> int:
     w.add_argument("--effort", help=f"default: Claude Code's own, with --neon {DEFAULTS['neon_effort']}")
     w.add_argument("--dir", default=".", help="the folder the worker works in (default: here)")
     w.add_argument("--report-to", help="the address its report goes to when the order names none")
+    w.add_argument("--shared", action="store_true",
+                   help="start it even when a running worker works in the same git checkout")
     ls = sub.add_parser("ls", help="every worker and its report")
     ls.add_argument("--json", action="store_true")
     peek = sub.add_parser("peek", help="the end of a worker's screen")
@@ -817,7 +930,11 @@ def main(argv: list[str] | None = None) -> int:
     peek.add_argument("--lines", type=line_count, default=40)
     stop = sub.add_parser("stop", help="dispose of one worker or all")
     stop.add_argument("name", nargs="?", type=worker_name)
-    stop.add_argument("--all", action="store_true")
+    stop.add_argument("--all", action="store_true",
+                      help="every worker of this chat: those that report to it or that it started")
+    whose = stop.add_mutually_exclusive_group()
+    whose.add_argument("--owner", help="with --all: the workers that report to this address or that it started")
+    whose.add_argument("--any-owner", action="store_true", help="with --all: every worker, whoever owns it")
     stop.add_argument("--grace", type=float, default=DEFAULTS["grace"],
                       help=f"seconds to wait after the interrupt, and again for the worker's processes before "
                            f"SIGTERM (default {DEFAULTS['grace']:g})")
@@ -826,6 +943,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.cmd == "stop" and bool(args.name) == bool(args.all):
         parser.error("stop takes a NAME or --all")
+    if args.cmd == "stop" and not args.all and (args.owner or args.any_owner):
+        parser.error("--owner and --any-owner go with --all")
     return {"worker": cmd_worker, "ls": cmd_ls, "peek": cmd_peek, "stop": cmd_stop, "attach": cmd_attach,
             "_render": cmd_render}[args.cmd](args)
 

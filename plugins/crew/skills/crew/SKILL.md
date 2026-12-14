@@ -20,7 +20,7 @@ one-shot: one order, one report, then it exits.
 ## Starting a worker
 
 ```sh
-crew worker [--neon] [--model M] [--effort E] [--dir DIR] [--report-to @ADDR] < order.txt
+crew worker [--neon] [--model M] [--effort E] [--dir DIR] [--report-to @ADDR] [--shared] < order.txt
 ```
 
 It prints the worker's name, `worker1`, `worker2` and so on. Numbers count up within a day and skip every
@@ -38,6 +38,10 @@ report is still owed. All four workers of the checks on 2026-12-14 reported from
   stream-json, whose first line names the agy conversation; the window shows it as text. Its address is
   `@neon-<folder>-<hash>`; crew does not rename it yet.
 - An order may start with `-`: both agents take it as the prompt, not as an option.
+- One running worker per git checkout: two in one change each other's files, branch and index. crew
+  refuses a folder whose checkout a running worker works in; give the new worker a worktree of its own
+  (`git worktree add`) and pass it with `--dir`, or pass `--shared` when the two orders touch nothing in
+  common.
 - The worker starts with only `HOME USER LOGNAME SHELL LANG PATH TMPDIR` from your environment, so it
   runs on the sign-in under its own identity; zsh reads `~/.zshenv` again. `TERM` is the one tmux gives
   the pane, and `CREW_WORKER` is the mark `crew stop` finds its processes by. A Claude worker also gets
@@ -61,8 +65,14 @@ next tool call.
 ## Disposing of workers
 
 ```sh
-crew stop NAME | --all [--grace SECONDS]
+crew stop NAME | --all [--owner @ADDR | --any-owner] [--grace SECONDS]
 ```
+
+`--all` takes the workers of one coordinator: those that report to it and those it started. crew records
+both when it starts a worker (`report_to`, `started_by` in `crew ls --json`). Without `--owner` the
+coordinator is the chat crew runs in, which agent-mail knows by its session, and `$CREW_REPORT_TO`.
+A plain shell that has neither stops nothing until it passes `--owner @ADDR` or `--any-owner`, which takes
+every worker, also one started outside crew. A worker named by `NAME` is stopped whoever owns it.
 
 For each worker, one after another:
 
@@ -87,4 +97,5 @@ For each worker, one after another:
 Claude Code keeps a Claude worker's transcript like any session's: transcripts are how a coordinator's
 and a worker's steps are traced afterwards (the spec's Sources did that on 2026-12-14). `--all` leaves the
 window crew itself runs in, and removes the tmux socket file when a connection to it is refused. Without
-`ps` or `tmux` on PATH, `crew stop` stops nothing and says why.
+`ps` or `tmux` on PATH, `crew stop` stops nothing and says why. It exits 1 when something stayed behind:
+a process, the agent-mail sign-out (also when agent-mail did not answer), the agy conversation or a file.

@@ -80,6 +80,44 @@ class OrderText(unittest.TestCase):
             crew.order_text("Do it.", "worker1", "two words")
 
 
+class Owners(unittest.TestCase):
+    ROSTER = [{"address": "orchestrator1", "name": "claude-x-36288943b9", "label": "orchestrator1",
+               "aliases": ["nomercy"], "harness": "claude", "session": "S1"},
+              {"address": "worker11", "name": "claude-y-3c8cf79270", "label": "worker11", "aliases": [],
+               "harness": "claude", "session": "S2"},
+              {"address": "neon-x-123", "harness": "agy", "session": "c1"}]
+
+    def test_the_report_goes_where_agent_mail_reads_it(self):
+        # agent-mail takes the order's last Report to line.
+        order = "Do it.\nReport to: @a\nlater\n**Report to:** @b [abc123]\n"
+        self.assertEqual(crew.report_target(order, "@c"), "@b [abc123]")
+        self.assertEqual(crew.report_target("Do it.", "c"), "@c")
+
+    def test_address_key(self):
+        self.assertEqual(crew.address_key("@Orchestrator1 [7fc7f8]"), "orchestrator1")
+        self.assertEqual(crew.address_key('@"My Chat"'), "my chat")
+        self.assertEqual(crew.address_key(None), "")
+
+    def test_every_name_of_a_chat(self):
+        self.assertEqual(crew.address_forms("@nomercy", self.ROSTER), {"nomercy", "orchestrator1", "claude-x-36288943b9"})
+        self.assertEqual(crew.address_forms("@stranger", self.ROSTER), {"stranger"})
+        self.assertEqual(crew.address_forms("", self.ROSTER), set())
+
+    def test_the_caller_by_its_session(self):
+        self.assertEqual(crew.caller_entry(self.ROSTER, {"CLAUDE_CODE_SESSION_ID": "s2"})["address"], "worker11")
+        self.assertEqual(crew.caller_entry(self.ROSTER, {"ANTIGRAVITY_CONVERSATION_ID": "C1 "})["address"],
+                         "neon-x-123")
+        self.assertIsNone(crew.caller_entry(self.ROSTER, {"CLAUDE_CODE_SESSION_ID": "elsewhere"}))
+        self.assertIsNone(crew.caller_entry(self.ROSTER, {}))
+
+    def test_a_worker_belongs_to_the_chat_it_reports_to_or_that_started_it(self):
+        forms = crew.address_forms("@orchestrator1", self.ROSTER)
+        self.assertTrue(crew.owns({"report_to": "@nomercy"}, forms))
+        self.assertTrue(crew.owns({"report_to": "@coord2", "started_by": "@orchestrator1 [abc123]"}, forms))
+        self.assertFalse(crew.owns({"report_to": "@coord2", "started_by": None}, forms))
+        self.assertFalse(crew.owns({}, forms))
+
+
 class ReportLine(unittest.TestCase):
     def test_is_agent_mails_own_pattern(self):
         # crew adds a Report to line exactly when agent-mail would find none, so the two patterns must not drift.
@@ -364,7 +402,9 @@ class Parser(unittest.TestCase):
         self.assertEqual(caught.exception.code, 2, argv)  # argparse's refusal, before crew looks for anything
 
     def test_stop_takes_a_worker_name_or_all(self):
-        for argv in (["stop"], ["stop", "worker1", "--all"], ["stop", "_"], ["stop", crew.START]):
+        for argv in (["stop"], ["stop", "worker1", "--all"], ["stop", "_"], ["stop", crew.START],
+                     ["stop", "worker1", "--owner", "@coord1"], ["stop", "worker1", "--any-owner"],
+                     ["stop", "--all", "--owner", "@coord1", "--any-owner"]):
             self.refused(argv)
 
     def test_peek_takes_a_worker_name_and_one_line_or_more(self):
@@ -384,7 +424,8 @@ os.makedirs(f"{home}/calls", exist_ok=True)
 json.dump({"args": args, "env": sorted(os.environ), "term": os.environ.get("TERM"), "cwd": os.getcwd()},
           open(f"{home}/calls/claude-{name}.json", "w"))
 open(f"{home}/calls/claude-{name}.pid", "w").write(str(os.getpid()))
-entry = {"harness": "claude", "session": sid, "address": name, "ref": sid[:6], "live": True}
+entry = {"harness": "claude", "session": sid, "address": name, "ref": sid[:6], "live": True,
+         "leaveFails": "NOLEAVE" in prompt}
 if "Report to:" in prompt:
     entry.update(reportTo=prompt.rsplit("Report to: ", 1)[1].strip(), reported=True)
 os.makedirs(f"{home}/roster", exist_ok=True)
@@ -406,8 +447,8 @@ if "DAEMON" in prompt:
 if "SLEEP" in prompt:
     time.sleep(60)
 if "STOPALL" in prompt:
-    done = subprocess.run([PYTHON, CREW, "stop", "--all", "--grace", "2"], capture_output=True, text=True,
-                          env=dict(os.environ, CREW_SOCKET=SOCKET))
+    done = subprocess.run([PYTHON, CREW, "stop", "--all", "--owner", "@coord1", "--grace", "2"], capture_output=True,
+                          text=True, env=dict(os.environ, CREW_SOCKET=SOCKET))
     open(f"{home}/calls/stopall.txt", "w").write(done.stdout + done.stderr)
 print("fake claude done")
 """
@@ -446,6 +487,9 @@ elif sys.argv[1] == "leave" and len(sys.argv) == 3:
     open(f"{home}/calls/leave.txt", "a").write(sys.argv[2] + "\\n")
     address, _, ref = sys.argv[2].removeprefix("@").partition(" [")
     (entry,) = [e for e in roster if e["address"] == address and e["ref"] == ref.rstrip("]")]
+    if entry.get("leaveFails"):
+        print("agent-mail: the roster is locked", file=sys.stderr)
+        sys.exit(1)
     print(json.dumps({"left": "@" + address, "name": address, "session": entry["session"]}))
 else:
     sys.exit(2)
@@ -481,14 +525,21 @@ class OnTmux(unittest.TestCase):
                     "LANG": "C.UTF-8", "TMPDIR": tempfile.gettempdir(), "CREW_SOCKET": self.socket,
                     "TERM": "xterm-caller", "CLAUDE_CODE_SESSION_ID": "the-caller",
                     "ANTIGRAVITY_CONVERSATION_ID": "the-caller", "ANTHROPIC_API_KEY": "leak"}
+        # The calling chat is @coord1 in agent-mail, which every order of these tests reports to.
+        (self.home / "roster").mkdir()
+        (self.home / "roster" / "the-caller.json").write_text(json.dumps(
+            {"harness": "claude", "session": "the-caller", "address": "coord1", "ref": "c0ffee", "live": True}))
+        # A plain shell: no chat agent-mail knows.
+        self.shell = {k: v for k, v in self.env.items() if k not in ("CLAUDE_CODE_SESSION_ID",
+                                                                     "ANTIGRAVITY_CONVERSATION_ID")}
 
-    def crew(self, *args, stdin="", path=None):
-        done = self.crew_run(*args, stdin=stdin, path=path)
+    def crew(self, *args, stdin="", path=None, env=None):
+        done = self.crew_run(*args, stdin=stdin, path=path, env=env)
         self.assertEqual(done.returncode, 0, done.stderr)
         return done.stdout
 
-    def crew_run(self, *args, stdin="", path=None):
-        env = self.env if path is None else dict(self.env, PATH=path)
+    def crew_run(self, *args, stdin="", path=None, env=None):
+        env = dict(env or self.env, **({"PATH": path} if path else {}))
         return subprocess.run([sys.executable, "-B", str(CREW), *args], input=stdin, capture_output=True, text=True,
                               env=env, timeout=90)
 
@@ -657,6 +708,53 @@ class OnTmux(unittest.TestCase):
         self.assertTrue(self.gone(orphan))
         self.assertTrue(self.running(daemon))
         self.assertEqual(self.tmux("has-session", socket_name=shared).returncode, 0)
+
+    def test_stop_all_takes_only_the_callers_workers(self):
+        self.assertEqual(self.start("SLEEP\n"), "worker1")
+        # Started from a plain shell for another coordinator, as CREW_REPORT_TO says there.
+        coord2 = dict(self.shell, CREW_REPORT_TO="@coord2")
+        self.assertEqual(self.crew("worker", "--dir", str(self.work), stdin="SLEEP\n", env=coord2).strip(), "worker2")
+        rows = self.ls()
+        self.assertEqual((rows["worker1"]["report_to"], rows["worker1"]["started_by"]), ("@coord1", "@coord1"))
+        self.assertEqual((rows["worker2"]["report_to"], rows["worker2"]["started_by"]), ("@coord2", None))
+        self.pid("claude-worker1.pid")
+        self.pid("claude-worker2.pid")
+        # A shell that is no chat and names no coordinator stops nothing.
+        done = self.crew_run("stop", "--all", env=self.shell)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("--owner @ADDR", done.stderr)
+        self.assertEqual(sorted(self.ls()), ["worker1", "worker2"])
+        # The chat @coord1 stops its own worker and leaves @coord2's.
+        out = self.crew("stop", "--all", "--grace", "2")
+        self.assertIn("worker1: stopped", out)
+        self.assertIn("crew: left the workers of other coordinators: worker2 (@coord2)", out)
+        self.assertEqual(sorted(self.ls()), ["worker2"])
+        self.assertIn("worker2: stopped", self.crew("stop", "--all", "--grace", "2", env=coord2))
+        self.assertEqual(self.crew("ls"), "crew: no workers\n")
+
+    def test_a_stop_that_leaves_something_behind_exits_1(self):
+        self.assertEqual(self.start("NOLEAVE\n"), "worker1")
+        self.wait(lambda: self.ls()["worker1"]["state"] == "exited 0", "worker1 to exit")
+        done = self.crew_run("stop", "worker1", "--grace", "2")
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn("agent-mail leave @worker1 [", done.stdout)
+        self.assertIn("failed: agent-mail: the roster is locked", done.stdout)
+        self.assertIn("crew: worker1 not fully stopped", done.stderr)
+
+    def test_one_running_worker_per_git_checkout(self):
+        subprocess.run(["git", "init", "-q", str(self.work)], check=True)
+        (self.work / "sub").mkdir()
+        self.assertEqual(self.start("SLEEP\n"), "worker1")
+        self.pid("claude-worker1.pid")
+        done = self.crew_run("worker", "--dir", str(self.work / "sub"), "--report-to", "@coord1", stdin="SLEEP\n")
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn(f"worker1 runs in the checkout {self.work}; give this worker a worktree", done.stderr)
+        self.assertEqual(sorted(self.ls()), ["worker1"])
+        # --shared starts it anyway, and the refused start took no number.
+        self.assertEqual(self.start("SLEEP\n", "--shared"), "worker2")
+        self.pid("claude-worker2.pid")
+        self.assertEqual(json.loads((self.state / "worker2.json").read_text())["checkout"], str(self.work))
+        self.crew("stop", "--all", "--grace", "2")
 
     def test_stop_all_from_inside_a_worker_and_numbers_after_it(self):
         self.assertEqual(self.crew("worker", "--neon", "--dir", str(self.work),
