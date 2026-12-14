@@ -3,6 +3,10 @@
 Two jobs follow a new TypeSpec release: taking it in nami, and making this skill's statements true
 for it. They share one tool, the probes, and one order: nami first.
 
+A daily job in `ANcpLua/claude-skills` keeps one issue per release there, titled
+`nami-typespec: TypeSpec <version>` and labelled `typespec-watch`. It holds the probe result for
+that release and the steps below as a checklist, so start by reading it.
+
 ## In nami
 
 A release arrives as a Renovate pull request that raises the `@typespec` versions in
@@ -20,6 +24,7 @@ When `bun run compile` fails on the new version, or its output changes:
 2. Run this skill's probes with the new release, from `plugins/ancplua/skills/nami-typespec` in a
    checkout of `ANcpLua/claude-skills`:
    `python3 scripts/verify.py --typespec <version> --nami <the nami branch>`.
+   For a release npm already calls `latest`, the issue shows the same result without `--nami`.
    A probe that fails names a statement in the references that no longer holds; the "In nami" line
    beside it names the code that relied on it. `--only <text> --keep` reruns one probe and keeps
    its folder.
@@ -42,19 +47,30 @@ nami also pins `@typespec/versioning`, which has its own version line; this skil
 
 ## In this skill
 
-1. For each failing probe, correct the statement and the probe together. Add a probe for each new
-   behaviour nami starts to rely on.
-2. Raise the versions in `scripts/package.json`, run `bun install` in `scripts/` for the lockfile,
-   and change the version in `SKILL.md` under "What to trust".
-3. `python3 scripts/verify.py --nami <nami checkout>` has to pass, then open a pull request.
+The daily job (`scripts/typespec_watch.py` in `ANcpLua/claude-skills`) compares the version this
+skill was checked with, the one nami pins and npm's `latest`, and does one of three things:
+
+- **npm has a newer release, nami has not taken it.** The issue is a preview: which probes the
+  release changes. The run stays green, since nothing can be done to the skill before nami moves.
+- **nami has moved and every probe passes on its version.** The job makes the three mechanical edits
+  (the versions in `scripts/package.json`, the lockfile, the version in `SKILL.md`), verifies again and
+  pushes the branch `typespec/<version>`. The issue links the pull request to open. Opening it by
+  hand is deliberate: a pull request opened with the job's own token would not start the Verify
+  workflow.
+- **nami has moved and a probe fails.** The issue lists the failures, and the work is by hand:
+  1. For each failing probe, correct the statement and the probe together. Add a probe for each
+     new behaviour nami starts to rely on.
+  2. Raise the versions in `scripts/package.json`, run `bun install` in `scripts/` for the lockfile,
+     and change the version in `SKILL.md` under "What to trust".
+  3. `python3 scripts/verify.py --nami <nami checkout>` has to pass, then open a pull request.
+
+After the pull request merges, the copy in Gemini Web is replaced by hand (the Mac skill
+`gemini-web-skill-sync`); that is the issue's last step, and whoever does it closes the issue.
 
 Order: nami's upgrade merges first. The CI of `ANcpLua/claude-skills` compares this skill with
 nami's default branch, so a pull request that raises the skill's pin stays red until nami pins the
-same version.
-
-One alarm starts this without anyone remembering: that CI job runs every Monday and whenever the
-skill changes, and it fails when nami pins another TypeSpec version than the one this skill was
-checked with, or when a nami path, task or script named here is gone.
+same version. The same comparison runs every Monday and fails when nami pins another version than
+the skill, or when a nami path, task or script named here is gone.
 
 Where the scripts are absent, as in a Gemini Web bundle, the statements stand for the version named
 in `SKILL.md` and no other.

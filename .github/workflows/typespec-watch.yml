@@ -1,0 +1,45 @@
+name: Watch TypeSpec releases for nami-typespec
+
+# The nami-typespec skill follows the TypeSpec version ANcpLua/nami pins. Once a day this compares three
+# versions: the skill's, nami's and npm's latest. A newer release on npm becomes a preview in a tracking
+# issue (which probes it changes), and the run stays green, because nobody can act on the skill before nami
+# takes the release. When nami has moved and every probe passes on its version, the run pushes the branch
+# typespec/<version> with the three mechanical edits and the issue links the pull request to open; when a
+# probe fails, the issue lists the failures. scripts/typespec_watch.py has the details.
+on:
+  schedule:
+    - cron: "23 5 * * *"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Preview this TypeSpec version instead of npm's latest, for example 1.20.0-dev.0
+        required: false
+        type: string
+
+permissions:
+  contents: write # pushes the branch typespec/<version>; main takes pull requests only
+  issues: write
+
+concurrency:
+  group: typespec-watch
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Check out nami, whose TypeSpec pin the skill follows
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: ANcpLua/nami
+          path: nami
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.5
+      - name: Compare the versions, run the probes where they differ, and write the tracking issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: python3 scripts/typespec_watch.py --nami "$GITHUB_WORKSPACE/nami" ${VERSION:+--version "$VERSION"}

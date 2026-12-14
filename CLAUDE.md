@@ -50,7 +50,12 @@ better than you found them.
   and all of them every Monday. The Monday run also fails when a pinned package version is no longer
   the newest stable one on nuget.org (`scripts/check_pinned_versions.py`, MSTest for now): recheck the
   skill against the new version, then raise the pin. `nami-typespec` follows nami instead of npm: its
-  verifier fails when nami pins another TypeSpec version than the skill was checked with. `gh workflow run verify.yml` runs all of them on demand, for example
+  verifier fails when nami pins another TypeSpec version than the skill was checked with. A daily job
+  (`.github/workflows/typespec-watch.yml`, `scripts/typespec_watch.py`) keeps one issue per TypeSpec
+  release, labelled `typespec-watch`: a preview of which probes a new release changes, then, once nami
+  has taken it and every probe passes, a pushed branch `typespec/<version>` with the three mechanical
+  edits and a link to open the pull request. It stays green by design; `gh issue list --label
+  typespec-watch` shows what waits. `gh workflow run verify.yml` runs all of them on demand, for example
   after raising the pinned SDK.
 - To learn whether a skill improves results, add cases to `evals/<skill>.json` and run
   `python3 scripts/ab_eval.py <skill>` (arm A without the plugin, arm B with it, graded by Release builds
