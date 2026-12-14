@@ -21,7 +21,7 @@ the diagnostic it earns. So the syntax here is measured, and a release that chan
 ## A file from top to bottom
 
 Order: `import`, then `using`, then one `namespace Name;` without braces, then declarations. A
-doc comment `/** ... */` or a decorator belongs to the declaration below it. `scalar`, `alias`,
+doc comment `/** ... */` or a decorator belongs to the declaration or member below it. `scalar`, `alias`,
 `const`, `using`, `import` and augments end with `;`; `model`, `enum`, `union` and `interface` have a
 body in braces and no `;` after it. Members are separated by `;` in models and `,` in enums and unions.
 
@@ -35,8 +35,27 @@ scalar TraceId extends string;
 
 /** One span as it travels on the wire. */
 model Span {
+  /** The trace this span belongs to. */
   traceId: TraceId;
+
+  @doc("The same kind of documentation, written with the decorator.")
   name: string;
+}
+```
+
+The built-in types are declared in TypeSpec itself, in the compiler package under `lib/`
+(`lib/intrinsics.tsp`, `lib/std/`); read there when a name is in doubt.
+
+<!-- probe: built-in-scalars | expect: ok -->
+```typespec
+namespace Demo;
+
+model BuiltIns {
+  a: int8; b: int16; c: int32; d: int64; e: uint8; f: uint16; g: uint32; h: uint64; i: safeint;
+  j: float32; k: float64; l: decimal; m: numeric; n: integer;
+  o: string; p: boolean; q: bytes; r: url;
+  s: plainDate; t: plainTime; u: utcDateTime; v: offsetDateTime; w: duration;
+  x: unknown; y: string[]; z: Record<int32>;
 }
 ```
 
@@ -129,13 +148,13 @@ namespace Demo;
 
 @minValue(0)
 @encode(string)
-scalar DurationNs extends int64;
+scalar Nanos extends int64;
 
 @maxLength(64)
 scalar Name extends string;
 
 model Timing {
-  elapsed: DurationNs;
+  elapsed: Nanos;
   @encode(string) offset?: int64 = 9007199254740993;
 }
 ```
@@ -144,7 +163,8 @@ model Timing {
 
 An `enum` is a closed set of names, each with an optional string or number value. A `union` lists
 alternatives: unnamed variants for literals, named variants (`name: Type`) for types. A tagged union
-is a named union under `@discriminated`; with `envelope: "none"` each variant carries the tag itself.
+is a named union under `@discriminated`; with `envelope: "none"` each variant carries the tag itself,
+as a property whose literal value equals the variant's name.
 
 <!-- probe: enums-and-unions | expect: ok -->
 ```typespec
@@ -161,6 +181,30 @@ model Square { kind: "square"; side: float64; }
 union Shape { circle: Circle, square: Square }
 
 model Holder { signal: Signal; literal: "traces" | "metrics"; shape: Shape; }
+```
+
+A tag that differs from the variant name is an error. A variant without the tag property compiles
+without a diagnostic and cannot be told apart on the wire, so check each variant by eye.
+
+<!-- probe: union-tag-differs-from-variant-name | expect: error invalid-discriminated-union-variant -->
+```typespec
+namespace Demo;
+
+model Circle { kind: "round"; radius: float64; }
+
+@discriminated(#{ envelope: "none", discriminatorPropertyName: "kind" })
+union Shape { circle: Circle }
+```
+
+<!-- probe: union-variant-without-tag-compiles | expect: ok -->
+```typespec
+namespace Demo;
+
+model Circle { radius: float64; }
+model Square { kind: "square"; side: float64; }
+
+@discriminated(#{ envelope: "none", discriminatorPropertyName: "kind" })
+union Shape { circle: Circle, square: Square }
 ```
 
 ## Decorators and doc comments

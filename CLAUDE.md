@@ -48,8 +48,9 @@ better than you found them.
   registry; with `--nami <checkout>` it also compares the names the skill uses with `ANcpLua/nami`.
 - CI runs a skill's verifier only when that skill's folder or `.github/workflows/verify.yml` changed,
   and all of them every Monday. The Monday run also fails when a pinned package version is no longer
-  the newest stable one in its registry (`scripts/check_pinned_versions.py`: MSTest on nuget.org, the
-  TypeSpec compiler on npm): recheck the skill against the new version, then raise the pin. `gh workflow run verify.yml` runs all of them on demand, for example
+  the newest stable one on nuget.org (`scripts/check_pinned_versions.py`, MSTest for now): recheck the
+  skill against the new version, then raise the pin. `nami-typespec` follows nami instead of npm: its
+  verifier fails when nami pins another TypeSpec version than the skill was checked with. `gh workflow run verify.yml` runs all of them on demand, for example
   after raising the pinned SDK.
 - To learn whether a skill improves results, add cases to `evals/<skill>.json` and run
   `python3 scripts/ab_eval.py <skill>` (arm A without the plugin, arm B with it, graded by Release builds

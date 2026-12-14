@@ -122,6 +122,7 @@ def run_probe(probe: dict, modules: Path, work: Path) -> str | None:
     folder = work / "probes" / name
     folder.mkdir(parents=True)
     for file_name, content in probe["files"].items():
+        (folder / file_name).parent.mkdir(parents=True, exist_ok=True)  # a probe may hold a small package in a subfolder
         (folder / file_name).write_text(content, encoding="utf-8")
     (folder / "node_modules").symlink_to(modules, target_is_directory=True)
     expect = clauses.get("expect", ["ok"])[0]
@@ -191,15 +192,15 @@ def check_shape(problems: list[str], pinned: str) -> None:
                 fail(problems, f"{doc.name}: link to #{anchor} matches no heading")
 
 
-def check_nami(nami: Path, problems: list[str], pinned: str) -> None:
-    """Everything the skill names in the nami repository still exists there, and nami pins the version we checked."""
+def check_nami(nami: Path, problems: list[str], version: str) -> None:
+    """Everything the skill names in the nami repository still exists there, and nami pins the version being verified."""
     if not (nami / "contracts" / "package.json").is_file():
         fail(problems, f"--nami {nami}: no contracts/package.json there")
         return
     package = json.loads((nami / "contracts" / "package.json").read_text(encoding="utf-8"))
     theirs = {**package.get("dependencies", {}), **package.get("devDependencies", {})}.get("@typespec/compiler", "")
-    if theirs.lstrip("^~") != pinned:
-        fail(problems, f"nami pins @typespec/compiler {theirs}, this skill was checked with {pinned}: run the verifier with --typespec {theirs.lstrip('^~')}, update what fails, raise the pin")
+    if theirs.lstrip("^~") != version:
+        fail(problems, f"nami pins @typespec/compiler {theirs}, this run verifies {version}: run the verifier with --typespec {theirs.lstrip('^~')}, update what fails, raise the pin")
     scripts = set(package.get("scripts", {}))
     mise = (nami / "mise.toml").read_text(encoding="utf-8") if (nami / "mise.toml").is_file() else ""
     seen: set[str] = set()
@@ -241,7 +242,7 @@ def main() -> int:
         fail(problems, f"probe name {name} is used more than once")
     check_shape(problems, pinned)
     if args.nami:
-        check_nami(args.nami.resolve(), problems, pinned)
+        check_nami(args.nami.resolve(), problems, version)
 
     selected = [probe for probe in probes if not args.only or args.only in probe["clauses"]["name"][0]]
     work = Path(tempfile.mkdtemp(prefix="nami-typespec-verify-"))

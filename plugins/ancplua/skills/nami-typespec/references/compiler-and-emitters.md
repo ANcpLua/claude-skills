@@ -1,10 +1,11 @@
 # Compiler and emitter behaviour that changes between releases
 
 What follows is behaviour of `@typespec/compiler` and of the stock JSON Schema and OpenAPI emitters
-that nami's emitters, lint rules and scripts rely on. Each statement has a probe that
-`scripts/verify.py` runs against the pinned release. A probe that fails on a newer release marks a
-statement here, and usually a workaround in nami, that needs another look. `check.mjs` blocks call
-the compiler API and are run with bun; they double as usage examples.
+that nami's emitters, lint rules and scripts rely on. A statement here is followed by the probe
+that `scripts/verify.py` runs against the pinned release; "In nami" names the code that depends on
+it. A probe that fails on a newer release marks a statement, and often a workaround in nami, that
+needs another look. `check.mjs` blocks call the compiler API and are run with bun; they double as
+usage examples.
 
 ## Contents
 
@@ -19,8 +20,60 @@ the compiler API and are run with bun; they double as usage examples.
 
 Experimental syntax is switched on per package with `features:` in `tspconfig.yaml`, and only a
 config of `kind: project` may carry it. A library's own `tspconfig.yaml` enables a flag for the
-library's `.tsp` files when the library is imported as a package, so a contract can use an emitter's
-`auto dec` declarations without listing the flag itself.
+library's `.tsp` files when the library is imported as a package folder, so a contract can use an
+emitter's `auto dec` declarations without listing the flag itself. Imported by the path of its
+`.tsp` file, the same library loses its flags. In nami: `contracts/main.tsp` imports
+`contracts/emitters/csharp` and `contracts/emitters/ts-types` as folders for this reason.
+
+<!-- probe: library-flags-by-package-import | files: main.tsp, mylib/package.json, mylib/tspconfig.yaml, mylib/lib/main.tsp | expect: ok -->
+```typespec
+import "./mylib";
+
+namespace App;
+
+@MyLib.brand("x")
+scalar TraceId extends string;
+```
+```json
+{ "name": "my-lib", "version": "1.0.0", "type": "module", "exports": { ".": { "typespec": "./lib/main.tsp" } } }
+```
+```yaml
+kind: project
+features:
+  - auto-decorators
+```
+```typespec
+using TypeSpec.Reflection;
+
+namespace MyLib;
+
+auto dec brand(target: Scalar, label: valueof string);
+```
+
+<!-- probe: library-flags-lost-by-file-import | files: main.tsp, mylib/package.json, mylib/tspconfig.yaml, mylib/lib/main.tsp | expect: error auto-decorator-disabled -->
+```typespec
+import "./mylib/lib/main.tsp";
+
+namespace App;
+
+@MyLib.brand("x")
+scalar TraceId extends string;
+```
+```json
+{ "name": "my-lib", "version": "1.0.0", "type": "module", "exports": { ".": { "typespec": "./lib/main.tsp" } } }
+```
+```yaml
+kind: project
+features:
+  - auto-decorators
+```
+```typespec
+using TypeSpec.Reflection;
+
+namespace MyLib;
+
+auto dec brand(target: Scalar, label: valueof string);
+```
 
 <!-- probe: features-need-kind-project | files: main.tsp, tspconfig.yaml | expect: error config-project-only-option -->
 ```typespec
@@ -56,8 +109,9 @@ assert.deepEqual([...compilerFeatureNames].sort(), [
 
 `compile()` alone never reads `tspconfig.yaml`, so flags, emitters and linter rules are missing and
 flagged syntax fails. `resolveCompilerOptions` loads the config found from `cwd`; pass its result on.
-A `kind: project` file is found by location: the CLI's `--config` refuses one
-(`config-project-not-as-cli-config`).
+A `kind: project` file is found by location and refused when named, by `configPath` here or by
+`--config` on the command line. In nami: `contracts/scripts/check-suppressions.mjs` and
+`contracts/agent-control/src/query.ts` compile this way.
 
 <!-- probe: compile-alone-reads-no-config | files: main.tsp, tspconfig.yaml, check.mjs | expect: run -->
 ```typespec
@@ -88,6 +142,13 @@ assert.ok(bare.diagnostics.some((d) => d.code === "auto-decorator-disabled"));
 const [options, configDiagnostics] = await resolveCompilerOptions(NodeHost, { cwd: import.meta.dirname, entrypoint });
 const program = await compile(NodeHost, entrypoint, { ...options, noEmit: true });
 assert.deepEqual([...configDiagnostics, ...program.diagnostics].map((d) => d.code), []);
+
+const named = await resolveCompilerOptions(NodeHost, {
+  cwd: import.meta.dirname,
+  entrypoint,
+  configPath: join(import.meta.dirname, "tspconfig.yaml"),
+});
+assert.deepEqual(named[1].map((d) => d.code), ["config-project-not-as-cli-config"]);
 ```
 
 ## Decorators: extern, auto, internal option models
@@ -145,7 +206,7 @@ probe below pins what an emitter reads back:
 
 - The stored value is a record keyed by parameter name; a rest parameter becomes an array and a
   decorator without parameters stores `{}`. Renaming a parameter in `.tsp` therefore changes the key
-  the emitter reads.
+  the emitter reads. In nami: `contracts/emitters/csharp/src/decorators.ts` types those records.
 - `getAutoDecoratorTargets` returns a map from target to value, not a set.
 - A second `@@` augment replaces the whole record without a diagnostic; the same decorator written
   twice inline warns with `duplicate-decorator`.
@@ -179,7 +240,7 @@ features:
 ```js
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { NodeHost, compile, getAutoDecoratorTargets, getAutoDecoratorValue, hasAutoDecorator, resolveCompilerOptions, setAutoDecorator } from "@typespec/compiler";
+import { NodeHost, compile, createTypeSpecLibrary, getAutoDecoratorTargets, getAutoDecoratorValue, hasAutoDecorator, resolveCompilerOptions, setAutoDecorator } from "@typespec/compiler";
 
 const entrypoint = join(import.meta.dirname, "main.tsp");
 const [options] = await resolveCompilerOptions(NodeHost, { cwd: import.meta.dirname, entrypoint });
@@ -197,6 +258,8 @@ assert.deepEqual(targets.get(other), { label: "second", tags: [] });
 assert.ok(hasAutoDecorator(program, "Demo.flagged", trace));
 assert.deepEqual(getAutoDecoratorValue(program, "Demo.flagged", trace), {});
 assert.equal(program.stateMap(Symbol.for("dec:Demo.brand")).get(trace), targets.get(trace));
+const library = createTypeSpecLibrary({ name: "demo-lib", diagnostics: {} });
+assert.notEqual(library.createStateSymbol("brand"), Symbol.for("dec:Demo.brand"));
 
 setAutoDecorator(program, "Demo.brand", trace, { label: "rewritten" });
 assert.deepEqual(getAutoDecoratorValue(program, "Demo.brand", trace), { label: "rewritten" });
@@ -228,8 +291,9 @@ features:
 ```
 
 `internal model` needs no flag. It types an option bag that callers fill with a `#{ ... }` value,
-and code outside its package cannot name it (nami's contract gets `invalid-ref` when it tries).
-Inside the package it is an ordinary model: `navigateProgram` and `namespace.models` still list it.
+and code outside its package cannot name it. Inside the package it is an ordinary model:
+`navigateProgram` and `namespace.models` still list it. In nami: the option models of
+`contracts/emitters/csharp/lib/main.tsp`.
 
 <!-- probe: internal-option-model | expect: ok -->
 ```typespec
@@ -240,6 +304,23 @@ internal model TableOptions { name: string; }
 const spans: TableOptions = #{ name: "spans" };
 ```
 
+<!-- probe: internal-model-across-packages | files: main.tsp, mylib/package.json, mylib/lib/main.tsp | expect: error invalid-ref -->
+```typespec
+import "./mylib";
+
+namespace App;
+
+model Uses { options: MyLib.Options; }
+```
+```json
+{ "name": "my-lib", "version": "1.0.0", "type": "module", "exports": { ".": { "typespec": "./lib/main.tsp" } } }
+```
+```typespec
+namespace MyLib;
+
+internal model Options { name: string; }
+```
+
 ## Documentation and suppressions in a lint rule
 
 `getDocData` says where a doc text came from. A doc comment and `@doc` sit inside the declaration's
@@ -247,6 +328,7 @@ syntax node; an `@@doc(Target, ...)` augment sits outside it. A rule that report
 `sourceTarget` therefore reports outside the declaration for an augment, and a `#suppress` written
 on the declaration no longer covers it. Report on `sourceTarget` only when it lies inside the
 declaration, else on the declaration. A scalar does not inherit the documentation of its base.
+In nami: `contracts/emitters/nami-lint/src/rules/confusable-identity-documented.ts`.
 
 <!-- probe: doc-source-target | files: main.tsp, check.mjs | expect: run -->
 ```typespec
@@ -304,7 +386,9 @@ model Bar is Box<Ref>;
 
 `navigateProgram` visits every type. `namespace.models` lists only declarations made at namespace
 level, so a rule or emitter that loops over it misses a model declared inline, which the
-`declaration-expressions` flag allows ([experimental-syntax.md](experimental-syntax.md)).
+`declaration-expressions` flag allows ([experimental-syntax.md](experimental-syntax.md)). In nami:
+the lint library walks `namespace.models` (`contracts/emitters/nami-lint/src/contract.ts`), which
+is one reason that flag is off there.
 
 <!-- probe: inline-model-and-walkers | files: main.tsp, tspconfig.yaml, check.mjs | expect: run -->
 ```typespec
@@ -339,7 +423,8 @@ assert.equal(visited.get("InlineDetail"), true);
 
 The built-in integers form a chain, `int32` extends `int64`. Code that asks "is this 64-bit?" by
 looking for `int64` among the base scalars therefore answers yes for `int32` and `safeint`. Stop at
-the first scalar for which `program.checker.isStdType` is true and compare its name.
+the first scalar for which `program.checker.isStdType` is true and compare its name. In nami:
+`contracts/emitters/csharp/src/type-map.ts` and `contracts/emitters/csharp/src/exact-schema.ts`.
 
 <!-- probe: integer-scalar-chain | files: main.tsp, check.mjs | expect: run -->
 ```typespec
@@ -406,15 +491,15 @@ using JsonSchema;
 namespace Demo;
 
 @encode(string)
-scalar DurationNs extends int64;
+scalar Nanos extends int64;
 
-scalar Derived extends DurationNs;
+scalar Derived extends Nanos;
 
 model Other { id: string; }
 
 model Row {
   @encode(string) onProperty?: int64 = 9007199254740993;
-  onScalar?: DurationNs = 42;
+  onScalar?: Nanos = 42;
   @encode(string) nullable?: int64 | null = 7;
   derived?: Derived = 5;
   @encodedName("application/json", "span_count") spanCount: int32;

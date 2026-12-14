@@ -78,7 +78,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - name: Compare the pinned MSTest and TypeSpec versions with the newest stable ones on nuget.org and npm
+      - name: Compare the pinned MSTest version with the newest stable one on nuget.org
         run: python3 scripts/check_pinned_versions.py
 
   csharp-15:
