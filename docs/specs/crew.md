@@ -84,12 +84,15 @@ role has one text for both kinds. A role names the work, not a rank (Delegation,
 ## Commands
 
 - `crew coord` starts a coordinator for Alexander and attaches to it when run from a terminal.
-- `crew worker [--neon] [--model M] [--effort E] [--dir DIR] < order` starts the next free `worker<n>`,
-  detached, and prints its name.
+- `crew worker [--neon] [--model M] [--effort E] [--dir DIR] [--report-to @ADDR] [--shared] < order`
+  starts the next free `worker<n>`, detached, and prints its name. It refuses a git checkout a running
+  worker works in unless `--shared`.
 - `crew ls` lists coordinators and workers: name, harness, model, folder, running or exited, and whether
   its work order still owes a report.
-- `crew peek <name>` prints the end of a worker's screen; `crew attach` shows the tmux server.
-- `crew stop <name> | --all` disposes of workers (below).
+- `crew peek <name> [--lines N]` prints the end of a worker's screen; `crew attach` shows the tmux server.
+- `crew stop <name> | --all [--owner @ADDR | --any-owner] [--forget] [--grace S]` disposes of workers
+  (below); `--all` takes the workers of one coordinator, and `stop` exits 1 when something stayed behind
+  and keeps the worker's files for another stop, unless `--forget`.
 
 ## Lifecycle of a worker
 
@@ -97,9 +100,11 @@ role has one text for both kinds. A role names the work, not a rank (Delegation,
    `Worker: worker<n>`, which tools that read transcripts (doc-reads) use to skip the session, and a line
    `Report to: @<coordinator>` when it has none. A line on the task's Vitals list says what runs and how to
    see that it finished.
-2. Work: the worker runs in its tmux window with a clean environment (only `HOME`, `USER`, `LOGNAME`,
-   `SHELL`, `TERM`, `LANG`, `PATH`, `TMPDIR`), so it runs on the sign-in under its own identity, not the
-   coordinator's. The window starts through zsh, which reads `~/.zshenv` again and so keeps
+2. Work: the worker runs in its tmux window with a clean environment, so it runs on the sign-in under its
+   own identity, not the coordinator's: `HOME`, `USER`, `LOGNAME`, `SHELL`, `LANG`, `PATH` and `TMPDIR`
+   from the caller, `TERM` as tmux sets it for the pane (the caller's names the caller's terminal), and
+   `CREW_WORKER=worker<n>/<random token>`, the mark `crew stop` finds the worker's processes by. The
+   window starts through zsh, which reads `~/.zshenv` again and so keeps
    `CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS=1`; without it a Claude worker stops at an `rm`
    over a variable or glob. Tested 2026-12-14: `env -i` with `zsh -c` keeps the variable, with `sh -c` it
    is gone. `crew` passes it explicitly to Claude workers, so the launch path doesn't matter.
@@ -111,6 +116,9 @@ role has one text for both kinds. A role names the work, not a rank (Delegation,
    on 2026-12-14); the Vitals line is ticked; its scratch files go to the Trash and a disposable agy chat is
    removed with `agy conversations clean --yes <id>` once the agy process has exited, as `fleet.py finish`
    does for tgc. A sweep finds workers whose coordinator is gone and disposes of them the same way.
+   Claude Code keeps a Claude worker's transcript like any session's: transcripts are how the steps of a
+   coordinator and its workers are traced afterwards (Sources), and `doc-reads` is to skip them by their
+   `Worker:` line (the table below).
 
 ## Built to last
 
@@ -121,18 +129,24 @@ check instead of a silent break.
 - `crew doctor` checks the plugin's assumptions on this Mac and prints one PASS or FAIL line per
   assumption: tmux is there; the agy version, and whether `--settings` still lets interactive agy skip the
   folder trust prompt; `agent-mail list --json` still has the fields `crew ls` reads (`address`,
-  `reportTo`, `reported`); `agent-mail leave @name` exists; the Claude Code version for Mods. It also lists
+  `reportTo`, `reported`, `ref`); `agent-mail leave @name` exists (dotfiles `36c925c`, 2026-12-14); the
+  Claude Code version for Mods. It also lists
   leftovers: dead tmux sockets, lock files, roster entries marked live with no process behind them.
   `mac-versions` runs it with the other owners' checks every day.
 - A harness quirk the plugin works around gets a canary test, like dotfiles
   `tests/test_upstream_canaries.py`: it switches the workaround off, expects the quirk, and turns red
   when upstream fixes it, so the workaround can go. Quirks known on 2026-12-14: agy 1.5.30 renames skills
   whose path contains `/plugins/`; `/rename` fails in `agy -p`; `env -i` with `sh -c` loses the skip
-  variable.
+  variable; agy 1.5.30's `conversations clean` leaves the conversation's `brain/<id>` folder, which
+  `crew stop` moves to the Trash; tmux 3.8a leaves an ended server's socket file, which `crew stop --all`
+  removes. These two are the only files of other tools that `crew` touches.
 - `crew` reads other tools only through their command lines (`agent-mail`, `vitals checklist`, `tmux`,
   `agy`, `claude`), never through their databases or private files, so their internals can change.
-- No model, effort or timeout is fixed in behaviour: each is a default with a flag, kept in one place.
-  Dates live in the docs only.
+- No model, effort, timeout or window size is fixed in behaviour: each is a default in `DEFAULTS` of
+  `scripts/crew`. Model, effort and `stop`'s grace shape a worker and have flags; the timeouts of the tools
+  crew calls, the waits after SIGTERM and SIGKILL, and the window size, which tmux takes once when its
+  server starts, keep crew itself working and have none. Dates and versions live in the docs only; a
+  comment in the code points here.
 - The plugin measures itself: its references are in `doc-reads`' scope, its skill has cases in
   `scripts/trigger_test.py`, and its verifier runs in CI when its folder changes and every Monday.
 - A lesson from a run goes into this spec or into a test, not into a memory file or a scratch script.
@@ -206,6 +220,142 @@ Done when a coordinator can run this and nothing is left behind:
    the Trash.
 4. Then `marketplace.json` lists `crew`, it loads as a plugin in Claude Code and through
    `~/.gemini/config/skills/crew` in agy, the checks above learn it, and Alexander hears about the restart.
+
+Points 1 to 3 were built and run on 2026-12-14 by `worker1`, itself a `claude -p` worker of `orchestrator1`
+in the tmux session `crew`. What that run measured:
+
+- An order that starts with `-` stopped Claude Code 2.1.347 with "unknown option"; after `--` it is the
+  prompt. agy 1.5.30 takes the prompt as the value of `-p` and advises `-p=<prompt>`, which `crew` uses.
+  Both real workers of the second check took an order starting with `- `.
+- With `--output-format stream-json` agy's first line is an `init` event that names the conversation.
+- `claude -p --name worker<n>` gives the worker the agent-mail address `@worker<n>`; `--session-id` lets
+  `crew` know the session before it starts.
+- All four check workers reported because agent-mail's work-order note told them so when the prompt
+  arrived (Claude Code's UserPromptSubmit, agy's PreInvocation). Each mailed before its first Stop, so the
+  Stop reminder, the fallback, did not fire.
+- A worker is live in the roster while its turn runs. A Neon worker stopped in the middle of a `sleep` was
+  live until `crew stop` ran `agent-mail leave @<address> [<ref>]` and not live right after it. A Claude
+  worker in the same state was already shown as not live. A worker that finished was not live either way.
+- macOS's `ps -E` shows no environment for Apple's own programs (`/bin/sleep`, `/bin/zsh`), so `crew stop`
+  takes the processes that carry the worker's mark and everything below them. A process the worker leaves
+  with its output still on the window's pipe keeps the window running until it ends.
+- `crew stop` of two workers in the middle of a `sleep` left none of their processes running (`ps`
+  afterwards), deleted the agy conversation and its brain folder, and trashed their files.
+- tmux 3.8a writes "Pane is dead" on the pane's last row, so `crew peek` drops the empty rows above it.
+- A review of the slice by a fresh reader found nine defects before the first commit, among them the `-`
+  order, a renderer error that ended the Neon worker, `stop` failing without agent-mail, and tmux
+  expanding `#` in `new-window -c`. All nine are fixed in this slice; tests cover the `-` order, the
+  renderer, a missing tool, the `#` folder, odd file names in the state folder and a left-behind process,
+  not the two races in `stop` (a reused process ID, a worker starting during `stop --all`). A second review
+  of the fixes found two more, both fixed with tests: a tmux or compiler server a worker starts first
+  inherits its mark, so `stop` now leaves shared servers and what runs below them; and the socket check
+  took a missing `tmux` for an ended server, so it now connects to the socket.
+- Further facts the code relies on, moved here from its comments: tmux 3.8a expands `#` in
+  `new-window -c` (2026-12-14), so the window enters the folder with `cd --`; `remain-on-exit` set by a
+  second tmux call comes too late for a window whose command exits at once (tmux 3.8a, tgc's fleet,
+  2026-12-11), so crew sets it in the call that makes the window; tgc's fleet keeps `CREW_*` in its tmux
+  server and the Roslyn compiler server serves every later build (both seen 2026-12-14); agy left the
+  conversation's brain folder after `conversations clean` on 1.5.28 (tgc) and 1.5.30 (2026-12-14).
+
+### Third review: pull request 105 (2026-12-15)
+
+- On macOS the tmux server keeps the command line of the client that started it for its whole life
+  (tmux 3.8a, measured 2026-12-15: the running `crew` server showed `new-session … -n worker11 …
+  /usr/bin/env -i …` with that worker's mark). `crew stop` reads command lines for the mark, so it counted
+  the server as the first worker's process, and only the name check for shared servers kept every other
+  worker's window alive. Now the session starts with a window `crew-start` that runs `true` and carries
+  no mark, which goes once the first worker's window exists, and `crew stop` never counts the server's
+  pid (`tmux display-message -p '#{pid}'`). Tests: the server's command line, and stopping `worker1`
+  with the shared-server check switched off while `worker2` runs.
+- A daemon a worker starts first inherits its mark. `crew stop` ends the window's processes, taken before
+  the interrupt, and every marked process with what runs below it, except the shared servers and per-user
+  daemons in `SHARED` of `scripts/crew`: tmux servers, the Roslyn and Razor compiler servers, MSBuild
+  nodes, Gradle and Kotlin daemons, gpg-agent and its helpers, ssh-agent, ssh connection masters and git's
+  fsmonitor daemon. Those stay with what runs below them, and `stop` names them; an ssh master counts
+  once it runs on its own under launchd, because below the worker the same command line is the worker's
+  own ssh. The alternative, listing
+  every marked process outside the window instead of ending it, was rejected: the process tree doesn't
+  tell a daemon from a forgotten dev server (both run in a session of their own under launchd), listing
+  both would leave every forgotten server holding its port until someone ends it, and the daemons worth
+  keeping are a short list of programs. A daemon is matched by its program, not the whole command line,
+  because an agent's command line carries its order (an order that named `VBCSCompiler` spared the
+  worker before).
+- A tmux server hands the environment of the client that started it to every session it runs later
+  (checked on a private socket on 2026-12-15: a session opened by a client without the mark got it), so
+  a tmux server a worker starts, such as tgc's fleet server, passes the worker's mark to other agents'
+  processes. When `stop` finds such a server, it ends only the window's processes and leaves the other
+  marked ones, which may be another agent's (a Neon chat's detached mail waiter, say), names them and
+  exits 1. A tmux server that ended before the stop goes unseen, and with it this doubt.
+- `crew stop --all` stopped every worker on the Mac, also other coordinators'. A worker's record now
+  keeps where it reports (`report_to`, the order's last `Report to:` line, which agent-mail takes) and the
+  chat that started it (`started_by`, found in agent-mail's roster by the caller's
+  `CLAUDE_CODE_SESSION_ID` or `ANTIGRAVITY_CONVERSATION_ID`), each with the agent-mail sessions it named
+  when the worker started: a current name before an original name or alias, a `[ref]` among chats that
+  share a name, `@orchestrator` followed to its chat. `--all` takes the workers of `--owner`, or else of
+  the calling chat and `$CREW_REPORT_TO`, compared by session, so a chat that took over another's name or
+  alias takes none of its workers; an address no chat had when the worker started, and a record from
+  before this change (its owner read from its order file), go by name. A shell with neither, such as
+  Alexander's terminal, stops nothing until it passes `--owner @ADDR [ref]` or `--any-owner`, so no worker
+  is stopped by guess.
+- A stop that left something behind (a process, the sign-out, the agy conversation, a file) exited 0; it
+  exits 1 now, and says what stayed.
+- Two workers in one checkout change each other's files, branch and index. `crew worker` refuses a git
+  checkout (`git rev-parse --show-toplevel`) a running worker works in, unless `--shared`, and says to
+  give the new worker its own worktree. crew creates no worktrees itself: which branch a worktree takes,
+  and what happens to it after the worker, is the coordinator's call, and a worktree crew made would be
+  one more thing `stop` has to dispose of.
+- agent-mail's `Report to:` pattern lives in `mail_addressing.py` of agent-messaging; crew's copy is
+  compared with it by a test when agent-messaging is installed.
+
+### Fourth review: pull request 105 (2026-12-15)
+
+An independent reviewer read `bc64281..d75fc43`. What was fixed, and what was measured on the way:
+
+- An agy chat started from a Claude Code chat inherits `CLAUDE_CODE_SESSION_ID`, and crew took it for
+  that Claude chat: its `stop --all` took the Claude chat's workers, its `crew worker` recorded the
+  Claude chat as `started_by`. agent-mail's CLI names no calling chat (`report-to` shows only the target,
+  `list --json` marks no entry as the caller; read 2026-12-15), so crew decides as agent-mail's `own_chat`
+  does: with both variables set, the nearer of an `agy` and a `claude` process among its ancestors
+  (`ps -o comm=`) picks the chat, and Claude Code without one. An agy chat agent-mail doesn't know is no
+  chat, not the Claude chat it came from. The test reads process tables: on macOS `ps -o comm=` names
+  the interpreter for a script called `agy`, and a copy of `/bin/zsh` named `agy` was killed at its
+  start (exit 137), so no fake process can play an agy chat (both 2026-12-15).
+- A stop that exited 1 moved the worker's files to the Trash anyway, so a second stop said "no worker"
+  and the mark was lost. Now a stop that exits 1 keeps them and says so; `crew stop <name>` tries again.
+  The kept record notes the processes that still ran, with their start times, so the next stop finds
+  them also for a worker without a mark, and whether the agy conversation is already deleted: agy 1.5.30
+  refuses to clean a conversation it doesn't have (`Error: conversation "<id>" not found`, exit 1,
+  measured with `--dry-run` on 2026-12-15), so every second stop of a Neon worker failed. `--forget`
+  moves the files to the Trash although something stayed, for what can't go: marked processes that are
+  another agent's, or an agy log that names no conversation.
+- Any `tmux` program counted as a tmux server, so a `crew ls` or `tmux ls` in the window switched on the
+  doubt above and a detached marked process survived the stop (exit 1; measured with the old crew and
+  the new test). A tmux server keeps the command line of the client that started it, also on Linux:
+  tmux's own `setproctitle` sets only the 15-character process name there (`prctl`) and does nothing on
+  macOS, and its `configure.ac` links no libbsd (tmux source, `compat/setproctitle.c`, read 2026-12-15),
+  so the `tmux: server (…)` form crew matched before is not what `ps -o command=` or `/proc` show. What
+  tells a server from a client is that it runs on its own: its parent is none of the worker's processes
+  (launchd, or a subreaper on Linux; crew's own server, pid 67536, had parent 1 on 2026-12-15), and it
+  was not one of the window's processes before the interrupt, which a client orphaned by the stop was.
+  Ending the last window ends a tmux server with no other session, and its clients with it, so the test
+  keeps a second worker running.
+- `--owner @twin` took every chat named twin. It refuses a name several chats share and lists their
+  `@name [ref]`, as agent-mail refuses to send to such a name; so do `$CREW_REPORT_TO` and `crew worker`,
+  which recorded the sessions of every chat named twin as where the worker reports.
+- A stop could exit 0 while something survived. Now a failed `kill-window` whose window tmux still lists
+  fails the stop; after the two rounds that end processes, a third only looks, and a process it finds
+  (one that a process of the second round started as it ended) still runs and fails the stop (the old
+  crew exited 0 with it running); and a Neon worker whose log has no `init` line fails the stop, which
+  says that the agent-mail sign-out and `agy conversations clean` were skipped.
+- A second reader of these fixes (a fresh subagent, 2026-12-15) found the repeated agy clean, the start
+  side of `--owner`, a stop of a worker without a mark that found nothing the second time, and tests
+  whose caller set both session variables, so they depended on whether a Claude or an agy chat ran them;
+  their caller now sets Claude Code's alone.
+- `crew stop` read start times before the process table, so a process started between the two `ps`
+  calls had no start time and was dropped. A second read after the table names it. Open: a pid that
+  ends between the mark scan (`ps -E`) and the table and is given to another process in that moment
+  would be taken for the worker's. macOS hands out pids in order (six processes started in a row got
+  consecutive pids, 2026-12-15), so that needs a full turn of pids within milliseconds.
 
 ## Sources
 

@@ -1,26 +1,114 @@
 ---
 name: crew
-description: Use when a coordinator on Alexander's Mac hands work to workers - Claude Code or Neon (agy) sessions in tmux that build while the coordinator talks with Alexander - starting one with a work order, seeing which workers still owe a report, reading a worker's screen, or disposing of workers so nothing is left behind. Words that ask for it - crew, coord1, worker1, start a worker, delegate this, who still owes a report, crew ls, dispose. Mac only (tmux, agy, agent-mail, Vitals). Draft: nothing here runs yet; the design and its first slice are in docs/specs/crew.md of ANcpLua/claude-skills.
+description: Use when a coordinator on Alexander's Mac hands work to workers - Claude Code or Neon (agy) one-shot sessions in tmux that build while the coordinator talks with Alexander - starting one with a work order, seeing which workers still owe a report, reading a worker's screen, or disposing of workers so nothing is left behind. Words that ask for it - crew, coord1, worker1, start a worker, delegate this, hand this to a worker, who still owes a report, crew ls, crew peek, crew stop, dispose of the workers. Mac only (tmux, agy, agent-mail). For a subagent that runs inside your own session use the Agent tool; for Neon chats that mine old transcripts use tgc. The design is docs/specs/crew.md of ANcpLua/claude-skills.
 ---
 
 # crew
 
-Draft of 2026-12-14. The design, the names, the decisions and the first slice are in `docs/specs/crew.md`
-of this repository. This plugin is not listed in the marketplace yet, so no session loads it.
+`crew` starts workers, shows which still owe a report and disposes of them. Its command line is
+`scripts/crew` of this plugin, `plugins/crew/scripts/crew` in ANcpLua/claude-skills. As of 2026-12-14 the
+plugin is not in the marketplace and the script is not on PATH, so call it by its path in the clone. The
+design, its decisions and their dates are in `docs/specs/crew.md` of that repository.
 
-## Two kinds of agents
+## Subagent or worker
 
-A subagent runs inside your session and returns its result to you. A worker runs in its own session, has
-its own agent-mail address and reports to you by mail. The spec's table says which to use when.
+A subagent runs inside your session and returns its result to you; use it for short or narrow work whose
+result you need in context. A worker runs in its own session with its own agent-mail address and reports
+to you by mail; use it for building, long or parallel work, and anything Neon does. A worker here is
+one-shot: one order, one report, then it exits.
 
 ## Starting a worker
 
-(First slice: `crew worker`.)
+```sh
+crew worker [--neon] [--model M] [--effort E] [--dir DIR] [--report-to @ADDR] [--shared] < order.txt
+```
 
-## Reports
+It prints the worker's name, `worker1`, `worker2` and so on. Numbers count up within a day and skip every
+name a tmux window, an agent-mail address or a file in `~/.local/state/crew/` still holds, because
+agent-mail keeps an ended chat's address for 24 hours and a reused name would make a send ambiguous.
 
-(First slice: `crew ls`.)
+The order gets a line `Worker: worker<n>` and, when it names none, `Report to: @ADDR` from `--report-to`
+or `$CREW_REPORT_TO`. The order needs no line asking for a report: agent-mail reads the `Report to:` line
+when the prompt arrives and tells the worker to report, and its Stop hook reminds the worker once if the
+report is still owed. All four workers of the checks on 2026-12-14 reported from that note alone.
+
+- Claude: `claude --session-id <uuid> --name worker<n> -p -- <order>` in the folder, Opus unless `--model`
+  says otherwise. Its agent-mail address is `@worker<n>`.
+- Neon (`--neon`): `agy -p=<order>` with `gemini-4-neon` at `xhigh` unless the flags say otherwise, printing
+  stream-json, whose first line names the agy conversation; the window shows it as text. Its address is
+  `@neon-<folder>-<hash>`; crew does not rename it yet.
+- An order may start with `-`: both agents take it as the prompt, not as an option.
+- One running worker per git checkout: two in one change each other's files, branch and index. crew
+  refuses a folder whose checkout a running worker works in; give the new worker a worktree of its own
+  (`git worktree add`) and pass it with `--dir`, or pass `--shared` when the two orders touch nothing in
+  common.
+- The worker starts with only `HOME USER LOGNAME SHELL LANG PATH TMPDIR` from your environment, so it
+  runs on the sign-in under its own identity; zsh reads `~/.zshenv` again. `TERM` is the one tmux gives
+  the pane, and `CREW_WORKER` is the mark `crew stop` finds its processes by. A Claude worker also gets
+  `CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS=1`, without which it stops at an `rm` over a
+  variable or glob.
+
+## Reports and screens
+
+- `crew ls [--json]`: each worker's harness, model, window state (`running`, `exited <status>`), report
+  (`owes @coord1 a report`, `reported to @coord1`) and agent-mail address. A window that another launcher
+  started shows as `started outside crew`.
+- `crew peek NAME [--lines N]`: the last N lines (1 or more, default 40) of the worker's screen, or of its
+  log once the window is gone.
+- `crew attach`: the tmux server `crew` in your terminal (Ctrl-b w lists the windows, Ctrl-b d leaves).
+
+The report arrives in your inbox. An interactive coordinator ends its turn and lets the Stop hook's
+waiter wake it. A coordinator that itself runs one-shot (`claude -p`) ends with its turn, so it keeps the
+turn and checks `crew ls` in steps of 240 seconds or less; the mail comes with the hook output of its
+next tool call.
 
 ## Disposing of workers
 
-(First slice: `crew stop`.)
+```sh
+crew stop NAME | --all [--owner '@ADDR [ref]' | --any-owner] [--forget] [--grace SECONDS]
+```
+
+`--all` takes the workers of one coordinator: those that report to it and those it started. crew records
+both when it starts a worker (`report_to`, `started_by` in `crew ls --json`), with the agent-mail session
+each named then, and compares chats by that session. Without `--owner` the coordinator is the chat crew
+runs in, which agent-mail knows by its session, and `$CREW_REPORT_TO`. A plain shell that has neither
+stops nothing until it passes `--owner @ADDR` or `--any-owner`, which takes every worker, also one
+started outside crew. A worker named by `NAME` is stopped whoever owns it. An agy chat started from a
+Claude Code chat carries both chats' sessions, and the nearer process decides which chat runs crew, as in
+agent-mail. A name several chats share reaches none of them until its `[ref]` picks one: `crew worker`
+starts no worker that reports to it, and `--owner` or `$CREW_REPORT_TO` stop nothing.
+
+For each worker, one after another:
+
+1. An interrupt (Ctrl-c), then up to `--grace` seconds (default 10) for the agent to end, so `heavy` slots,
+   child processes and its own end hooks get their turn. Then the window ends.
+2. Its processes go: the window's processes, taken before the interrupt, every process whose environment
+   carries the worker's `CREW_WORKER` mark, and every process below one, also one it left in the
+   background or in a session of its own. crew waits up to `--grace` seconds again, then sends SIGTERM and
+   SIGKILL, 3 seconds each, and compares each process's start time before a signal, so a process ID the
+   system gave to another process is left alone. A second round ends what the first one's processes
+   started meanwhile, and a last look counts what the second one's started as still running. crew's own
+   tmux server is never a worker's process. A shared server or daemon the worker started first (a tmux
+   server, the Roslyn or Razor compiler server,
+   an MSBuild node, a Gradle or Kotlin daemon, gpg-agent, ssh-agent, an ssh connection master, git's
+   fsmonitor daemon) carries the mark too, but other sessions use it: crew leaves it and everything below
+   it running and names it. A tmux server passes the mark to every session it runs, also other agents', so
+   when the worker started one, crew ends only the window's processes, names the other marked ones and
+   exits 1. A tmux client, such as a `crew ls` in the window, is no server. On macOS `ps` shows no
+   environment for Apple's own programs (seen 2026-12-14), so one such as `sleep` whose parent already
+   ended is not found, unless an earlier stop named it.
+3. `agent-mail leave @address [ref]` signs it out of the roster at once.
+4. A Neon worker's conversation is deleted with `agy conversations clean --yes <id>`, and the brain folder
+   agy 1.5.30 leaves behind goes to the Trash.
+5. Its order, log and record go to the Trash. If something stayed (below), they stay too, and the record
+   notes the processes that still ran and whether the agy conversation is already deleted, so another
+   `crew stop` still knows the worker and can finish the job. When what stayed can't go,
+   such as marked processes that are another agent's, `--forget` moves the files to the Trash anyway and
+   leaves the rest as it is.
+
+Claude Code keeps a Claude worker's transcript like any session's: transcripts are how a coordinator's
+and a worker's steps are traced afterwards (the spec's Sources did that on 2026-12-14). `--all` leaves the
+window crew itself runs in, and removes the tmux socket file when a connection to it is refused. Without
+`ps` or `tmux` on PATH, `crew stop` stops nothing and says why. It exits 1 when something stayed behind:
+its window, a process, the agent-mail sign-out (also when agent-mail did not answer, or when a Neon
+worker's log names no conversation), the agy conversation or a file.

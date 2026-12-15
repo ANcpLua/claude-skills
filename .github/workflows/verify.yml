@@ -30,6 +30,7 @@ jobs:
       dotnet_package_api: ${{ steps.pick.outputs.dotnet_package_api }}
       tgc: ${{ steps.pick.outputs.tgc }}
       nami_typespec: ${{ steps.pick.outputs.nami_typespec }}
+      crew: ${{ steps.pick.outputs.crew }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -59,6 +60,10 @@ jobs:
             echo "$skill: $run"
             echo "${skill//-/_}=$run" >> "$GITHUB_OUTPUT"
           done
+          run=$all
+          if [ "$run" = false ] && echo "$changed" | grep -q "^plugins/crew/"; then run=true; fi
+          echo "crew: $run"
+          echo "crew=$run" >> "$GITHUB_OUTPUT"
 
   manifests:
     runs-on: ubuntu-latest
@@ -204,3 +209,15 @@ jobs:
           bun-version: 1.4.5
       - name: Compile every probe with the pinned TypeSpec release and compare the skill with nami
         run: python3 scripts/verify.py --nami "$GITHUB_WORKSPACE/nami"
+
+  crew:
+    needs: changes
+    if: needs.changes.outputs.crew == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Install tmux and zsh, which crew drives
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq tmux zsh
+      - name: Run crew's tests, the tmux one against fake claude, agy and agent-mail
+        run: python3 -B -m unittest discover -s plugins/crew/tests -v
