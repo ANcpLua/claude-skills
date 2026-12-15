@@ -13,8 +13,11 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def plugins(root: Path = ROOT) -> list[str]:
-    """Every folder in plugins/ that holds a .claude-plugin/plugin.json, by name."""
-    return sorted(manifest.parents[1].name for manifest in (root / "plugins").glob("*/.claude-plugin/plugin.json"))
+    """Every folder in plugins/, by name. Claude Code loads a plugin folder without a .claude-plugin/plugin.json
+    (`claude plugin validate` passed one, CLI 2.1.347, 2026-12-15), so a folder counts without it and
+    check_skills.py asks for the manifest instead of skipping the folder."""
+    folder = root / "plugins"
+    return sorted(path.name for path in folder.iterdir() if path.is_dir() and not path.name.startswith(".")) if folder.is_dir() else []
 
 
 def skill_folders(root: Path = ROOT) -> list[Path]:
