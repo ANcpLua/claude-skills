@@ -42,22 +42,32 @@ to 5), and why. Keep it in step with `fleet.py` and `verify.py`.
 - **tmux, not terminal windows:** `capture-pane` lets the orchestrating session read every chat's screen; Ghostty's
   and Terminal's AppleScript can open windows and type, not read. The fleet has its own tmux server (`-L tgc`,
   no config file), so Alexander's tmux and any `~/.tmux.conf` stay out. To watch:
-  `tmux -L tgc attach -t RUN`, then Ctrl-b w lists the chats.
-- **Each window runs** `agy --dangerously-skip-permissions --model gemini-4-neon --effort xhigh -i "<prompt>"`. With
+  `tmux -L tgc attach -t RUN`, then Ctrl-b w lists the chats. Server, windows, environment and stop are
+  `tmux_core.py`, the module crew's workers run on, kept as a copy in this folder since 2026-12-15 (the
+  repository's `docs/specs/crew.md`, One tmux core). A new server starts with a window `tgc-start` that runs
+  `true` and goes once the first chat's window exists: on macOS a tmux server keeps the command line of the client
+  that started it, and before, that was the first chat's.
+- **Each window runs** `agy --dangerously-skip-permissions --model gemini-4-neon --effort xhigh -i "<prompt>"`, from
+  `zsh -c`, which enters the chat's folder with `cd --` (tmux expands `#` in `new-window -c`). With
   `-i` the prompt is turn 1, which fires agy's session hook so the chat registers in agent-mail and its idle waiter
   can wake it for mail later (measured agy 1.5.28, 2026-12-11: a chat started without a turn registered nothing).
   Verify registration with `agent-mail list` or `python3 -B fleet.py peek RUN --brief`.
-- **Environment:** the window drops the caller's `CLAUDE*` and `ANTIGRAVITY*` variables, which carry the calling
-  chat's messaging socket and identity, and the Gemini, Google and Anthropic API keys, so agy stays on the sign-in.
-  It is stripped again inside the window because a tmux server started earlier keeps the environment it started
-  with. `verify.py` plants all of these and checks that none arrives.
+- **Environment:** the window starts with `env -i` and takes only the core's allowlist from the caller (`HOME USER
+  LOGNAME SHELL LANG PATH TMPDIR`), `TERM` from tmux and its own mark `TGC_CHAT=<run>/<name>/<token>`; zsh reads
+  `~/.zshenv` again. So the caller's `CLAUDE*` and `ANTIGRAVITY*` variables (the calling chat's messaging socket and
+  identity), the Gemini, Google and Anthropic API keys and a crew worker's `CREW_WORKER` stay out, and agy stays on
+  the sign-in. `env -i` also keeps out what a tmux server started earlier holds from its own start. Until
+  2026-12-15 the window dropped a list of names instead, which let `CREW_WORKER` through when a crew worker ran
+  tgc. `tmux` itself runs with the allowlist, so a server the fleet starts holds no identity or mark for later
+  sessions. `verify.py` plants all of these and checks that none arrives.
 - **Trust question:** `prepare` picks each chat's starting folder by exact match against `trustedWorkspaces` in
   `~/.gemini/antigravity-cli/settings.json` (climbing to the nearest trusted parent, else `$HOME`) and prints
   `starts in <workspace>` for every chat. After `start`, run `python3 -B fleet.py peek RUN --brief` (or
   `peek RUN NAME`) to verify no window sits at `"Do you trust the contents of this project?"`. Measured
   (agy 1.5.28, 2026-12-11): `--dangerously-skip-permissions` did not skip that prompt outside `trustedWorkspaces`,
   and agy compared paths exactly (a lowercase `.../riderprojects/vitals` entry left an eval chat at the prompt).
-- **A chat that exits** keeps its window (`remain-on-exit`, set in the same tmux call as the window; measured
+- **A chat that exits** keeps its window (`remain-on-exit`, set in the same tmux call as the window by
+  `open_window` of `tmux_core.py`; measured
   tmux 3.8a, 2026-12-11: set by a second call, a chat that exits at once takes the window and its session with it).
   tmux's exit notice scrolls the screen by one line, so `peek` reads some history too. Running `start` again restarts
   such a chat when it left no `work/report.md`, on `restart.md`: its prompt with a note after the first paragraph that
@@ -76,6 +86,16 @@ to 5), and why. Keep it in step with `fleet.py` and `verify.py`.
   ignored case and read `_` as `-`, and `agy conversations clean` left `brain/<id>` behind. A review on 2026-12-11
   showed in a temporary home that a tampered `meta.json` sent any folder to the Trash; `verify.py` now plants such a
   file, a dirty tmux server and look-alike conversations.
+- **What a chat leaves running:** `finish` ends each window at once (no interrupt, as `kill-session` did before
+  2026-12-15), gives its processes 3 s, then ends every process that carries the chat's mark, also one in a session
+  of its own such as a waiter or a server the chat started; shared servers and daemons (the Roslyn compiler server,
+  MSBuild nodes, gpg-agent and the rest of `SHARED` in `tmux_core.py`) stay. The token comes from `prepare`, in
+  `meta.json`. When a process stays, `finish` names it, exits 1 and keeps the agy conversations and the run folder;
+  `finish` again takes up what is left once it can end it. A tmux server a chat started keeps the chat's other marked
+  processes in doubt (it hands the mark to whatever it runs, crew's rule in `tmux_core.py`), so that server is ended
+  first. The socket follows `TMUX_TMPDIR` when the caller sets it, as `scripts/tgc_eval.py` does to keep an eval's
+  fleet in its throwaway root. Then it removes the socket file a server with no session left leaves behind
+  (tmux 3.8a). `verify.py` has the fake agy leave such a process and checks that `finish` ends it.
 - **Size and usage:** one chat per transcript. Before `start`, check `agy usage` (`start` prints it as
   `Gemini left: ...` before opening windows) and `tmux ls` on both the default and the `tgc` socket
   (`tmux -L tgc ls`): run one fleet at a time, and send fewer transcripts when the five-hour limit is low. Measured

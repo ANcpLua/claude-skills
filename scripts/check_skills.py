@@ -11,6 +11,10 @@ without the brackets, while Claude Code read the full text from the file.
 It goes through every plugin in plugins/ (scripts/repo_plugins.py): each needs an entry in the marketplace,
 or nothing loads it, and a skill's name is unique across plugins, because the Mac links all of them side by
 side into ~/.claude/skills.
+
+A file two skill folders share is kept as a byte-identical copy in each (COPIES), so that every folder still
+works as a plain directory copy; the check fails when the copies differ, one is missing, or a copy turns up
+that COPIES doesn't list.
 """
 import json
 import re
@@ -22,6 +26,11 @@ from repo_plugins import plugins, skill_folders
 
 ROOT = Path(__file__).resolve().parents[1]
 ALLOWED = {"name", "description", "license", "compatibility", "metadata", "allowed-tools"}
+# File name -> every copy of it. The tmux core of crew's workers and tgc's fleet since 2026-12-15
+# (docs/specs/crew.md, One tmux core).
+COPIES = {
+    "tmux_core.py": ("plugins/crew/skills/crew/scripts/tmux_core.py", "plugins/ancplua/skills/tgc/tmux_core.py"),
+}
 
 
 def frontmatter(path: Path) -> dict[str, str]:
@@ -47,6 +56,29 @@ def text(value: str) -> str:
     if value[:1] in {">", "|"}:
         value = value[1:].lstrip("-+")
     return " ".join(value.split())
+
+
+def copy_problems(root: Path) -> list[str]:
+    """What keeps the copies in COPIES from being one file: a copy that differs, one that is a link (a plain copy of
+    its folder would lose it), one that is missing, and one anywhere in the repository that COPIES doesn't list. A
+    repository without any file of that name has nothing to keep in step."""
+    problems = []
+    for name, paths in COPIES.items():
+        found = sorted(str(f.relative_to(root)) for f in root.rglob(name)
+                       if ".git" not in f.relative_to(root).parts and (f.is_file() or f.is_symlink()))
+        if not found:
+            continue
+        present = [path for path in paths if (root / path).is_file()]
+        problems += [f"{path}: missing; {name} is kept as a copy in {len(paths)} skill folders (COPIES)"
+                     for path in paths if path not in present]
+        problems += [f"{path}: a link; {name} is kept as a plain copy, so its folder works copied alone"
+                     for path in paths if (root / path).is_symlink()]
+        problems += [f"{other}: a copy of {name} that COPIES doesn't list, so nothing keeps it in step"
+                     for other in found if other not in paths]
+        if len({(root / path).read_bytes() for path in present}) > 1:
+            problems.append(f"{name} differs between {' and '.join(present)}; change one, copy it over the others "
+                            f"and run the tests of each folder")
+    return problems
 
 
 def main() -> int:
@@ -85,6 +117,7 @@ def main() -> int:
             problems.append(f"{where}: description has {len(description)} characters; 1 to 1,024 allowed")
         if "<" in description or ">" in description:
             problems.append(f"{where}: description contains < or >, which claude.ai removes as an XML tag")
+    problems += copy_problems(ROOT)
     for problem in problems:
         print(problem)
     print(f"{len(skills)} skills in {len(names)} plugins checked, {len(problems)} problem(s)")
