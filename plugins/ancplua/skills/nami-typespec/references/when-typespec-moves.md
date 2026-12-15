@@ -17,8 +17,7 @@ A release arrives as a Renovate pull request that raises the `@typespec` version
 `contracts/package.json`, or through nami's updater (`mise run typespec:check`,
 `mise run typespec:update`; `contracts/README.md` describes it, `contracts/typespec-packages.json`
 is its policy). The updater does three things a Renovate pull request does not: it writes the exact
-compiler version into the two workspace packages (`contracts/agent-control/package.json`,
-`contracts/emitters/nami-lint/package.json`), it rewrites `contracts/typespec-api-reference.json`,
+compiler version into the workspace package (`contracts/emitters/nami-lint/package.json`), it rewrites `contracts/typespec-api-reference.json`,
 and it checks that the generated files stay the same, rolling everything back when they would not.
 A release that changes generated output therefore cannot be applied by the updater alone.
 
@@ -38,7 +37,7 @@ When `bun run compile` fails on the new version, or its output changes:
    typed under `contracts/node_modules/@typespec/compiler/dist`, the language's own declarations are
    `.tsp` files under `lib/` beside it. Add a probe for what you learn.
 4. Fix nami on the upgrade branch: exact versions in `contracts/package.json` and the compiler
-   version in the two workspace packages, `bun install`, then the loop of the skill. A changed
+   version in the workspace package, `bun install`, then the loop of the skill. A changed
    generated file is a change of the contract to review and commit, not noise.
 5. Once the regenerated files are on disk, `mise run typespec:update` can write
    `contracts/typespec-api-reference.json`, because its parity check then passes (read from

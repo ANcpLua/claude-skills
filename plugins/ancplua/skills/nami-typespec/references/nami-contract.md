@@ -38,7 +38,7 @@ contracts/*.tsp + contracts/emit-config.tsp
 | Stage | What it does |
 | --- | --- |
 | `bun run format:check` | fails on a `.tsp` file the formatter would change |
-| `tsc -b` | builds the emitters, the lint library and agent-control in project-reference order |
+| `tsc -b` | builds the emitters and the lint library in project-reference order |
 | `bun test` | unit tests of `contracts/scripts/lib/` and the lint rules; the rule tests load the built `dist/`, so they test the last build |
 | `contracts/scripts/check-suppressions.mjs` | compiles with the full ruleset, runs every emitter against a host that discards the output, and judges every `#suppress` |
 | `contracts/scripts/clean-generated.mjs` | deletes all generated output it owns |
@@ -61,7 +61,6 @@ the `.tsp` or the emitter.
 | `contracts/api/routes.tsp` | the HTTP surface, which is one health route |
 | `contracts/emitters/csharp/`, `contracts/emitters/ts-types/` | the two in-repo emitters; decorators and their option models are declared in each `lib/main.tsp` |
 | `contracts/emitters/nami-lint/` | the lint library; names and exceptions in `contracts/emitters/nami-lint/src/policy.ts` |
-| `contracts/agent-control/` | the type info provider and the code-fix planner behind `mise agent` |
 | `contracts/scripts/` | the post-processing and checking scripts |
 | `contracts/generated/` | manifests the emitters write for the scripts; generated, in git |
 | `docs/typespec.md` | nami's own TypeSpec guide: status of each experimental flag in nami, what the current release changed for nami, the emitter hazards, a recipe for a scratch compile |
@@ -80,8 +79,7 @@ repository-wide lock; a second caller gets `VERIFICATION BUSY` and exit 2.
 | `mise run contracts:verify` | the generated files on disk are what the contract produces: it generates twice, compares, and restores the files it found. `./eng/build.sh Contracts` is the variant that keeps the new output. |
 | `bun run test:lint` in `contracts/` | the lint rules' tests |
 | `bun run lint:suppressions` in `contracts/` | lists every suppression with its state; `bun scripts/check-suppressions.mjs --fix` deletes the unused ones |
-| `mise agent -- prepare`, then `mise agent -- type-info <Namespace.Model.property>` | what the contract computes for one property, such as its wire name; answers for model properties under `Nami.Api.Contracts` only |
-| `mise agent -- codefixes`, `mise agent -- tsp-plan <entry> <code> <fix>` | lists and plans lint code fixes. On 2026-12-14 the planner accepted one pair only: `@ancplua/typespec-nami-lint/wire-name-snake-case` with `nami-add-wire-name` (`contracts/agent-control/src/query.ts`). |
+| read `contracts/json-schema/<tool>.input.json` or `<tool>.result.json` | what the contract computed for a property: wire name, type, bounds and whether it is required |
 | `./eng/build.sh Check --Configuration Release` | the repository gate that CI runs: contracts, the .NET build, warnings, the native publish and the tests |
 
 `bun run format` puts every `.tsp` under `contracts/` into the layout `tsp format` gives it. Run it
