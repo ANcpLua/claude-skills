@@ -123,8 +123,8 @@ role has one text for both kinds. A role names the work, not a rank (Delegation,
 ## Built to last
 
 `crew` stands on tools it doesn't own: tmux, agy, Claude Code, agent-mail, Vitals. Each assumption it makes
-about them is written down with its date and checked by a test, so a change upstream shows up as a red
-check instead of a silent break.
+about them is written down here with its date and is to be checked by a test (the first point below says
+which tests exist), so a change upstream shows up as a red check instead of a silent break.
 
 - Planned on 2026-12-15, not built yet (only the `Report to:` pattern test exists): each assumption
   becomes a contract test in crew's tests that runs against the tools installed on this Mac and skips
@@ -137,7 +137,7 @@ check instead of a silent break.
   files of workers that no longer run, roster entries marked live with no process behind them; not
   `spawn.lock`, which stays on purpose.
 - This replaces the `crew doctor` command planned before (decided 2026-12-15 on point 5 of `sunday3pm`'s
-  read-only review of pull request 105, 2026-12-14): a test is the executable form of an assumption, so a
+  read-only review of pull request 105, 2026-12-15): a test is the executable form of an assumption, so a
   command that repeats it would be a second copy. `mac-versions` reported the agy and Claude Code versions
   and whether tmux is installed (through `brew bundle check`), but none of the contracts above (read
   2026-12-15), so the row adds something.
