@@ -294,6 +294,23 @@ class Owners(unittest.TestCase):
         self.assertFalse(crew.orphaned(late, {"succ"}, listed))
         self.assertTrue(crew.orphaned(late, {"old"}, listed))
 
+    def test_a_chat_that_signed_out_counts_as_gone_though_still_listed(self):
+        # agent-mail sets signedOut on SessionEnd and `agent-mail leave` and lists the chat for another day; a lease
+        # that only lapsed leaves it null (dotfiles 6c48a69, 2026-12-15).
+        others = [e for e in self.ROSTER if e["session"] != "SY"]
+        ended = dict(self.ROSTER[1], live=False, reachable=False, signedOut="2026-12-15T15:14:53Z")
+        lapsed = dict(self.ROSTER[1], live=False, reachable=False, signedOut=None)
+        self.assertEqual(crew.present(others + [ended]), {"sx", "t1", "t2"})
+        self.assertTrue(crew.orphaned(self.WORKER, set(), crew.present(others + [ended])))
+        self.assertFalse(crew.orphaned(self.WORKER, set(), crew.present(others + [lapsed])))
+        # A successor that took over counts while it has not signed out itself.
+        succ = {"address": "succ", "harness": "claude", "session": "SUCC", "ref": "eee555", "signedOut": None}
+        self.assertFalse(crew.orphaned(self.WORKER, {"succ"}, crew.present(others + [ended, succ])))
+        succ_ended = dict(succ, signedOut="2026-12-15T15:20:00Z")
+        self.assertTrue(crew.orphaned(self.WORKER, {"succ"}, crew.present(others + [ended, succ_ended])))
+        # An agent-mail from before the field: every listed chat counts.
+        self.assertFalse(crew.orphaned(self.WORKER, set(), crew.present(self.ROSTER)))
+
 
 class AgentArgv(unittest.TestCase):
     def test_claude(self):
@@ -1381,6 +1398,25 @@ class OnTmux(unittest.TestCase):
         self.assertTrue(self.running(first) and self.running(third))
         self.assertEqual(sorted(self.ls()), ["worker1", "worker3"])
         self.crew("stop", "--all", "--any-owner", "--grace", "2")
+
+    def test_stop_orphans_takes_the_worker_of_a_coordinator_that_signed_out_while_still_listed(self):
+        # agent-mail lists a chat that ended (SessionEnd, `agent-mail leave`) for another day with signedOut set, and
+        # one whose lease only lapsed with signedOut null (dotfiles 6c48a69, 2026-12-15).
+        coord8 = self.home / "roster" / "coord8.json"
+        entry = {"harness": "claude", "session": "coord8-session", "address": "coord8", "ref": "888888",
+                 "live": False, "reachable": False, "signedOut": None}
+        coord8.write_text(json.dumps(entry))
+        self.assertEqual(self.crew("worker", "--dir", str(self.work), "--report-to", "@coord8", stdin="SLEEP\n",
+                                   env=self.shell).strip(), "worker1")
+        first = self.pid("claude-worker1.pid")
+        out = self.crew("stop", "--orphans", "--grace", "2", env=self.shell)
+        self.assertIn("crew: left the workers whose coordinator agent-mail still lists: worker1 (@coord8)", out)
+        self.assertTrue(self.running(first))
+        coord8.write_text(json.dumps(dict(entry, signedOut="2026-12-15T15:14:53Z")))
+        out = self.crew("stop", "--orphans", "--grace", "2", env=self.shell)
+        self.assertIn("worker1: stopped", out)
+        self.assertTrue(self.gone(first))
+        self.assertNotIn("worker1", self.ls())
 
     def test_an_owner_that_reaches_no_chat_leaves_the_worker_of_a_listed_chat(self):
         # The reviewer's two cases of 2026-12-15: @twin [ddd444] left the roster, @twin [ccc333] is listed.
