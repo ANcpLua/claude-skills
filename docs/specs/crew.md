@@ -149,11 +149,12 @@ which tests exist), so a change upstream shows up as a red check instead of a si
   ticks it (in a throwaway store, `VITALS_CHECKLIST_DIR`); crew's `Report to:` pattern is agent-mail's.
   `mac-versions` runs the module in one row whenever it runs, the way its `skills()` row runs
   `check_sync.py` (dotfiles `6ce1121`, `home/dot_local/lib/mac_versions/checks.py`). The row passes
-  `CREW_CONTRACT_SECONDS=240`, after which the module starts no tool call, and waits 60 s longer, so a
-  hung tool fails its test and the cleanups run; before, the row's 180 s were shorter than the agy waits
-  (60 s, 120 s), which could leave an interactive agy on a private tmux server. Since 2026-12-15 a watcher
-  in a session of its own also ends such a server, and removes its socket file, once the test process is
-  gone (`WATCH` in `tests/test_contracts.py`).
+  `CREW_CONTRACT_SECONDS=240`, after which no test starts a tool call, and waits 60 s longer, so a hung
+  tool fails its test and the cleanups, which still run (10 s per call, 120 s for `agy conversations
+  clean`), end what the tests started; before, the row's 180 s were shorter than the agy waits (60 s,
+  120 s), which could leave an interactive agy on a private tmux server. Since 2026-12-15 a watcher in a
+  session of its own also ends such a server, and removes its socket file, once the test process is gone
+  (`WATCH` in `tests/test_contracts.py`). The module's Harness tests check both, and run on CI too.
 - What a contract run makes agy write and fetch (measured 2026-12-15 on agy 1.5.31, without the model-turn
   canary): two `log/cli-<time>.log` under `~/.gemini/antigravity-cli` (interactive agy and the `/rename`
   canary), two `implicit/<uuid>.pb`, `conversation_summaries.db`, `cache/*.json`, its builtin skills, the
@@ -537,6 +538,20 @@ can't tell whose a worker is, it stops none.
   `test_a_private_tmux_server_ends_when_the_test_process_is_killed`, and dotfiles'
   `test_runs_the_contracts_of_the_clone_alone` and `test_skipped_contracts_name_the_tools_that_are_not_installed`
   (the row now names the tools whose tests skipped because they are missing).
+- A second reader of these fixes (a fresh subagent, 2026-12-15) found three more, each fixed with a test
+  that failed on the first fix commit. The deadline refused the cleanups' own calls, and a cleanup killed
+  the watcher, so a private tmux server stayed after a slow run: cleanups now run after the deadline, and
+  the watcher ends with the test process (`test_cleanups_end_a_private_tmux_server_also_after_the_modules_run_ends`).
+  The name path for a record that kept no session for where it reports took a worker whose chats, by its
+  own roster entry, were listed, and the caller's names carried no ref: no name takes such a worker now, and
+  the caller's ref must not contradict one the record kept (`test_no_name_takes_a_worker_whose_chats_are_listed`).
+  `--orphans` judged a worker whose report went to a name that was no chat at its start by the chat that
+  started it; nobody can tell its coordinator then, so it stays and is named (in
+  `test_a_worker_is_orphaned_only_when_no_chat_that_owns_it_is_listed`).
+- Take-over and the alias: `agent-mail take-over @old` moves a `Report to: @orchestrator` worker only while
+  the alias names `@old` (`take_over` in `mail_orders.py` checks the order's current target), so a
+  successor runs take-over before it points the alias at itself; otherwise it stops those workers by name,
+  or `--orphans` takes them a day after `@old` ended.
 - Open: a sweep that acts when a coordinator signs out, not a day later, needs a mark for it in agent-mail's
   `list --json`, which agent-messaging owns.
 

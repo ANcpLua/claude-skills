@@ -237,6 +237,29 @@ class Owners(unittest.TestCase):
         # A record without sessions goes by name, as owns does.
         self.assertEqual(self.now("@coord1", taker, {"report_to": "@coord1"}), {"sx"})
 
+    def test_no_name_takes_a_worker_whose_chats_are_listed(self):
+        # The second reader's cases of 2026-12-15, for records that kept no session for where they report (crew
+        # worker while agent-mail did not answer, or a target no chat had yet).
+        roster = [{"address": "x", "harness": "claude", "session": "s-aaa", "ref": "aaa111"},
+                  {"address": "x", "harness": "claude", "session": "s-bbb", "ref": "bbb222"}]
+        listed = {"s-aaa", "s-bbb"}
+        aaa = crew.stop_owner(mock.Mock(any_owner=False, owner=None), roster, {}, roster[0])
+        bbb = {"report_to": "@x [bbb222]", "report_to_sessions": [], "report_to_refs": []}
+        # Its own entry says it reports to bbb, which is listed.
+        self.assertFalse(crew.owns(bbb, aaa, {"s-bbb"}, listed))
+        # Without the entry, the ref the record kept tells bbb from aaa; a record that kept none goes by name.
+        self.assertFalse(crew.owns(bbb, aaa, set(), listed))
+        self.assertTrue(crew.owns(dict(bbb, report_to="@x"), aaa, set(), listed))
+        # X has the name coord1 now; Y, which had it, renamed itself and gets the worker's reports.
+        renamed = [{"address": "coord1", "harness": "claude", "session": "sx", "ref": "aaa111"},
+                   {"address": "coordy", "aliases": ["coord1"], "harness": "claude", "session": "sy", "ref": "bbb222"}]
+        x_now = crew.stop_owner(mock.Mock(any_owner=False, owner="@coord1"), renamed, {}, None)
+        self.assertEqual(x_now, crew.Owner(frozenset({"sx"}), frozenset({("coord1", None)})))
+        y_worker = {"report_to": "@coord1", "report_to_sessions": []}
+        now = crew.reporting_now(y_worker, "@coordy", crew.resolve("@coordy", renamed))
+        self.assertEqual(now, {"sy"})
+        self.assertFalse(crew.owns(y_worker, x_now, now, {"sx", "sy"}))
+
     def test_re_pointing_the_orchestrator_alias_moves_no_worker(self):
         # The coordinator's decision of 2026-12-15: only `agent-mail take-over` moves ownership.
         meta = {"report_to": "@orchestrator", "report_to_sessions": ["sx"]}
@@ -264,6 +287,12 @@ class Owners(unittest.TestCase):
         # A record that names no chat by session can't be told, whatever its name reaches now.
         self.assertIsNone(crew.orphaned({"report_to": "@coord2"}, set(), listed))
         self.assertIsNone(crew.orphaned({"name": "worker3"}, set(), listed))
+        # Nor one whose report went to a name that was no chat when it started: the chat that started it is no
+        # proof, as long as its own roster entry doesn't say where it reports now.
+        late = {"report_to": "@late", "report_to_sessions": [], "started_by_session": "gone"}
+        self.assertIsNone(crew.orphaned(late, set(), listed))
+        self.assertFalse(crew.orphaned(late, {"succ"}, listed))
+        self.assertTrue(crew.orphaned(late, {"old"}, listed))
 
 
 class AgentArgv(unittest.TestCase):
@@ -1334,15 +1363,16 @@ class OnTmux(unittest.TestCase):
                                    env=dict(self.shell, CREW_REPORT_TO="@coord5")).strip(), "worker3")
         first, second, third = (self.pid(f"claude-worker{n}.pid") for n in (1, 2, 3))
         # Without agent-mail's roster no coordinator can be told gone.
-        with self.assertRaises(SystemExit) as caught:
-            self.crew_in_process("stop", "--orphans", replace={"roster": lambda roster: lambda: None})
-        self.assertIn("nothing stopped", str(caught.exception))
+        for answer in (lambda: None, list):
+            with self.assertRaises(SystemExit) as caught:
+                self.crew_in_process("stop", "--orphans", replace={"roster": lambda roster: answer})
+            self.assertEqual(str(caught.exception), "crew: " + crew.NO_ROSTER)
         out = self.crew("stop", "--orphans", "--grace", "2", env=self.shell)
         self.assertIn("crew: no workers whose coordinator is gone", out)
         self.assertIn("crew: left the workers whose coordinator agent-mail still lists: worker1 (@coord1), "
                       "worker2 (@coord9)", out)
-        self.assertIn("crew: left the workers whose record names no coordinator's session, so none can be told gone: "
-                      "worker3", out)
+        self.assertIn("crew: left the workers whose record doesn't say which chat is their coordinator, so none can be "
+                      "told gone: worker3", out)
         # agent-mail dropped coord9 (24 hours after its lease ended): now it is provably gone.
         coord9.unlink()
         out = self.crew("stop", "--orphans", "--grace", "2", env=self.shell)
@@ -1366,6 +1396,11 @@ class OnTmux(unittest.TestCase):
         with self.assertRaises(SystemExit) as caught:
             self.crew_in_process("stop", "--all", "--grace", "2", replace={"roster": lambda roster: lambda: None},
                                  env=dict(self.shell, CREW_REPORT_TO="@twin [ccc333]"))
+        self.assertEqual(str(caught.exception), "crew: " + crew.NO_ROSTER)
+        # An empty roster lacks the chat running this too, so it tells no more.
+        with self.assertRaises(SystemExit) as caught:
+            self.crew_in_process("stop", "--all", "--owner", "@twin [ddd444]", replace={"roster": lambda roster: list},
+                                 env=self.shell)
         self.assertEqual(str(caught.exception), "crew: " + crew.NO_ROSTER)
         self.assertTrue(self.running(first))
         # --any-owner asks no owner, so it needs no roster.

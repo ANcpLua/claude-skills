@@ -270,16 +270,18 @@ def recorded_sessions(meta: dict) -> set[str]:
                                                         if meta.get("started_by_session") else set())
 
 
-def names_chat(meta: dict, key: str, ref: str | None, fields=("report_to", "started_by")) -> bool:
+def names_chat(meta: dict, key: str, ref: str | None, fields=("report_to", "started_by"), strict: bool = True) -> bool:
     """Whether the worker's record names the chat key [ref] as where it reports or as the chat that started it. A ref
     given must be one the record kept, in the address or, for report_to, in report_to_refs (the refs of the chats it
-    reached when the worker started), so a name two chats shared never stands for the other one."""
+    reached when the worker started), so a name two chats shared never stands for the other one; not strict, a record
+    that kept no ref is compared by the name alone."""
     for field in fields:
         address = meta.get(field)
         if not key or key == DYNAMIC or address_key(address) != key:
             continue
-        kept = [address_ref(address)] + list(meta.get("report_to_refs") or [] if field == "report_to" else [])
-        if ref is None or any(same_ref(ref, r) for r in kept):
+        kept = [r for r in [address_ref(address), *(meta.get("report_to_refs") or [] if field == "report_to" else [])]
+                if r]
+        if ref is None or any(same_ref(ref, r) for r in kept) or not (strict or kept):
             return True
     return False
 
@@ -306,15 +308,17 @@ def reporting_now(meta: dict, target, found: list[dict]) -> set[str]:
 def owns(meta: dict, owner: Owner, now: set[str] = frozenset(), listed: set[str] = frozenset()) -> bool:
     """Whether the worker of meta belongs to owner: it reports to that chat (now, reporting_now, or when it
     started), or that chat started it. Chats are compared by session, so a chat that took over another's name or
-    alias takes none of its workers; a record that kept no session for where it reports is compared by name. A name
-    that reaches no chat now (Owner.gone) takes a worker by the names and refs its record kept, and never one whose
-    chats are still in agent-mail's roster (listed, their sessions): those chats own it."""
+    alias takes none of its workers. A worker whose chats are still in agent-mail's roster (listed, their sessions)
+    is theirs, so no name takes it. Else a name that reaches no chat now (Owner.gone) takes it by the names and refs
+    its record kept, and the owner's own names take it when the record kept no session for where it reports."""
     theirs = recorded_sessions(meta) | set(now)
     if theirs & owner.sessions:
         return True
-    if not theirs & set(listed) and any(names_chat(meta, key, ref) for key, ref in owner.gone):
+    if theirs & set(listed):
+        return False
+    if any(names_chat(meta, key, ref) for key, ref in owner.gone):
         return True
-    return not meta.get("report_to_sessions") and any(names_chat(meta, key, ref, ("report_to",))
+    return not meta.get("report_to_sessions") and any(names_chat(meta, key, ref, ("report_to",), strict=False)
                                                       for key, ref in owner.names)
 
 
@@ -322,10 +326,12 @@ def orphaned(meta: dict, now: set[str], listed: set[str]) -> bool | None:
     """Whether the worker's coordinator is provably gone: no chat that owns it (owns, by session) is in agent-mail's
     roster any more (listed, the sessions there). A listed chat counts whatever its live and reachable say: agent-mail
     renews a lease only on the chat's own hooks and its idle waiter, so a coordinator stuck over an hour in one tool
-    call is neither, and a hosted chat counts while it is listed. None when the record names no chat by session, so
-    nobody can tell."""
+    call is neither, and a hosted chat counts while it is listed. None when nobody can tell: the record names no chat
+    by session, or where the worker reports was no chat when it started and its own roster entry doesn't say where it
+    reports now, so its coordinator may be any chat that has that name."""
     theirs = recorded_sessions(meta) | set(now)
-    return not theirs & set(listed) if theirs else None
+    unresolved = address_key(meta.get("report_to")) and not meta.get("report_to_sessions") and not now
+    return None if not theirs or unresolved else not theirs & set(listed)
 
 
 def flag_value(value: str, what: str) -> str:
@@ -1260,7 +1266,8 @@ def stop_owner(args, mail: list[dict], environ, me: dict | None) -> Owner | None
                 raise SystemExit(f"crew: {value} names no chat now; name the coordinator by its own address")
     if me and not args.owner:
         found |= set(sessions([me]))
-        names |= {(n, None) for n in entry_names(me, "address", "label", "name", "aliases")}
+        names |= {(n, str(me["ref"]).lower() if me.get("ref") else None)
+                  for n in entry_names(me, "address", "label", "name", "aliases")}
     if not found and not names and not gone:
         raise SystemExit("crew: stop --all takes the workers of one coordinator, and this shell is no chat agent-mail "
                          "knows and CREW_REPORT_TO is not set; pass --owner @ADDR for the workers that report to ADDR, "
@@ -1321,8 +1328,8 @@ def cmd_stop(args) -> int:
                "crew: left the workers whose coordinator agent-mail still lists: ") + ", ".join(
             f"{n} ({known.get(n, {}).get('report_to') or 'no owner'})" for n in others))
     if unknown:
-        print("crew: left the workers whose record names no coordinator's session, so none can be told gone: "
-              + ", ".join(unknown))
+        print("crew: left the workers whose record doesn't say which chat is their coordinator, so none can be told "
+              "gone: " + ", ".join(unknown))
     if args.all or args.orphans:
         with spawn_lock():
             # Under the lock no worker starts meanwhile, so a START window is one a failed start left behind.

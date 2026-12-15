@@ -3,13 +3,15 @@
 
 A contract that fails means a tool changed under crew. A canary switches one of crew's workarounds off and expects the
 quirk it works around, so a canary that fails means upstream fixed the quirk and the workaround its docstring names can
-go. Each test skips when its tool is missing, and the module skips off macOS: crew runs only on Alexander's Mac, and
-CI's tools are not the ones crew meets. docs/specs/crew.md, Built to last, has the dates and versions.
+go. Each test skips when its tool is missing, and the contracts and canaries skip off macOS: crew runs only on
+Alexander's Mac, and CI's tools are not the ones crew meets. The Harness tests, which check the module's own
+safeguards, run wherever tmux is, CI too. docs/specs/crew.md, Built to last, has the dates and versions.
 
 Run them alone from the skill folder: python3 -B -m unittest discover -s tests -p 'test_contracts.py' -v
 The canary that spends a model turn runs only with CREW_CANARY_MODEL_TURN=1. The module's run ends after
-CREW_CONTRACT_SECONDS (default 240; raise it for that canary, whose turn may take 300 s): no tool call starts after
-that, so a hung tool fails its test and the cleanups run before the caller's own timeout ends the process.
+CREW_CONTRACT_SECONDS (default 240; raise it for that canary, whose turn may take 300 s): no test's tool call starts
+after that, so a hung tool fails its test, and the cleanups, which run after it too, end what the tests started before
+the caller's own timeout ends the process.
 """
 from __future__ import annotations
 
@@ -39,8 +41,10 @@ AGY_BANNER = re.compile(r"Antigravity CLI \d+\.\d+")
 SECONDS = float(os.environ.get("CREW_CONTRACT_SECONDS") or 240)
 DEADLINE: float | None = None  # monotonic time; set when the module's first test starts
 # Ends a private tmux server, and removes its socket file, once the test process ($1) is gone: also when it was
-# killed before its cleanups ran, which would leave an interactive agy running on that server.
-WATCH = 'while kill -0 "$1" 2>/dev/null; do sleep 1; done; "$2" -L "$3" kill-server 2>/dev/null; rm -f -- "$4"'
+# killed before its cleanups ran, which would leave an interactive agy running on that server. It runs until then,
+# in the background of a shell that exits at once, so this process has no child to wait for.
+WATCH = ('(while kill -0 "$1" 2>/dev/null; do sleep 1; done; "$2" -L "$3" kill-server; rm -f -- "$4") '
+         '</dev/null >/dev/null 2>&1 &')
 
 
 def setUpModule():
@@ -74,11 +78,11 @@ def time_left(seconds: float) -> float:
     return seconds if DEADLINE is None else min(seconds, DEADLINE - time.monotonic())
 
 
-def call(argv: list[str], timeout: float = 60, **kwargs) -> subprocess.CompletedProcess:
-    """argv's result within timeout and the module's run; a call that would start after the run's end raises
-    TimeoutExpired without starting."""
+def call(argv: list[str], timeout: float = 60, tidy: bool = False, **kwargs) -> subprocess.CompletedProcess:
+    """argv's result within timeout and the module's run; a test's call that would start after the run's end raises
+    TimeoutExpired without starting. A cleanup's (tidy) runs also then, within its own timeout."""
     kwargs.setdefault("env", env())
-    if (seconds := time_left(timeout)) <= 0:
+    if (seconds := timeout if tidy else time_left(timeout)) <= 0:
         raise subprocess.TimeoutExpired(argv, 0, output=f"the module's {SECONDS:g} s were over")
     return subprocess.run(argv, capture_output=True, text=True, timeout=seconds, **kwargs)
 
@@ -95,12 +99,11 @@ def private_tmux(case: unittest.TestCase) -> str:
     also once this process is gone, should it be killed first (WATCH)."""
     tmux, name = tool("tmux"), f"crew-contract-{os.getpid()}-{uuid.uuid4().hex[:6]}"
     path = Path("/tmp") / f"tmux-{os.getuid()}" / name
-    watcher = subprocess.Popen(["/bin/sh", "-c", WATCH, "crew-contract-watch", str(os.getpid()), tmux, name, str(path)],
-                               start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                               stderr=subprocess.DEVNULL, env=env())
-    case.addCleanup(lambda: (watcher.kill(), watcher.wait()))
+    subprocess.run(["/bin/sh", "-c", WATCH, "crew-contract-watch", str(os.getpid()), tmux, name, str(path)],
+                   start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                   stderr=subprocess.DEVNULL, env=env(), check=True, timeout=10)
     case.addCleanup(lambda: path.unlink(missing_ok=True))
-    case.addCleanup(call, [tmux, "-L", name, "kill-server"])
+    case.addCleanup(call, [tmux, "-L", name, "kill-server"], 10, True)
     return name
 
 
@@ -113,24 +116,25 @@ def wait_for(test, seconds: float):
     return None
 
 
-def conversations(agy: str) -> set[str]:
-    done = call([agy, "conversations", "list", "--limit", "0"])
+def conversations(agy: str, tidy: bool = False) -> set[str]:
+    done = call([agy, "conversations", "list", "--limit", "0"], tidy=tidy)
     return {m.group(0) for m in re.finditer(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
                                             done.stdout, re.MULTILINE)}
 
 
-def roster() -> list[dict]:
-    done = call([tool("agent-mail"), "list", "--json"])
+def roster(tidy: bool = False) -> list[dict]:
+    done = call([tool("agent-mail"), "list", "--json"], tidy=tidy)
     return json.loads(done.stdout)
 
 
 def dispose_agy_chat(agy: str, conversation: str) -> None:
     """Remove an agy chat a test made as `crew stop` does: sign it out of agent-mail, clean the conversation, and
     move the brain folder agy leaves to the Trash."""
-    for entry in roster() if shutil.which("agent-mail", path=env()["PATH"]) else []:
+    for entry in roster(tidy=True) if shutil.which("agent-mail", path=env()["PATH"]) else []:
         if entry.get("harness") == "agy" and str(entry.get("session")).lower() == conversation:
-            call(["agent-mail", "leave", f"@{entry['address']}" + (f" [{entry['ref']}]" if entry.get("ref") else "")])
-    call([agy, "conversations", "clean", "--yes", conversation], timeout=120)
+            call(["agent-mail", "leave", f"@{entry['address']}" + (f" [{entry['ref']}]" if entry.get("ref") else "")],
+                 tidy=True)
+    call([agy, "conversations", "clean", "--yes", conversation], timeout=120, tidy=True)
     brain = AGY_BRAIN / conversation
     if brain.is_dir():
         brain.rename(REAL_HOME / ".Trash" / f"crew-contract-agy-brain-{conversation}-{int(time.time())}")
@@ -163,6 +167,19 @@ class Harness(unittest.TestCase):
         with self.assertRaises(subprocess.TimeoutExpired):
             call(["/usr/bin/true"])
         self.assertLess(time.monotonic() - start, 5)
+
+    def test_cleanups_end_a_private_tmux_server_also_after_the_modules_run_ends(self):
+        global DEADLINE
+        tmux, case = tool("tmux"), unittest.TestCase()
+        name = private_tmux(case)
+        self.addCleanup(call, [tmux, "-L", name, "kill-server"], 10, True)
+        self.addCleanup((Path("/tmp") / f"tmux-{os.getuid()}" / name).unlink, missing_ok=True)
+        call([tmux, "-L", name, "-f", "/dev/null", "new-session", "-d", "sleep 300"], check=True)
+        saved, DEADLINE = DEADLINE, time.monotonic() - 1
+        self.addCleanup(lambda: globals().__setitem__("DEADLINE", saved))
+        case.doCleanups()
+        self.assertNotEqual(call([tmux, "-L", name, "has-session"], 10, True).returncode, 0,
+                            "the private tmux server outlived its test's cleanups")
 
     def test_a_private_tmux_server_ends_when_the_test_process_is_killed(self):
         tmux = tool("tmux")
@@ -206,13 +223,13 @@ class Contracts(unittest.TestCase):
             return call([tool("tmux"), "-L", name, "capture-pane", "-p", "-t", "0"]).stdout
 
         def left():
-            call([tool("tmux"), "-L", name, "send-keys", "-t", "0", "C-c"])
+            call([tool("tmux"), "-L", name, "send-keys", "-t", "0", "C-c"], 10, True)
             time.sleep(1)
-            call([tool("tmux"), "-L", name, "send-keys", "-t", "0", "C-c"])
+            call([tool("tmux"), "-L", name, "send-keys", "-t", "0", "C-c"], 10, True)
             # Measured with agy 1.5.30 on 2026-12-15: agy makes no conversation before the first prompt.
-            for conversation in conversations(agy) - before:
+            for conversation in conversations(agy, tidy=True) - before:
                 if any(e.get("session") == conversation and os.path.realpath(e.get("cwd") or "") == str(here)
-                       for e in roster()):
+                       for e in roster(tidy=True)):
                     dispose_agy_chat(agy, conversation)
         self.addCleanup(left)
         def answered() -> bool:

@@ -22,8 +22,9 @@ of crew's off and expects the quirk it works around, so a canary that fails mean
 and the workaround its docstring names can go. A test skips when its tool is missing, and the module skips off
 macOS. Run them alone with
 `python3 -B -m unittest discover -s tests -p 'test_contracts.py' -v` (about 7 s); the canary that spends a
-Neon turn runs only with `CREW_CANARY_MODEL_TURN=1`. No tool call starts after `CREW_CONTRACT_SECONDS`
-(default 240), and a private tmux server ends once the test process is gone, also a killed one. A run makes
+Neon turn runs only with `CREW_CANARY_MODEL_TURN=1`. No test starts a tool call after `CREW_CONTRACT_SECONDS`
+(default 240) while the cleanups still run, and a private tmux server ends once the test process is gone,
+also a killed one. A run makes
 agy write its logs and caches under `~/.gemini` and check for an update (the spec's Built to last).
 `mac-versions` runs the module from the clone whenever it runs, as its row `crew (test_contracts.py)`.
 
@@ -106,9 +107,11 @@ entry in agent-mail's roster reports to now (`reportTo` of `agent-mail list --js
 `agent-mail take-over @old` the successor's `--all` takes the workers that reported to `@old`; a chat that
 only took `@old`'s name or alias takes none of them. Only take-over moves workers: when `@orchestrator`
 names another chat, that chat gets the reports, and the workers stay the chat's the alias named when they
-started, so the new one stops them only by `NAME`. `--owner @old` for a chat agent-mail no longer lists
-compares that name with the names the records kept, a `[ref]` given with the refs they kept, and never
-takes a worker whose chats are still in the roster. Without `--owner` the coordinator is the chat crew
+started, so the new one stops them only by `NAME`. Run `agent-mail take-over @old` before pointing the
+alias at the successor: take-over moves an `@orchestrator` worker only while the alias still names `@old`.
+No name takes a worker whose chats are still in the roster. `--owner @old` for a chat agent-mail no longer
+lists compares that name with the names the records kept, and a `[ref]` given with the refs they kept.
+Without `--owner` the coordinator is the chat crew
 runs in, which agent-mail knows by its session, and `$CREW_REPORT_TO`. A plain shell that has neither
 stops nothing until it passes `--owner @ADDR` or `--any-owner`, which takes every worker, also one
 started outside crew. A worker named by `NAME` is stopped whoever owns it. An agy chat started from a
@@ -123,8 +126,9 @@ that owns it (as `--all` decides, by session) is in agent-mail's roster any more
 24 hours after its lease ended. A listed chat counts as present whatever its `live` and `reachable` say:
 agent-mail renews a lease only on the chat's own hooks and its idle waiter, so a coordinator over an hour
 in one tool call, or idle over a day, is neither. A listed hosted chat (`@cloud-…`) counts as present too.
-Without an answer from agent-mail, or with an empty roster, it stops nothing and exits 1, and a worker
-whose record names no chat by session (a plain shell's `$CREW_REPORT_TO`) stays and is named.
+Without an answer from agent-mail, or with an empty roster, it stops nothing and exits 1. A worker whose
+record doesn't say which chat is its coordinator stays and is named: one started from a plain shell for a
+`$CREW_REPORT_TO` no chat had, or one whose report went to such a name and whose own roster entry is gone.
 
 For each worker, one after another, under the lock `crew worker` takes, so no worker starts under its name
 meanwhile:
