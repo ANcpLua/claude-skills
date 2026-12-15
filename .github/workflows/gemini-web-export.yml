@@ -8,7 +8,7 @@ on:
   push:
     branches: [main]
     paths:
-      - plugins/ancplua/skills/**
+      - plugins/*/skills/**
       - scripts/export_gemini_web.py
       - scripts/gemini_web_changed.py
       - .github/workflows/gemini-web-export.yml

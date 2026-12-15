@@ -58,7 +58,11 @@ class LoadedSkillsTests(unittest.TestCase):
 
 class MacReadsTheCloneTests(unittest.TestCase):
     """Since 2026-12-13 the Mac reads the skills from the clone through links in ~/.claude/skills,
-    with ancplua@synced off: Claude Code picks up a SKILL.md edit there within a running session."""
+    with ancplua@synced off: Claude Code picks up a SKILL.md edit there within a running session.
+    Since 2026-12-15 the same holds for every plugin of the repository, crew included."""
+
+    SKILLS = {"tgc": Path("plugins/ancplua/skills/tgc"), "grill-me": Path("plugins/ancplua/skills/grill-me"),
+              "crew": Path("plugins/crew/skills/crew")}
 
     def setUp(self) -> None:
         import tempfile
@@ -67,23 +71,38 @@ class MacReadsTheCloneTests(unittest.TestCase):
         self.clone = self.root / "claude-skills"
         self.skills_dir = self.root / "skills"
         self.skills_dir.mkdir()
-        for name in ("tgc", "grill-me"):
-            (self.clone / "plugins/ancplua/skills" / name).mkdir(parents=True)
+        for folder in self.SKILLS.values():
+            (self.clone / folder).mkdir(parents=True)
 
     def test_every_skill_linked_to_the_clone_passes(self) -> None:
-        for name in ("tgc", "grill-me"):
-            (self.skills_dir / name).symlink_to(self.clone / "plugins/ancplua/skills" / name)
-        self.assertEqual(check_sync.unlinked({"tgc", "grill-me"}, self.skills_dir, self.clone), [])
+        for name, folder in self.SKILLS.items():
+            (self.skills_dir / name).symlink_to(self.clone / folder)
+        self.assertEqual(check_sync.unlinked(self.SKILLS, self.skills_dir, self.clone), [])
 
     def test_a_missing_link_or_a_copy_is_named(self) -> None:
         (self.skills_dir / "grill-me").mkdir()
-        self.assertEqual(check_sync.unlinked({"tgc", "grill-me"}, self.skills_dir, self.clone), ["grill-me", "tgc"])
+        self.assertEqual(check_sync.unlinked(self.SKILLS, self.skills_dir, self.clone), ["crew", "grill-me", "tgc"])
+
+    def test_a_link_into_another_plugins_folder_is_no_link_to_the_skill(self) -> None:
+        (self.clone / "plugins/ancplua/skills/crew").mkdir(parents=True)
+        (self.skills_dir / "crew").symlink_to(self.clone / "plugins/ancplua/skills/crew")
+        self.assertEqual(check_sync.unlinked({"crew": self.SKILLS["crew"]}, self.skills_dir, self.clone), ["crew"])
+
+    def test_every_plugin_of_the_repository_is_checked(self) -> None:
+        self.assertIn("ancplua", check_sync.PLUGINS)
+        self.assertIn("crew", check_sync.PLUGINS)
 
     def test_the_synced_plugin_loading_beside_the_links_is_a_duplicate(self) -> None:
         ok, line = check_sync.duplicates([], ["tgc", "ancplua:tgc"])
         self.assertFalse(ok)
         self.assertIn("claude plugin disable ancplua@synced", line)
         self.assertTrue(check_sync.duplicates([], ["tgc", "grill-me"])[0])
+
+    def test_a_second_plugin_loading_beside_its_link_is_a_duplicate(self) -> None:
+        ok, line = check_sync.duplicates([], ["crew", "crew:crew", "tgc"], ["ancplua", "crew"])
+        self.assertFalse(ok)
+        self.assertIn("claude plugin disable crew@synced", line)
+        self.assertNotIn("ancplua@synced", line)
 
 
 if __name__ == "__main__":

@@ -42,21 +42,23 @@ class PickTests(unittest.TestCase):
         self.assertEqual(changed.pick(None)["export"], sorted(exporter.DEFAULT_SKILLS))
 
     def test_a_skill_in_neither_list_is_flagged(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            for name in ("new-skill", "mstest"):
-                (root / name).mkdir()
-            result = changed.pick([SKILL.format("new-skill"), SKILL.format("mstest")], skills_root=root)
+        result = changed.pick([SKILL.format("new-skill"), SKILL.format("mstest")], present={"new-skill", "mstest"})
         self.assertEqual(result["export"], ["mstest"])
         self.assertEqual(result["unlisted"], ["new-skill"])
 
     def test_a_deleted_skill_is_not_exported(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            result = changed.pick([SKILL.format("mstest")], skills_root=Path(tmp))
+        result = changed.pick([SKILL.format("mstest")], present=set())
         self.assertEqual(result["export"], [])
 
+    def test_a_change_in_another_plugin_is_picked_and_crew_stays_out(self) -> None:
+        result = changed.pick(["plugins/crew/skills/crew/scripts/crew", "plugins/crew/.claude-plugin/plugin.json",
+                               "plugins/other/skills/grill-me/SKILL.md"])
+        self.assertEqual(result["export"], ["grill-me"])
+        self.assertEqual(result["excluded"], {"crew": exporter.EXCLUDED_SKILLS["crew"]})
+        self.assertEqual(result["unlisted"], [])
+
     def test_every_skill_is_in_exactly_one_list(self) -> None:
-        on_disk = {p.name for p in exporter.SKILLS_ROOT.iterdir() if p.is_dir()}
+        on_disk = set(exporter.SKILLS)
         listed = set(exporter.DEFAULT_SKILLS) | set(exporter.EXCLUDED_SKILLS)
         self.assertEqual(on_disk - listed, set(), "add each skill to DEFAULT_SKILLS or EXCLUDED_SKILLS")
         self.assertEqual(set(exporter.DEFAULT_SKILLS) & set(exporter.EXCLUDED_SKILLS), set())

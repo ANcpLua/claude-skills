@@ -61,6 +61,36 @@ class NoWorkRunTests(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertIn("PASS", out)
 
+    def test_a_skill_of_the_second_plugin_counts_under_its_own_name(self) -> None:
+        call = {"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "name": "Skill", "input": {"skill": "crew:crew"}}]}}
+        code, out = self.main_with([("crew", "Start a worker.")], INIT, call,
+                                   {"type": "result", "subtype": "error_max_turns", "is_error": True})
+        self.assertEqual(code, 0, out)
+        self.assertIn("PASS", out)
+
+
+class CaseTests(unittest.TestCase):
+    def test_every_case_names_a_skill_of_a_plugin(self) -> None:
+        unknown = sorted({want for want, _ in trigger_test.CASES if want and want not in trigger_test.PLUGIN_OF})
+        self.assertEqual(unknown, [])
+        self.assertEqual(trigger_test.PLUGIN_OF["crew"], "crew")
+        self.assertEqual(trigger_test.PLUGIN_OF["tgc"], "ancplua")
+
+    def test_crew_has_cases_that_load_it_and_requests_that_load_none(self) -> None:
+        picked = trigger_test.selected(["crew"])
+        self.assertGreaterEqual(sum(want == "crew" for want, _ in picked), 2)
+        self.assertGreaterEqual(sum(want is None for want, _ in picked), 2)
+        self.assertFalse({want for want, _ in picked} - {"crew", None})
+        self.assertEqual(trigger_test.selected([]), trigger_test.CASES)
+
+    def test_a_name_without_cases_runs_nothing(self) -> None:
+        out = io.StringIO()
+        with mock.patch.object(trigger_test.subprocess, "run") as run, contextlib.redirect_stdout(out):
+            self.assertEqual(trigger_test.main(["no-such-skill"]), 1)
+        run.assert_not_called()
+        self.assertIn("no cases for no-such-skill", out.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()

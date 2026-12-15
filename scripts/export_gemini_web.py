@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Export Gemini Web-compatible skill folders from plugins/ancplua/skills/.
+"""Export Gemini Web-compatible skill folders from the skills of every plugin in plugins/.
 
 Measured on Gemini Web on 2026-12-04:
 - Skill upload accepts `.md` and `.json`, rejects `.cs`, `.csproj`, `.props` and `.targets`,
@@ -8,7 +8,7 @@ Measured on Gemini Web on 2026-12-04:
   Re-tested 2026-12-06: the upload accepts `.py` (as support.google.com/gemini/answer/17094296 says), but
   invoking a skill that contains one failed twice; the same skill without it loaded.
 
-This script builds upload-ready directories outside the repository so `plugins/ancplua/skills/`
+This script builds upload-ready directories outside the repository so `plugins/<plugin>/skills/`
 remains the single source of truth. By default it copies `.md` and `.json` files byte-identically
 so SHA-256 hashes match the source repository.
 """
@@ -27,8 +27,11 @@ import zipfile
 from collections.abc import Callable
 from pathlib import Path
 
+from repo_plugins import skills as repo_skills
+
 ROOT = Path(__file__).resolve().parents[1]
-SKILLS_ROOT = ROOT / "plugins" / "ancplua" / "skills"
+PLUGINS_ROOT = ROOT / "plugins"
+SKILLS = repo_skills(ROOT)  # every skill folder of every plugin, by name
 ALLOWED_SUFFIXES = {".md", ".json"}
 HARNESS_PREFIXES = (
     ("probes",),
@@ -42,6 +45,7 @@ EXCLUDED_SKILLS = {
     "use-railway": "requires the local railway CLI and ships .py/.sh scripts",
     "competitive-review": "runs only on the Mac, on agy's sign-in or the Gemini key Vitals holds, and ships run.py",
     "tgc": "runs only on the Mac (tmux and agy on Alexander's sign-in) and ships fleet.py",
+    "crew": "runs only on the Mac (tmux, agy and agent-mail on Alexander's sign-in) and ships scripts/crew",
 }
 DEFAULT_SKILLS = (
     "csharp-15",
@@ -295,9 +299,17 @@ def export_skill(
     }
 
 
-def validate_output_dir(out_dir: Path, skills_root: Path) -> None:
+def skill_dirs(skills_root: Path | None) -> dict[str, Path]:
+    """The skill folders to export from, by name: every plugin's in this repository, or those in --skills-root
+    (gemini-web-skill-sync passes RefTrace's that way)."""
+    if skills_root is None:
+        return dict(SKILLS)
+    return {path.name: path for path in sorted(skills_root.iterdir()) if path.is_dir()} if skills_root.is_dir() else {}
+
+
+def validate_output_dir(out_dir: Path, plugins_dir: Path) -> None:
     resolved_out = out_dir.resolve()
-    plugins_dir = skills_root.resolve().parents[1]
+    plugins_dir = plugins_dir.resolve()
     if resolved_out == plugins_dir or plugins_dir in resolved_out.parents:
         raise ValueError(
             f"refusing to write exported output inside plugins directory: {resolved_out}"
@@ -306,7 +318,7 @@ def validate_output_dir(out_dir: Path, skills_root: Path) -> None:
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Export Gemini Web-uploadable skill folders from plugins/ancplua/skills/."
+        description="Export Gemini Web-uploadable skill folders from every plugin's skills in plugins/."
     )
     parser.add_argument(
         "--output",
@@ -322,7 +334,6 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--skills-root",
         type=Path,
-        default=SKILLS_ROOT,
         help=argparse.SUPPRESS,
     )
     parser.add_argument(
@@ -350,15 +361,16 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
-    skills_root: Path = args.skills_root
+    skills_root: Path | None = args.skills_root
     try:
-        validate_output_dir(args.output, skills_root)
+        validate_output_dir(args.output, PLUGINS_ROOT if skills_root is None else skills_root.resolve().parents[1])
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
 
+    folders = skill_dirs(skills_root)
     selected = list(args.skills) if args.skills else list(DEFAULT_SKILLS)
-    missing = [name for name in selected if not (skills_root / name).is_dir()]
+    missing = [name for name in selected if name not in folders]
     if missing:
         print(f"error: unknown skill(s): {', '.join(missing)}", file=sys.stderr)
         return 2
@@ -367,7 +379,7 @@ def main(argv: list[str] | None = None) -> int:
     results = []
     for name in selected:
         info = export_skill(
-            skills_root / name,
+            folders[name],
             args.output,
             drop_harnesses=args.drop_harnesses,
             wrap_examples=args.wrap_examples,
