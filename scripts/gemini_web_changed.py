@@ -14,15 +14,17 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import subprocess
 import sys
+from collections.abc import Iterable
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import export_gemini_web as exporter  # noqa: E402
 
-SKILLS_PREFIX = "plugins/ancplua/skills/"
+SKILL_PATH = re.compile(r"^plugins/[^/]+/skills/([^/]+)/")  # a skill folder of any plugin
 # A change to the export itself changes every exported skill.
 EXPORT_ALL_PATHS = {
     "scripts/export_gemini_web.py",
@@ -43,15 +45,16 @@ def changed_paths(before: str, after: str, root: Path = ROOT) -> list[str] | Non
     return [line for line in out.splitlines() if line]
 
 
-def pick(paths: list[str] | None, skills_root: Path = exporter.SKILLS_ROOT) -> dict:
-    """Which skills to export, which changed skills stay out of Gemini Web, and why."""
+def pick(paths: list[str] | None, present: Iterable[str] = exporter.SKILLS) -> dict:
+    """Which skills to export, which changed skills stay out of Gemini Web, and why. `present` names the skills
+    the tree holds after the change."""
     if paths is None or any(p in EXPORT_ALL_PATHS for p in paths):
         changed = set(exporter.DEFAULT_SKILLS)
         reason = "all" if paths is None else "export changed"
     else:
-        changed = {p[len(SKILLS_PREFIX):].split("/", 1)[0] for p in paths if p.startswith(SKILLS_PREFIX)}
+        changed = {match.group(1) for p in paths if (match := SKILL_PATH.match(p))}
         reason = "changed skills"
-    changed = {name for name in changed if (skills_root / name).is_dir()}  # a deleted skill has nothing to export
+    changed &= set(present)  # a deleted skill has nothing to export
     return {
         "reason": reason,
         "export": sorted(changed & set(exporter.DEFAULT_SKILLS)),

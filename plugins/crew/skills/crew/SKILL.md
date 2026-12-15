@@ -6,9 +6,11 @@ description: Use when a coordinator on Alexander's Mac hands work to workers - C
 # crew
 
 `crew` starts workers, shows which still owe a report and disposes of them. Its command line is
-`scripts/crew` of this plugin, `plugins/crew/scripts/crew` in ANcpLua/claude-skills. As of 2026-12-14 the
-plugin is not in the marketplace and the script is not on PATH, so call it by its path in the clone. The
-design, its decisions and their dates are in `docs/specs/crew.md` of that repository.
+`scripts/crew` in this skill's folder, `plugins/crew/skills/crew/scripts/crew` in ANcpLua/claude-skills.
+On the Mac the dotfiles put it on PATH as `crew`, a link to that file in the clone
+`~/RiderProjects/claude-skills` (since 2026-12-15); elsewhere call it by its path. Its tests are
+`tests/test_crew.py` (`python3 -B -m unittest discover -s tests -v` from this folder; the tmux ones need
+tmux and zsh). The design, its decisions and their dates are in `docs/specs/crew.md` of that repository.
 
 ## Subagent or worker
 

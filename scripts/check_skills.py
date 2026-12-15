@@ -7,11 +7,18 @@ hyphens that matches the folder, and a `description` of at most 1,024 characters
 A description also holds no angle brackets: the sync of 2026-11-30 (commit b9b9aa0) warned that
 `ref api <PackageId>` in dotnet-package-api was an XML tag and stored the description on claude.ai
 without the brackets, while Claude Code read the full text from the file.
+
+It goes through every plugin in plugins/ (scripts/repo_plugins.py): each needs an entry in the marketplace,
+or nothing loads it, and a skill's name is unique across plugins, because the Mac links all of them side by
+side into ~/.claude/skills.
 """
 import json
 import re
 import sys
+from collections import Counter
 from pathlib import Path
+
+from repo_plugins import plugins, skill_folders
 
 ROOT = Path(__file__).resolve().parents[1]
 ALLOWED = {"name", "description", "license", "compatibility", "metadata", "allowed-tools"}
@@ -44,12 +51,23 @@ def text(value: str) -> str:
 
 def main() -> int:
     problems = []
-    for manifest in [ROOT / ".claude-plugin/marketplace.json", ROOT / "plugins/ancplua/.claude-plugin/plugin.json"]:
+    marketplace = ROOT / ".claude-plugin/marketplace.json"
+    names = plugins(ROOT)
+    for manifest in [marketplace, *(ROOT / "plugins" / name / ".claude-plugin/plugin.json" for name in names)]:
         try:
             json.loads(manifest.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as error:
             problems.append(f"{manifest.relative_to(ROOT)}: {error}")
-    skills = sorted((ROOT / "plugins/ancplua/skills").glob("*/SKILL.md"))
+    try:
+        listed = {entry.get("source") for entry in json.loads(marketplace.read_text(encoding="utf-8")).get("plugins", [])}
+    except (OSError, json.JSONDecodeError):
+        listed = set()
+    problems += [f"plugins/{name}: not in .claude-plugin/marketplace.json, so nothing loads it"
+                 for name in names if f"./plugins/{name}" not in listed]
+    folders = skill_folders(ROOT)
+    problems += [f"skill name {name!r} is in {count} plugins; ~/.claude/skills on the Mac holds one"
+                 for name, count in sorted(Counter(folder.name for folder in folders).items()) if count > 1]
+    skills = [folder / "SKILL.md" for folder in folders]
     for skill in skills:
         where = skill.relative_to(ROOT)
         try:
@@ -69,7 +87,7 @@ def main() -> int:
             problems.append(f"{where}: description contains < or >, which claude.ai removes as an XML tag")
     for problem in problems:
         print(problem)
-    print(f"{len(skills)} skills checked, {len(problems)} problem(s)")
+    print(f"{len(skills)} skills in {len(names)} plugins checked, {len(problems)} problem(s)")
     return 1 if problems else 0
 
 

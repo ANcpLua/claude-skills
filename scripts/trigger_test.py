@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check that each skill's description loads it for a realistic request, and that an unrelated request loads none.
 
-Runs headless Claude Code against the working tree (--plugin-dir), with personal skills hidden
+Runs headless Claude Code against the working tree (--plugin-dir plugins, which loads every plugin in it), with personal skills hidden
 (--setting-sources project) and hooks off, so only the plugin under test can trigger. Hiding the user
 settings also hides `autoMemoryEnabled: false`, which this Mac sets, so the run switches auto memory off
 itself: with it on, the model answered "Weißt du noch ...?" by listing its own memory folder first and
@@ -13,6 +13,9 @@ latter, so run it with TRIGGER_MODEL set to each model in use.
 Haiku misses triggers that larger models catch: it missed three skills on
 2026-11-28 and two on 2026-11-30. When this Mac's default model is Haiku (`model` in
 ~/.claude/settings.json), run with TRIGGER_MODEL=sonnet or larger.
+
+`python3 scripts/trigger_test.py [skill ...]` runs only the cases of the named skills and every request that
+should load no skill.
 """
 import concurrent.futures
 import json
@@ -23,8 +26,10 @@ import tempfile
 from pathlib import Path
 
 from eval_sessions import run_error, session_ids, trash_sessions
+from repo_plugins import ROOT, skills
 
-PLUGIN = Path(__file__).resolve().parents[1] / "plugins" / "ancplua"
+PLUGINS = ROOT / "plugins"
+PLUGIN_OF = {name: folder.parents[1].name for name, folder in skills(ROOT).items()}
 CASES = [
     ("csharp-15", 'In my net11.0 project an extension indexer on string does not compile: "abc"["b"] gives CS1503. Why, and what should I write instead?'),
     ("csharp-union-types", "Add a Cancelled case to my C# 15 `union OrderState(Pending, Shipped);` and update the switch expressions and its System.Text.Json serialization."),
@@ -54,6 +59,11 @@ CASES = [
     ("nami-typespec", "In ANcpLua/nami I need a new optional field on the stored span that also shows up in the traces_get tool result. Which .tsp files do I touch, and how do I regenerate the C# and TypeScript from the contract?"),
     ("nami-typespec", "Renovate raised @typespec/compiler in nami's contracts and bun run compile now fails in emit-schemas.mjs. What do I check before I accept the new TypeSpec version?"),
     ("grill-me", "Grill me on my plan to move all agent mailboxes into one database. Ask me the questions in rounds, with your recommendation for each."),
+    ("crew", "Hand this work order to a Neon worker in tmux and tell me once it has reported: rename the field user_id to account_id in the vitals repository."),
+    ("crew", "I'm coord2. Which of my workers still owe me a report? Then dispose of all of them, so no tmux window, roster entry or scratch file is left behind."),
+    # Not crew: a subagent inside the session is the Agent tool, and tmux alone is no crew worker.
+    (None, "Use a subagent to find every caller of parse_config in this repository and summarize what each passes."),
+    (None, "Write me a zsh script that opens a tmux session with three windows: my dev server, the tests in watch mode and a log tail."),
     # Routine code against a package, with no error, version change or doubt, loads no skill.
     (None, "Add an OTLP exporter to my ASP.NET Core app so its traces go to a local Jaeger."),
 ]
@@ -63,7 +73,7 @@ def first_skill(prompt: str, cwd: str, sessions: list[str]) -> tuple[str | None,
     """The first skill the run loads, and why the run did no work (empty text when it did). --max-turns 1 ends it
     right after a skill call (subtype error_max_turns); that ending is the expected one."""
     command = ["claude", "-p", "--setting-sources", "project", "--settings", '{"disableAllHooks":true,"autoMemoryEnabled":false}',
-               "--plugin-dir", str(PLUGIN), "--max-turns", "1", "--output-format", "stream-json", "--verbose", prompt]
+               "--plugin-dir", str(PLUGINS), "--max-turns", "1", "--output-format", "stream-json", "--verbose", prompt]
     if os.environ.get("TRIGGER_MODEL"):  # for example haiku, to spend less usage
         command[1:1] = ["--model", os.environ["TRIGGER_MODEL"]]
     output = subprocess.run(command, capture_output=True, text=True, timeout=300, cwd=cwd).stdout
@@ -82,11 +92,20 @@ def first_skill(prompt: str, cwd: str, sessions: list[str]) -> tuple[str | None,
     return None, error
 
 
-def main() -> int:
+def selected(names: list[str]) -> list[tuple[str | None, str]]:
+    """The cases of the named skills and every request that should load none; all cases without names."""
+    return [case for case in CASES if not names or case[0] in names or case[0] is None]
+
+
+def main(names: list[str] = ()) -> int:
     sessions: list[str] = []
+    cases = selected(list(names))
+    if unknown := sorted(set(names) - {want for want, _ in CASES}):
+        print(f"no cases for {', '.join(unknown)}")
+        return 1
     with tempfile.TemporaryDirectory(prefix="ancplua-trigger-") as cwd:
-        with concurrent.futures.ThreadPoolExecutor(len(CASES)) as pool:
-            results = list(pool.map(lambda case: (case, first_skill(case[1], cwd, sessions)), CASES))
+        with concurrent.futures.ThreadPoolExecutor(len(cases)) as pool:
+            results = list(pool.map(lambda case: (case, first_skill(case[1], cwd, sessions)), cases))
         trash_sessions(cwd, sessions, "trigger-test")
     failures = errors = 0
     for (want, _), (got, error) in results:
@@ -94,7 +113,7 @@ def main() -> int:
             errors += 1
             print(f"ERROR want={want or 'none':22} {error}")
             continue
-        ok = got is None if want is None else got == f"ancplua:{want}"
+        ok = got is None if want is None else got == f"{PLUGIN_OF.get(want)}:{want}"
         failures += not ok
         print(f"{'PASS' if ok else 'FAIL'}  want={want or 'none':22} got={got or 'none'}")
     if errors:
@@ -103,4 +122,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))

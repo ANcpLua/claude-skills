@@ -1,0 +1,68 @@
+"""Unit tests for scripts/check_skills.py and scripts/repo_plugins.py: every plugin folder is checked."""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+SCRIPTS_DIR = Path(__file__).resolve().parents[1]
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
+import check_skills  # noqa: E402
+import repo_plugins  # noqa: E402
+
+
+def skill(root: Path, plugin: str, name: str, description: str = "Use when testing.") -> None:
+    folder = root / "plugins" / plugin / "skills" / name
+    folder.mkdir(parents=True)
+    (folder / "SKILL.md").write_text(f"---\nname: {name}\ndescription: {description}\n---\nbody\n", encoding="utf-8")
+
+
+class EveryPluginFolderTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        (self.root / ".claude-plugin").mkdir()
+        (self.root / ".claude-plugin/marketplace.json").write_text(json.dumps(
+            {"name": "m", "plugins": [{"name": "one", "source": "./plugins/one"}]}), encoding="utf-8")
+        skill(self.root, "one", "first")
+        (self.root / "plugins/one/.claude-plugin").mkdir()
+        (self.root / "plugins/one/.claude-plugin/plugin.json").write_text('{"name": "one"}', encoding="utf-8")
+
+    def check(self) -> tuple[int, str]:
+        out = io.StringIO()
+        with mock.patch.object(check_skills, "ROOT", self.root), contextlib.redirect_stdout(out):
+            code = check_skills.main()
+        return code, out.getvalue()
+
+    def test_a_listed_plugin_with_a_manifest_passes(self) -> None:
+        self.assertEqual(self.check(), (0, "1 skills in 1 plugins checked, 0 problem(s)\n"))
+
+    def test_a_folder_without_a_manifest_is_still_a_plugin_and_checked(self) -> None:
+        # The first version of repo_plugins skipped it, so its skills went unchecked (review of PR 107).
+        skill(self.root, "two", "bad", "Use <when> testing.")
+        (self.root / "plugins/two/skills/bad/SKILL.md").write_text(
+            "---\nname: wrong-name\ndescription: Use <when> testing.\n---\n", encoding="utf-8")
+        self.assertEqual(repo_plugins.plugins(self.root), ["one", "two"])
+        code, out = self.check()
+        self.assertEqual(code, 1)
+        self.assertIn("plugins/two/.claude-plugin/plugin.json", out)
+        self.assertIn("plugins/two: not in .claude-plugin/marketplace.json", out)
+        self.assertIn("name 'wrong-name' must match the folder", out)
+        self.assertIn("contains < or >", out)
+
+    def test_a_skill_name_two_plugins_share_fails(self) -> None:
+        skill(self.root, "two", "first")
+        code, out = self.check()
+        self.assertEqual(code, 1)
+        self.assertIn("skill name 'first' is in 2 plugins", out)
+
+
+if __name__ == "__main__":
+    unittest.main()

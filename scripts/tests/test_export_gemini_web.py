@@ -46,7 +46,7 @@ class ExportGeminiWebTests(unittest.TestCase):
                     msg=skill,
                 )
                 for rel, digest in entry["kept"].items():
-                    src_bytes = (exporter.SKILLS_ROOT / skill / rel).read_bytes()
+                    src_bytes = (exporter.SKILLS[skill] / rel).read_bytes()
                     dst_bytes = (out / skill / rel).read_bytes()
                     self.assertEqual(src_bytes, dst_bytes, msg=f"{skill}/{rel}")
                     self.assertEqual(hashlib.sha256(dst_bytes).hexdigest(), digest)
@@ -62,22 +62,22 @@ class ExportGeminiWebTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / "out"
             info = exporter.export_skill(
-                exporter.SKILLS_ROOT / "mstest", out, drop_harnesses=True
+                exporter.SKILLS["mstest"], out, drop_harnesses=True
             )
             self.assertNotIn("assets/runner-evidence/global.json", info["kept"])
             self.assertFalse((out / "mstest" / "assets" / "runner-evidence" / "global.json").exists())
 
     def test_wrap_examples_wraps_linked_cs_and_rewrites_links_without_mutating_source(self) -> None:
-        union_skill_md = exporter.SKILLS_ROOT / "csharp-union-types" / "SKILL.md"
+        union_skill_md = exporter.SKILLS["csharp-union-types"] / "SKILL.md"
         src_before = union_skill_md.read_bytes()
 
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / "out"
             union_info = exporter.export_skill(
-                exporter.SKILLS_ROOT / "csharp-union-types", out, wrap_examples=True
+                exporter.SKILLS["csharp-union-types"], out, wrap_examples=True
             )
             assertions_info = exporter.export_skill(
-                exporter.SKILLS_ROOT / "mstest-assertions", out, wrap_examples=True
+                exporter.SKILLS["mstest-assertions"], out, wrap_examples=True
             )
 
             self.assertEqual(union_skill_md.read_bytes(), src_before)
@@ -132,15 +132,35 @@ class ExportGeminiWebTests(unittest.TestCase):
             self.assertIn("```markdown\n[demo](examples/demo.cs)\n```", exported_md)
             self.assertIn("~~~\n[demo](examples/demo.cs)\n~~~", exported_md)
 
-    def test_every_skill_is_exported_or_excluded(self) -> None:
-        folders = {p.name for p in exporter.SKILLS_ROOT.iterdir() if (p / "SKILL.md").is_file()}
+    def test_every_skill_of_every_plugin_is_exported_or_excluded(self) -> None:
+        folders = {p.parent.name for p in exporter.PLUGINS_ROOT.glob("*/skills/*/SKILL.md")}
         listed = set(exporter.DEFAULT_SKILLS) | set(exporter.EXCLUDED_SKILLS)
         self.assertEqual(folders, listed, "add a new skill to DEFAULT_SKILLS or EXCLUDED_SKILLS")
         self.assertFalse(set(exporter.DEFAULT_SKILLS) & set(exporter.EXCLUDED_SKILLS))
 
+    def test_crew_needs_the_mac_and_stays_out(self) -> None:
+        self.assertEqual(exporter.SKILLS["crew"], exporter.PLUGINS_ROOT / "crew" / "skills" / "crew")
+        self.assertIn("crew", exporter.EXCLUDED_SKILLS)
+        self.assertNotIn("crew", exporter.DEFAULT_SKILLS)
+
+    def test_a_skills_root_exports_from_that_folder_alone(self) -> None:
+        # gemini-web-skill-sync passes RefTrace's skills this way.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "repo" / "plugins" / "other" / "skills"
+            (root / "only-here").mkdir(parents=True)
+            (root / "only-here" / "SKILL.md").write_text("---\nname: only-here\ndescription: x\n---\nbody\n")
+            out = Path(tmp) / "out"
+            self.assertEqual(exporter.main(["--output", str(out), "--skills-root", str(root), "--skills", "only-here"]), 0)
+            self.assertTrue((out / "only-here" / "SKILL.md").is_file())
+            self.assertEqual(exporter.main(["--output", str(out), "--skills-root", str(root), "--skills", "mstest"]), 2)
+            self.assertEqual(exporter.main(["--output", str(root / "_exported"), "--skills-root", str(root),
+                                            "--skills", "only-here"]), 2)
+
     def test_refuses_output_inside_plugins_and_unknown_skill(self) -> None:
-        rc_inside = exporter.main(["--output", str(exporter.SKILLS_ROOT / "_exported")])
-        self.assertEqual(rc_inside, 2)
+        for plugin in ("ancplua", "crew"):
+            with self.subTest(plugin=plugin):
+                rc_inside = exporter.main(["--output", str(exporter.PLUGINS_ROOT / plugin / "_exported")])
+                self.assertEqual(rc_inside, 2)
         with tempfile.TemporaryDirectory() as tmp:
             rc_missing = exporter.main(["--output", tmp, "--skills", "does-not-exist"])
             self.assertEqual(rc_missing, 2)

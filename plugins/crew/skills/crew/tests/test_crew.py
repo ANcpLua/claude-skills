@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Tests for plugins/crew/scripts/crew: the pure parts first, then a real tmux server on a private socket with fake
+"""Tests for scripts/crew of the crew skill: the pure parts first, then a real tmux server on a private socket with fake
 claude, agy and agent-mail in a throwaway HOME, so no test spends usage or touches the real HOME, roster or tmux.
 
-Run from the repository: python3 -B -m unittest discover -s plugins/crew/tests -v   (the tmux tests need tmux and zsh)
+Run from the skill folder: python3 -B -m unittest discover -s tests -v   (the tmux tests need tmux and zsh;
+in ANcpLua/claude-skills the skill folder is plugins/crew/skills/crew)
 """
 from __future__ import annotations
 

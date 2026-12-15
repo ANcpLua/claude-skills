@@ -185,7 +185,7 @@ not from prose about them. Every change to `scripts/crew` aims at this shape:
 | Read coverage of instructions, `doc-reads` | dotfiles `home/dot_local/bin/executable_doc-reads` | 5 tests | moves in; skips sessions with a `Worker:` line |
 | CLAUDE.md A/B harness | dotfiles `evals/claude_md_ab.py` | none (spends usage) | open |
 | Pre-push review of CLAUDE.md edits | dotfiles `githooks/` | 6 tests | stays with the file it reviews |
-| Eval runners (`ab_eval.py`, `trigger_test.py`, `tgc_eval.py`) | this repository, `scripts/` | `scripts/tests` | stay; learn the second plugin |
+| Eval runners (`ab_eval.py`, `trigger_test.py`, `tgc_eval.py`) | this repository, `scripts/` | `scripts/tests` | stay; `trigger_test.py` loads every plugin and has crew's cases since 2026-12-15, `ab_eval.py` and `tgc_eval.py` measure skills of `ancplua` |
 
 ## Distribution
 
@@ -193,10 +193,19 @@ not from prose about them. Every change to `scripts/crew` aims at this shape:
 request, the claude.ai account copy within seconds, the clone on the Mac pulled at once, Gemini Web replaced
 through `gemini-web-skill-sync` for the skills that belong there.
 
-- Until the first slice works, `plugins/crew` is not listed in `.claude-plugin/marketplace.json` and
-  `link-skills` does not link it, so nothing loads it.
-- `check_skills.py`, `export_gemini_web.py`, `check_sync.py`, `trigger_test.py` and `link-skills` name
-  `plugins/ancplua` today and have to learn `plugins/crew`.
+- Since 2026-12-15 `.claude-plugin/marketplace.json` lists `crew`; until then nothing loaded it. Its skill
+  folder is self-contained like every one here: `scripts/crew` and `tests/` sit in `plugins/crew/skills/crew`.
+- Since the same day `check_skills.py`, `check_sync.py`, `trigger_test.py`, `export_gemini_web.py` and
+  `gemini_web_changed.py` go through every folder in `plugins/` (`scripts/repo_plugins.py`) instead of
+  naming `plugins/ancplua`. `check_skills.py` also fails for a plugin folder the marketplace doesn't list,
+  and for a skill name two plugins share, because `~/.claude/skills` holds one of each. `check_sync.py`
+  gives a plugin that the marketplace on `origin/main` doesn't list yet a NOTE instead of its sync and drift
+  checks. `ab_eval.py`, `tgc_eval.py`, `typespec_watch.py`, `check_pinned_versions.py` and
+  `adopt_account_skill.py` still name `plugins/ancplua`: they measure, pin or adopt skills of that plugin.
+- On the Mac (dotfiles, 2026-12-15) `link-skills` links `~/.claude/skills/crew` to the clone's skill folder
+  as it links ancplua's, so Claude Code reads the clone live and `crew@synced` goes off like
+  `ancplua@synced` once it has synced; `~/.local/bin/crew` links to the clone's `scripts/crew`, so `crew` is
+  on PATH and follows a `git pull` of the clone.
 - Alexander chose this repository on 2026-12-14, against a proposal to keep the Mac-only code in the
   dotfiles so that claude.ai stays clean: one repository keeps one review and sync path, and `ancplua`
   already carries Mac-only skills (tgc, competitive-review) that do nothing elsewhere.
@@ -214,10 +223,15 @@ through `gemini-web-skill-sync` for the skills that belong there.
   gets the skill through the link `~/.gemini/config/skills/crew` to
   `~/RiderProjects/claude-skills/plugins/crew/skills/crew`, never through a `skills.json` entry under
   `plugins/`: agy 1.5.30 renames such skills (fixed for this Mac in dotfiles `13c34a9`, 2026-12-14).
+  agy reads `~/.gemini/config/skills/` beside the `skills.json` entries. With that link and the one in
+  `~/.claude/skills` it listed `crew` once, from `~/.claude/skills`; with that link alone, from
+  `~/.gemini/config/skills/crew` (two `agy -p` runs on agy 1.5.30, 2026-12-15). So both links stand today
+  without a duplicate, and agy keeps the skill when the one in `~/.claude/skills` goes.
 - A merge that adds commands, agents or hooks is told to Alexander with a restart, because those load at
   start.
 - Gemini Web gets only skills that work without the Mac. The crew skill needs tmux, agy and agent-mail, so
-  it stays out of the export; agy reads the clone directly.
+  it stays out of the export (`EXCLUDED_SKILLS` of `scripts/export_gemini_web.py`, as tgc does); agy reads
+  the clone directly.
 
 ## Open decisions
 
@@ -248,6 +262,9 @@ Done when a coordinator can run this and nothing is left behind:
    the Trash.
 4. Then `marketplace.json` lists `crew`, it loads as a plugin in Claude Code and through
    `~/.gemini/config/skills/crew` in agy, the checks above learn it, and Alexander hears about the restart.
+   Done on 2026-12-15 except the plugin load: crew ships no agents, hooks or commands yet, so Claude Code
+   reads its skill through the link in `~/.claude/skills` like ancplua's, and no restart is needed
+   (Distribution).
 
 Points 1 to 3 were built and run on 2026-12-14 by `worker1`, itself a `claude -p` worker of `orchestrator1`
 in the tmux session `crew`. What that run measured:

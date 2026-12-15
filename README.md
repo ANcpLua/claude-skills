@@ -1,9 +1,12 @@
 # claude-skills
 
 The single source for ANcpLua's portable Claude skills. The repository is a plugin marketplace
-named `ancplua` that offers one plugin, also named `ancplua`, at `plugins/ancplua`. claude.ai
-syncs the plugin from this repository, and every Claude surface loads it from the account, except
-Claude Code and agy on Alexander's Mac, which read the clone.
+named `ancplua` that offers two plugins: `ancplua` at `plugins/ancplua`, the skills below, and, since
+2026-12-15, `crew` at `plugins/crew`, the command line a coordinator on Alexander's Mac starts, watches
+and disposes of its workers with (Mac only; [docs/specs/crew.md](docs/specs/crew.md)). claude.ai syncs
+the plugins from this repository, and every Claude surface loads them from the account, except Claude
+Code and agy on Alexander's Mac, which read the clone. The repository's scripts go through every folder
+in `plugins/` (`scripts/repo_plugins.py`).
 
 | Skill | Use it for |
 | --- | --- |
@@ -58,7 +61,9 @@ raise, the raise comes back.
 
 1. On claude.ai, under Customize > Plugins > Add > Add marketplace: select `ANcpLua/claude-skills`,
    then turn on **Sync automatically** for it under Manage marketplaces, and turn on the plugin
-   `ancplua`. Claude can't operate Customize, so a person does this step.
+   `ancplua`. Claude can't operate Customize, so a person does this step. Whether the account turns
+   on `crew`, which joined the marketplace on 2026-12-15, by itself was not yet observed: after its
+   merge, `check_sync.py` says "crew has not synced yet" if it needs the same click.
 2. In `~/.claude/settings.json` on the Mac: `syncClaudeAiPlugins` and `syncClaudeAiSkills` are
    `true`, so the Mac gets everything the account holds.
 3. Also in that file: `skillOverrides` hides the synced Anthropic skills that duplicate a Claude
@@ -67,10 +72,11 @@ raise, the raise comes back.
    (`debug-trace@reftrace`).
 4. On the Mac, `~/.claude/skills/<skill>` links to each skill folder of the clone (`link-skills`,
    run by every `chezmoi apply` of the dotfiles), and `claude plugin disable ancplua@synced` keeps
-   the account copy from loading beside them. No other personal copy of these skills belongs there.
+   the account copy from loading beside them; the same holds for `crew@synced` once crew has synced.
+   No other personal copy of these skills belongs there.
 
 `python3 scripts/check_sync.py` checks the result: both syncs on, the Mac reading the clone (every
-skill linked, `ancplua@synced` off), the account copy equal to `origin/main`, the clone at
+skill linked, `<plugin>@synced` off), each plugin's account copy equal to `origin/main`, the clone at
 `origin/main`, no other personal skill of the same name, and no skill on the
 account that isn't Anthropic's or this repository's, no settings entry that points at nothing, and no
 memory: auto memory off, no memory files, and the declined `import-memory` skill neither on the account
@@ -91,12 +97,12 @@ directly, and the Mac through skill sync. To make it part of this source:
 
 ## Working on a skill
 
-- Edit `plugins/ancplua/skills/<skill>/` on a branch. On the Mac, use a worktree: agy reads the
+- Edit `plugins/<plugin>/skills/<skill>/` on a branch. On the Mac, use a worktree: agy reads the
   skills from the files of `~/RiderProjects/claude-skills`.
-- Test the working tree before merging: `claude --plugin-dir plugins/ancplua`. A `--plugin-dir`
-  plugin replaces the synced copy of the same name for that session.
-- Run `python3 scripts/check_skills.py`, `claude plugin validate .` and
-  `claude plugin validate plugins/ancplua`. CI repeats the first check and runs every skill's
+- Test the working tree before merging: `claude --plugin-dir plugins/ancplua` (or `--plugin-dir plugins`
+  for every plugin). A `--plugin-dir` plugin replaces the synced copy of the same name for that session.
+- Run `python3 scripts/check_skills.py`, `claude plugin validate .`,
+  `claude plugin validate plugins/ancplua` and `claude plugin validate plugins/crew`. CI repeats the first check and runs every skill's
   verifier.
 - Follow the `editing-instructions` skill for descriptions: the trigger comes first, at most
   1,024 characters, and only the six frontmatter keys of the Agent Skills spec.
@@ -195,7 +201,7 @@ chats" in the description (v1.10.10): 21/21 and 9/9, and the 22 earlier cases 26
 
 ## Exporting skills for Gemini Web
 
-`plugins/ancplua/skills/` remains the single source. Measured on 2026-12-04, Gemini Web's skill
+`plugins/<plugin>/skills/` remains the single source. Measured on 2026-12-04, Gemini Web's skill
 upload accepts `.md` and `.json`, rejects `.cs`, `.csproj`, `.props` and `.targets`, and silently
 omits extensionless files and dotfiles; Gemini Chat blocks any skill containing a `.py` script. Re-tested 2026-12-06: Google's help (support.google.com/gemini/answer/17094296) lists `.py` as supported and the upload accepted it, but `@`-invoking a test skill with one `scripts/probe.py` failed twice with "I encountered an error"; the same skill without the `.py` loaded, and Gemini said the session has no Python execution environment. A plain trigger phrase did not load the skill; `@skill-name` did.
 
@@ -208,11 +214,12 @@ python3 scripts/export_gemini_web.py --output /tmp/gemini-web-skills --manifest 
 By default, the script exports the 11 web-usable skills (`csharp-15`, `csharp-union-types`,
 `document-requests`, `dotnet-package-api`, `editing-instructions`, `grill-me`, `mac-agents`, `mstest`,
 `mstest-assertions`, `nami-typespec`, `writing-documents`) keeping `.md` and `.json` files
-byte-identical so SHA-256 digests match `plugins/ancplua/skills/`. `use-railway` (requires local
+byte-identical so SHA-256 digests match the skill folders under `plugins/`. `use-railway` (requires local
 `railway` CLI and `.py`/`.sh` scripts), `agent-outbox` (requires `claude.ai` artifact database
 tools and `outbox.html`), `tgc` (runs only on the Mac, with tmux and agy on Alexander's sign-in, and ships
 `fleet.py`) and `competitive-review` (runs only on the Mac, on agy's sign-in or the
-Gemini key Vitals holds, and ships `run.py`) stay excluded unless named explicitly with `--skills`. Pass
+Gemini key Vitals holds, and ships `run.py`) and `crew` (runs only on the Mac, with tmux, agy and
+agent-mail, and ships `scripts/crew`) stay excluded unless named explicitly with `--skills`. Pass
 `--wrap-examples` to wrap linked `.cs` examples as fenced `.cs.md` files with rewritten links,
 `--drop-harnesses` to drop `probes/`, `verification/`, `assets/runner-evidence/` and `scripts/`, and
 `--zip` to also write one `.zip` archive per skill.

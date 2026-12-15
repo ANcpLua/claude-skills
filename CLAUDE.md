@@ -1,7 +1,8 @@
 # claude-skills: instructions for agents
 
-This repository is the only source of the skills in `plugins/ancplua/skills/`. claude.ai syncs it
-from `main`, and every Claude surface loads the account's copy, except Claude Code and agy on the
+This repository is the only source of the skills in `plugins/<plugin>/skills/`: `ancplua`, and since
+2026-12-15 `crew` (Mac only, `docs/specs/crew.md`). Its scripts go through every folder in `plugins/`
+(`scripts/repo_plugins.py`). claude.ai syncs it from `main`, and every Claude surface loads the account's copy, except Claude Code and agy on the
 Mac, which read this clone. [README.md](README.md) explains how
 an edit travels and lists the skills that stay elsewhere because they need this Mac.
 
@@ -25,7 +26,7 @@ better than you found them.
   manifest's `version` isn't read for a marketplace hosted on claude.ai (read 2026-12-13).
 - Whoever merges runs `git pull --ff-only` in `~/RiderProjects/claude-skills` at once: since
   2026-12-13 Claude Code on the Mac reads these skills from that clone through links in
-  `~/.claude/skills`, with `ancplua@synced` off, and open sessions pick up the edit live; agy reads
+  `~/.claude/skills`, with `ancplua@synced` off (and `crew@synced` once crew has synced), and open sessions pick up the edit live; agy reads
   the clone through `~/.gemini/config/skills.json` (read 2026-12-08). A skill change needs no word
   to Alexander; a merge that adds commands, agents, hooks or MCP servers, which load at start, is
   told to them with a restart (dotfiles `docs/mac/skills.md`, After a merge). For the same reason, edit on a branch in a worktree and leave that clone on
@@ -35,8 +36,8 @@ better than you found them.
 - A skill folder is self-contained: `SKILL.md`, its references, examples and scripts, and the
   verifier that proves them. It works as an ordinary directory copy, with no other files from this
   repository.
-- Before merging, run `python3 scripts/check_skills.py`, `claude plugin validate .`
-  and `claude plugin validate plugins/ancplua`. CI runs the first one and every skill verifier. Then
+- Before merging, run `python3 scripts/check_skills.py`, `claude plugin validate .`,
+  `claude plugin validate plugins/ancplua` and `claude plugin validate plugins/crew`. CI runs the first one and every skill verifier. Then
   test the working tree with `claude --plugin-dir plugins/ancplua` on a prompt that should load the
   skill you changed, and on one that should not.
 - After changing a skill with buildable examples, run its verifier from the skill folder with SDK
@@ -50,7 +51,9 @@ better than you found them.
   and all of them every Monday. The Monday run also fails when a pinned package version is no longer
   the newest stable one on nuget.org (`scripts/check_pinned_versions.py`, MSTest for now): recheck the
   skill against the new version, then raise the pin. `nami-typespec` follows nami instead of npm: its
-  verifier fails when nami pins another TypeSpec version than the skill was checked with. A daily job
+  verifier fails when nami pins another TypeSpec version than the skill was checked with. crew's tests run
+  from `plugins/crew/skills/crew` with `python3 -B -m unittest discover -s tests` (the tmux ones need tmux
+  and zsh); CI runs them when anything under `plugins/crew/` changed. A daily job
   (`.github/workflows/typespec-watch.yml`, `scripts/typespec_watch.py`) keeps one issue per TypeSpec
   release, labelled `typespec-watch`: a preview of which probes a new release changes, with the release notes of the packages nami installs
   (entries that name something in nami's contract sources are marked), then, once nami
@@ -64,7 +67,8 @@ better than you found them.
   instead of writing code, so it has its own runner, `scripts/tgc_eval.py` (trigger, process, judge).
 - Descriptions follow the `editing-instructions` skill: the trigger comes first, at most 1,024
   characters, and only the frontmatter keys of the Agent Skills spec. After changing one, run
-  `python3 scripts/trigger_test.py` and keep its cases in step with the skills.
+  `python3 scripts/trigger_test.py` (or `trigger_test.py <skill>`, that skill's cases and every request that
+  should load none) and keep its cases in step with the skills.
 - After a merge and that pull, start Claude Code once (the account copy, which the other surfaces
   load, reaches the Mac only at a start) and run `python3 scripts/check_sync.py`. Every line must
   read PASS. If its no-drift line fails after a merge that changed `plugins/ancplua` without raising
