@@ -249,8 +249,8 @@ the clone too. Gemini Web doesn't get it either (below).
   Until then it prints a NOTE for crew instead of failing (`MAC_ONLY` in `scripts/check_sync.py`).
 - Since 2026-12-15 `.claude-plugin/marketplace.json` lists `crew`; until then nothing loaded it. Its skill
   folder is self-contained like every one here: `scripts/crew` and `tests/` sit in `plugins/crew/skills/crew`.
-- Since the same day `check_skills.py`, `check_sync.py`, `trigger_test.py`, `export_gemini_web.py` and
-  `gemini_web_changed.py` go through every folder in `plugins/` (`scripts/repo_plugins.py`) instead of
+- Since the same day `check_skills.py`, `check_sync.py`, `trigger_test.py` and `export_gemini_web.py`
+  go through every folder in `plugins/` (`scripts/repo_plugins.py`) instead of
   naming `plugins/ancplua`. `check_skills.py` also fails for a plugin folder the marketplace doesn't list,
   and for a skill name two plugins share, because `~/.claude/skills` holds one of each. `check_sync.py`
   gives a plugin that the marketplace on `origin/main` doesn't list yet a NOTE instead of its sync and drift

@@ -165,12 +165,7 @@ Workspace-owned keys use `--workspace <workspace-id>` and require workspace Admi
 
 ## Database inspection
 
-For database-level metrics and introspection, use the analysis scripts. `railway metrics` can provide infrastructure metrics and supported database summaries, while the scripts provide deeper engine-level analysis. See [analyze-db.md](analyze-db.md) for comprehensive database analysis including:
-
-- Deep Postgres analysis (pg_stat_statements, vacuum health, index health, cache hit ratios)
-- HA cluster checks (Patroni, etcd, HAProxy)
-- Redis, MySQL, and MongoDB introspection
-- Combined analysis via `scripts/analyze-<type>.py` (postgres, mysql, redis, mongo)
+`railway metrics` gives infrastructure metrics and supported database summaries. For engine-level questions (slow queries, vacuum, indexes, cache hit ratios), connect with `railway connect` and read the engine's own statistics views.
 
 For native PITR/HA/PgBouncer status and operations, use [databases.md](databases.md). For billed usage and spending limits, use [usage.md](usage.md); infrastructure metrics are not a billing statement.
 

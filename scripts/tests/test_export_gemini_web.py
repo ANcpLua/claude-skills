@@ -165,6 +165,12 @@ class ExportGeminiWebTests(unittest.TestCase):
             rc_missing = exporter.main(["--output", tmp, "--skills", "does-not-exist"])
             self.assertEqual(rc_missing, 2)
 
+    def test_every_skill_is_in_exactly_one_list(self) -> None:
+        on_disk = set(exporter.SKILLS)
+        listed = set(exporter.DEFAULT_SKILLS) | set(exporter.EXCLUDED_SKILLS)
+        self.assertEqual(on_disk - listed, set(), "add each skill to DEFAULT_SKILLS or EXCLUDED_SKILLS")
+        self.assertEqual(set(exporter.DEFAULT_SKILLS) & set(exporter.EXCLUDED_SKILLS), set())
+
 
 if __name__ == "__main__":
     unittest.main()

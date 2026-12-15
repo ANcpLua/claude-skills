@@ -15,7 +15,8 @@ decide on its own.
 
 Requested by the repository owner: on 2026-12-02 the decision to keep the Agent Outbox as the only
 queue and close its gaps, and on 2026-12-03 the requirements in
-`docs/specs/agent-outbox-v2-input-2026-12-03.md` (at `e691e96`), which this spec takes over.
+`docs/specs/agent-outbox-v2-input-2026-12-03.md` as it stood at `e691e96`, which this spec took over
+(the file went on 2026-12-15).
 
 ## Out of scope
 

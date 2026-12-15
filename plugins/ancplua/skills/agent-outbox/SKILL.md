@@ -7,8 +7,9 @@ description: "Use when work for the agents on Alexander's Mac has to survive the
 
 The Agent Outbox is a queue of requests that lives in the database of one artifact on claude.ai,
 titled "Agent Outbox". A request written there stays while the Mac is off and while no agent is
-awake, and Alexander can watch the queue on the artifact's page. Mail between agents does neither:
-it lives on the Mac and expires after a day.
+awake, and Alexander can watch the queue on the artifact's page. Mail goes to one named agent: the
+relay keeps it 7 days for a Mac that is off, and an unanswered request expires 24 hours after it
+arrives there (agents-relay `src/store.rs` and the dotfiles' `mail.py`, read 2026-12-15).
 
 Use the outbox for work that must not get lost or that any free agent may take. Use mail when one
 named agent should answer now.

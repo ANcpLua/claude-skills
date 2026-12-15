@@ -1,7 +1,7 @@
 ---
 name: use-railway
 description: "Use when a task involves Railway: the `railway` CLI, railway.com, a *.up.railway.app service, railway.json or railway.toml, or a project, service, database, bucket, domain, environment or variable hosted there. Covers signing in or up, creating and deploying projects, configuration as code, logs, metrics, usage limits and OpenTelemetry traces of Railway services, Railway feature flags, database recovery and HA, and fixing failed Railway builds or deployments. Not for OpenTelemetry, MCP servers or deployments on other platforms."
-allowed-tools: Bash(railway:*), Bash(which:*), Bash(command:*), Bash(npm:*), Bash(npx:*), Bash(curl:*), Bash(python3:*)
+allowed-tools: Bash(railway:*), Bash(which:*), Bash(command:*), Bash(npm:*), Bash(npx:*), Bash(curl:*)
 ---
 
 # Use Railway
@@ -23,17 +23,17 @@ Most CLI commands operate on the linked project/environment/service context. Use
 
 Railway has three agent-facing operation paths. Choose the path that matches the job:
 
-- **Railway CLI** (`railway`): workflows that depend on local machine state such as current working directory deploys, `railway up`, `railway run`, SSH, database analysis scripts, local linking, interactive setup, or exact command output.
+- **Railway CLI** (`railway`): workflows that depend on local machine state such as current working directory deploys, `railway up`, `railway run`, SSH, local linking, interactive setup, or exact command output.
 - **Remote MCP** (`https://mcp.railway.com`): default plugin MCP path for account/project/service discovery, deployment state, bounded logs, traces, feature flags, simple redeploys, simple project creation, or complex Railway workflows that can be handed to `railway-agent`. Remote MCP uses Railway OAuth and does not depend on local CLI state.
 - **GraphQL through `railway api`**: operations without a dedicated MCP tool or CLI command. Use schema search and inspection before constructing unfamiliar queries.
 
-If multiple paths are available, choose the one that preserves the needed context. The CLI fits workflows that need the current repo, local credentials, SSH, database scripts, or exact command output. Remote MCP fits OAuth-scoped platform operations that do not need local files or CLI state.
+If multiple paths are available, choose the one that preserves the needed context. The CLI fits workflows that need the current repo, local credentials, SSH, or exact command output. Remote MCP fits OAuth-scoped platform operations that do not need local files or CLI state.
 
 On a Railway cloud agent VM the `railway` CLI only has credentials inside an SSH terminal session. In a dashboard or mobile chat session (Railway Agent) it is unauthenticated by design: do not run `railway` commands there, not even reads or `railway api`. The `railway` MCP server is authenticated in every session, so use its tools, resolve IDs with `list-services` instead of `railway status --json`, and when no tool covers the job say so and ask the user to make the change in the dashboard.
 
 Optional: an already configured in-process CLI MCP (`railway mcp local`) can supply operations not available through hosted MCP. A bare `railway mcp` now starts the hosted MCP proxy using CLI authentication; it is not the in-process server. Published plugin configs connect directly to hosted MCP with editor OAuth.
 
-Prefer `railway api` (CLI 5.28+) for GraphQL execution. The legacy `scripts/railway-api.sh` remains a compatibility fallback for older CLIs; see [request.md](references/request.md).
+Use `railway api` (CLI 5.28+) for GraphQL execution; see [request.md](references/request.md).
 
 ## Parsing Railway URLs
 
@@ -93,22 +93,6 @@ railway --version                 # check CLI version
 ```
 
 **Exception**: `railway up` and `railway login` self-validate auth and run their own unauth-aware flows. Don't run `railway whoami` before them — it adds a redundant failing call without changing what you do next. See [Account creation & sign-in](#account-creation--sign-in).
-
-### Skill freshness
-
-Once per session, alongside the preflight checks, verify the installed Railway agent tooling is current. Root help ends with an `Agent tooling:` health section (printed to stderr, CLI 5.9+; older CLIs print nothing — skip this check rather than retrying):
-
-```bash
-railway --help 2>&1 | grep -A4 "Agent tooling:"
-```
-
-Act on what it reports:
-
-- Skills installed and up to date — continue; nothing to do.
-- An update is available (`rev <a> → <b> available`) — run `railway skills update`, then tell the user to restart their coding tool so the updated skills load. This session keeps running on the old skill revision until restart: finish the current request, and if this skill's guidance disagrees with the updated CLI's own output, trust the CLI.
-- Skills or MCP server missing (`✗` lines) — run `railway setup agent -y`, then tell the user to restart their coding tool.
-
-Check once per session and don't re-run it after acting; the restart prompt to the user is the resolution, not another check.
 
 When Railway MCP is available and the job is a platform-state read, use the matching MCP read instead of shelling out. If using the CLI path, run the CLI checks above.
 
@@ -202,26 +186,15 @@ When you see `code: NOT_AUTHENTICATED`, authenticate the user with `railway logi
 
 Use direct Railway CLI commands for deterministic operations. Use `railway agent` only when the user explicitly asks for Railway Agent, wants a natural-language investigation, or the task is broader than a single resource operation.
 
-Set up Railway skills, MCP, and authentication with:
-
-```bash
-railway setup agent
-railway setup agent -y
-railway setup agent --oauth
-```
-
-`railway setup agent -y` skips the interactive login flow. If the user isn't authenticated after setup, run `railway login`.
-
-Install or update MCP and skills directly when the user names a target tool:
+Install the Railway MCP server directly when the user names a target tool:
 
 ```bash
 railway mcp install                              # hosted MCP via CLI login
 railway mcp install --agent codex --oauth         # direct HTTP, editor OAuth
 railway mcp install --agent cursor --oauth
-railway skills
-railway skills update --agent codex
-railway skills remove --agent cursor
 ```
+
+This copy of the skill is maintained in `ANcpLua/claude-skills`. `railway skills` and `railway setup agent` install Railway's own copy into the agents' skill folders (`railway skills --help`, CLI 5.88.0, 2026-12-15), and on Alexander's Mac that folder is a link into the clone, so leave both out even when `railway --help` reports the skills as missing.
 
 Supported targets include `claude-code`, `cursor`, `codex`, `opencode`, `copilot`, and `factory-droid`.
 
@@ -231,7 +204,7 @@ Supported targets include `claude-code`, `cursor`, `codex`, `opencode`, `copilot
 | `--oauth` | Direct HTTP to `https://mcp.railway.com`, authenticated by editor OAuth; matches the published plugins |
 | `--local` | In-process GraphQL-backed stdio server, invoked as `railway mcp local` |
 
-These modes apply to both `mcp install` and `setup agent`; interactive setup offers a choice. `railway mcp proxy` remains an alias for the default proxy. The proxy may fill only a linked project ID when the tool accepts it and the call supplies no resource scope. Continue passing explicit project, environment, and service IDs for scoped work.
+`railway mcp proxy` remains an alias for the default proxy. The proxy may fill only a linked project ID when the tool accepts it and the call supplies no resource scope. Continue passing explicit project, environment, and service IDs for scoped work.
 
 Use Railway Agent chat with:
 
@@ -275,13 +248,12 @@ For anything beyond quick operations, load the references needed for the user's 
 
 | Intent | Reference | Use for |
 |---|---|---|
-| **Analyze a database** ("analyze \<url\>", "analyze db", "analyze database", "analyze service", "introspect", "check my postgres/redis/mysql/mongo") | [analyze-db.md](references/analyze-db.md) | Database introspection and performance analysis. analyze-db.md directs you to the DB-specific reference. **This takes priority over the status/operate routes when a Railway URL to a database service is provided alongside "analyze".** |
 | Create or connect resources | [setup.md](references/setup.md) | Projects, services, databases, buckets, templates, workspaces |
 | Ship code or manage releases | [deploy.md](references/deploy.md) | Deploy, redeploy, restart, build config, monorepo, Dockerfile |
 | Change configuration ("webhook", "notify on deploy", "custom header", "Slack/Discord notifications") | [configure.md](references/configure.md) | Environments, variables, config patches, domains, networking, project webhooks with the `list-webhooks` / `create-webhook` / `update-webhook` / `test-webhook` / `delete-webhook` MCP tools and their custom headers |
 | Manage feature flags | [feature-flags.md](references/feature-flags.md) | MCP registry operations; CLI targeting rules and rollouts; SDK runtime reads |
 | Define configuration in source control ("IaC", "infrastructure as code", "config as code", `.railway/railway.ts`, `.railway/railway.py`, `.railway/railway.go`, "config migrate/plan/apply/pull") | [iac.md](references/iac.md) | Author/import IaC, migrate legacy JSON/TOML, save and apply reviewed plans, check drift |
-| Manage databases ("PITR", "restore", "backup", "HA", "failover", "switchover", "PgBouncer", "connection pooling") | [databases.md](references/databases.md) | Postgres recovery, HA and pooling; MySQL/Redis HA; use analysis references for performance investigations |
+| Manage databases ("PITR", "restore", "backup", "HA", "failover", "switchover", "PgBouncer", "connection pooling") | [databases.md](references/databases.md) | Postgres recovery, HA and pooling; MySQL/Redis HA |
 | Inspect costs or manage spending limits | [usage.md](references/usage.md) | Workspace/project/service usage, billing periods, workspace and Railway Agent limits |
 | Run a coding agent on Railway ("cloud agent", "railway ca", "railway code", "desktop SSH") | [cloud-agents.md](references/cloud-agents.md) | Provision, connect, wake, sleep, delete, or configure desktop access to cloud agent VMs |
 | Check health or debug failures | [operate.md](references/operate.md) | Status, logs, metrics, build/runtime triage, recovery |
@@ -293,10 +265,10 @@ If the request spans two areas (for example, "deploy and then check if it's heal
 
 ## Execution rules
 
-1. Use Railway CLI for workflows that need the current repo, local shell, SSH, database scripts, local Railway context, or exact command output.
+1. Use Railway CLI for workflows that need the current repo, local shell, SSH, local Railway context, or exact command output.
 2. Use Remote MCP for OAuth-scoped platform operations that match an available MCP tool and do not need local files or CLI state.
 3. Use local CLI MCP only when the current agent already has it explicitly configured and it exposes a needed operation not available through Remote MCP.
-4. Use `railway api` for operations without a dedicated MCP tool or CLI command; retain the legacy helper only for CLI compatibility.
+4. Use `railway api` for operations without a dedicated MCP tool or CLI command.
 5. Use `--json` output where available for reliable parsing.
 6. Resolve context before mutation. Know which project, environment, and service you're acting on.
 7. For destructive actions (delete service, remove deployment, drop database), confirm intent and state impact before executing.
@@ -309,9 +281,6 @@ These commands modify database state and require the user to run them directly i
 
 | Command | Why user-only |
 |---------|---------------|
-| `python3 scripts/enable-pg-stats.py --service <name>` | Modifies shared_preload_libraries, may restart database |
-| `python3 scripts/pg-extensions.py --service <name> install <ext>` | Installs database extension |
-| `python3 scripts/pg-extensions.py --service <name> uninstall <ext>` | Removes database extension |
 | `ALTER SYSTEM SET ...` | Changes PostgreSQL configuration |
 | `DROP EXTENSION ...` | Removes database extension |
 | `CREATE EXTENSION ...` | Installs database extension |
