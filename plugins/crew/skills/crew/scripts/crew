@@ -1,18 +1,22 @@
 #!/usr/bin/env python3
 """crew: start Claude Code or Neon (agy) workers with a work order, see which still owe a report, dispose of them.
 
-    crew worker [--neon] [--model M] [--effort E] [--dir DIR] [--report-to @ADDR] [--shared] < order
-    crew ls [--json]             every worker: harness, model, folder, running or exited, its report
+    crew worker [--neon] [--model M] [--effort E] [--dir DIR] [--report-to @ADDR] [--shared] [--list ID] < order
+    crew ls [--json]             every worker: harness, model, folder, running or exited, its report; and what
+                                 is left behind (dead tmux sockets, files, live agent-mail entries) with the
+                                 command that removes each
     crew peek NAME [--lines N]   the end of a worker's screen
-    crew stop NAME | --all [--owner @ADDR | --any-owner] [--forget]
-                                 interrupt, end the window, sign out of agent-mail, clean up; exit 1 and
-                                 keep the worker's files (unless --forget) if something stayed behind
+    crew stop NAME | --all [--owner @ADDR | --any-owner] | --orphans [--forget]
+                                 interrupt, end the window, sign out of agent-mail, tick its Vitals line, clean
+                                 up; exit 1 and keep the worker's files (unless --forget) if something stayed
     crew attach                  the tmux server the workers run in
 
 A worker is a one-shot session (`claude -p`, `agy -p`) in a window of its own tmux server (`tmux -L crew`). It
 gets the next free name worker<n> and its order on stdin, with a line `Worker: worker<n>` and, when the order
 names none, a line `Report to: @ADDR` (ADDR from --report-to or $CREW_REPORT_TO). agent-mail reads that line,
-reminds the worker once at its Stop if it has not reported, and `crew ls` shows whether the report went out.
+reminds the worker once at its Stop if it has not reported, and `crew ls` shows whether the report went out. A Neon
+worker is named worker<n> in agent-mail too, as a Claude worker is. With --list, a line on that Vitals checklist
+says what runs, and `crew stop` ticks it.
 
 The design, its decisions and their dates are in docs/specs/crew.md of ANcpLua/claude-skills.
 """
@@ -26,6 +30,7 @@ import io
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import socket
@@ -34,6 +39,7 @@ import sys
 import time
 import uuid
 from pathlib import Path
+from typing import NamedTuple
 
 HOME = Path.home()
 STATE = HOME / ".local" / "state" / "crew"
@@ -53,6 +59,7 @@ DEFAULTS = {
     "signal_wait": 3.0,  # seconds `stop` waits after SIGTERM, and again after SIGKILL
     "tool_timeout": 60.0,  # seconds a call of tmux, ps or agent-mail may take
     "agy_clean_timeout": 120.0,  # seconds `agy conversations clean` may take
+    "neon_name_wait": 60.0,  # seconds `crew worker --neon` waits for agy to name the conversation and agent-mail to list it
     "window": ("200", "50"),  # columns and rows of the workers' windows, set when crew's tmux server starts
 }
 
@@ -235,16 +242,68 @@ def sessions(entries) -> list[str]:
     return sorted({str(e["session"]).lower() for e in entries if e.get("session")})
 
 
-def owns(meta: dict, sessions_: set[str], names: set[str]) -> bool:
-    """Whether the worker of meta belongs to the chat with these sessions and names: it reports to that chat, or
-    that chat started it. Chats are compared by the session agent-mail knew them by when the worker started, so a
-    chat that took over another's name or alias takes none of its workers; an address agent-mail knew no chat for
-    (a plain shell's CREW_REPORT_TO) is compared by name."""
-    theirs = set(meta.get("report_to_sessions") or []) | ({meta["started_by_session"]}
-                                                          if meta.get("started_by_session") else set())
-    if theirs & sessions_:
+class Owner(NamedTuple):
+    """Whose workers `stop --all` takes. sessions: the chats, compared by session. names: compared with a record
+    that kept no session (from before crew kept them, or an address no chat had when the worker started). gone:
+    names no chat in agent-mail's roster has now, compared with every record's report_to and started_by, so
+    `--owner @old` still finds the workers of a chat agent-mail no longer lists (it keeps an ended chat 24 hours)."""
+    sessions: frozenset
+    names: frozenset
+    gone: frozenset = frozenset()
+
+
+def recorded_sessions(meta: dict) -> set[str]:
+    """The sessions of the chats a worker's record names: where it reported and the chat that started it."""
+    return set(meta.get("report_to_sessions") or []) | ({meta["started_by_session"]}
+                                                        if meta.get("started_by_session") else set())
+
+
+def reporting_now(meta: dict, target, found: list[dict]) -> set[str]:
+    """The session of the chat the worker reports to now by agent-mail's roster: target is the reportTo of the
+    worker's own entry there, found the chats it reaches. `agent-mail take-over` moves reportTo to the successor and
+    a rename of the coordinator changes it, so a target other than the recorded one, and the dynamic alias
+    @orchestrator, name the chat that gets the report now. The recorded name, unchanged, still means the recorded
+    chat: one that took that name after the recorded chat left the roster takes none of its workers."""
+    recorded = set(meta.get("report_to_sessions") or [])
+    if len(found) > 1:
+        found = [e for e in found if str(e.get("session", "")).lower() in recorded]
+    if not target or len(found) != 1:
+        return set()
+    now = set(sessions(found))
+    moved = address_key(target) != address_key(meta.get("report_to")) or address_key(target) == "orchestrator"
+    return now if moved or not recorded or now <= recorded else set()
+
+
+def owns(meta: dict, owner: Owner, now: set[str] = frozenset()) -> bool:
+    """Whether the worker of meta belongs to owner: it reports to that chat (now, reporting_now, or when it
+    started), or that chat started it. Chats are compared by session, so a chat that took over another's name or
+    alias takes none of its workers; an address agent-mail knew no chat for (a plain shell's CREW_REPORT_TO) is
+    compared by name, and a name no chat has now (Owner.gone) by the names the record kept."""
+    if (recorded_sessions(meta) | set(now)) & owner.sessions:
         return True
-    return not meta.get("report_to_sessions") and address_key(meta.get("report_to")) in names - {""}
+    if {address_key(meta.get("report_to")), address_key(meta.get("started_by"))} & (owner.gone - {""}):
+        return True
+    return not meta.get("report_to_sessions") and address_key(meta.get("report_to")) in owner.names - {""}
+
+
+def chat_present(entry: dict) -> bool:
+    """Whether agent-mail still has the chat: in a turn (`live`), or waiting for mail it acts on (`reachable`: an
+    idle Claude Code chat whose waiter wakes it, an agy chat within an hour of its last turn), so an idle coordinator
+    counts. A hosted chat counts while agent-mail lists it, as agent-mail's own Stop reminder counts it."""
+    return bool(entry.get("live") or entry.get("reachable") or entry.get("harness") == "cloud")
+
+
+def orphaned(meta: dict, now: set[str], roster: list[dict], by_name: list[dict]) -> bool | None:
+    """Whether the worker's coordinator is gone from agent-mail: no chat that owns it (owns, by session) is present
+    (chat_present). by_name are the chats the recorded report_to reaches now, for a record that kept no session.
+    None when the record names no owner at all, so nobody can tell."""
+    theirs = recorded_sessions(meta) | set(now)
+    if theirs:
+        present = {str(e.get("session", "")).lower() for e in roster if chat_present(e)}
+        return not theirs & present
+    if not address_key(meta.get("report_to")):
+        return None
+    return not any(chat_present(e) for e in by_name)
 
 
 def flag_value(value: str, what: str) -> str:
@@ -344,8 +403,71 @@ def report_state(entry: dict | None) -> str:
 
 
 def leave_target(entry: dict) -> str:
-    """The roster entry as `agent-mail leave` names it without doubt: its address and its ref."""
+    """The roster entry as `agent-mail leave` and `join` name it without doubt: its address and its ref."""
     return f"@{entry['address']}" + (f" [{entry['ref']}]" if entry.get("ref") else "")
+
+
+def neon_join_argv(name: str, entry: dict) -> list[str]:
+    """The call that gives a Neon worker its crew name in agent-mail: agy has no --name and `/rename` fails in
+    `agy -p`, so agent-mail names the chat from outside and keeps its neon-<folder>-<hash> address as an alias."""
+    return ["agent-mail", "join", "--name", name, leave_target(entry)]
+
+
+def vitals_line(name: str, neon: bool, model: str, folder: Path, coordinator: str) -> str:
+    """The worker's line on the task's Vitals checklist: what runs and how to see that it finished."""
+    return (f"Running: {name} ({'Neon' if neon else 'Claude'} {model}) in {folder}, for {coordinator}; "
+            f"`crew ls` shows its report, `crew stop {name}` ticks this line")
+
+
+def added_item(answer: str, text: str) -> str | None:
+    """The id of the item `vitals checklist add` just added, from the checklist it prints: the last `added` entry of
+    its audit with that text."""
+    try:
+        audit = json.loads(answer).get("audit") or []
+    except (json.JSONDecodeError, AttributeError):
+        return None
+    found = [a for a in audit if isinstance(a, dict) and a.get("action") == "added" and a.get("text") == text]
+    return str(found[-1].get("itemID") or "") or None if found else None
+
+
+def uuids_in(lines) -> set[str]:
+    """Every UUID on these command lines, in lower case: a Claude worker's carries its session (--session-id)."""
+    return {m.lower() for line in lines for m in re.findall(UUID.pattern, line, re.IGNORECASE)}
+
+
+def dead_sockets(answers: dict) -> list[dict]:
+    """Leftovers: the tmux socket files no server answers on. tmux leaves an ended server's socket file behind."""
+    return [{"kind": "tmux socket", "what": f"{path}: no tmux server answers", "command": f"rm {shlex.quote(str(path))}"}
+            for path, answering in sorted(answers.items(), key=lambda item: str(item[0])) if not answering]
+
+
+def stale_files(files: dict[str, list[str]], wins: dict[str, dict]) -> list[dict]:
+    """Leftovers: workers crew has files of and no window, because their tmux server ended (a restart of the Mac) or a
+    stop kept them. A worker whose window exited is still a worker in `crew ls`, waiting for its coordinator's stop."""
+    return [{"kind": "worker files", "what": f"{name}: {', '.join(sorted(files[name]))} and no window",
+             "command": f"crew stop {name}"}
+            for name in sorted(files, key=lambda n: int(n[6:])) if name not in wins]
+
+
+def stale_entries(roster: list[dict], workers: dict[tuple[str, str], str], running: set[str], files: set[str],
+                  on_command_lines: set[str]) -> list[dict]:
+    """Leftovers: agent-mail entries of crew's workers marked live with no process behind them. workers maps
+    (harness, session) to the worker crew has a record of; an entry crew has no record of counts when it is named
+    worker<n>. Behind it is a process when the worker's window runs (running) or a command line carries its session
+    (on_command_lines: a Claude worker's --session-id). Such an entry stays live until its lease ends."""
+    found = []
+    for entry in roster:
+        harness, session = entry.get("harness"), str(entry.get("session") or "").lower()
+        if not entry.get("live") or harness not in ("claude", "agy") or not entry.get("address"):
+            continue
+        named = sorted(n for n in entry_names(entry, "address", "label", "name", "aliases") if WORKER.fullmatch(n))
+        name = workers.get((harness, session)) or (named[0] if named else None)
+        if not name or name in running or session in on_command_lines:
+            continue
+        command = f"crew stop {name}" if name in files else f"agent-mail leave {shlex.quote(leave_target(entry))}"
+        found.append({"kind": "agent-mail entry", "what": f"{leave_target(entry)} ({name}) is marked live, and no "
+                                                          f"window or process of it runs", "command": command})
+    return found
 
 
 def descendants(ps_lines, roots) -> set[int]:
@@ -739,6 +861,37 @@ def to_trash(path: Path, label: str) -> str | None:
 
 # --- commands ------------------------------------------------------------------------------------------------------
 
+def vitals_add(checklist: str, text: str) -> str:
+    """Add text to a Vitals checklist and return the new item's id; a failure stops the start."""
+    done = run(["vitals", "checklist", "add", checklist, text, "--actor", "crew"], env=tool_env(os.environ))
+    if done.returncode or not (item := added_item(done.stdout, text)):
+        raise SystemExit(f"crew: vitals checklist add {checklist} failed: {failure(done)}")
+    return item
+
+
+def name_neon(name: str, log: Path, deadline: float) -> str:
+    """Give a Neon worker its crew name in agent-mail (neon_join_argv), once agy's init line names the conversation
+    and agent-mail lists the chat; what happened, as a note for the caller."""
+    cid, entry = None, None
+    while time.monotonic() < deadline:
+        if cid is None:
+            with contextlib.suppress(OSError), open(log, errors="replace") as lines:
+                cid = conversation_id(line for _, line in zip(range(50), lines))
+        if cid and (entry := roster_entry(roster() or [], "agy", cid)):
+            break
+        if windows().get(name, {"dead": True})["dead"] and cid is None:
+            return f"agy ended before it named its conversation, so {name} has no name in agent-mail"
+        time.sleep(0.3)
+    if entry is None:
+        return (f"agent-mail did not list agy conversation {cid} within {DEFAULTS['neon_name_wait']:g} s, so {name} "
+                f"has no name in agent-mail" if cid else f"agy named no conversation within "
+                                                         f"{DEFAULTS['neon_name_wait']:g} s, so {name} has no name in agent-mail")
+    done = run(neon_join_argv(name, entry), env=tool_env(os.environ))
+    if done.returncode == 0 and address_key(done.stdout.strip()) == name:
+        return f"{name} is @{name} in agent-mail; @{entry['address']} stays an alias"
+    return f"agent-mail join --name {name} {leave_target(entry)} failed: {failure(done)}; it is @{entry['address']}"
+
+
 def cmd_worker(args) -> int:
     report_to = args.report_to or os.environ.get("CREW_REPORT_TO")
     order = sys.stdin.read()
@@ -746,9 +899,11 @@ def cmd_worker(args) -> int:
     folder = Path(args.dir).expanduser().resolve()
     if not folder.is_dir():
         raise SystemExit(f"crew: {folder} is no folder")
-    for tool in ("tmux", "agy" if args.neon else "claude"):
+    for tool in ("tmux", "agy" if args.neon else "claude") + (("vitals",) if args.list else ()):
         if not shutil.which(tool, path=clean_env(os.environ).get("PATH")):
             raise SystemExit(f"crew: {tool} is not on PATH")
+    if args.list and (done := run(["vitals", "checklist", "show", args.list], env=tool_env(os.environ))).returncode:
+        raise SystemExit(f"crew: Vitals has no checklist {args.list}: {failure(done)}")
     top = checkout(folder)
     mail = roster()
     me = caller(mail)
@@ -768,9 +923,11 @@ def cmd_worker(args) -> int:
         meta, order_file, log = files_of(name)
         agent = agent_argv(args.neon, args.model, args.effort, session, name)
         command = window_argv(args.neon, agent, log, order_file, folder, f"{MARK}={name}/{token}", os.environ)
+        model = agent[agent.index("--model") + 1]
+        item = vitals_add(args.list, vitals_line(name, args.neon, model, folder, target)) if args.list else None
         order_file.write_text(order_text(order, name, report_to))
         meta.write_text(json.dumps({
-            "name": name, "harness": "agy" if args.neon else "claude", "model": agent[agent.index("--model") + 1],
+            "name": name, "harness": "agy" if args.neon else "claude", "model": model,
             "effort": agent[agent.index("--effort") + 1] if "--effort" in agent else None,
             "dir": str(folder), "checkout": top, "session": None if args.neon else session, "token": token,
             # Whose worker it is, for `stop --all`: where it reports and the chat that started it, each with the
@@ -779,6 +936,7 @@ def cmd_worker(args) -> int:
             "started_by": f"@{me['address']}" + (f" [{me['ref']}]" if me.get("ref") else "") if me else None,
             "started_by_session": (sessions([me]) or [None])[0] if me else None,
             "started": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
+            "vitals": {"list": args.list, "item": item} if item else None,
         }, indent=1) + "\n")
         # remain-on-exit in the same call: set by a second call, a window whose command exits at once is gone
         # before its last screen can be read. The server starts with START, which keeps the session until the
@@ -796,6 +954,8 @@ def cmd_worker(args) -> int:
         if done.returncode:
             for path in (meta, order_file):
                 path.unlink(missing_ok=True)
+            if item:
+                run(["vitals", "checklist", "remove", args.list, item, "--actor", "crew"], env=tool_env(os.environ))
             raise SystemExit(f"crew: tmux could not start {name}: {failure(done)}")
         lock.seek(0)
         lock.truncate()
@@ -805,11 +965,12 @@ def cmd_worker(args) -> int:
           f"`crew ls` its report", file=sys.stderr)
     if mail is None:
         print("crew: agent-mail did not answer; the name was chosen without its addresses", file=sys.stderr)
+    if args.neon:
+        print(f"crew: {name_neon(name, log, time.monotonic() + DEFAULTS['neon_name_wait'])}", file=sys.stderr)
     return 0
 
 
-def rows() -> list[dict]:
-    wins, mail, known = windows(), roster(), known_workers()
+def rows(wins: dict[str, dict], mail: list[dict] | None, known: dict[str, dict]) -> list[dict]:
     result = []
     for name in sorted(set(known) | {w for w in wins if WORKER.fullmatch(w)}, key=lambda n: int(n[6:])):
         meta, win = known.get(name, {"name": name, "harness": "?"}), wins.get(name)
@@ -824,21 +985,57 @@ def rows() -> list[dict]:
             "live": entry.get("live") if entry else None,
             "report": ("agent-mail did not answer" if mail is None else
                        "started outside crew" if harness == "?" else report_state(entry)),
+            "vitals": meta.get("vitals"),
         })
     return result
 
 
+def socket_answers_in(folder: Path) -> dict[Path, bool]:
+    """Every tmux socket file in folder, and whether a server answers on it."""
+    try:
+        return {path: socket_answers(path) for path in folder.iterdir() if path.is_socket()}
+    except OSError:
+        return {}
+
+
+def state_files() -> dict[str, list[str]]:
+    """worker<n> -> the names of its files in the state folder (spawn.lock is no worker's and stays)."""
+    found: dict[str, list[str]] = {}
+    for path in STATE.glob("worker*.*") if STATE.is_dir() else []:
+        if WORKER.fullmatch(name := path.name.split(".", 1)[0]):
+            found.setdefault(name, []).append(path.name)
+    return found
+
+
+def leftovers(wins: dict[str, dict], mail: list[dict] | None, known: dict[str, dict]) -> list[dict]:
+    """What is left behind, each with the command that removes it: tmux socket files of ended servers in tmux's
+    folder, files of workers without a window, and agent-mail entries of crew's workers marked live with no process
+    behind them. Only listed; `crew ls` removes nothing."""
+    files = state_files()
+    found = dead_sockets(socket_answers_in(socket_path().parent)) + stale_files(files, wins)
+    if mail:
+        workers = {(m.get("harness"), session): n for n, m in known.items() if (session := session_of(m))}
+        running = {n for n, w in wins.items() if not w["dead"]}
+        commands_now = run(["ps", "-A", "-ww", "-o", "command="]).stdout.splitlines()
+        found += stale_entries(mail, workers, running, set(files), uuids_in(commands_now))
+    return found
+
+
 def cmd_ls(args) -> int:
-    found = rows()
+    wins, mail, known = windows(), roster(), known_workers()
+    found, left = rows(wins, mail, known), leftovers(wins, mail, known)
     if args.json:
-        print(json.dumps(found, indent=1))
+        print(json.dumps({"workers": found, "leftovers": left}, indent=1))
         return 0
     if not found:
         print("crew: no workers")
-        return 0
     for r in found:
         print(f"{r['name']:<10} {r['harness']:<7} {r['model'] or '?':<15} {r['state']:<10} {r['report']:<34} "
               f"{r['address'] or '-':<36} {r['dir'] or '-'}")
+    if left:
+        print("crew: left behind, each with the command that removes it:")
+    for item in left:
+        print(f"  {item['kind']}: {item['what']}\n    {item['command']}")
     return 0
 
 
@@ -970,11 +1167,23 @@ def stop_one(name: str, meta: dict, grace: float, mail: list[dict] | None, forge
             notes.append(stayed)
     elif harness == "claude" and session:
         notes.append(f"Claude Code keeps its transcript, session {session}")
+    # The Vitals line is ticked once the rest is gone, so a line left open says that something stayed.
+    line, ticked = meta.get("vitals") or {}, bool(meta.get("vitals_ticked"))
+    if line and ticked:
+        notes.append("its Vitals line ticked by an earlier stop")
+    elif line and not failed:
+        done = run(["vitals", "checklist", "check", str(line.get("list")), str(line.get("item")), "--actor", "crew"],
+                   env=tool_env(os.environ))
+        ticked = done.returncode == 0
+        failed |= not ticked
+        notes.append("ticked its Vitals line" if ticked else f"vitals checklist check failed: {failure(done)}")
+    elif line:
+        notes.append("its Vitals line left open, as something stayed")
     if keep_record(failed, forget):
         notes.append(f"its files kept: `crew stop {name}` tries again, and `crew stop {name} --forget` moves them "
                      f"to the Trash and leaves what stayed as it is")
         if stayed := update_record(name, left={str(pid): start for pid, start in sorted(left.items())},
-                                   agy_cleaned=session if cleaned else None):
+                                   agy_cleaned=session if cleaned else None, vitals_ticked=ticked):
             notes.append(stayed)
     else:
         kept = [note for path in files_of(name) if path.exists() and (note := to_trash(path, path.name))]
@@ -1004,43 +1213,63 @@ def keep_record(failed: bool, forget: bool) -> bool:
     return failed and not forget
 
 
-def stop_owner(args, mail: list[dict] | None, environ, me: dict | None) -> tuple[set[str], set[str]] | None:
-    """(sessions, names) of the chat whose workers `stop --all` takes (owns), or None for every worker. --owner
-    names it; without it, the chat crew runs in (me, its roster entry) and $CREW_REPORT_TO, which workers started
-    from this shell report to. A shell that has neither stops nothing until it passes --owner or --any-owner, and a
-    name several chats share stops nothing until its [ref] picks one."""
+def stop_owner(args, mail: list[dict] | None, environ, me: dict | None) -> Owner | None:
+    """The chat whose workers `stop --all` takes (owns), or None for every worker. --owner names it; without it, the
+    chat crew runs in (me, its roster entry) and $CREW_REPORT_TO, which workers started from this shell report to. A
+    shell that has neither stops nothing until it passes --owner or --any-owner, and a name several chats share stops
+    nothing until its [ref] picks one."""
     if args.any_owner:
         return None
     roster_now = mail or []
-    if args.owner:
-        return set(sessions(one_chat(args.owner, reach(args.owner, roster_now)))), {address_key(args.owner)}
-    found, names = set(), set()
-    if me:
+    found, names, gone = set(), set(), set()
+    for value in [args.owner] if args.owner else [environ.get("CREW_REPORT_TO")]:
+        if value:
+            chats = one_chat(value, reach(value, roster_now))
+            found |= set(sessions(chats))
+            names.add(address_key(value))
+            gone |= set() if chats else {address_key(value)}
+    if me and not args.owner:
         found |= set(sessions([me]))
         names |= entry_names(me, "address", "label", "name", "aliases")
-    if value := environ.get("CREW_REPORT_TO"):
-        found |= set(sessions(one_chat(value, reach(value, roster_now))))
-        names.add(address_key(value))
     if not found and not names:
         why = "agent-mail did not answer" if mail is None else "this shell is no chat agent-mail knows"
         raise SystemExit(f"crew: stop --all takes the workers of one coordinator, and {why} and CREW_REPORT_TO is "
                          f"not set; pass --owner @ADDR for the workers that report to ADDR, or --any-owner for every "
                          f"worker")
-    return found, names
+    return Owner(frozenset(found), frozenset(names), frozenset(gone))
+
+
+def owner_now(meta: dict, mail: list[dict]) -> set[str]:
+    """reporting_now for a worker: the reportTo of its own entry in agent-mail's roster, followed to the chat."""
+    entry = roster_entry(mail, meta.get("harness"), session_of(meta)) or {}
+    target = entry.get("reportTo")
+    return reporting_now(meta, target, reach(target, mail) if target else [])
 
 
 def cmd_stop(args) -> int:
     wins, known = windows(), known_workers()
-    if not args.all and args.name not in known and args.name not in wins:
+    if args.name and args.name not in known and args.name not in wins and args.name not in state_names():
         raise SystemExit(f"crew: no worker {args.name}")
     mail = roster()
-    names, others = [args.name], []
+    names, others, unknown = [args.name], [], []
+    every = sorted(set(known) | {w for w in wins if WORKER.fullmatch(w)}, key=lambda n: int(n[6:]))
+    known = {n: recorded_owner(n, meta) for n, meta in known.items()}
     if args.all:
         owner = stop_owner(args, mail, os.environ, caller(mail))
-        every = sorted(set(known) | {w for w in wins if WORKER.fullmatch(w)}, key=lambda n: int(n[6:]))
-        known = {n: recorded_owner(n, meta) for n, meta in known.items()}
-        names = [n for n in every if owner is None or owns(known.get(n, {}), *owner)]
+        names = [n for n in every if owner is None or owns(known.get(n, {}), owner, owner_now(known.get(n, {}),
+                                                                                                mail or []))]
         others = [n for n in every if n not in names]
+    elif args.orphans:
+        if not mail:
+            # An empty roster is no proof that every coordinator ended: the chat running this is missing from it too.
+            raise SystemExit("crew: agent-mail did not answer or listed no chat, so no coordinator can be told gone; "
+                             "nothing stopped")
+        gone = {n: orphaned(known.get(n, {}), owner_now(known.get(n, {}), mail), mail,
+                            reach(known.get(n, {}).get("report_to"), mail) if known.get(n, {}).get("report_to") else [])
+                for n in every}
+        names = [n for n in every if gone[n]]
+        others = [n for n in every if gone[n] is False]
+        unknown = [n for n in every if gone[n] is None]
     # A worker that runs crew itself (a coordinator started as a worker) never stops its own window, so without a
     # process list to find that window in, nothing is stopped.
     table = processes()
@@ -1051,16 +1280,21 @@ def cmd_stop(args) -> int:
     for name in names:
         win = wins.get(name)
         if win is not None and win["pid"] in own:
-            if not args.all:
+            if not (args.all or args.orphans):
                 raise SystemExit(f"crew: {name} is the window this command runs in")
             print(f"{name}: left running, crew runs in it")
             continue
-        if not stop_one(name, known.get(name, {"name": name}), args.grace, mail, args.forget):
-            unfinished.append(name)
+        # Under the lock, so no worker starts under this name while its window, files and address go.
+        with spawn_lock():
+            if not stop_one(name, known.get(name, {"name": name}), args.grace, mail, args.forget):
+                unfinished.append(name)
     if others:
-        print("crew: left the workers of other coordinators: " + ", ".join(
+        print(("crew: left the workers of other coordinators: " if args.all else
+               "crew: left the workers whose coordinator agent-mail still has: ") + ", ".join(
             f"{n} ({known.get(n, {}).get('report_to') or 'no owner'})" for n in others))
-    if args.all:
+    if unknown:
+        print("crew: left the workers whose record names no coordinator: " + ", ".join(unknown))
+    if args.all or args.orphans:
         with spawn_lock():
             # Under the lock no worker starts meanwhile, so a START window is one a failed start left behind.
             tmux("kill-window", "-t", f"={SESSION}:={START}")
@@ -1070,7 +1304,8 @@ def cmd_stop(args) -> int:
             if path.is_socket() and not socket_answers(path):
                 path.unlink()
     if not names:
-        print("crew: no workers" + (" of this coordinator" if others else ""))
+        print("crew: no workers" + (" of this coordinator" if args.all and others else
+                                    " whose coordinator is gone" if args.orphans else ""))
     if unfinished:
         print(f"crew: {', '.join(unfinished)} not fully stopped; the notes above say what stayed", file=sys.stderr)
         return 1
@@ -1106,6 +1341,13 @@ def owner_address(value: str) -> str:
     return value.strip()
 
 
+def checklist_id(value: str) -> str:
+    """A Vitals checklist id: it becomes an argument of `vitals checklist`, so only a UUID passes."""
+    if not UUID.fullmatch(value.strip().lower()):
+        raise argparse.ArgumentTypeError(f"{value!r} is no Vitals checklist id (a UUID, as `vitals checklist list` shows)")
+    return value.strip().lower()
+
+
 def line_count(value: str) -> int:
     try:
         number = int(value)
@@ -1127,6 +1369,8 @@ def main(argv: list[str] | None = None) -> int:
     w.add_argument("--report-to", help="the address its report goes to when the order names none")
     w.add_argument("--shared", action="store_true",
                    help="start it even when a running worker works in the same git checkout")
+    w.add_argument("--list", metavar="ID", type=checklist_id,
+                   help="add a line for the worker to this Vitals checklist; `crew stop` ticks it")
     ls = sub.add_parser("ls", help="every worker and its report")
     ls.add_argument("--json", action="store_true")
     peek = sub.add_parser("peek", help="the end of a worker's screen")
@@ -1136,6 +1380,8 @@ def main(argv: list[str] | None = None) -> int:
     stop.add_argument("name", nargs="?", type=worker_name)
     stop.add_argument("--all", action="store_true",
                       help="every worker of this chat: those that report to it or that it started")
+    stop.add_argument("--orphans", action="store_true",
+                      help="every worker whose coordinator agent-mail no longer has as live or reachable")
     whose = stop.add_mutually_exclusive_group()
     whose.add_argument("--owner", type=owner_address, help="with --all: the workers that report to this address or that it started")
     whose.add_argument("--any-owner", action="store_true", help="with --all: every worker, whoever owns it")
@@ -1148,8 +1394,8 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("attach", help="attach to the workers' tmux server")
     sub.add_parser("_render")
     args = parser.parse_args(argv)
-    if args.cmd == "stop" and bool(args.name) == bool(args.all):
-        parser.error("stop takes a NAME or --all")
+    if args.cmd == "stop" and [bool(args.name), args.all, args.orphans].count(True) != 1:
+        parser.error("stop takes a NAME, --all or --orphans")
     if args.cmd == "stop" and not args.all and (args.owner or args.any_owner):
         parser.error("--owner and --any-owner go with --all")
     return {"worker": cmd_worker, "ls": cmd_ls, "peek": cmd_peek, "stop": cmd_stop, "attach": cmd_attach,

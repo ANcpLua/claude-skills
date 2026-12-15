@@ -84,22 +84,25 @@ role has one text for both kinds. A role names the work, not a rank (Delegation,
 ## Commands
 
 - `crew coord` starts a coordinator for Alexander and attaches to it when run from a terminal.
-- `crew worker [--neon] [--model M] [--effort E] [--dir DIR] [--report-to @ADDR] [--shared] < order`
+- `crew worker [--neon] [--model M] [--effort E] [--dir DIR] [--report-to @ADDR] [--shared] [--list ID] < order`
   starts the next free `worker<n>`, detached, and prints its name. It refuses a git checkout a running
-  worker works in unless `--shared`.
+  worker works in unless `--shared`. `--list` puts the worker's line on that Vitals checklist.
 - `crew ls` lists coordinators and workers: name, harness, model, folder, running or exited, and whether
-  its work order still owes a report.
+  its work order still owes a report; then what is left behind, each with the command that removes it.
 - `crew peek <name> [--lines N]` prints the end of a worker's screen; `crew attach` shows the tmux server.
-- `crew stop <name> | --all [--owner @ADDR | --any-owner] [--forget] [--grace S]` disposes of workers
-  (below); `--all` takes the workers of one coordinator, and `stop` exits 1 when something stayed behind
-  and keeps the worker's files for another stop, unless `--forget`.
+- `crew stop <name> | --all [--owner @ADDR | --any-owner] | --orphans [--forget] [--grace S]` disposes of
+  workers (below); `--all` takes the workers of one coordinator, `--orphans` those whose coordinator is gone,
+  and `stop` exits 1 when something stayed behind and keeps the worker's files for another stop, unless
+  `--forget`.
 
 ## Lifecycle of a worker
 
 1. Start: harness (Claude or Neon), model and effort, folder, work order. The order gets a line
    `Worker: worker<n>`, which tools that read transcripts (doc-reads) use to skip the session, and a line
    `Report to: @<coordinator>` when it has none. A line on the task's Vitals list says what runs and how to
-   see that it finished.
+   see that it finished (`crew worker --list <checklist id>`, since 2026-12-15). A Neon worker gets its crew
+   name in agent-mail as soon as agy names its conversation (`agent-mail join --name worker<n> @neon-…`), so
+   both harnesses' workers are `@worker<n>`.
 2. Work: the worker runs in its tmux window with a clean environment, so it runs on the sign-in under its
    own identity, not the coordinator's: `HOME`, `USER`, `LOGNAME`, `SHELL`, `LANG`, `PATH` and `TMPDIR`
    from the caller, `TERM` as tmux sets it for the pane (the caller's names the caller's terminal), and
@@ -115,7 +118,10 @@ role has one text for both kinds. A role names the work, not a rank (Delegation,
    not stay in the roster as live until its lease runs out (two such entries stood there for up to an hour
    on 2026-12-14); the Vitals line is ticked; its scratch files go to the Trash and a disposable agy chat is
    removed with `agy conversations clean --yes <id>` once the agy process has exited, as `fleet.py finish`
-   does for tgc. A sweep finds workers whose coordinator is gone and disposes of them the same way.
+   does for tgc. A sweep finds workers whose coordinator is gone and disposes of them the same way:
+   `crew stop --orphans` (since 2026-12-15), where gone means that no chat that owns the worker is live or
+   reachable in agent-mail's roster. A stop holds the lock `crew worker` takes, so no worker starts under
+   the name of one that is going.
    Claude Code keeps a Claude worker's transcript like any session's: transcripts are how the steps of a
    coordinator and its workers are traced afterwards (Sources), and `doc-reads` is to skip them by their
    `Worker:` line (the table below).
@@ -126,16 +132,19 @@ role has one text for both kinds. A role names the work, not a rank (Delegation,
 about them is written down here with its date and is to be checked by a test (the first point below says
 which tests exist), so a change upstream shows up as a red check instead of a silent break.
 
-- Planned on 2026-12-15, not built yet (only the `Report to:` pattern test exists): each assumption
-  becomes a contract test in crew's tests that runs against the tools installed on this Mac and skips
-  when a tool is missing, as the `Report to:` pattern test does: tmux is there; the agy version, and
-  whether `--settings` still lets interactive agy skip the folder trust prompt; `agent-mail list --json`
-  still has the fields `crew ls` reads (`address`, `reportTo`, `reported`, `ref`); `agent-mail leave
-  @name` exists (dotfiles `36c925c`, 2026-12-14); the Claude Code version for Mods. `mac-versions` runs
-  these tests in one row whenever it runs, the way its `skills()` row runs `check_sync.py` (dotfiles
-  `home/dot_local/lib/mac_versions/checks.py`). `crew ls` lists the leftovers: dead tmux sockets, record
-  files of workers that no longer run, roster entries marked live with no process behind them; not
-  `spawn.lock`, which stays on purpose.
+- Since 2026-12-15 each assumption is a contract test in `tests/test_contracts.py`, which runs against the
+  tools installed on this Mac, skips a test whose tool is missing and skips the module off macOS: tmux and
+  its version; the agy version, and that `--settings '{"trustedWorkspaces":[…]}'` lets interactive agy skip
+  the folder trust prompt (a throwaway folder on a private tmux socket); the Claude Code version for Mods;
+  `agent-mail list --json` has the fields crew reads (`address`, `ref`, `session`, `live`, `reachable`,
+  and `reportTo` with `reported` on a work order's chat); `agent-mail leave @name` (dotfiles `36c925c`,
+  2026-12-14) and `agent-mail join --name NAME @name` (dotfiles `a4c3f69`) take an address;
+  `agent-mail orchestrator` names its chat; `vitals checklist add` names the item it adds and `check`
+  ticks it (in a throwaway store, `VITALS_CHECKLIST_DIR`); crew's `Report to:` pattern is agent-mail's.
+  `mac-versions` runs the module in one row whenever it runs, the way its `skills()` row runs
+  `check_sync.py` (dotfiles `6ce1121`, `home/dot_local/lib/mac_versions/checks.py`). `crew ls` lists the
+  leftovers: dead tmux sockets, files of workers without a window, roster entries of crew's workers marked
+  live with no process behind them; not `spawn.lock`, which stays on purpose.
 - This replaces the `crew doctor` command planned before (decided 2026-12-15 on point 5 of `sunday3pm`'s
   read-only review of pull request 105, 2026-12-15): a test is the executable form of an assumption, so a
   command that repeats it would be a second copy. `mac-versions` reported the agy and Claude Code versions
@@ -149,6 +158,18 @@ which tests exist), so a change upstream shows up as a red check instead of a si
   variable; agy 1.5.30's `conversations clean` leaves the conversation's `brain/<id>` folder, which
   `crew stop` moves to the Trash; tmux 3.8a leaves an ended server's socket file, which `crew stop --all`
   removes. These two are the only files of other tools that `crew` touches.
+- Canaries in `tests/test_contracts.py` since 2026-12-15: tmux leaves an ended server's socket file; agy's
+  `conversations clean` leaves the brain folder (it spends a Neon turn to make a conversation, so it runs
+  only with `CREW_CANARY_MODEL_TURN=1`; it passed once on agy 1.5.30 that day); `/rename` fails in `agy -p`,
+  which crew answers with `agent-mail join --name` from outside; and five quirks the First slice and its
+  reviews measured: tmux expands `#` in `new-window -c`, the tmux server keeps its first client's command
+  line, `ps -E` shows no environment for Apple's programs, agy refuses to clean a conversation it doesn't
+  have, and Claude Code takes an order that starts with `-` for an option. None for the agy rename of
+  skills under `/plugins/` (its workaround is the dotfiles' `link-skills`, not crew), nor for `env -i`
+  with `sh -c`: crew passes the skip variable so that its launch shell doesn't matter, and `sh` reads no
+  zsh startup file by design, so no upstream fix exists for a canary to notice. Nor for the trust
+  prompt, which crew doesn't work around until it starts interactive workers; the contract checks the
+  `--settings` way they will use.
 - `crew` reads other tools only through their command lines (`agent-mail`, `vitals checklist`, `tmux`,
   `agy`, `claude`), never through their databases or private files, so their internals can change.
 - No model, effort, timeout or window size is fixed in behaviour: each is a default in `DEFAULTS` of
@@ -178,7 +199,7 @@ not from prose about them. Every change to `scripts/crew` aims at this shape:
 | --- | --- | --- | --- |
 | agent-mail: mail, work orders, `Report to:`, Stop reminder, relay bridge | dotfiles `src/skills/agent-messaging/`: `mail.py` and, since 2026-12-15, its `mail_*.py` modules | dotfiles gate | stays; `crew` calls the `agent-mail` CLI |
 | A Neon's `Report to:` read from its prompt | dotfiles `dfc33b5` | 4 tests | done; Claude and Neon workers are tracked alike |
-| A Neon's name in agent-mail | missing: agy 1.5.30 has no `--name` | none | prerequisite: `agent-mail join --name`, which sets the agy chat's title and keeps `neon-<folder>-<hash>` as an alias |
+| A Neon's name in agent-mail | dotfiles `a4c3f69`: `agent-mail join --name NAME @address` names another agy chat; agy 1.5.30 has no `--name` | dotfiles tests; crew's contract and `crew worker --neon` test | done: `crew worker --neon` calls it once agy names the conversation; `neon-<folder>-<hash>` stays an alias |
 | Vitals checklists | vitals repository, `vitals checklist` CLI | vitals' own | stays; `crew` calls the CLI |
 | Launcher draft (`start`, `ls`, `peek`, `stop`) | `~/Downloads/second-opinion/nomercy/worker-draft.py` | none, never run | moves in as `scripts/crew`, with tests |
 | tmux fleet for tgc | this repository, `plugins/ancplua/skills/tgc/fleet.py` | `tgc/verify.py` | stays in tgc; later uses the `crew` core |
@@ -254,7 +275,7 @@ the clone too. Gemini Web doesn't get it either (below).
   `trustedWorkspaces` in `~/.gemini/antigravity-cli/settings.json`; subfolders don't count. Passing
   `--settings '{"trustedWorkspaces":["<real path>"]}'` skipped the prompt without changing that file
   (threadneon1, agy 1.5.30, 2026-12-14), so `crew` resolves the folder to its real path and passes it that
-  way.
+  way. A contract test checks that on every `mac-versions` run since 2026-12-15.
 - Where `doc-reads` and the A/B harness end up, and the cleanup that runs every 100 sessions (Sources).
 
 ## First slice
@@ -300,7 +321,8 @@ in the tmux session `crew`. What that run measured:
   order, a renderer error that ended the Neon worker, `stop` failing without agent-mail, and tmux
   expanding `#` in `new-window -c`. All nine are fixed in this slice; tests cover the `-` order, the
   renderer, a missing tool, the `#` folder, odd file names in the state folder and a left-behind process,
-  not the two races in `stop` (a reused process ID, a worker starting during `stop --all`). A second review
+  not the two races in `stop` (a reused process ID, a worker starting during `stop --all`; since 2026-12-15
+  each worker's stop holds the spawn lock, which closes the second). A second review
   of the fixes found two more, both fixed with tests: a tmux or compiler server a worker starts first
   inherits its mark, so `stop` now leaves shared servers and what runs below them; and the socket check
   took a missing `tmux` for an ended server, so it now connects to the socket.
@@ -346,11 +368,22 @@ in the tmux session `crew`. What that run measured:
   `CLAUDE_CODE_SESSION_ID` or `ANTIGRAVITY_CONVERSATION_ID`), each with the agent-mail sessions it named
   when the worker started: a current name before an original name or alias, a `[ref]` among chats that
   share a name, `@orchestrator` followed to its chat. `--all` takes the workers of `--owner`, or else of
-  the calling chat and `$CREW_REPORT_TO`, compared by session, so a chat that took over another's name or
+  the calling chat and `$CREW_REPORT_TO`, compared by session, so a chat that took another's name or
   alias takes none of its workers; an address no chat had when the worker started, and a record from
   before this change (its owner read from its order file), go by name. A shell with neither, such as
   Alexander's terminal, stops nothing until it passes `--owner @ADDR [ref]` or `--any-owner`, so no worker
   is stopped by guess.
+- Changed on 2026-12-15 (decided by the coordinator that day): ownership follows `agent-mail take-over`.
+  The fourth review measured that after a take-over the successor's `--all` saw the predecessor's workers
+  as other coordinators', because the sessions in the record are the predecessor's, and that `--owner
+  @old` worked only while the old chat was in the roster (24 hours). A worker now also belongs to the chat
+  that the `reportTo` of its own roster entry names now, which take-over moves to the successor
+  (`take_over` in agent-messaging's `mail_orders.py`) and a rename of the coordinator follows. That name
+  counts when it differs from the recorded one, or is `@orchestrator`, or reaches the recorded chat; the
+  recorded name unchanged but reaching another chat is a chat that took the name after the recorded one
+  left the roster, and it owns nothing, as before. `--owner` (or `$CREW_REPORT_TO`) with a name no chat in
+  the roster has now compares it with the `report_to` and `started_by` the records kept. Both hold only
+  while agent-mail lists the worker's own entry (24 hours after it ended); after that the record decides.
 - A stop that left something behind (a process, the sign-out, the agy conversation, a file) exited 0; it
   exits 1 now, and says what stayed.
 - Two workers in one checkout change each other's files, branch and index. `crew worker` refuses a git
@@ -410,6 +443,32 @@ An independent reviewer read `bc64281..d75fc43`. What was fixed, and what was me
   ends between the mark scan (`ps -E`) and the table and is given to another process in that moment
   would be taken for the worker's. macOS hands out pids in order (six processes started in a row got
   consecutive pids, 2026-12-15), so that needs a full turn of pids within milliseconds.
+
+### Contracts, sweep and Vitals (2026-12-15)
+
+What `worker14` (Opus 5.5, a crew worker of `orchestrator2`) built and measured for the work order on
+contract tests, the daily check, the sweep and a Vitals line per worker:
+
+- An idle coordinator is not `live` in `agent-mail list --json`: `orchestrator2`, waiting for mail 31 s
+  after its turn, showed `live: false, reachable: true, wakeable: true`. `live` means a turn runs; a
+  coordinator whose Stop hook's waiter would wake it is `reachable`. So the sweep counts a coordinator as
+  gone only when it is neither (`chat_present` in `scripts/crew`); a hosted chat counts while it is listed,
+  as agent-mail's own Stop reminder counts it. A sweep by `live` alone would have stopped the workers of
+  every coordinator that waits for their reports.
+- `agy -p=/rename x` ends at once with `/rename is not available in print mode (print mode has no
+  conversation manager)`, status ERROR, 0 tokens, no conversation (agy 1.5.30). Interactive agy started
+  without a prompt makes no conversation either: `agy conversations list` counted 231 before and after.
+- Claude Code 2.1.347 given an unknown `--model` falls back to Opus and runs the turn ("is restricted by
+  your organization's settings. Using claude-opus-5-5 instead"; one such probe spent a small Opus turn).
+  So the canary on an order that starts with `-` runs `claude --bare`, which reads no sign-in and, without
+  `ANTHROPIC_API_KEY`, stops at "Not logged in" instead of a turn.
+- `vitals checklist add` prints the whole checklist; the last `added` entry of its `audit` with the line's
+  text names the new item. `VITALS_CHECKLIST_DIR` points the CLI at another store, which the contract
+  test uses so that no list appears in Vitals.
+- `crew ls --json` prints `{"workers": [...], "leftovers": [...]}` instead of the list of workers: the
+  leftovers are no workers, and a mixed list would make every reader sort them out.
+- `crew stop NAME` also takes a name crew has only files of (a `.log` without a record), which a stop or
+  launcher before crew left, so the command `crew ls` names for those files works.
 
 ## Sources
 

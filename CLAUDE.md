@@ -56,7 +56,9 @@ better than you found them.
   skill against the new version, then raise the pin. `nami-typespec` follows nami instead of npm: its
   verifier fails when nami pins another TypeSpec version than the skill was checked with. crew's tests run
   from `plugins/crew/skills/crew` with `python3 -B -m unittest discover -s tests` (the tmux ones need tmux
-  and zsh); CI runs them when anything under `plugins/crew/` changed. A daily job
+  and zsh); CI runs them when anything under `plugins/crew/` changed. Its contract tests and canaries
+  (`tests/test_contracts.py`, alone with `-p test_contracts.py`) check the tools installed on the Mac and
+  skip off macOS, so CI doesn't run them; `mac-versions` does (since 2026-12-15). A daily job
   (`.github/workflows/typespec-watch.yml`, `scripts/typespec_watch.py`) keeps one issue per TypeSpec
   release, labelled `typespec-watch`: a preview of which probes a new release changes, with the release notes of the packages nami installs
   (entries that name something in nami's contract sources are marked), then, once nami

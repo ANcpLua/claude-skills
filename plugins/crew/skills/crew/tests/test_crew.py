@@ -152,41 +152,89 @@ class Owners(unittest.TestCase):
             owner(owner="@twin")
         self.assertEqual(str(caught.exception), "crew: @twin names more than one chat: @twin [ccc333], @twin [ddd444]; "
                                                 "add the [ref] of one")
-        self.assertEqual(owner(owner="@twin [ddd444]"), ({"t2"}, {"twin"}))
+        self.assertEqual(owner(owner="@twin [ddd444]"), crew.Owner(frozenset({"t2"}), frozenset({"twin"})))
         with self.assertRaises(SystemExit):
             owner(CREW_REPORT_TO="@twin")
-        self.assertEqual(owner(CREW_REPORT_TO="@twin [ccc333]"), ({"t1"}, {"twin"}))
-        # A name no chat has goes by name, as before.
-        self.assertEqual(owner(owner="@coord9"), (set(), {"coord9"}))
+        self.assertEqual(owner(CREW_REPORT_TO="@twin [ccc333]"), crew.Owner(frozenset({"t1"}), frozenset({"twin"})))
+        # A name no chat has now goes by name, also against records that kept the sessions of its chat.
+        self.assertEqual(owner(owner="@coord9"), crew.Owner(frozenset(), frozenset({"coord9"}), frozenset({"coord9"})))
 
     def test_a_worker_belongs_to_the_chat_it_reports_to_or_that_started_it(self):
+        def owner(sessions=(), names=(), gone=()):
+            return crew.Owner(frozenset(sessions), frozenset(names), frozenset(gone))
         ys = {"report_to": "@coord1", "report_to_sessions": ["sy"], "started_by": "@coord1 [bbb222]",
               "started_by_session": "sy"}
         x_names = crew.entry_names(self.ROSTER[0], "address", "label", "name", "aliases")
         self.assertIn("coord1", x_names)
         # X keeps the alias coord1, but Y's worker is Y's.
-        self.assertFalse(crew.owns(ys, {"sx"}, x_names))
-        self.assertTrue(crew.owns(ys, {"sy"}, {"coord1"}))
+        self.assertFalse(crew.owns(ys, owner({"sx"}, x_names)))
+        self.assertTrue(crew.owns(ys, owner({"sy"}, {"coord1"})))
         self.assertTrue(crew.owns({"report_to": "@elsewhere", "report_to_sessions": [], "started_by_session": "sx"},
-                                  {"sx"}, set()))
+                                  owner({"sx"})))
         # An address agent-mail knew no chat for when the worker started, and a record from before crew kept
         # sessions, go by name.
-        self.assertTrue(crew.owns({"report_to": "@coord2", "report_to_sessions": []}, set(), {"coord2"}))
-        self.assertTrue(crew.owns({"report_to": "@orchestrator1"}, {"s1"}, {"orchestrator1"}))
-        self.assertFalse(crew.owns({"report_to": "@coord2", "report_to_sessions": []}, {"sy"}, {"coord1"}))
-        self.assertFalse(crew.owns({}, {"sy"}, {"coord1"}))
+        self.assertTrue(crew.owns({"report_to": "@coord2", "report_to_sessions": []}, owner(names={"coord2"})))
+        self.assertTrue(crew.owns({"report_to": "@orchestrator1"}, owner({"s1"}, {"orchestrator1"})))
+        self.assertFalse(crew.owns({"report_to": "@coord2", "report_to_sessions": []}, owner({"sy"}, {"coord1"})))
+        self.assertFalse(crew.owns({}, owner({"sy"}, {"coord1"})))
+        # A name no chat has now (--owner @old once agent-mail forgot old) finds the records that kept it.
+        self.assertTrue(crew.owns(ys, owner(names={"coord1"}, gone={"coord1"})))
+        self.assertTrue(crew.owns(dict(ys, report_to="@a"), owner(gone={"coord1"})))
+        self.assertFalse(crew.owns(ys, owner(names={"coord1"})))
+        # The chat it reports to now, by agent-mail's roster, owns it too.
+        self.assertTrue(crew.owns(ys, owner({"succ"}), {"succ"}))
 
+    # The roster after `agent-mail take-over @coord1` by the chat succ: the worker's reportTo names succ now.
+    WORKER = {"report_to": "@coord1", "report_to_sessions": ["sy"], "started_by_session": "sy"}
 
-class ReportLine(unittest.TestCase):
-    def test_is_agent_mails_own_pattern(self):
-        # crew adds a Report to line exactly when agent-mail would find none, so the two patterns must not drift.
-        source = REAL_HOME / ".agents" / "skills" / "agent-messaging" / "mail_addressing.py"
-        if not source.is_file():
-            self.skipTest(f"agent-messaging is not installed ({source})")
-        namespace = {"__name__": "agent_mail_addressing"}
-        exec(compile(source.read_text(), str(source), "exec"), namespace)  # noqa: S102 - a stdlib-only leaf module
-        theirs = namespace["WORK_ORDER"]
-        self.assertEqual((crew.REPORT_LINE.pattern, crew.REPORT_LINE.flags), (theirs.pattern, theirs.flags))
+    def now(self, target, roster, meta=None):
+        return crew.reporting_now(meta or self.WORKER, target, crew.resolve(target, roster) if target else [])
+
+    def test_ownership_follows_take_over_and_rename(self):
+        roster = self.ROSTER + [{"address": "succ", "harness": "claude", "session": "SUCC", "ref": "eee555"}]
+        self.assertEqual(self.now("@succ", roster), {"succ"})
+        # Y renamed itself: reportTo follows it, and Y is still the recorded chat.
+        self.assertEqual(self.now("@coordy", [dict(self.ROSTER[1], address="coordy", label="coordy")]), {"sy"})
+        self.assertEqual(self.now("@coord1", self.ROSTER), {"sy"})
+        self.assertEqual(self.now(None, self.ROSTER), set())
+        self.assertEqual(self.now("@gone", self.ROSTER), set())
+
+    def test_a_chat_that_took_the_name_after_the_owner_left_owns_nothing(self):
+        # Y left the roster; agent-mail shows the name the worker reports to as it was written, and X has it now.
+        taker = [dict(self.ROSTER[0], address="coord1", label="coord1")]
+        self.assertEqual(self.now("@coord1", taker), set())
+        # Two chats share the name: the recorded one is the one.
+        both = [dict(self.ROSTER[0], address="coord1", label="coord1"), self.ROSTER[1]]
+        self.assertEqual(self.now("@coord1", both), {"sy"})
+        # A record without sessions goes by name, as owns does.
+        self.assertEqual(self.now("@coord1", taker, {"report_to": "@coord1"}), {"sx"})
+
+    def test_the_dynamic_orchestrator_alias_moves_ownership(self):
+        meta = {"report_to": "@orchestrator", "report_to_sessions": ["sx"]}
+        self.assertEqual(crew.reporting_now(meta, "@orchestrator", [self.ROSTER[1]]), {"sy"})
+
+    def test_a_coordinator_is_present_while_live_or_reachable(self):
+        # An idle Claude Code coordinator whose waiter wakes it is reachable, not live (agent-mail list, 2026-12-15).
+        self.assertTrue(crew.chat_present({"live": False, "reachable": True}))
+        self.assertTrue(crew.chat_present({"live": True, "reachable": False}))
+        self.assertTrue(crew.chat_present({"harness": "cloud", "live": False}))
+        self.assertFalse(crew.chat_present({"harness": "claude", "live": False, "reachable": False}))
+
+    def test_a_worker_is_orphaned_when_no_chat_that_owns_it_is_present(self):
+        roster = [{"session": "sy", "live": False, "reachable": True}, {"session": "sx", "live": False},
+                  {"session": "succ", "live": True}]
+        self.assertFalse(crew.orphaned(self.WORKER, set(), roster, []))
+        gone = {"report_to": "@coordx", "report_to_sessions": ["sx"], "started_by_session": "sx"}
+        self.assertTrue(crew.orphaned(gone, set(), roster, []))
+        # A successor that took over keeps it.
+        self.assertFalse(crew.orphaned(gone, {"succ"}, roster, []))
+        # A chat agent-mail no longer lists at all is gone too.
+        self.assertTrue(crew.orphaned({"report_to_sessions": ["old"]}, set(), roster, []))
+        # A record without sessions goes by the chats its name reaches now; one without an owner can't be told.
+        self.assertFalse(crew.orphaned({"report_to": "@coord2"}, set(), roster, [{"live": True}]))
+        self.assertTrue(crew.orphaned({"report_to": "@coord2"}, set(), roster, [{"live": False}]))
+        self.assertTrue(crew.orphaned({"report_to": "@coord2"}, set(), roster, []))
+        self.assertIsNone(crew.orphaned({"name": "worker3"}, set(), roster, []))
 
 
 class AgentArgv(unittest.TestCase):
@@ -442,6 +490,72 @@ class Processes(unittest.TestCase):
         self.assertIsNone(crew.shared_server("node /x/cli.js /usr/bin/tmux -L x", True))
 
 
+class Leftovers(unittest.TestCase):
+    def test_dead_sockets_with_the_command_that_removes_each(self):
+        found = crew.dead_sockets({Path("/tmp/tmux-501/b"): False, Path("/tmp/tmux-501/crew"): True,
+                                   Path("/tmp/tmux-501/a b"): False})
+        self.assertEqual([f["command"] for f in found], ["rm '/tmp/tmux-501/a b'", "rm /tmp/tmux-501/b"])
+        self.assertEqual(found[1]["what"], "/tmp/tmux-501/b: no tmux server answers")
+
+    def test_files_of_a_worker_without_a_window(self):
+        files = {"worker10": ["worker10.json", "worker10.log"], "worker2": ["worker2.log"], "worker3": ["worker3.json"]}
+        wins = {"worker3": {"dead": True}}
+        found = crew.stale_files(files, wins)
+        self.assertEqual([(f["what"], f["command"]) for f in found],
+                         [("worker2: worker2.log and no window", "crew stop worker2"),
+                          ("worker10: worker10.json, worker10.log and no window", "crew stop worker10")])
+
+    def test_live_entries_of_workers_without_a_process(self):
+        roster = [
+            {"harness": "agy", "session": "c1", "address": "worker4", "ref": "c1c1c1", "live": True},  # window exited
+            {"harness": "claude", "session": "s5", "address": "worker5", "ref": "a5", "live": True},  # still runs
+            {"harness": "claude", "session": "s6", "address": "worker6", "live": True},  # its --session-id runs
+            {"harness": "agy", "session": "c7", "address": "neon-x", "aliases": ["worker7"], "ref": "c7", "live": True},
+            {"harness": "claude", "session": "s8", "address": "worker8", "live": False},
+            {"harness": "claude", "session": "s9", "address": "coord1", "live": True},  # no worker of crew's
+        ]
+        workers = {("agy", "c1"): "worker4", ("claude", "s5"): "worker5"}
+        found = crew.stale_entries(roster, workers, {"worker5"}, {"worker4"}, {"s6"})
+        self.assertEqual([(f["what"], f["command"]) for f in found], [
+            ("@worker4 [c1c1c1] (worker4) is marked live, and no window or process of it runs", "crew stop worker4"),
+            ("@neon-x [c7] (worker7) is marked live, and no window or process of it runs",
+             "agent-mail leave '@neon-x [c7]'")])
+
+    def test_uuids_on_command_lines(self):
+        lines = [f"claude --session-id {UUID1.upper()} --name worker1 -p -- x", "sleep 30", ""]
+        self.assertEqual(crew.uuids_in(lines), {UUID1})
+
+
+class VitalsLine(unittest.TestCase):
+    def test_names_the_worker_its_model_folder_and_coordinator(self):
+        self.assertEqual(crew.vitals_line("worker3", True, "gemini-4-neon", Path("/w/x"), "@coord1"),
+                         "Running: worker3 (Neon gemini-4-neon) in /w/x, for @coord1; `crew ls` shows its report, "
+                         "`crew stop worker3` ticks this line")
+
+    def test_the_item_add_made(self):
+        # vitals checklist add prints the checklist; its audit names the item it added (vitals CLI, 2026-12-15).
+        answer = json.dumps({"audit": [{"action": "added", "itemID": "old", "text": "t"},
+                                       {"action": "checked", "itemID": "old", "text": "t"},
+                                       {"action": "added", "itemID": "new", "text": "t"}]})
+        self.assertEqual(crew.added_item(answer, "t"), "new")
+        self.assertIsNone(crew.added_item(answer, "other"))
+        self.assertIsNone(crew.added_item("not json", "t"))
+        self.assertIsNone(crew.added_item("[]", "t"))
+
+    def test_a_checklist_id_is_a_uuid(self):
+        self.assertEqual(crew.checklist_id(UUID1.upper()), UUID1)
+        for bad in ("--all", "x", f"{UUID1} y"):
+            with self.subTest(bad=bad), self.assertRaises(Exception):
+                crew.checklist_id(bad)
+
+
+class NeonName(unittest.TestCase):
+    def test_agent_mail_names_the_neon_chat_from_outside(self):
+        entry = {"address": "neon-work-123", "ref": "c1c1c1"}
+        self.assertEqual(crew.neon_join_argv("worker2", entry),
+                         ["agent-mail", "join", "--name", "worker2", "@neon-work-123 [c1c1c1]"])
+
+
 class Render(unittest.TestCase):
     def test_stream_json_as_text(self):
         events = [
@@ -526,8 +640,14 @@ class Parser(unittest.TestCase):
     def test_stop_takes_a_worker_name_or_all(self):
         for argv in (["stop"], ["stop", "worker1", "--all"], ["stop", "_"], ["stop", crew.START],
                      ["stop", "worker1", "--owner", "@coord1"], ["stop", "worker1", "--any-owner"],
-                     ["stop", "--all", "--owner", "@coord1", "--any-owner"]):
+                     ["stop", "--all", "--owner", "@coord1", "--any-owner"], ["stop", "--all", "--orphans"],
+                     ["stop", "worker1", "--orphans"], ["stop", "--orphans", "--owner", "@coord1"],
+                     ["stop", "--orphans", "--any-owner"]):
             self.refused(argv)
+
+    def test_a_vitals_list_is_named_by_its_id(self):
+        self.refused(["worker", "--list", "--all"])
+        self.refused(["worker", "--list", "../x"])
 
     def test_an_owner_may_carry_its_ref(self):
         self.assertEqual(crew.owner_address("@twin [ddd444]"), "@twin [ddd444]")
@@ -647,12 +767,46 @@ for event in ({"event": "init", "conversation_id": cid, "init": {"model": "fake"
     print(json.dumps(event), flush=True)
 """
 
+FAKE_VITALS = """
+import json, os, sys
+home = os.environ["HOME"]
+args = sys.argv[1:]
+os.makedirs(f"{home}/calls", exist_ok=True)
+open(f"{home}/calls/vitals.txt", "a").write(json.dumps(args) + "\\n")
+command, checklist = args[1], args[2]
+if checklist != LIST:
+    print(f"vitals checklist: no checklist {checklist}", file=sys.stderr)
+    sys.exit(1)
+if command == "add":
+    print(json.dumps({"id": checklist, "items": [{"id": "item-1", "text": args[3], "done": False}],
+                      "audit": [{"action": "added", "itemID": "item-1", "text": args[3]}]}))
+elif command == "check" and os.path.exists(f"{home}/vitals-locked"):
+    print("vitals checklist: the list is locked", file=sys.stderr)
+    sys.exit(1)
+else:
+    print(json.dumps({"id": checklist}))
+"""
+
 FAKE_AGENT_MAIL = """
 import glob, json, os, sys
 home = os.environ["HOME"]
 roster = [json.load(open(p)) for p in sorted(glob.glob(f"{home}/roster/*.json"))]
 if sys.argv[1:] == ["list", "--json"]:
     print(json.dumps(roster))
+elif sys.argv[1:3] == ["join", "--name"] and len(sys.argv) == 5:
+    # agent-mail join --name NAME @address [ref]: names another agy chat, keeping its address as an alias.
+    os.makedirs(f"{home}/calls", exist_ok=True)
+    open(f"{home}/calls/join.txt", "a").write(" ".join(sys.argv[2:]) + "\\n")
+    address, _, ref = sys.argv[4].removeprefix("@").partition(" [")
+    (path,) = [p for p in sorted(glob.glob(f"{home}/roster/*.json"))
+               if json.load(open(p))["address"] == address and json.load(open(p))["ref"] == ref.rstrip("]")]
+    entry = json.load(open(path))
+    if entry["harness"] != "agy":
+        print(f"agent-mail: @{address} is not an agy chat", file=sys.stderr)
+        sys.exit(1)
+    entry.update(address=sys.argv[3], label=sys.argv[3], aliases=entry.get("aliases", []) + [address])
+    json.dump(entry, open(path, "w"))
+    print("@" + sys.argv[3])
 elif sys.argv[1] == "leave" and len(sys.argv) == 3:
     os.makedirs(f"{home}/calls", exist_ok=True)
     open(f"{home}/calls/leave.txt", "a").write(sys.argv[2] + "\\n")
@@ -671,6 +825,7 @@ else:
 class OnTmux(unittest.TestCase):
     """crew worker, ls, peek and stop on a private tmux server, as a coordinator runs them; each test has its own
     server and HOME, so one failure leaves the others to run."""
+    LIST = "11111111-2222-4333-8444-555555555555"
 
     def setUp(self):
         self.home = Path(tempfile.mkdtemp(prefix="crew-test-")).resolve()
@@ -682,8 +837,10 @@ class OnTmux(unittest.TestCase):
         bin_dir = self.home / "bin"
         bin_dir.mkdir()
         head = (f"#!{sys.executable}\nPYTHON = {sys.executable!r}\nCREW = {str(CREW)!r}\n"
-                f"SOCKET = {self.socket!r}\nDAEMON_PYTHON = {interpreter()!r}\nHYDRA = {HYDRA!r}\nDETACH = {DETACH!r}\n")
-        for name, body in (("claude", FAKE_CLAUDE), ("agy", FAKE_AGY), ("agent-mail", FAKE_AGENT_MAIL)):
+                f"SOCKET = {self.socket!r}\nDAEMON_PYTHON = {interpreter()!r}\nHYDRA = {HYDRA!r}\nDETACH = {DETACH!r}\n"
+                f"LIST = {self.LIST!r}\n")
+        for name, body in (("claude", FAKE_CLAUDE), ("agy", FAKE_AGY), ("agent-mail", FAKE_AGENT_MAIL),
+                           ("vitals", FAKE_VITALS)):
             path = bin_dir / name
             path.write_text(head + textwrap.dedent(body))
             path.chmod(0o755)
@@ -740,7 +897,10 @@ class OnTmux(unittest.TestCase):
         return f"{self.home / 'bin'}:{folder}"
 
     def ls(self):
-        return {r["name"]: r for r in json.loads(self.crew("ls", "--json"))}
+        return {r["name"]: r for r in self.listing()["workers"]}
+
+    def listing(self):
+        return json.loads(self.crew("ls", "--json"))
 
     def wait(self, test, what, seconds=30):
         end = time.monotonic() + seconds
@@ -784,15 +944,17 @@ class OnTmux(unittest.TestCase):
         self.assertEqual(self.crew("worker", "--dir", str(self.work), "--report-to", "coord1",
                                    stdin="- Read the notes.\n",
                                    env=dict(self.env, ANTIGRAVITY_CONVERSATION_ID="an-agy-chat")).strip(), "worker1")
-        self.assertEqual(self.crew("worker", "--neon", "--dir", str(self.work),
-                                   stdin="--- say hello\nReport to: @coord1\n").strip(), "worker2")
+        neon = self.crew_run("worker", "--neon", "--dir", str(self.work), stdin="--- say hello\nReport to: @coord1\n")
+        self.assertEqual((neon.returncode, neon.stdout), (0, "worker2\n"), neon.stderr)
         self.wait(lambda: all(r["state"].startswith("exited") for r in self.ls().values()), "both workers to exit")
+        # The Neon worker has its crew name in agent-mail, as the Claude worker has; its own address stays an alias.
+        self.assertIn("crew: worker2 is @worker2 in agent-mail; @neon-work-123 stays an alias", neon.stderr)
 
         rows = self.ls()
         self.assertEqual((rows["worker1"]["state"], rows["worker1"]["report"], rows["worker1"]["address"]),
                          ("exited 0", "reported to @coord1", "@worker1"))
         self.assertEqual((rows["worker2"]["state"], rows["worker2"]["harness"], rows["worker2"]["report"],
-                          rows["worker2"]["address"]), ("exited 0", "agy", "reported to @coord1", "@neon-work-123"))
+                          rows["worker2"]["address"]), ("exited 0", "agy", "reported to @coord1", "@worker2"))
 
         claude = json.loads(self.calls("claude-worker1.json"))
         self.assertEqual(claude["cwd"], str(self.work))
@@ -810,6 +972,8 @@ class OnTmux(unittest.TestCase):
         (agy_call,) = (self.home / "calls").glob("agy-*.json")
         agy = json.loads(agy_call.read_text())
         self.assertEqual(agy["args"][-1], "-p=--- say hello\nReport to: @coord1\n\nWorker: worker2")
+        cid = agy_call.stem.removeprefix("agy-")
+        self.assertEqual(self.calls("join.txt"), f"--name worker2 @neon-work-123 [{cid[:6]}]\n")
         self.assertNotIn("CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS", agy["env"])
         screen = self.crew("peek", "worker2")
         self.assertIn("neon says hello", screen)
@@ -924,7 +1088,7 @@ class OnTmux(unittest.TestCase):
         self.assertIn("crew: left the workers of other coordinators: worker2 (@coord2)", out)
         self.assertEqual(sorted(self.ls()), ["worker2"])
         self.assertIn("worker2: stopped", self.crew("stop", "--all", "--grace", "2", env=coord2))
-        self.assertEqual(self.crew("ls"), "crew: no workers\n")
+        self.assertEqual(self.ls(), {})
 
     def test_a_stop_that_leaves_something_behind_exits_1(self):
         self.assertEqual(self.start("NOLEAVE\n"), "worker1")
@@ -942,7 +1106,7 @@ class OnTmux(unittest.TestCase):
         self.assertIn("failed: agent-mail: the roster is locked", done.stdout)
         self.assertNotIn("its files kept", done.stdout)
         self.assertEqual(sorted(p.name for p in self.state.iterdir()), ["spawn.lock"])
-        self.assertEqual(self.crew("ls"), "crew: no workers\n")
+        self.assertEqual(self.ls(), {})
 
     def test_a_tmux_client_in_the_window_leaves_no_doubt(self):
         # worker1 keeps crew's tmux server running, as other workers do while a `crew ls` runs in one's window.
@@ -997,7 +1161,7 @@ class OnTmux(unittest.TestCase):
                       "`agy conversations clean` were skipped", done.stdout)
         self.assertTrue((self.state / "worker1.json").exists())
         self.assertNotEqual(self.crew_run("stop", "worker1", "--forget", "--grace", "1").returncode, 0)
-        self.assertEqual(self.crew("ls"), "crew: no workers\n")
+        self.assertEqual(self.ls(), {})
         self.assertEqual(self.calls("agy-clean.txt"), "")
 
     def test_a_second_stop_of_a_neon_worker_knows_its_conversation_is_gone(self):
@@ -1014,7 +1178,7 @@ class OnTmux(unittest.TestCase):
         out = self.crew("stop", "worker1", "--grace", "1")
         self.assertIn(f"agy conversation {cid} deleted by an earlier stop", out)
         self.assertEqual(self.calls("agy-clean.txt"), f"conversations clean --yes {cid}\n")
-        self.assertEqual(self.crew("ls"), "crew: no workers\n")
+        self.assertEqual(self.ls(), {})
 
     def test_a_second_stop_ends_what_the_first_left_also_without_a_mark(self):
         # A record from a launcher without marks, kept by a stop that left a process in a session of its own.
@@ -1029,7 +1193,7 @@ class OnTmux(unittest.TestCase):
         out = self.crew("stop", "worker1", "--grace", "1")
         self.assertIn("no process mark; followed its window's processes", out)
         self.assertTrue(self.gone(left))
-        self.assertEqual(self.crew("ls"), "crew: no workers\n")
+        self.assertEqual(self.ls(), {})
 
     def test_a_report_target_two_chats_share_starts_no_worker(self):
         for ref, session in (("aaa111", "t1"), ("bbb222", "t2")):
@@ -1039,7 +1203,7 @@ class OnTmux(unittest.TestCase):
         self.assertNotEqual(done.returncode, 0)
         self.assertIn("@twin names more than one chat: @twin [aaa111], @twin [bbb222]; add the [ref] of one",
                       done.stderr)
-        self.assertEqual(self.crew("ls"), "crew: no workers\n")
+        self.assertEqual(self.ls(), {})
         self.assertEqual(self.crew("worker", "--dir", str(self.work), stdin="x\nReport to: @twin [bbb222]\n").strip(),
                          "worker1")
         self.assertEqual(json.loads((self.state / "worker1.json").read_text())["report_to_sessions"], ["t2"])
@@ -1060,6 +1224,130 @@ class OnTmux(unittest.TestCase):
         self.assertEqual(json.loads((self.state / "worker2.json").read_text())["checkout"], str(self.work))
         self.crew("stop", "--all", "--grace", "2")
 
+    def test_a_vitals_line_names_the_worker_and_stop_ticks_it(self):
+        # Without --list crew doesn't touch Vitals.
+        self.assertEqual(self.start("x\n"), "worker1")
+        self.assertEqual(self.calls("vitals.txt"), "")
+        # A checklist Vitals doesn't have starts no worker.
+        done = self.crew_run("worker", "--dir", str(self.work), "--report-to", "@coord1", "--list",
+                             "99999999-2222-4333-8444-555555555555", stdin="x\n")
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("crew: Vitals has no checklist 99999999-2222-4333-8444-555555555555", done.stderr)
+        self.assertEqual(sorted(self.ls()), ["worker1"])
+        self.assertEqual(self.start("NOLEAVE\n", "--list", self.LIST), "worker2")
+        line = (f"Running: worker2 (Claude opus) in {self.work}, for @coord1; `crew ls` shows its report, "
+                f"`crew stop worker2` ticks this line")
+        self.assertIn(["checklist", "add", self.LIST, line, "--actor", "crew"], self.vitals_calls())
+        self.assertEqual(self.ls()["worker2"]["vitals"], {"list": self.LIST, "item": "item-1"})
+        self.wait(lambda: self.ls()["worker2"]["state"] == "exited 0", "worker2 to exit")
+        # A stop that leaves something behind leaves the line open, so the line says so too.
+        done = self.crew_run("stop", "worker2", "--grace", "1")
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn("its Vitals line left open, as something stayed", done.stdout)
+        self.assertNotIn("check", [call[1] for call in self.vitals_calls()])
+        session = json.loads((self.state / "worker2.json").read_text())["session"]
+        entry = self.home / "roster" / f"{session}.json"
+        entry.write_text(json.dumps(dict(json.loads(entry.read_text()), leaveFails=False)))
+        # A tick Vitals refuses fails the stop and keeps the record; the next stop ticks it.
+        (self.home / "vitals-locked").write_text("")
+        done = self.crew_run("stop", "worker2", "--grace", "1")
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn("vitals checklist check failed: vitals checklist: the list is locked", done.stdout)
+        (self.home / "vitals-locked").unlink()
+        self.assertIn("ticked its Vitals line", self.crew("stop", "worker2", "--grace", "1"))
+        checks = [call for call in self.vitals_calls() if call[1] == "check"]
+        self.assertEqual(checks, [["checklist", "check", self.LIST, "item-1", "--actor", "crew"]] * 2)
+        self.crew("stop", "--all", "--grace", "1")
+
+    def vitals_calls(self):
+        return [json.loads(line) for line in self.calls("vitals.txt").splitlines()]
+
+    def test_a_stop_holds_the_spawn_lock(self):
+        # So no worker starts under the name of one whose window, files and address are going.
+        self.assertEqual(self.start("SLEEP\n"), "worker1")
+        self.pid("claude-worker1.pid")
+        probe = "import fcntl, sys; fcntl.lockf(open(sys.argv[1], 'r+'), fcntl.LOCK_EX | fcntl.LOCK_NB)"
+        held = []
+        def probing(stop_one):
+            def stop(*args, **kwargs):
+                held.append(subprocess.run([sys.executable, "-c", probe, str(self.state / "spawn.lock")],
+                                           capture_output=True).returncode != 0)
+                return stop_one(*args, **kwargs)
+            return stop
+        self.crew_in_process("stop", "worker1", "--grace", "2", replace={"stop_one": probing})
+        self.assertEqual(held, [True])
+        # Once the stop is done, the lock is free again.
+        self.assertEqual(subprocess.run([sys.executable, "-c", probe, str(self.state / "spawn.lock")]).returncode, 0)
+
+    def test_stop_orphans_takes_the_workers_whose_coordinator_is_gone(self):
+        # The calling chat @coord1 is idle: reachable through its waiter, not live. coord9's chat ended.
+        caller = self.home / "roster" / "the-caller.json"
+        caller.write_text(json.dumps(dict(json.loads(caller.read_text()), live=False, reachable=True)))
+        (self.home / "roster" / "coord9.json").write_text(json.dumps(
+            {"harness": "claude", "session": "coord9-session", "address": "coord9", "ref": "999999", "live": False,
+             "reachable": False}))
+        self.assertEqual(self.start("SLEEP\n"), "worker1")
+        self.assertEqual(self.crew("worker", "--dir", str(self.work), "--report-to", "@coord9", stdin="SLEEP\n",
+                                   env=self.shell).strip(), "worker2")
+        first, second = self.pid("claude-worker1.pid"), self.pid("claude-worker2.pid")
+        # Without agent-mail's roster no coordinator can be told gone.
+        with self.assertRaises(SystemExit) as caught:
+            self.crew_in_process("stop", "--orphans", replace={"roster": lambda roster: lambda: None})
+        self.assertIn("nothing stopped", str(caught.exception))
+        out = self.crew("stop", "--orphans", "--grace", "2", env=self.shell)
+        self.assertIn("worker2: stopped", out)
+        self.assertIn("crew: left the workers whose coordinator agent-mail still has: worker1 (@coord1)", out)
+        self.assertTrue(self.gone(second))
+        self.assertTrue(self.running(first))
+        self.assertEqual(sorted(self.ls()), ["worker1"])
+        self.assertIn("crew: no workers whose coordinator is gone", self.crew("stop", "--orphans", env=self.shell))
+        self.crew("stop", "--all", "--grace", "2")
+
+    def test_after_a_take_over_the_successor_owns_the_workers(self):
+        self.assertEqual(self.start("SLEEP\n"), "worker1")
+        self.pid("claude-worker1.pid")
+        entry = self.home / "roster" / f"{json.loads((self.state / 'worker1.json').read_text())['session']}.json"
+        self.wait(entry.exists, "worker1's agent-mail entry")
+        # succ ran `agent-mail take-over @coord1`, which moved the worker's reportTo to succ; coord1 ended.
+        entry.write_text(json.dumps(dict(json.loads(entry.read_text()), reportTo="@succ")))
+        (self.home / "roster" / "succ.json").write_text(json.dumps(
+            {"harness": "claude", "session": "succ", "address": "succ", "ref": "5acc00", "live": True}))
+        caller = self.home / "roster" / "the-caller.json"
+        caller.write_text(json.dumps(dict(json.loads(caller.read_text()), live=False, reachable=False)))
+        # A chat that took the name coord1 owns none of its workers.
+        (self.home / "roster" / "taker.json").write_text(json.dumps(
+            {"harness": "claude", "session": "taker", "address": "coord1", "ref": "7a7e00", "live": True}))
+        taker = dict(self.env, CLAUDE_CODE_SESSION_ID="taker")
+        self.assertIn("crew: no workers of this coordinator", self.crew("stop", "--all", "--grace", "2", env=taker))
+        # The successor does, and it is no orphan.
+        self.assertIn("crew: no workers whose coordinator is gone", self.crew("stop", "--orphans", env=self.shell))
+        self.assertIn("worker1: stopped", self.crew("stop", "--all", "--grace", "2",
+                                                    env=dict(self.env, CLAUDE_CODE_SESSION_ID="succ")))
+
+    def test_ls_lists_what_is_left_behind_and_removes_nothing(self):
+        folder = Path("/tmp") / f"tmux-{os.getuid()}"
+        folder.mkdir(mode=0o700, exist_ok=True)
+        dead = folder / f"{self.socket}-dead"
+        probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        probe.bind(str(dead))
+        probe.close()
+        self.addCleanup(dead.unlink, missing_ok=True)
+        self.state.mkdir(parents=True)
+        (self.state / "worker9.log").write_text("")
+        (self.home / "roster" / "w7.json").write_text(json.dumps(
+            {"harness": "claude", "session": "77777777-7777-4777-8777-777777777777", "address": "worker7",
+             "ref": "777777", "live": True}))
+        commands = {item["command"] for item in self.listing()["leftovers"]}
+        self.assertLessEqual({f"rm {dead}", "crew stop worker9", "agent-mail leave '@worker7 [777777]'"}, commands)
+        self.assertTrue(self.crew("ls").startswith("crew: no workers\ncrew: left behind, each with the command that "
+                                                   "removes it:\n"))
+        # Only listed: all of it is still there.
+        self.assertTrue(dead.is_socket())
+        self.assertTrue((self.state / "worker9.log").exists())
+        # crew stop takes a worker of which only files are left.
+        self.assertIn("worker9: stopped", self.crew("stop", "worker9", "--grace", "1"))
+        self.assertEqual(sorted(p.name for p in self.state.iterdir()), ["spawn.lock"])
+
     def test_stop_all_from_inside_a_worker_and_numbers_after_it(self):
         self.assertEqual(self.crew("worker", "--neon", "--dir", str(self.work),
                                    stdin="say hello\nReport to: @coord1\n").strip(), "worker1")
@@ -1071,7 +1359,7 @@ class OnTmux(unittest.TestCase):
         self.assertEqual(sorted(self.ls()), ["worker3"])
         (agy_call,) = (self.home / "calls").glob("agy-*.json")
         cid = agy_call.stem.removeprefix("agy-")
-        self.assertIn(f"worker1: stopped; signed out of agent-mail (@neon-work-123 [{cid[:6]}]); "
+        self.assertIn(f"worker1: stopped; signed out of agent-mail (@worker1 [{cid[:6]}]); "
                       f"agy conversation {cid} deleted", self.calls("stopall.txt"))
 
         self.assertIn("worker3: stopped", self.crew("stop", "--all", "--grace", "5"))
@@ -1081,7 +1369,7 @@ class OnTmux(unittest.TestCase):
         self.assertTrue(any(p.name.startswith(f"crew-worker1-agy-brain-{cid}") for p in (self.home / ".Trash").iterdir()))
         self.assertNotEqual(self.tmux("has-session").returncode, 0)
         self.assertFalse(self.socket_file.exists())
-        self.assertEqual(self.crew("ls"), "crew: no workers\n")
+        self.assertEqual(self.ls(), {})
         # Numbers count up within the day, also after every worker is gone.
         self.assertEqual(self.start("x\n"), "worker4")
         self.crew("stop", "--all", "--grace", "2")
