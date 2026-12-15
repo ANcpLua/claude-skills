@@ -81,11 +81,16 @@ class OrderText(unittest.TestCase):
 
 
 class Owners(unittest.TestCase):
-    ROSTER = [{"address": "orchestrator1", "name": "claude-x-36288943b9", "label": "orchestrator1",
-               "aliases": ["nomercy"], "harness": "claude", "session": "S1"},
-              {"address": "worker11", "name": "claude-y-3c8cf79270", "label": "worker11", "aliases": [],
-               "harness": "claude", "session": "S2"},
-              {"address": "neon-x-123", "harness": "agy", "session": "c1"}]
+    # X was coord1 and took the name coordx, keeping coord1 as an alias; Y is coord1 now. Two chats share "twin".
+    ROSTER = [{"address": "coordx", "name": "claude-x-36288943b9", "label": "coordx", "aliases": ["coord1"],
+               "harness": "claude", "session": "SX", "ref": "aaa111"},
+              {"address": "coord1", "name": "claude-y-3c8cf79270", "label": "coord1", "aliases": [],
+               "harness": "claude", "session": "SY", "ref": "bbb222"},
+              {"address": "twin", "harness": "claude", "session": "t1", "ref": "ccc333"},
+              {"address": "twin", "harness": "agy", "session": "T2", "ref": "ddd444"}]
+
+    def sessions(self, value):
+        return crew.sessions(crew.resolve(value, self.ROSTER))
 
     def test_the_report_goes_where_agent_mail_reads_it(self):
         # agent-mail takes the order's last Report to line.
@@ -93,29 +98,42 @@ class Owners(unittest.TestCase):
         self.assertEqual(crew.report_target(order, "@c"), "@b [abc123]")
         self.assertEqual(crew.report_target("Do it.", "c"), "@c")
 
-    def test_address_key(self):
+    def test_address_key_and_ref(self):
         self.assertEqual(crew.address_key("@Orchestrator1 [7fc7f8]"), "orchestrator1")
         self.assertEqual(crew.address_key('@"My Chat"'), "my chat")
         self.assertEqual(crew.address_key(None), "")
+        self.assertEqual(crew.address_ref("@twin [DDD444]"), "ddd444")
+        self.assertIsNone(crew.address_ref("@twin"))
 
-    def test_every_name_of_a_chat(self):
-        self.assertEqual(crew.address_forms("@nomercy", self.ROSTER), {"nomercy", "orchestrator1", "claude-x-36288943b9"})
-        self.assertEqual(crew.address_forms("@stranger", self.ROSTER), {"stranger"})
-        self.assertEqual(crew.address_forms("", self.ROSTER), set())
+    def test_an_address_reaches_its_current_chat_before_an_old_one(self):
+        self.assertEqual(self.sessions("@coord1"), ["sy"])
+        self.assertEqual(self.sessions("@claude-x-36288943b9"), ["sx"])
+        self.assertEqual(self.sessions("@twin"), ["t1", "t2"])
+        self.assertEqual(self.sessions("@twin [ddd444]"), ["t2"])
+        self.assertEqual(self.sessions("@nobody"), [])
 
     def test_the_caller_by_its_session(self):
-        self.assertEqual(crew.caller_entry(self.ROSTER, {"CLAUDE_CODE_SESSION_ID": "s2"})["address"], "worker11")
-        self.assertEqual(crew.caller_entry(self.ROSTER, {"ANTIGRAVITY_CONVERSATION_ID": "C1 "})["address"],
-                         "neon-x-123")
+        self.assertEqual(crew.caller_entry(self.ROSTER, {"CLAUDE_CODE_SESSION_ID": "sy"})["address"], "coord1")
+        self.assertEqual(crew.caller_entry(self.ROSTER, {"ANTIGRAVITY_CONVERSATION_ID": "t2 "})["ref"], "ddd444")
         self.assertIsNone(crew.caller_entry(self.ROSTER, {"CLAUDE_CODE_SESSION_ID": "elsewhere"}))
         self.assertIsNone(crew.caller_entry(self.ROSTER, {}))
 
     def test_a_worker_belongs_to_the_chat_it_reports_to_or_that_started_it(self):
-        forms = crew.address_forms("@orchestrator1", self.ROSTER)
-        self.assertTrue(crew.owns({"report_to": "@nomercy"}, forms))
-        self.assertTrue(crew.owns({"report_to": "@coord2", "started_by": "@orchestrator1 [abc123]"}, forms))
-        self.assertFalse(crew.owns({"report_to": "@coord2", "started_by": None}, forms))
-        self.assertFalse(crew.owns({}, forms))
+        ys = {"report_to": "@coord1", "report_to_sessions": ["sy"], "started_by": "@coord1 [bbb222]",
+              "started_by_session": "sy"}
+        x_names = crew.entry_names(self.ROSTER[0], "address", "label", "name", "aliases")
+        self.assertIn("coord1", x_names)
+        # X keeps the alias coord1, but Y's worker is Y's.
+        self.assertFalse(crew.owns(ys, {"sx"}, x_names))
+        self.assertTrue(crew.owns(ys, {"sy"}, {"coord1"}))
+        self.assertTrue(crew.owns({"report_to": "@elsewhere", "report_to_sessions": [], "started_by_session": "sx"},
+                                  {"sx"}, set()))
+        # An address agent-mail knew no chat for when the worker started, and a record from before crew kept
+        # sessions, go by name.
+        self.assertTrue(crew.owns({"report_to": "@coord2", "report_to_sessions": []}, set(), {"coord2"}))
+        self.assertTrue(crew.owns({"report_to": "@orchestrator1"}, {"s1"}, {"orchestrator1"}))
+        self.assertFalse(crew.owns({"report_to": "@coord2", "report_to_sessions": []}, {"sy"}, {"coord1"}))
+        self.assertFalse(crew.owns({}, {"sy"}, {"coord1"}))
 
 
 class ReportLine(unittest.TestCase):
@@ -321,13 +339,36 @@ class Processes(unittest.TestCase):
              " 81 80 pinentry-mac", " 99 1 crew stop worker1"]
 
     def test_crews_tmux_server_is_no_workers_process(self):
-        take, shared = crew.select_processes(self.TABLE, {50, 52, 70, 99}, {99, 1}, 50)
+        take, shared, doubt = crew.select_processes(self.TABLE, {50, 52, 70, 99}, set(), {99, 1}, 50)
         # Neither the server nor worker2's window, and no "shared server" note for crew's own.
-        self.assertEqual((take, shared), ({52, 53, 70}, {}))
+        self.assertEqual((take, shared, doubt), ({52, 53, 70}, {}, set()))
 
     def test_a_daemon_the_worker_started_is_left_with_what_runs_below_it(self):
-        take, shared = crew.select_processes(self.TABLE, {51, 70, 80}, set(), 50)
-        self.assertEqual((take, shared), ({51, 52, 53, 70}, {80: "gpg-agent"}))
+        take, shared, doubt = crew.select_processes(self.TABLE, {70, 80}, {51}, set(), 50)
+        self.assertEqual((take, shared, doubt), ({51, 52, 53, 70}, {80: "gpg-agent"}, set()))
+
+    def test_a_tmux_server_the_worker_started_leaves_the_rest_in_doubt(self):
+        # 90 is a tmux server worker1 started, which passed its mark to a pane of another agent (91) and to what
+        # that pane started in a session of its own (95); 70 is worker1's own orphan, which looks the same.
+        table = self.TABLE + [" 90 1 tmux -L tgc new-session -d", " 91 90 /bin/zsh", " 95 1 python3 waiter.py"]
+        take, shared, doubt = crew.select_processes(table, {52, 70, 90, 91, 95}, {51}, set(), 50)
+        self.assertEqual((take, shared, doubt), ({51, 52, 53}, {90: "tmux server"}, {70, 95}))
+
+    def test_an_ssh_master_is_shared_once_it_runs_on_its_own(self):
+        table = [" 1 0 launchd", " 51 1 /bin/zsh", " 52 51 ssh -o ControlMaster=auto host make",
+                 " 60 1 ssh -o ControlMaster=auto -o ControlPersist=600 host"]
+        self.assertEqual(crew.select_processes(table, {52, 60}, {51}, set(), None), ({51, 52}, {60: "ssh connection master"}, set()))
+
+    def test_a_program_path_with_spaces(self):
+        folder = Path(tempfile.mkdtemp(prefix="crew-jbr "))
+        self.addCleanup(shutil.rmtree, folder, True)
+        java = folder / "Android Studio.app" / "bin" / "java"
+        java.parent.mkdir(parents=True)
+        java.write_text("")
+        self.assertEqual(crew.shared_server(f"{java} -Xmx2g -cp g.jar org.gradle.launcher.daemon.bootstrap.GradleDaemon 9"),
+                         "Gradle daemon")
+        # Words before the first option that are no single file stay words.
+        self.assertIsNone(crew.shared_server("node /x/cli.js /usr/bin/tmux -L x"))
 
 
 class Render(unittest.TestCase):
@@ -380,6 +421,16 @@ class Tools(unittest.TestCase):
         # Allocation errs on the safe side: any file of a name keeps that name taken.
         self.assertEqual(crew.state_names(), {"worker3", "worker4", "worker7"})
 
+    def test_an_older_record_takes_its_owner_from_its_order(self):
+        crew.STATE.mkdir(parents=True, exist_ok=True)
+        self.addCleanup(shutil.rmtree, crew.STATE, True)
+        (crew.STATE / "worker5.order.txt").write_text("Do it.\nReport to: @orchestrator1\n\nWorker: worker5\n")
+        meta = {"name": "worker5", "harness": "claude"}
+        self.assertEqual(crew.recorded_owner("worker5", meta)["report_to"], "@orchestrator1")
+        self.assertEqual(crew.recorded_owner("worker5", dict(meta, report_to="@a"))["report_to"], "@a")
+        self.assertEqual(crew.recorded_owner("worker6", {"name": "worker6"}), {"name": "worker6"})
+        self.assertEqual(crew.recorded_owner("worker5", {}), {})
+
 
 class SocketAnswers(unittest.TestCase):
     def test_a_listening_socket_answers_and_a_stale_file_does_not(self):
@@ -406,6 +457,13 @@ class Parser(unittest.TestCase):
                      ["stop", "worker1", "--owner", "@coord1"], ["stop", "worker1", "--any-owner"],
                      ["stop", "--all", "--owner", "@coord1", "--any-owner"]):
             self.refused(argv)
+
+    def test_an_owner_may_carry_its_ref(self):
+        self.assertEqual(crew.owner_address("@twin [ddd444]"), "@twin [ddd444]")
+        self.assertEqual(crew.owner_address("coord1"), "coord1")
+        for bad in ("two words", "@a; rm", ""):
+            with self.subTest(bad=bad), self.assertRaises(Exception):
+                crew.owner_address(bad)
 
     def test_peek_takes_a_worker_name_and_one_line_or_more(self):
         # The name becomes a tmux target and a file name in the state folder.
@@ -544,12 +602,13 @@ class OnTmux(unittest.TestCase):
                               env=env, timeout=90)
 
     def crew_in_process(self, *args, replace):
-        """crew run in this process with some of its parts replaced, so a test can switch a safeguard off."""
+        """crew run in this process with some of its parts replaced (name -> a function of the original), so a test
+        can switch a safeguard off."""
         out = io.StringIO()
         with mock.patch.dict(os.environ, self.env, clear=True):
             module = load()
-            for name, value in replace.items():
-                setattr(module, name, value)
+            for name, change in replace.items():
+                setattr(module, name, change(getattr(module, name)))
             with contextlib.redirect_stdout(out):
                 self.assertEqual(module.main(list(args)), 0)
         return out.getvalue()
@@ -659,9 +718,13 @@ class OnTmux(unittest.TestCase):
         self.assertEqual(self.start("SLEEP\n"), "worker1")
         self.assertEqual(self.start("SLEEP\n"), "worker2")
         first, second = self.pid("claude-worker1.pid"), self.pid("claude-worker2.pid")
-        # With the check for shared servers switched off, only leaving crew's tmux server out keeps worker2's
-        # window from counting as worker1's.
-        out = self.crew_in_process("stop", "worker1", "--grace", "3", replace={"shared_server": lambda command: None})
+        # A server an older crew started carries the first worker's mark (the one crew ran in on 2026-12-15 did).
+        # With that and the check for shared servers switched off, only leaving the server's pid out keeps
+        # worker2's window from counting as worker1's.
+        def marked_server(select):
+            return lambda table, marked, roots, own, server: select(table, set(marked) | {server}, roots, own, server)
+        out = self.crew_in_process("stop", "worker1", "--grace", "3", replace={
+            "shared_server": lambda shared_server: lambda command: None, "select_processes": marked_server})
         self.assertIn("worker1: stopped", out)
         self.assertNotIn("shared with other sessions", out)
         self.assertTrue(self.gone(first))
@@ -691,22 +754,32 @@ class OnTmux(unittest.TestCase):
         self.assertNotIn("worker1", self.ls())
         self.assertTrue(self.gone(claude))
 
-    def test_stop_ends_what_the_worker_left_and_leaves_shared_servers(self):
-        shared = self.socket + "-shared"
-        self.addCleanup(lambda: (Path("/tmp") / f"tmux-{os.getuid()}" / shared).unlink(missing_ok=True))
-        self.addCleanup(subprocess.run, ["tmux", "-L", shared, "kill-server"], capture_output=True)
-        self.assertEqual(self.start("ORPHAN SERVER DAEMON\n"), "worker1")
+    def test_stop_ends_what_the_worker_left_and_leaves_its_daemons(self):
+        self.assertEqual(self.start("ORPHAN DAEMON\n"), "worker1")
         orphan, daemon = self.pid("orphan.pid"), self.pid("daemon.pid")
         self.wait(lambda: self.ls()["worker1"]["state"] == "exited 0", "worker1 to exit")
         self.assertTrue(self.running(orphan))  # still runs after its worker exited
         out = self.crew("stop", "worker1", "--grace", "3")
-        # A process the worker left in a session of its own goes with it; a tmux server and a daemon it started
-        # first stay for the sessions that use them, and stop names them.
-        self.assertIn("left running, shared with other sessions: ", out)
-        self.assertIn("tmux server ", out)
-        self.assertIn(f"gpg-agent {daemon}", out)
+        # A process the worker left in a session of its own goes with it; a daemon it started first stays for the
+        # sessions that use it, and stop names it.
+        self.assertIn(f"left running, shared with other sessions: gpg-agent {daemon}", out)
         self.assertTrue(self.gone(orphan))
         self.assertTrue(self.running(daemon))
+
+    def test_a_tmux_server_the_worker_started_leaves_its_mark_in_doubt(self):
+        shared = self.socket + "-shared"
+        self.addCleanup(lambda: (Path("/tmp") / f"tmux-{os.getuid()}" / shared).unlink(missing_ok=True))
+        self.addCleanup(subprocess.run, ["tmux", "-L", shared, "kill-server"], capture_output=True)
+        self.assertEqual(self.start("SERVER ORPHAN\n"), "worker1")
+        orphan = self.pid("orphan.pid")
+        self.wait(lambda: self.ls()["worker1"]["state"] == "exited 0", "worker1 to exit")
+        done = self.crew_run("stop", "worker1", "--grace", "2")
+        # The server stays for the sessions that use it. It passes the mark to every session it runs, so the
+        # worker's orphan can't be told from another agent's process: stop names it, leaves it and exits 1.
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn("left running, shared with other sessions: tmux server ", done.stdout)
+        self.assertIn(f"may be other sessions' (a tmux server it started passes the mark on): {orphan} ", done.stdout)
+        self.assertTrue(self.running(orphan))
         self.assertEqual(self.tmux("has-session", socket_name=shared).returncode, 0)
 
     def test_stop_all_takes_only_the_callers_workers(self):
@@ -715,7 +788,7 @@ class OnTmux(unittest.TestCase):
         coord2 = dict(self.shell, CREW_REPORT_TO="@coord2")
         self.assertEqual(self.crew("worker", "--dir", str(self.work), stdin="SLEEP\n", env=coord2).strip(), "worker2")
         rows = self.ls()
-        self.assertEqual((rows["worker1"]["report_to"], rows["worker1"]["started_by"]), ("@coord1", "@coord1"))
+        self.assertEqual((rows["worker1"]["report_to"], rows["worker1"]["started_by"]), ("@coord1", "@coord1 [c0ffee]"))
         self.assertEqual((rows["worker2"]["report_to"], rows["worker2"]["started_by"]), ("@coord2", None))
         self.pid("claude-worker1.pid")
         self.pid("claude-worker2.pid")

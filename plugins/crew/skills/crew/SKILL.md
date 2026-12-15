@@ -65,11 +65,12 @@ next tool call.
 ## Disposing of workers
 
 ```sh
-crew stop NAME | --all [--owner @ADDR | --any-owner] [--grace SECONDS]
+crew stop NAME | --all [--owner '@ADDR [ref]' | --any-owner] [--grace SECONDS]
 ```
 
 `--all` takes the workers of one coordinator: those that report to it and those it started. crew records
-both when it starts a worker (`report_to`, `started_by` in `crew ls --json`). Without `--owner` the
+both when it starts a worker (`report_to`, `started_by` in `crew ls --json`), with the agent-mail session
+each named then, and compares chats by that session. Without `--owner` the
 coordinator is the chat crew runs in, which agent-mail knows by its session, and `$CREW_REPORT_TO`.
 A plain shell that has neither stops nothing until it passes `--owner @ADDR` or `--any-owner`, which takes
 every worker, also one started outside crew. A worker named by `NAME` is stopped whoever owns it.
@@ -86,8 +87,10 @@ For each worker, one after another:
    shared server or daemon the worker started first (a tmux server, the Roslyn or Razor compiler server,
    an MSBuild node, a Gradle or Kotlin daemon, gpg-agent, ssh-agent, an ssh connection master, git's
    fsmonitor daemon) carries the mark too, but other sessions use it: crew leaves it and everything below
-   it running and names it. On macOS `ps` shows no environment for Apple's own programs (seen 2026-12-14),
-   so one such as `sleep` whose parent already ended is not found.
+   it running and names it. A tmux server passes the mark to every session it runs, also other agents', so
+   when the worker started one, crew ends only the window's processes, names the other marked ones and
+   exits 1. On macOS `ps` shows no environment for Apple's own programs (seen 2026-12-14), so one such as
+   `sleep` whose parent already ended is not found.
 3. `agent-mail leave @address [ref]` signs it out of the roster at once.
 4. A Neon worker's conversation is deleted with `agy conversations clean --yes <id>`, and the brain folder
    agy 1.5.30 leaves behind goes to the Trash.

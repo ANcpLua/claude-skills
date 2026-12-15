@@ -270,19 +270,32 @@ in the tmux session `crew`. What that run measured:
   the interrupt, and every marked process with what runs below it, except the shared servers and per-user
   daemons in `SHARED` of `scripts/crew`: tmux servers, the Roslyn and Razor compiler servers, MSBuild
   nodes, Gradle and Kotlin daemons, gpg-agent and its helpers, ssh-agent, ssh connection masters and git's
-  fsmonitor daemon. Those stay with what runs below them, and `stop` names them. The alternative, listing
+  fsmonitor daemon. Those stay with what runs below them, and `stop` names them; an ssh master counts
+  once it runs on its own under launchd, because below the worker the same command line is the worker's
+  own ssh. The alternative, listing
   every marked process outside the window instead of ending it, was rejected: the process tree doesn't
   tell a daemon from a forgotten dev server (both run in a session of their own under launchd), listing
   both would leave every forgotten server holding its port until someone ends it, and the daemons worth
   keeping are a short list of programs. A daemon is matched by its program, not the whole command line,
   because an agent's command line carries its order (an order that named `VBCSCompiler` spared the
   worker before).
+- A tmux server hands the environment of the client that started it to every session it runs later
+  (checked on a private socket on 2026-12-15: a session opened by a client without the mark got it), so
+  a tmux server a worker starts, such as tgc's fleet server, passes the worker's mark to other agents'
+  processes. When `stop` finds such a server, it ends only the window's processes and leaves the other
+  marked ones, which may be another agent's (a Neon chat's detached mail waiter, say), names them and
+  exits 1. A tmux server that ended before the stop goes unseen, and with it this doubt.
 - `crew stop --all` stopped every worker on the Mac, also other coordinators'. A worker's record now
   keeps where it reports (`report_to`, the order's last `Report to:` line, which agent-mail takes) and the
   chat that started it (`started_by`, found in agent-mail's roster by the caller's
-  `CLAUDE_CODE_SESSION_ID` or `ANTIGRAVITY_CONVERSATION_ID`). `--all` takes the workers of `--owner`, or
-  else of the calling chat and `$CREW_REPORT_TO`; a shell with neither, such as Alexander's terminal,
-  stops nothing until it passes `--owner @ADDR` or `--any-owner`, so no worker is stopped by guess.
+  `CLAUDE_CODE_SESSION_ID` or `ANTIGRAVITY_CONVERSATION_ID`), each with the agent-mail sessions it named
+  when the worker started: a current name before an original name or alias, a `[ref]` among chats that
+  share a name, `@orchestrator` followed to its chat. `--all` takes the workers of `--owner`, or else of
+  the calling chat and `$CREW_REPORT_TO`, compared by session, so a chat that took over another's name or
+  alias takes none of its workers; an address no chat had when the worker started, and a record from
+  before this change (its owner read from its order file), go by name. A shell with neither, such as
+  Alexander's terminal, stops nothing until it passes `--owner @ADDR [ref]` or `--any-owner`, so no worker
+  is stopped by guess.
 - A stop that left something behind (a process, the sign-out, the agy conversation, a file) exited 0; it
   exits 1 now, and says what stayed.
 - Two workers in one checkout change each other's files, branch and index. `crew worker` refuses a git
