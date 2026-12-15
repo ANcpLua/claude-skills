@@ -322,22 +322,35 @@ An independent reviewer read `bc64281..d75fc43`. What was fixed, and what was me
   start (exit 137), so no fake process can play an agy chat (both 2026-12-15).
 - A stop that exited 1 moved the worker's files to the Trash anyway, so a second stop said "no worker"
   and the mark was lost. Now a stop that exits 1 keeps them and says so; `crew stop <name>` tries again.
-  `--forget` moves them to the Trash although something stayed, for what can't go: marked processes
-  that are another agent's, or an agy log that names no conversation.
+  The kept record notes the processes that still ran, with their start times, so the next stop finds
+  them also for a worker without a mark, and whether the agy conversation is already deleted: agy 1.5.30
+  refuses to clean a conversation it doesn't have (`Error: conversation "<id>" not found`, exit 1,
+  measured with `--dry-run` on 2026-12-15), so every second stop of a Neon worker failed. `--forget`
+  moves the files to the Trash although something stayed, for what can't go: marked processes that are
+  another agent's, or an agy log that names no conversation.
 - Any `tmux` program counted as a tmux server, so a `crew ls` or `tmux ls` in the window switched on the
   doubt above and a detached marked process survived the stop (exit 1; measured with the old crew and
-  the new test). A tmux server runs on its own: on macOS it keeps its first client's command line and
-  runs under launchd (crew's own server, pid 67536, had parent 1 on 2026-12-15); on Linux its title
-  reads `tmux: server (…)`. A `tmux` process that was in the window before the interrupt is a client,
-  also once the stop made it an orphan under launchd. Ending the last window ends a tmux server with no
-  other session, and its clients with it, so the test keeps a second worker running.
+  the new test). A tmux server keeps the command line of the client that started it, also on Linux:
+  tmux's own `setproctitle` sets only the 15-character process name there (`prctl`) and does nothing on
+  macOS, and its `configure.ac` links no libbsd (tmux source, `compat/setproctitle.c`, read 2026-12-15),
+  so the `tmux: server (…)` form crew matched before is not what `ps -o command=` or `/proc` show. What
+  tells a server from a client is that it runs on its own: its parent is none of the worker's processes
+  (launchd, or a subreaper on Linux; crew's own server, pid 67536, had parent 1 on 2026-12-15), and it
+  was not one of the window's processes before the interrupt, which a client orphaned by the stop was.
+  Ending the last window ends a tmux server with no other session, and its clients with it, so the test
+  keeps a second worker running.
 - `--owner @twin` took every chat named twin. It refuses a name several chats share and lists their
-  `@name [ref]`, as agent-mail refuses one; so does `$CREW_REPORT_TO`.
+  `@name [ref]`, as agent-mail refuses to send to such a name; so do `$CREW_REPORT_TO` and `crew worker`,
+  which recorded the sessions of every chat named twin as where the worker reports.
 - A stop could exit 0 while something survived. Now a failed `kill-window` whose window tmux still lists
   fails the stop; after the two rounds that end processes, a third only looks, and a process it finds
   (one that a process of the second round started as it ended) still runs and fails the stop (the old
   crew exited 0 with it running); and a Neon worker whose log has no `init` line fails the stop, which
   says that the agent-mail sign-out and `agy conversations clean` were skipped.
+- A second reader of these fixes (a fresh subagent, 2026-12-15) found the repeated agy clean, the start
+  side of `--owner`, a stop of a worker without a mark that found nothing the second time, and tests
+  whose caller set both session variables, so they depended on whether a Claude or an agy chat ran them;
+  their caller now sets Claude Code's alone.
 - `crew stop` read start times before the process table, so a process started between the two `ps`
   calls had no start time and was dropped. A second read after the table names it. Open: a pid that
   ends between the mark scan (`ps -E`) and the table and is given to another process in that moment

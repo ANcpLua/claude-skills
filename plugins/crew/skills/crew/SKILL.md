@@ -70,11 +70,13 @@ crew stop NAME | --all [--owner '@ADDR [ref]' | --any-owner] [--forget] [--grace
 
 `--all` takes the workers of one coordinator: those that report to it and those it started. crew records
 both when it starts a worker (`report_to`, `started_by` in `crew ls --json`), with the agent-mail session
-each named then, and compares chats by that session. Without `--owner` the
-coordinator is the chat crew runs in, which agent-mail knows by its session, and `$CREW_REPORT_TO`; an agy
-chat started from a Claude Code chat carries both chats' sessions, and the nearer process decides, as in
-agent-mail. A name several chats share takes none of them until its `[ref]` picks one. A plain shell that has neither stops nothing until it passes `--owner @ADDR` or `--any-owner`, which takes
-every worker, also one started outside crew. A worker named by `NAME` is stopped whoever owns it.
+each named then, and compares chats by that session. Without `--owner` the coordinator is the chat crew
+runs in, which agent-mail knows by its session, and `$CREW_REPORT_TO`. A plain shell that has neither
+stops nothing until it passes `--owner @ADDR` or `--any-owner`, which takes every worker, also one
+started outside crew. A worker named by `NAME` is stopped whoever owns it. An agy chat started from a
+Claude Code chat carries both chats' sessions, and the nearer process decides which chat runs crew, as in
+agent-mail. A name several chats share reaches none of them until its `[ref]` picks one: `crew worker`
+starts no worker that reports to it, and `--owner` or `$CREW_REPORT_TO` stop nothing.
 
 For each worker, one after another:
 
@@ -86,19 +88,21 @@ For each worker, one after another:
    SIGKILL, 3 seconds each, and compares each process's start time before a signal, so a process ID the
    system gave to another process is left alone. A second round ends what the first one's processes
    started meanwhile, and a last look counts what the second one's started as still running. crew's own
-   tmux server is never a worker's process. A
-   shared server or daemon the worker started first (a tmux server, the Roslyn or Razor compiler server,
+   tmux server is never a worker's process. A shared server or daemon the worker started first (a tmux
+   server, the Roslyn or Razor compiler server,
    an MSBuild node, a Gradle or Kotlin daemon, gpg-agent, ssh-agent, an ssh connection master, git's
    fsmonitor daemon) carries the mark too, but other sessions use it: crew leaves it and everything below
    it running and names it. A tmux server passes the mark to every session it runs, also other agents', so
    when the worker started one, crew ends only the window's processes, names the other marked ones and
-   exits 1. A tmux client, such as a `crew ls` in the window, is no server. On macOS `ps` shows no environment for Apple's own programs (seen 2026-12-14), so one such as
-   `sleep` whose parent already ended is not found.
+   exits 1. A tmux client, such as a `crew ls` in the window, is no server. On macOS `ps` shows no
+   environment for Apple's own programs (seen 2026-12-14), so one such as `sleep` whose parent already
+   ended is not found, unless an earlier stop named it.
 3. `agent-mail leave @address [ref]` signs it out of the roster at once.
 4. A Neon worker's conversation is deleted with `agy conversations clean --yes <id>`, and the brain folder
    agy 1.5.30 leaves behind goes to the Trash.
-5. Its order, log and record go to the Trash. If something stayed (below), they stay too, so another
-   `crew stop` still knows the worker and its mark and can finish the job. When what stayed can't go,
+5. Its order, log and record go to the Trash. If something stayed (below), they stay too, and the record
+   notes the processes that still ran and whether the agy conversation is already deleted, so another
+   `crew stop` still knows the worker and can finish the job. When what stayed can't go,
    such as marked processes that are another agent's, `--forget` moves the files to the Trash anyway and
    leaves the rest as it is.
 

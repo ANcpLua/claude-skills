@@ -106,12 +106,12 @@ RUN_NEON = ('log=$1 order=$2 dir=$3 py=$4 crew=$5; shift 5; cd -- "$dir" || exit
 # the worker to serve every later session, and ending it would break their builds or connections. Each is
 # (what it is, its program's file name, a pattern its arguments match or None, whether it counts only when it runs
 # on its own), matched on the program and not on the whole command line, because an agent's command line carries
-# its order. Running on its own means under launchd (parent 1) and not one of the window's processes: below the
-# worker the same command line is a tmux client or the worker's own ssh.
+# its order. Running on its own means that its parent is none of the worker's processes (launchd, or a subreaper on
+# Linux) and that it was not one of the window's processes: below the worker the same command line is a tmux
+# client or the worker's own ssh.
 SHARED = (
-    # Linux: tmux titles its processes "tmux: server (socket)" and "tmux: client (socket)".
-    ("tmux server", r"tmux:", r"^server\b", False),
-    # macOS: the server keeps the command line of the client that started it, and runs under launchd.
+    # A tmux server keeps the command line of the client that started it: tmux's setproctitle only sets the short
+    # process name on Linux (prctl) and nothing on macOS (docs/specs/crew.md, Fourth review).
     ("tmux server", r"tmux", None, True),
     ("Roslyn compiler server", r"VBCSCompiler", None, False),
     ("Roslyn compiler server", r"dotnet", r"(?:^|[\s/])VBCSCompiler\.dll(?:\s|$)", False),
@@ -184,8 +184,8 @@ def resolve(value, roster: list[dict]) -> list[dict]:
 
 
 def one_chat(value, found: list[dict]) -> list[dict]:
-    """found, the chats value reaches, refused when several chats share the name and no [ref] picks one of them,
-    as agent-mail refuses such an address."""
+    """found, the chats value reaches, refused when it is more than one and no [ref] picks one of them: agent-mail
+    refuses to send to an address that names more than one inbox."""
     if len(found) > 1:
         raise SystemExit(f"crew: {value} names more than one chat: "
                          + ", ".join(f"@{e.get('address') or e.get('name')} [{e.get('ref')}]" for e in found)
@@ -449,8 +449,11 @@ def select_processes(table, marked, roots, own, server: int | None) -> tuple[set
     # The window's processes: roots are the window's processes as they were before the interrupt, so one of them
     # that runs under launchd now lost its parent in the stop and was started by the worker in the window.
     window = descendants(table, roots)
-    shared = {pid: label for pid in candidates
-              if (label := shared_server(names.get(pid, ""), parent.get(pid) == 1 and pid not in window))}
+    shared = {}
+    for pid in candidates:
+        on_its_own = parent.get(pid) not in candidates and pid not in window
+        if label := shared_server(names.get(pid, ""), on_its_own):
+            shared[pid] = label
     take = candidates - descendants(table, shared)
     if "tmux server" not in shared.values():
         return take, shared, set()
@@ -749,6 +752,9 @@ def cmd_worker(args) -> int:
     top = checkout(folder)
     mail = roster()
     me = caller(mail)
+    # A name several chats share reaches none: agent-mail refuses the report, and `stop --all` couldn't tell whose.
+    target = report_target(order, report_to)
+    target_sessions = sessions(one_chat(target, reach(target, mail or [])))
     with spawn_lock() as lock:
         # The name is taken once its window exists, so the lock holds until then.
         wins = windows()
@@ -760,7 +766,6 @@ def cmd_worker(args) -> int:
         n = next_number(today, lock.read(), wins, mail or [], state_names())
         name, session, token = f"worker{n}", str(uuid.uuid4()), uuid.uuid4().hex
         meta, order_file, log = files_of(name)
-        target = report_target(order, report_to)
         agent = agent_argv(args.neon, args.model, args.effort, session, name)
         command = window_argv(args.neon, agent, log, order_file, folder, f"{MARK}={name}/{token}", os.environ)
         order_file.write_text(order_text(order, name, report_to))
@@ -770,7 +775,7 @@ def cmd_worker(args) -> int:
             "dir": str(folder), "checkout": top, "session": None if args.neon else session, "token": token,
             # Whose worker it is, for `stop --all`: where it reports and the chat that started it, each with the
             # sessions agent-mail knows them by now.
-            "report_to": target, "report_to_sessions": sessions(reach(target, mail or [])),
+            "report_to": target, "report_to_sessions": target_sessions,
             "started_by": f"@{me['address']}" + (f" [{me['ref']}]" if me.get("ref") else "") if me else None,
             "started_by_session": (sessions([me]) or [None])[0] if me else None,
             "started": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
@@ -867,6 +872,9 @@ def stop_one(name: str, meta: dict, grace: float, mail: list[dict] | None, forge
     # mark (another launcher's, or an older record) has nothing else to follow them by.
     pane = win["pid"] if win and not win["dead"] and win["pid"] else None
     tree, _, _ = worker_processes(None, [pane], server) if pane else ({}, {}, {})
+    # What an earlier stop left running, with its start time, so a second stop finds it also without a mark.
+    earlier = {int(pid): start for pid, start in (meta.get("left") or {}).items() if str(pid).isdigit()}
+    tree |= earlier
     if win is not None:
         if not win["dead"]:
             # Gently first, so heavy slots, child processes and the agent's own end hooks get their turn. A pane
@@ -914,7 +922,7 @@ def stop_one(name: str, meta: dict, grace: float, mail: list[dict] | None, forge
         failed = True
         notes.append(f"processes {sorted(left)} still run")
     if not mark:
-        notes.append("no process mark; followed its window's processes" if pane else
+        notes.append("no process mark; followed its window's processes" if pane or earlier else
                      "no process mark and no running window; no process was looked for")
     session = session_of(meta)
     entry = roster_entry(mail or [], harness, session)
@@ -939,33 +947,55 @@ def stop_one(name: str, meta: dict, grace: float, mail: list[dict] | None, forge
     elif harness in ("claude", "agy"):
         failed |= mail is None
         notes.append("agent-mail did not answer, not signed out" if mail is None else "not in agent-mail")
+    # agy 1.5.30 refuses to clean a conversation it no longer has, so a second stop must know the first one did.
+    cleaned = bool(session) and meta.get("agy_cleaned") == session
     if harness == "agy" and session:
-        if left:
+        if cleaned:
+            notes.append(f"agy conversation {session} deleted by an earlier stop")
+        elif left:
             notes.append(f"agy conversation {session} kept, its process still runs")
         else:
             done = run(["agy", "conversations", "clean", "--yes", session], env=tool_env(os.environ),
                        timeout=DEFAULTS["agy_clean_timeout"])
-            if done.returncode == 0:
+            cleaned = done.returncode == 0
+            if cleaned:
                 notes.append(f"agy conversation {session} deleted")
-                # agy's clean leaves the conversation's brain folder behind (docs/specs/crew.md, Built to last).
-                brain = AGY_BRAIN / session
-                if brain.is_dir() and (stayed := to_trash(brain, f"{name}-agy-brain-{session}")):
-                    failed = True
-                    notes.append(stayed)
             else:
                 failed = True
                 notes.append(f"agy conversations clean failed: {failure(done)}")
+        # agy's clean leaves the conversation's brain folder behind (docs/specs/crew.md, Built to last).
+        brain = AGY_BRAIN / session
+        if cleaned and brain.is_dir() and (stayed := to_trash(brain, f"{name}-agy-brain-{session}")):
+            failed = True
+            notes.append(stayed)
     elif harness == "claude" and session:
         notes.append(f"Claude Code keeps its transcript, session {session}")
     if keep_record(failed, forget):
         notes.append(f"its files kept: `crew stop {name}` tries again, and `crew stop {name} --forget` moves them "
                      f"to the Trash and leaves what stayed as it is")
+        if stayed := update_record(name, left={str(pid): start for pid, start in sorted(left.items())},
+                                   agy_cleaned=session if cleaned else None):
+            notes.append(stayed)
     else:
         kept = [note for path in files_of(name) if path.exists() and (note := to_trash(path, path.name))]
         failed |= bool(kept)
         notes += kept
     print(f"{name}: stopped; " + "; ".join(notes))
     return not failed
+
+
+def update_record(name: str, **fields) -> str | None:
+    """Write fields into the worker's record, which a stop keeps for the next one; the reason it couldn't, or None.
+    A worker started outside crew gets a record; one crew can't read stays as it is."""
+    path = STATE / f"{name}.json"
+    try:
+        meta = json.loads(path.read_text()) if path.exists() else {"name": name}
+        if not isinstance(meta, dict):
+            return f"{path} is no record crew can read; left as it is"
+        path.write_text(json.dumps(meta | fields, indent=1) + "\n")
+    except (OSError, json.JSONDecodeError) as error:
+        return f"{path} not updated: {error}"
+    return None
 
 
 def keep_record(failed: bool, forget: bool) -> bool:

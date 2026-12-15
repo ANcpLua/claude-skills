@@ -331,7 +331,6 @@ class Processes(unittest.TestCase):
         cases = {
             "tmux -L tgc -f /dev/null new-session -d": "tmux server",
             "/opt/homebrew/bin/tmux attach": "tmux server",
-            "tmux: server (/tmp/tmux-1001/default)": "tmux server",
             "/usr/local/share/dotnet/sdk/11.0.101/Roslyn/bincore/VBCSCompiler -pipename:x": "Roslyn compiler server",
             "dotnet /sdk/Roslyn/bincore/VBCSCompiler.dll -pipename:x": "Roslyn compiler server",
             "/usr/local/share/dotnet/sdk/11.0.101/MSBuild /noautoresponse /nologo /nodemode:1": "MSBuild node",
@@ -353,9 +352,8 @@ class Processes(unittest.TestCase):
         # Below the worker, a tmux client and the worker's own ssh are no servers; the rest are the same.
         for command, label in cases.items():
             with self.subTest(command=command, on_its_own=False):
-                self.assertEqual(crew.shared_server(command, False),
-                                 None if command.startswith(("tmux ", "/opt/homebrew/bin/tmux", "ssh ", "ssh:")) else label)
-        self.assertIsNone(crew.shared_server("tmux: client (/tmp/tmux-1001/default)", True))
+                below = command.startswith(("tmux ", "/opt/homebrew/bin/tmux", "ssh ", "ssh:"))
+                self.assertEqual(crew.shared_server(command, False), None if below else label)
         # An agent's command line carries its order, so a word in the order makes no server.
         for command in ("claude -p -- run tmux ls", "agy -p=fix the tmux test", "sleep 30", "",
                         "claude --name worker1 -p -- fix the VBCSCompiler crash and /nodemode: in gpg-agent",
@@ -406,10 +404,10 @@ class Processes(unittest.TestCase):
         table = self.TABLE + [" 54 52 tmux -L crew list-windows", " 55 1 tmux -L crew wait-for x"]
         take, shared, doubt = crew.select_processes(table, {52, 70}, {51, 55}, set(), 50)
         self.assertEqual((take, shared, doubt), ({51, 52, 53, 54, 55, 70}, {}, set()))
-        # A tmux server runs on its own under launchd, or says so in its title (Linux).
-        for line in (" 90 1 tmux -L tgc new-session -d", " 90 52 tmux: server (/tmp/tmux-1001/tgc)"):
-            with self.subTest(line=line):
-                self.assertEqual(crew.select_processes(self.TABLE + [line], {52, 70, 90}, {51}, set(), 50),
+        # A tmux server runs on its own: under launchd, or under a subreaper (Linux) that is none of the worker's.
+        for lines in ([" 90 1 tmux -L tgc new-session -d"], [" 30 1 systemd --user", " 90 30 tmux -L tgc new -d"]):
+            with self.subTest(lines=lines):
+                self.assertEqual(crew.select_processes(self.TABLE + lines, {52, 70, 90}, {51}, set(), 50),
                                  ({51, 52, 53}, {90: "tmux server"}, {70}))
 
     def test_a_process_started_between_the_reads_of_ps_is_taken(self):
@@ -581,10 +579,7 @@ if "CLIENT" in prompt:
     open(f"{home}/calls/client.pid", "w").write(str(client.pid))
 if "DETACHED" in prompt:
     # A process in a session of its own whose parent ended at once, as a tool that daemonizes leaves one.
-    subprocess.run([sys.executable, "-c", "import subprocess, sys; p = subprocess.Popen([sys.executable, '-c', "
-                    "'import time; time.sleep(120)'], start_new_session=True, stdin=subprocess.DEVNULL, "
-                    "stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); open(sys.argv[1], 'w').write(str(p.pid))",
-                    f"{home}/calls/detached.pid"], check=True, **quiet)
+    subprocess.run([sys.executable, "-c", DETACH, f"{home}/calls/detached.pid"], check=True, **quiet)
 if "HYDRA" in prompt:
     # A process that starts a successor in a session of its own when it is asked to end, twice.
     open(f"{home}/calls/hydra.py", "w").write(HYDRA)
@@ -599,16 +594,24 @@ if "STOPALL" in prompt:
 print("fake claude done")
 """
 
+# Starts a sleeping process in a session of its own whose parent ends at once, and writes its pid to argv[1].
+DETACH = ("import subprocess, sys; p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)'], "
+          "start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); "
+          "open(sys.argv[1], 'w').write(str(p.pid))")
+
 HYDRA = """
 import os, signal, subprocess, sys, time
 pids, generation = sys.argv[1], int(sys.argv[2])
-open(pids, "a").write(f"{os.getpid()}\\n")
 def successor(*_):
     if generation < 2:
+        # The successor starts with SIGTERM blocked and unblocks it once its handler is in place.
+        signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
         quiet = dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         subprocess.Popen([sys.executable, __file__, pids, str(generation + 1)], start_new_session=True, **quiet)
     sys.exit(0)
 signal.signal(signal.SIGTERM, successor)
+open(pids, "a").write(f"{os.getpid()}\\n")
+signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM})
 time.sleep(120)
 """
 
@@ -618,7 +621,11 @@ home = os.environ["HOME"]
 args = sys.argv[1:]
 os.makedirs(f"{home}/calls", exist_ok=True)
 if args[:1] == ["conversations"]:
-    open(f"{home}/calls/agy-clean.txt", "a").write(" ".join(args) + "\\n")
+    log = f"{home}/calls/agy-clean.txt"
+    if os.path.exists(log) and args[-1] in open(log).read():
+        print(f'Error: conversation "{args[-1]}" not found', file=sys.stderr)  # agy 1.5.30, 2026-12-15
+        sys.exit(1)
+    open(log, "a").write(" ".join(args) + "\\n")
     sys.exit(0)
 assert args[-1].startswith("-p="), args
 if "NOINIT" in args[-1]:
@@ -629,7 +636,8 @@ json.dump({"args": args, "env": sorted(os.environ)}, open(f"{home}/calls/agy-{ci
 os.makedirs(f"{home}/.gemini/antigravity-cli/brain/{cid}/scratch", exist_ok=True)
 os.makedirs(f"{home}/roster", exist_ok=True)
 json.dump({"harness": "agy", "session": cid, "address": "neon-work-123", "ref": cid[:6], "live": True,
-           "reportTo": "@coord1", "reported": True}, open(f"{home}/roster/{cid}.json", "w"))
+           "reportTo": "@coord1", "reported": True, "leaveFails": "NOLEAVE" in args[-1]},
+          open(f"{home}/roster/{cid}.json", "w"))
 for event in ({"event": "init", "conversation_id": cid, "init": {"model": "fake", "cwd": os.getcwd()}},
               {"event": "step_update", "step_update": "a format agy might change to"},
               {"event": "step_update", "step_update": {"state": "ACTIVE", "step_type": "agent_response",
@@ -673,7 +681,7 @@ class OnTmux(unittest.TestCase):
         bin_dir = self.home / "bin"
         bin_dir.mkdir()
         head = (f"#!{sys.executable}\nPYTHON = {sys.executable!r}\nCREW = {str(CREW)!r}\n"
-                f"SOCKET = {self.socket!r}\nDAEMON_PYTHON = {interpreter()!r}\nHYDRA = {HYDRA!r}\n")
+                f"SOCKET = {self.socket!r}\nDAEMON_PYTHON = {interpreter()!r}\nHYDRA = {HYDRA!r}\nDETACH = {DETACH!r}\n")
         for name, body in (("claude", FAKE_CLAUDE), ("agy", FAKE_AGY), ("agent-mail", FAKE_AGENT_MAIL)):
             path = bin_dir / name
             path.write_text(head + textwrap.dedent(body))
@@ -685,8 +693,7 @@ class OnTmux(unittest.TestCase):
         # The caller's identity, terminal and tmux, which no worker may inherit.
         self.env = {"HOME": str(self.home), "PATH": f"{bin_dir}:{tmux_dir}:/usr/bin:/bin", "USER": "tester",
                     "LANG": "C.UTF-8", "TMPDIR": tempfile.gettempdir(), "CREW_SOCKET": self.socket,
-                    "TERM": "xterm-caller", "CLAUDE_CODE_SESSION_ID": "the-caller",
-                    "ANTIGRAVITY_CONVERSATION_ID": "the-caller", "ANTHROPIC_API_KEY": "leak"}
+                    "TERM": "xterm-caller", "CLAUDE_CODE_SESSION_ID": "the-caller", "ANTHROPIC_API_KEY": "leak"}
         # The calling chat is @coord1 in agent-mail, which every order of these tests reports to.
         (self.home / "roster").mkdir()
         (self.home / "roster" / "the-caller.json").write_text(json.dumps(
@@ -774,7 +781,8 @@ class OnTmux(unittest.TestCase):
     def test_claude_and_neon_workers_take_their_orders_and_report(self):
         # Orders that start with '-' reach both agents as prompts, not as options.
         self.assertEqual(self.crew("worker", "--dir", str(self.work), "--report-to", "coord1",
-                                   stdin="- Read the notes.\n").strip(), "worker1")
+                                   stdin="- Read the notes.\n",
+                                   env=dict(self.env, ANTIGRAVITY_CONVERSATION_ID="an-agy-chat")).strip(), "worker1")
         self.assertEqual(self.crew("worker", "--neon", "--dir", str(self.work),
                                    stdin="--- say hello\nReport to: @coord1\n").strip(), "worker2")
         self.wait(lambda: all(r["state"].startswith("exited") for r in self.ls().values()), "both workers to exit")
@@ -962,6 +970,7 @@ class OnTmux(unittest.TestCase):
         self.assertTrue(self.gone(first) and self.gone(second))
         self.assertTrue(self.running(third))
         self.assertIn(f"processes [{third}] still run", done.stdout)
+        self.assertEqual(list(json.loads((self.state / "worker1.json").read_text())["left"]), [str(third)])
         # Its record stays, and the next stop ends the third, which starts no successor.
         self.assertIn("worker1: stopped", self.crew("stop", "worker1", "--grace", "1"))
         self.assertTrue(self.gone(third))
@@ -989,6 +998,51 @@ class OnTmux(unittest.TestCase):
         self.assertNotEqual(self.crew_run("stop", "worker1", "--forget", "--grace", "1").returncode, 0)
         self.assertEqual(self.crew("ls"), "crew: no workers\n")
         self.assertEqual(self.calls("agy-clean.txt"), "")
+
+    def test_a_second_stop_of_a_neon_worker_knows_its_conversation_is_gone(self):
+        self.assertEqual(self.start("NOLEAVE\n", "--neon"), "worker1")
+        self.wait(lambda: self.ls()["worker1"]["state"] == "exited 0", "the Neon worker to exit")
+        (agy_call,) = (self.home / "calls").glob("agy-*.json")
+        cid = agy_call.stem.removeprefix("agy-")
+        done = self.crew_run("stop", "worker1", "--grace", "1")
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn(f"agy conversation {cid} deleted", done.stdout)
+        # agent-mail answers again; the second stop signs out and doesn't ask agy for the conversation it deleted.
+        entry = self.home / "roster" / f"{cid}.json"
+        entry.write_text(json.dumps(dict(json.loads(entry.read_text()), leaveFails=False)))
+        out = self.crew("stop", "worker1", "--grace", "1")
+        self.assertIn(f"agy conversation {cid} deleted by an earlier stop", out)
+        self.assertEqual(self.calls("agy-clean.txt"), f"conversations clean --yes {cid}\n")
+        self.assertEqual(self.crew("ls"), "crew: no workers\n")
+
+    def test_a_second_stop_ends_what_the_first_left_also_without_a_mark(self):
+        # A record from a launcher without marks, kept by a stop that left a process in a session of its own.
+        subprocess.run([sys.executable, "-c", DETACH, str(self.home / "left.pid")], check=True, env=self.env)
+        left = int((self.home / "left.pid").read_text())
+        self.addCleanup(subprocess.run, ["kill", "-9", str(left)], capture_output=True)
+        start = crew.start_times(subprocess.run(["ps", "-A", "-o", "pid=,lstart="], capture_output=True, text=True,
+                                                env=self.env).stdout.splitlines())[left]
+        self.state.mkdir(parents=True)
+        (self.state / "worker1.json").write_text(json.dumps({"name": "worker1", "harness": "claude",
+                                                             "left": {str(left): start}}))
+        out = self.crew("stop", "worker1", "--grace", "1")
+        self.assertIn("no process mark; followed its window's processes", out)
+        self.assertTrue(self.gone(left))
+        self.assertEqual(self.crew("ls"), "crew: no workers\n")
+
+    def test_a_report_target_two_chats_share_starts_no_worker(self):
+        for ref, session in (("aaa111", "t1"), ("bbb222", "t2")):
+            (self.home / "roster" / f"{session}.json").write_text(json.dumps(
+                {"harness": "claude", "session": session, "address": "twin", "ref": ref, "live": True}))
+        done = self.crew_run("worker", "--dir", str(self.work), "--report-to", "@twin", stdin="x\n")
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("@twin names more than one chat: @twin [aaa111], @twin [bbb222]; add the [ref] of one",
+                      done.stderr)
+        self.assertEqual(self.crew("ls"), "crew: no workers\n")
+        self.assertEqual(self.crew("worker", "--dir", str(self.work), stdin="x\nReport to: @twin [bbb222]\n").strip(),
+                         "worker1")
+        self.assertEqual(json.loads((self.state / "worker1.json").read_text())["report_to_sessions"], ["t2"])
+        self.crew("stop", "--all", "--any-owner", "--grace", "1")
 
     def test_one_running_worker_per_git_checkout(self):
         subprocess.run(["git", "init", "-q", str(self.work)], check=True)
