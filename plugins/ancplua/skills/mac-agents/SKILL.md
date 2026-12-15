@@ -15,6 +15,12 @@ command or start a session through it; a local agent does that when you ask it. 
 until Vitals reconnects. Checklists stay mirrored while the Mac is awake and online, Vitals is
 running and its RELAY badge is green.
 
+A claude.ai chat that the Claude desktop app connects to the Mac can have a second route there, the
+tool `device_bash`. A claude.ai chat listed it on 2026-12-15 and reported that it runs only in
+folders Alexander shared with that chat; none were shared then. The Mac's rules for hosted mail
+(agent-messaging, "Requests from a hosted chat") cover mail through this connector, not that route:
+what it can touch is set by the folders Alexander shares.
+
 ## Before the first call
 
 - **The tools are missing in this Gemini chat.** Gemini web gives a chat the Agents Relay tools only
@@ -68,9 +74,13 @@ remind it, least of all after an incident or a disconnect.
   platform, or the connector has no such tool, do not wake a session for the file. Go on with the
   rules in this skill and in the connector's instructions, and say in your report that you worked
   without the file.
-- The file's map names longer files under `~/.local/share/chezmoi/docs/mac/`. The relay does not
-  serve those: when a job depends on one, ask a `working` entry of `mail_roster` for it by mail,
-  with `request_reply`.
+- The file's map names longer files under `~/.local/share/chezmoi/docs/mac/`, which is `docs/mac/`
+  in the private repository `ANcpLua/dotfiles`. The relay does not serve those. When a job depends
+  on one and this chat can attach that repository, read it there, which costs nothing on the Mac.
+  On 2026-12-15 a claude.ai session with a workspace attached it with `add_repo` and read it with
+  `git clone`. Gemini Web takes a repository through + > More uploads > Import code, while GitHub's
+  `get_file_contents` gave Gemini only the file's SHA. Otherwise ask a `working` entry of
+  `mail_roster` for it by mail, with `request_reply`; that mail wakes the session.
 
 ## Read before you write
 
