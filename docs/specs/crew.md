@@ -126,16 +126,22 @@ role has one text for both kinds. A role names the work, not a rank (Delegation,
 about them is written down with its date and checked by a test, so a change upstream shows up as a red
 check instead of a silent break.
 
-- `crew doctor` checks the plugin's assumptions on this Mac and prints one PASS or FAIL line per
-  assumption: tmux is there; the agy version, and whether `--settings` still lets interactive agy skip the
-  folder trust prompt; `agent-mail list --json` still has the fields `crew ls` reads (`address`,
-  `reportTo`, `reported`, `ref`); `agent-mail leave @name` exists (dotfiles `36c925c`, 2026-12-14); the
-  Claude Code version for Mods. It also lists
-  leftovers: dead tmux sockets, lock files, roster entries marked live with no process behind them.
-  `mac-versions` runs it with the other owners' checks every day.
+- Each assumption is a contract test in crew's tests that runs against the tools installed on this Mac
+  and skips when a tool is missing, as the `Report to:` pattern test does: tmux is there; the agy
+  version, and whether `--settings` still lets interactive agy skip the folder trust prompt;
+  `agent-mail list --json` still has the fields `crew ls` reads (`address`, `reportTo`, `reported`,
+  `ref`); `agent-mail leave @name` exists (dotfiles `36c925c`, 2026-12-14); the Claude Code version for
+  Mods. `mac-versions` runs these tests every day in one row, the way its `skills()` row runs
+  `check_sync.py` (dotfiles `home/dot_local/lib/mac_versions/checks.py`). `crew ls` lists the leftovers:
+  dead tmux sockets, lock files, roster entries marked live with no process behind them.
+- This replaced a `crew doctor` command (decided 2026-12-15 on the third review's point 5): a test is
+  the executable form of an assumption, so a command that repeats it would be a second copy, and
+  `mac-versions` checked none of these contracts before (read 2026-12-15), so the daily run adds
+  something.
 - A harness quirk the plugin works around gets a canary test, like dotfiles
   `tests/test_upstream_canaries.py`: it switches the workaround off, expects the quirk, and turns red
-  when upstream fixes it, so the workaround can go. Quirks known on 2026-12-14: agy 1.5.30 renames skills
+  when upstream fixes it, so the workaround can go. A quirk with no workaround in crew gets no canary.
+  Quirks known on 2026-12-14: agy 1.5.30 renames skills
   whose path contains `/plugins/`; `/rename` fails in `agy -p`; `env -i` with `sh -c` loses the skip
   variable; agy 1.5.30's `conversations clean` leaves the conversation's `brain/<id>` folder, which
   `crew stop` moves to the Trash; tmux 3.8a leaves an ended server's socket file, which `crew stop --all`
@@ -151,11 +157,23 @@ check instead of a silent break.
   `scripts/trigger_test.py`, and its verifier runs in CI when its folder changes and every Monday.
 - A lesson from a run goes into this spec or into a test, not into a memory file or a scratch script.
 
+## The architecture is the documentation
+
+Alexander, 2026-12-14: an agent with no memory of this design should learn crew from its code and tests,
+not from prose about them. Every change to `scripts/crew` aims at this shape:
+
+- A pure core and thin edges. What decides (a worker's name, the command that starts it, which
+  processes a stop takes, whose worker it is) is a function without I/O. What touches tmux, `ps`,
+  agent-mail, agy and files is a thin layer around it.
+- Names that say what a thing is, so no comment has to.
+- Tests as the executable spec: a fact crew relies on is a test, and a test's name states the behaviour.
+- Few comments: one says why, where the code can't. Dates and versions live in this spec.
+
 ## What exists, and whether it moves
 
 | Part | Where it is (2026-12-14) | Tests | Decision |
 | --- | --- | --- | --- |
-| agent-mail: mail, work orders, `Report to:`, Stop reminder, relay bridge | dotfiles `src/skills/agent-messaging/mail.py` | dotfiles gate | stays; `crew` calls the `agent-mail` CLI |
+| agent-mail: mail, work orders, `Report to:`, Stop reminder, relay bridge | dotfiles `src/skills/agent-messaging/`: `mail.py` and, since 2026-12-15, its `mail_*.py` modules | dotfiles gate | stays; `crew` calls the `agent-mail` CLI |
 | A Neon's `Report to:` read from its prompt | dotfiles `dfc33b5` | 4 tests | done; Claude and Neon workers are tracked alike |
 | A Neon's name in agent-mail | missing: agy 1.5.30 has no `--name` | none | prerequisite: `agent-mail join --name`, which sets the agy chat's title and keeps `neon-<folder>-<hash>` as an alias |
 | Vitals checklists | vitals repository, `vitals checklist` CLI | vitals' own | stays; `crew` calls the CLI |
@@ -179,6 +197,11 @@ through `gemini-web-skill-sync` for the skills that belong there.
 - Alexander chose this repository on 2026-12-14, against a proposal to keep the Mac-only code in the
   dotfiles so that claude.ai stays clean: one repository keeps one review and sync path, and `ancplua`
   already carries Mac-only skills (tgc, competitive-review) that do nothing elsewhere.
+- `crew` stays a plugin of its own rather than a skill in `plugins/ancplua` (the third review's point 4,
+  declined 2026-12-15). As a skill there, `link-skills`, `check_sync.py` and the export would pick it up
+  with no change. But the goal is a plugin with agents, commands and Mods, and `ancplua@synced` doesn't
+  load as a plugin on the Mac since 2026-12-13. The cost is that the scripts named in the next point go
+  through every folder in `plugins/` instead of naming `plugins/ancplua`.
 - The "1 notice" claude.ai shows after a merge that changes scripts asks for nothing (dotfiles
   `docs/mac/skills.md`, seen 2026-12-09); `ancplua` already ships 17 scripts. It is no reason to keep
   `crew` out of this repository.
@@ -215,7 +238,8 @@ Done when a coordinator can run this and nothing is left behind:
    draft), with unit tests for the parts that build commands, allocate names and read the roster.
 2. `crew worker [--neon]` with an order on stdin; `crew ls`; `crew peek <name>`; `crew stop <name> | --all`.
 3. The check: one Claude and one Neon one-shot worker get an order that does not ask for a report. Both
-   reports reach the coordinator through the Stop reminder, `crew ls` shows both as reported, and
+   reports reach the coordinator (on agent-mail's work-order note when the prompt arrives, or through the
+   Stop reminder as the fallback), `crew ls` shows both as reported, and
    `crew stop --all` leaves no tmux window, no live roster entry, no scratch file and no test chat outside
    the Trash.
 4. Then `marketplace.json` lists `crew`, it loads as a plugin in Claude Code and through
