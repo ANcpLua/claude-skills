@@ -256,7 +256,8 @@ def sessions(entries) -> list[str]:
 
 def present(entries) -> set[str]:
     """The sessions of the chats in agent-mail's roster that did not sign out. Since dotfiles 6c48a69 (2026-12-15) its
-    `list --json` gives each chat signedOut, the time it ended through Claude Code's SessionEnd or `agent-mail leave`,
+    `list --json` gives each chat signedOut, the time it ended through Claude Code's SessionEnd (not for /clear, whose
+    chat goes on), `agent-mail leave`, or for an agy chat a presence lock file no process holds (dotfiles 1886bde),
     which it clears when the session registers again; a lease that only lapsed leaves it null, and an agent-mail from
     before has no such field, so every chat it lists counts."""
     return {str(e["session"]).lower() for e in entries if e.get("session") and not e.get("signedOut")}
