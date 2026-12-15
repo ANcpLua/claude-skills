@@ -8,9 +8,25 @@ description: Use when a coordinator on Alexander's Mac hands work to workers - C
 `crew` starts workers, shows which still owe a report and disposes of them. Its command line is
 `scripts/crew` in this skill's folder, `plugins/crew/skills/crew/scripts/crew` in ANcpLua/claude-skills.
 On the Mac the dotfiles put it on PATH as `crew`, a link to that file in the clone
-`~/RiderProjects/claude-skills` (since 2026-12-15); elsewhere call it by its path. Its tests are
-`tests/test_crew.py` (`python3 -B -m unittest discover -s tests -v` from this folder; the tmux ones need
-tmux and zsh). The design, its decisions and their dates are in `docs/specs/crew.md` of that repository.
+`~/RiderProjects/claude-skills` (since 2026-12-15); elsewhere call it by its path. Its tests run from this
+folder with `python3 -B -m unittest discover -s tests -v`: `tests/test_crew.py` against fake agents on a
+private tmux server (the tmux ones need tmux and zsh), and `tests/test_contracts.py` against the tools
+installed on this Mac. The design, its decisions and their dates are in `docs/specs/crew.md` of that
+repository.
+
+## Contracts and canaries
+
+`tests/test_contracts.py` checks what crew assumes about the tools it doesn't own: tmux, agy, Claude Code,
+agent-mail and Vitals. A contract that fails means a tool changed under crew. A canary switches a workaround
+of crew's off and expects the quirk it works around, so a canary that fails means upstream fixed the quirk
+and the workaround its docstring names can go. A test skips when its tool is missing, and the module skips off
+macOS. Run them alone with
+`python3 -B -m unittest discover -s tests -p 'test_contracts.py' -v` (about 7 s); the canary that spends a
+Neon turn runs only with `CREW_CANARY_MODEL_TURN=1`. No test starts a tool call after `CREW_CONTRACT_SECONDS`
+(default 240) while the cleanups still run, and a private tmux server ends once the test process is gone,
+also a killed one. A run makes
+agy write its logs and caches under `~/.gemini` and check for an update (the spec's Built to last).
+`mac-versions` runs the module from the clone whenever it runs, as its row `crew (test_contracts.py)`.
 
 ## Subagent or worker
 
@@ -22,7 +38,7 @@ one-shot: one order, one report, then it exits.
 ## Starting a worker
 
 ```sh
-crew worker [--neon] [--model M] [--effort E] [--dir DIR] [--report-to @ADDR] [--shared] < order.txt
+crew worker [--neon] [--model M] [--effort E] [--dir DIR] [--report-to @ADDR] [--shared] [--list ID] < order.txt
 ```
 
 It prints the worker's name, `worker1`, `worker2` and so on. Numbers count up within a day and skip every
@@ -37,8 +53,14 @@ report is still owed. All four workers of the checks on 2026-12-14 reported from
 - Claude: `claude --session-id <uuid> --name worker<n> -p -- <order>` in the folder, Opus unless `--model`
   says otherwise. Its agent-mail address is `@worker<n>`.
 - Neon (`--neon`): `agy -p=<order>` with `gemini-4-neon` at `xhigh` unless the flags say otherwise, printing
-  stream-json, whose first line names the agy conversation; the window shows it as text. Its address is
-  `@neon-<folder>-<hash>`; crew does not rename it yet.
+  stream-json, whose first line names the agy conversation; the window shows it as text. `crew worker` waits
+  (up to 60 s) until that line and agent-mail's entry for the chat exist, then runs
+  `agent-mail join --name worker<n> @neon-<folder>-<hash> [ref]`, so the Neon worker is `@worker<n>` like a
+  Claude worker, and `@neon-<folder>-<hash>` stays an alias. If that fails, it says so on stderr and the
+  worker runs under its `neon-` address.
+- `--list ID` adds a line to that Vitals checklist that names the worker, its model, its folder and the
+  coordinator it reports to (`vitals checklist add`), and `crew stop` ticks it. A checklist `vitals
+  checklist show` doesn't find starts no worker. Without `--list` crew doesn't touch Vitals.
 - An order may start with `-`: both agents take it as the prompt, not as an option.
 - One running worker per git checkout: two in one change each other's files, branch and index. crew
   refuses a folder whose checkout a running worker works in; give the new worker a worktree of its own
@@ -48,13 +70,21 @@ report is still owed. All four workers of the checks on 2026-12-14 reported from
   runs on the sign-in under its own identity; zsh reads `~/.zshenv` again. `TERM` is the one tmux gives
   the pane, and `CREW_WORKER` is the mark `crew stop` finds its processes by. A Claude worker also gets
   `CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS=1`, without which it stops at an `rm` over a
-  variable or glob.
+  variable or glob, and `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS` of 3 hours: `claude -p` waits that long
+  after the last turn for the worker's own background tasks (a reviewer, a CI watch) instead of stopping
+  them after 10 minutes, report unsent. A failed start removes its Vitals line again, or says that the line
+  stayed.
 
 ## Reports and screens
 
 - `crew ls [--json]`: each worker's harness, model, window state (`running`, `exited <status>`), report
   (`owes @coord1 a report`, `reported to @coord1`) and agent-mail address. A window that another launcher
-  started shows as `started outside crew`.
+  started shows as `started outside crew`. Below them, what is left behind, each with the command that
+  removes it: tmux socket files no server answers on (`rm <path>`), files in `~/.local/state/crew/` of a
+  worker without a window (`crew stop <name>`; `spawn.lock` stays on purpose), and agent-mail entries of
+  crew's workers marked live with no window or process behind them (`crew stop <name>`, or
+  `agent-mail leave '@<address> [ref]'` when crew has no files of it). `crew ls` removes nothing.
+  `--json` prints `{"workers": [...], "leftovers": [...]}`.
 - `crew peek NAME [--lines N]`: the last N lines (1 or more, default 40) of the worker's screen, or of its
   log once the window is gone.
 - `crew attach`: the tmux server `crew` in your terminal (Ctrl-b w lists the windows, Ctrl-b d leaves).
@@ -67,20 +97,41 @@ next tool call.
 ## Disposing of workers
 
 ```sh
-crew stop NAME | --all [--owner '@ADDR [ref]' | --any-owner] [--forget] [--grace SECONDS]
+crew stop NAME | --all [--owner '@ADDR [ref]' | --any-owner] | --orphans [--forget] [--grace SECONDS]
 ```
 
 `--all` takes the workers of one coordinator: those that report to it and those it started. crew records
 both when it starts a worker (`report_to`, `started_by` in `crew ls --json`), with the agent-mail session
-each named then, and compares chats by that session. Without `--owner` the coordinator is the chat crew
+and ref each named then, and compares chats by that session. A worker also belongs to the chat its own
+entry in agent-mail's roster reports to now (`reportTo` of `agent-mail list --json`), so after
+`agent-mail take-over @old` the successor's `--all` takes the workers that reported to `@old`; a chat that
+only took `@old`'s name or alias takes none of them. Only take-over moves workers: when `@orchestrator`
+names another chat, that chat gets the reports, and the workers stay the chat's the alias named when they
+started, so the new one stops them only by `NAME`. Run `agent-mail take-over @old` before pointing the
+alias at the successor: take-over moves an `@orchestrator` worker only while the alias still names `@old`.
+No name takes a worker whose chats are still in the roster. `--owner @old` for a chat agent-mail no longer
+lists compares that name with the names the records kept, and a `[ref]` given with the refs they kept.
+Without `--owner` the coordinator is the chat crew
 runs in, which agent-mail knows by its session, and `$CREW_REPORT_TO`. A plain shell that has neither
 stops nothing until it passes `--owner @ADDR` or `--any-owner`, which takes every worker, also one
 started outside crew. A worker named by `NAME` is stopped whoever owns it. An agy chat started from a
 Claude Code chat carries both chats' sessions, and the nearer process decides which chat runs crew, as in
 agent-mail. A name several chats share reaches none of them until its `[ref]` picks one: `crew worker`
-starts no worker that reports to it, and `--owner` or `$CREW_REPORT_TO` stop nothing.
+starts no worker that reports to it, and `--owner` or `$CREW_REPORT_TO` stop nothing. Without an answer
+from agent-mail, or with an empty roster, `--all` stops nothing and exits 1; `--any-owner` asks no owner
+and goes on.
 
-For each worker, one after another:
+`--orphans` is the sweep: it takes a worker only when its coordinator is provably gone, that is, no chat
+that owns it (as `--all` decides, by session) is in agent-mail's roster any more. agent-mail drops a chat
+24 hours after its lease ended. A listed chat counts as present whatever its `live` and `reachable` say:
+agent-mail renews a lease only on the chat's own hooks and its idle waiter, so a coordinator over an hour
+in one tool call, or idle over a day, is neither. A listed hosted chat (`@cloud-…`) counts as present too.
+Without an answer from agent-mail, or with an empty roster, it stops nothing and exits 1. A worker whose
+record doesn't say which chat is its coordinator stays and is named: one started from a plain shell for a
+`$CREW_REPORT_TO` no chat had, or one whose report went to such a name and whose own roster entry is gone.
+
+For each worker, one after another, under the lock `crew worker` takes, so no worker starts under its name
+meanwhile:
 
 1. An interrupt (Ctrl-c), then up to `--grace` seconds (default 10) for the agent to end, so `heavy` slots,
    child processes and its own end hooks get their turn. Then the window ends.
@@ -102,15 +153,17 @@ For each worker, one after another:
 3. `agent-mail leave @address [ref]` signs it out of the roster at once.
 4. A Neon worker's conversation is deleted with `agy conversations clean --yes <id>`, and the brain folder
    agy 1.5.30 leaves behind goes to the Trash.
-5. Its order, log and record go to the Trash. If something stayed (below), they stay too, and the record
+5. Its Vitals line (`--list`) is ticked, once the rest is gone; while something stays, the line stays open.
+6. Its order, log and record go to the Trash. If something stayed (below), they stay too, and the record
    notes the processes that still ran and whether the agy conversation is already deleted, so another
    `crew stop` still knows the worker and can finish the job. When what stayed can't go,
    such as marked processes that are another agent's, `--forget` moves the files to the Trash anyway and
    leaves the rest as it is.
 
 Claude Code keeps a Claude worker's transcript like any session's: transcripts are how a coordinator's
-and a worker's steps are traced afterwards (the spec's Sources did that on 2026-12-14). `--all` leaves the
-window crew itself runs in, and removes the tmux socket file when a connection to it is refused. Without
+and a worker's steps are traced afterwards (the spec's Sources did that on 2026-12-14). `--all` and
+`--orphans` leave the window crew itself runs in, and remove crew's own `crew-start` window that a failed
+start left and its tmux socket file when a connection to it is refused. Without
 `ps` or `tmux` on PATH, `crew stop` stops nothing and says why. It exits 1 when something stayed behind:
 its window, a process, the agent-mail sign-out (also when agent-mail did not answer, or when a Neon
-worker's log names no conversation), the agy conversation or a file.
+worker's log names no conversation), the agy conversation, the Vitals tick or a file.
