@@ -110,8 +110,7 @@ assert.deepEqual([...compilerFeatureNames].sort(), [
 `compile()` alone never reads `tspconfig.yaml`, so flags, emitters and linter rules are missing and
 flagged syntax fails. `resolveCompilerOptions` loads the config found from `cwd`; pass its result on.
 A `kind: project` file is found by location and refused when named, by `configPath` here or by
-`--config` on the command line. In nami: `contracts/scripts/check-suppressions.mjs` and
-`contracts/agent-control/src/query.ts` compile this way.
+`--config` on the command line. In nami `contracts/scripts/check-suppressions.mjs` compiles this way.
 
 <!-- probe: compile-alone-reads-no-config | files: main.tsp, tspconfig.yaml, check.mjs | expect: run -->
 ```typespec
