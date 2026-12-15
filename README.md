@@ -5,8 +5,8 @@ named `ancplua` that offers two plugins: `ancplua` at `plugins/ancplua`, the ski
 2026-12-15, `crew` at `plugins/crew`, the command line a coordinator on Alexander's Mac starts, watches
 and disposes of its workers with (Mac only; [docs/specs/crew.md](docs/specs/crew.md)). claude.ai syncs
 the plugins from this repository, and every Claude surface loads them from the account, except Claude
-Code and agy on Alexander's Mac, which read the clone. The repository's scripts go through every folder
-in `plugins/` (`scripts/repo_plugins.py`).
+Code and agy on Alexander's Mac, which read the clone. `crew` needs no account copy, because only the Mac
+can run it. The repository's scripts go through every folder in `plugins/` (`scripts/repo_plugins.py`).
 
 | Skill | Use it for |
 | --- | --- |
@@ -61,9 +61,11 @@ raise, the raise comes back.
 
 1. On claude.ai, under Customize > Plugins > Add > Add marketplace: select `ANcpLua/claude-skills`,
    then turn on **Sync automatically** for it under Manage marketplaces, and turn on the plugin
-   `ancplua`. Claude can't operate Customize, so a person does this step. Whether the account turns
-   on `crew`, which joined the marketplace on 2026-12-15, by itself was not yet observed: after its
-   merge, `check_sync.py` says "crew has not synced yet" if it needs the same click.
+   `ancplua`. Claude can't operate Customize, so a person does this step. The account doesn't turn on
+   a newly listed plugin by itself: after `crew` joined the marketplace (pull request 107, 2026-12-15),
+   no Claude Code start brought it to the Mac (measured that day). `crew` needs no account copy, since
+   the Mac reads it from the clone and no other surface can run it, so turning it on is optional;
+   `check_sync.py` prints a NOTE for it until then.
 2. In `~/.claude/settings.json` on the Mac: `syncClaudeAiPlugins` and `syncClaudeAiSkills` are
    `true`, so the Mac gets everything the account holds.
 3. Also in that file: `skillOverrides` hides the synced Anthropic skills that duplicate a Claude
@@ -72,12 +74,12 @@ raise, the raise comes back.
    (`debug-trace@reftrace`).
 4. On the Mac, `~/.claude/skills/<skill>` links to each skill folder of the clone (`link-skills`,
    run by every `chezmoi apply` of the dotfiles), and `claude plugin disable ancplua@synced` keeps
-   the account copy from loading beside them; the same holds for `crew@synced` once crew has synced.
+   the account copy from loading beside them; the same holds for `crew@synced` if the account holds crew.
    No other personal copy of these skills belongs there.
 
 `python3 scripts/check_sync.py` checks the result: both syncs on, the Mac reading the clone (every
-skill linked, `<plugin>@synced` off), each plugin's account copy equal to `origin/main`, the clone at
-`origin/main`, no other personal skill of the same name, and no skill on the
+skill linked, `<plugin>@synced` off), each plugin's account copy equal to `origin/main` (crew's only if
+the account holds it), the clone at `origin/main`, no other personal skill of the same name, and no skill on the
 account that isn't Anthropic's or this repository's, no settings entry that points at nothing, and no
 memory: auto memory off, no memory files, and the declined `import-memory` skill neither on the account
 nor runnable on the Mac. It also names synced plugins that run hooks, MCP or LSP servers or executables

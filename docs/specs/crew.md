@@ -189,10 +189,19 @@ not from prose about them. Every change to `scripts/crew` aims at this shape:
 
 ## Distribution
 
-`crew` lives in this repository as `plugins/crew`, beside `ancplua`, and travels the same way: a merged pull
-request, the claude.ai account copy within seconds, the clone on the Mac pulled at once, Gemini Web replaced
-through `gemini-web-skill-sync` for the skills that belong there.
+`crew` lives in this repository as `plugins/crew`, beside `ancplua`, and reaches the Mac the same way: a merged
+pull request and the clone on the Mac pulled at once. It needs no claude.ai account copy (the coordinator's
+decision, 2026-12-15): the Mac reads it from the clone through `~/.claude/skills/crew` and `~/.local/bin/crew`,
+claude.ai, Cowork and cloud sessions can't run it, and agents or hooks it ships later can load on the Mac from
+the clone too. Gemini Web doesn't get it either (below).
 
+- Listing a plugin in the marketplace doesn't install it on the account. After pull request 107 (`2ed81c8`)
+  merged, neither a `claude -p` start nor an interactive Claude Code start brought crew to the Mac: `claude
+  plugin list` showed only `ancplua@synced` and `ancplua-lean-proof@synced`, and the bucket manifest under
+  `~/.claude/plugins/synced` had no crew and kept its time of 2026-12-14 20:42 UTC (coordinator, 2026-12-15
+  about 02:30 CET). Turning it on is a click in claude.ai's Customize > Plugins. Alexander may still make it;
+  then `check_sync.py` checks crew like `ancplua` (`crew@synced` off, the account copy equal to `origin/main`).
+  Until then it prints a NOTE for crew instead of failing (`MAC_ONLY` in `scripts/check_sync.py`).
 - Since 2026-12-15 `.claude-plugin/marketplace.json` lists `crew`; until then nothing loaded it. Its skill
   folder is self-contained like every one here: `scripts/crew` and `tests/` sit in `plugins/crew/skills/crew`.
 - Since the same day `check_skills.py`, `check_sync.py`, `trigger_test.py`, `export_gemini_web.py` and
@@ -203,8 +212,8 @@ through `gemini-web-skill-sync` for the skills that belong there.
   checks. `ab_eval.py`, `tgc_eval.py`, `typespec_watch.py`, `check_pinned_versions.py` and
   `adopt_account_skill.py` still name `plugins/ancplua`: they measure, pin or adopt skills of that plugin.
 - On the Mac (dotfiles, 2026-12-15) `link-skills` links `~/.claude/skills/crew` to the clone's skill folder
-  as it links ancplua's, so Claude Code reads the clone live and `crew@synced` goes off like
-  `ancplua@synced` once it has synced; `~/.local/bin/crew` links to the clone's `scripts/crew`, so `crew` is
+  as it links ancplua's, so Claude Code reads the clone live (and `crew@synced` goes off like
+  `ancplua@synced` if the account holds crew); `~/.local/bin/crew` links to the clone's `scripts/crew`, so `crew` is
   on PATH and follows a `git pull` of the clone.
 - Alexander chose this repository on 2026-12-14, against a proposal to keep the Mac-only code in the
   dotfiles so that claude.ai stays clean: one repository keeps one review and sync path, and `ancplua`
@@ -218,7 +227,7 @@ through `gemini-web-skill-sync` for the skills that belong there.
 - The "1 notice" claude.ai shows after a merge that changes scripts asks for nothing (dotfiles
   `docs/mac/skills.md`, seen 2026-12-09); `ancplua` already ships 17 scripts. It is no reason to keep
   `crew` out of this repository.
-- Once `crew` ships agents or hooks, Claude Code loads it as a plugin; its skill is then not also linked
+- Once `crew` ships agents or hooks, Claude Code loads it as a plugin from the clone; its skill is then not also linked
   into `~/.claude/skills`, because two copies of one skill break `check_sync.py`'s no-duplicates check. agy
   gets the skill through the link `~/.gemini/config/skills/crew` to
   `~/RiderProjects/claude-skills/plugins/crew/skills/crew`, never through a `skills.json` entry under
