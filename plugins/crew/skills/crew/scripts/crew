@@ -254,6 +254,14 @@ def sessions(entries) -> list[str]:
     return sorted({str(e["session"]).lower() for e in entries if e.get("session")})
 
 
+def present(entries) -> set[str]:
+    """The sessions of the chats in agent-mail's roster that did not sign out. Since dotfiles 6c48a69 (2026-12-15) its
+    `list --json` gives each chat signedOut, the time it ended through Claude Code's SessionEnd or `agent-mail leave`,
+    which it clears when the session registers again; a lease that only lapsed leaves it null, and an agent-mail from
+    before has no such field, so every chat it lists counts."""
+    return {str(e["session"]).lower() for e in entries if e.get("session") and not e.get("signedOut")}
+
+
 class Owner(NamedTuple):
     """Whose workers `stop --all` takes. sessions: the chats the owner reaches in agent-mail's roster now, compared
     by session. names: (name, ref or None) of those chats, compared with a record that kept no session for where it
@@ -322,16 +330,17 @@ def owns(meta: dict, owner: Owner, now: set[str] = frozenset(), listed: set[str]
                                                       for key, ref in owner.names)
 
 
-def orphaned(meta: dict, now: set[str], listed: set[str]) -> bool | None:
-    """Whether the worker's coordinator is provably gone: no chat that owns it (owns, by session) is in agent-mail's
-    roster any more (listed, the sessions there). A listed chat counts whatever its live and reachable say: agent-mail
-    renews a lease only on the chat's own hooks and its idle waiter, so a coordinator stuck over an hour in one tool
-    call is neither, and a hosted chat counts while it is listed. None when nobody can tell: the record names no chat
-    by session, or where the worker reports was no chat when it started and its own roster entry doesn't say where it
-    reports now, so its coordinator may be any chat that has that name."""
+def orphaned(meta: dict, now: set[str], here: set[str]) -> bool | None:
+    """Whether the worker's coordinator is provably gone: no chat that owns it (owns, by session) is present in
+    agent-mail's roster (here: present, the sessions there of chats that did not sign out). A chat that signed out
+    counts as gone though agent-mail lists it for another day; a listed chat that did not counts whatever its live and
+    reachable say: agent-mail renews a lease only on the chat's own hooks and its idle waiter, so a coordinator stuck
+    over an hour in one tool call is neither, and a hosted chat counts while it is listed. None when nobody can tell:
+    the record names no chat by session, or where the worker reports was no chat when it started and its own roster
+    entry doesn't say where it reports now, so its coordinator may be any chat that has that name."""
     theirs = recorded_sessions(meta) | set(now)
     unresolved = address_key(meta.get("report_to")) and not meta.get("report_to_sessions") and not now
-    return None if not theirs or unresolved else not theirs & set(listed)
+    return None if not theirs or unresolved else not theirs & set(here)
 
 
 def flag_value(value: str, what: str) -> str:
@@ -1301,7 +1310,8 @@ def cmd_stop(args) -> int:
                                                           listed)]
         others = [n for n in every if n not in names]
     elif args.orphans:
-        gone = {n: orphaned(known.get(n, {}), owner_now(known.get(n, {}), mail), listed) for n in every}
+        here = present(mail)
+        gone = {n: orphaned(known.get(n, {}), owner_now(known.get(n, {}), mail), here) for n in every}
         names = [n for n in every if gone[n]]
         others = [n for n in every if gone[n] is False]
         unknown = [n for n in every if gone[n] is None]
@@ -1417,7 +1427,7 @@ def main(argv: list[str] | None = None) -> int:
     stop.add_argument("--all", action="store_true",
                       help="every worker of this chat: those that report to it or that it started")
     stop.add_argument("--orphans", action="store_true",
-                      help="every worker whose coordinator agent-mail's roster no longer lists")
+                      help="every worker whose coordinator signed out of agent-mail or its roster no longer lists")
     whose = stop.add_mutually_exclusive_group()
     whose.add_argument("--owner", type=owner_address, help="with --all: the workers that report to this address or that it started")
     whose.add_argument("--any-owner", action="store_true", help="with --all: every worker, whoever owns it")

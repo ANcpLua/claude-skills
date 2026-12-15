@@ -126,8 +126,8 @@ role has one text for both kinds. A role names the work, not a rank (Delegation,
    removed with `agy conversations clean --yes <id>` once the agy process has exited, as `fleet.py finish`
    does for tgc. A sweep finds workers whose coordinator is gone and disposes of them the same way:
    `crew stop --orphans` (since 2026-12-15), where gone means that no chat that owns the worker is in
-   agent-mail's roster any more (Fifth review). A stop holds the lock `crew worker` takes, so no worker
-   starts under the name of one that is going.
+   agent-mail's roster any more (Fifth review), or each one there signed out (Signed-out coordinators). A
+   stop holds the lock `crew worker` takes, so no worker starts under the name of one that is going.
    Claude Code keeps a Claude worker's transcript like any session's: transcripts are how the steps of a
    coordinator and its workers are traced afterwards (Sources), and `doc-reads` is to skip them by their
    `Worker:` line (the table below).
@@ -552,8 +552,33 @@ can't tell whose a worker is, it stops none.
   the alias names `@old` (`take_over` in `mail_orders.py` checks the order's current target), so a
   successor runs take-over before it points the alias at itself; otherwise it stops those workers by name,
   or `--orphans` takes them a day after `@old` ended.
-- Open: a sweep that acts when a coordinator signs out, not a day later, needs a mark for it in agent-mail's
-  `list --json`, which agent-messaging owns.
+- Open on 2026-12-15: a sweep that acts when a coordinator signs out, not a day later, needs a mark for it
+  in agent-mail's `list --json`, which agent-messaging owns. Closed the same day (Signed-out coordinators).
+
+### Signed-out coordinators (2026-12-15)
+
+The coordinator decided that agent-mail records a sign-out and crew counts a signed-out owner as gone, and
+`worker19` built both. Since dotfiles `6c48a69` each entry of `agent-mail list --json` has `signedOut`: the
+UTC time the chat ended through Claude Code's SessionEnd or `agent-mail leave` (its own, or `leave @name`
+from another chat or a shell), and null otherwise. A lease that only lapsed leaves it null, the same
+session registering again (a resumed chat, its next hook) clears it, and a later sign-out keeps the first
+time (dotfiles `tests/test_agent_mail_signed_out.py`).
+
+- `--orphans` now counts a chat that owns the worker as present only while it is listed and did not sign
+  out (`present` in the script); a listed chat that did not sign out still counts whatever its `live` and
+  `reachable` say. So the sweep takes a worker as soon as its coordinator ended, not a day later. Tests:
+  `test_a_worker_is_orphaned_only_when_no_chat_that_owns_it_is_listed`,
+  `test_stop_orphans_takes_only_the_workers_whose_coordinator_left_the_roster`.
+- `--all`'s guard that no name takes a worker whose chats are listed (Fifth review) still goes by the
+  listing alone: it keeps a chat that took a name from taking the workers of the chat that had it, which
+  is about which chat it is, not whether it still runs.
+- The contract test that pins the fields crew reads from `list --json` includes `signedOut`, null or a UTC
+  time (`test_agent_mail_lists_the_fields_crew_reads`). An agent-mail without the field counts every
+  listed chat as present, as before.
+- Not covered: an agy chat has no SessionEnd hook. agent-mail signs out an agy chat whose presence lock
+  went (a closed window, a crash) without setting `signedOut` (`reconcile_agy_peers` in `mail_hooks.py`,
+  read 2026-12-15), so an agy coordinator that ended without `agent-mail leave` still counts until its row
+  leaves the roster a day later.
 
 ## Sources
 

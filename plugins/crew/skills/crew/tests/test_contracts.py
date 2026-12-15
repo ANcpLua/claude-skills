@@ -250,7 +250,11 @@ class Contracts(unittest.TestCase):
         for entry in chats:
             with self.subTest(address=entry.get("address")):
                 self.assertLessEqual({"name", "address", "ref", "aliases", "label", "harness", "session", "live",
-                                      "reachable"}, set(entry))
+                                      "reachable", "signedOut"}, set(entry))
+                # When the chat ended (SessionEnd, `agent-mail leave`), or null; `crew stop --orphans` counts a chat
+                # that signed out as gone (dotfiles 6c48a69, 2026-12-15).
+                if entry["signedOut"] is not None:
+                    self.assertRegex(entry["signedOut"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
 
     def test_agent_mail_lists_where_a_work_order_reports_and_whether_it_did(self):
         tool("agent-mail")
