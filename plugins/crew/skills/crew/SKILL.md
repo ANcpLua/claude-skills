@@ -65,14 +65,15 @@ next tool call.
 ## Disposing of workers
 
 ```sh
-crew stop NAME | --all [--owner '@ADDR [ref]' | --any-owner] [--grace SECONDS]
+crew stop NAME | --all [--owner '@ADDR [ref]' | --any-owner] [--forget] [--grace SECONDS]
 ```
 
 `--all` takes the workers of one coordinator: those that report to it and those it started. crew records
 both when it starts a worker (`report_to`, `started_by` in `crew ls --json`), with the agent-mail session
 each named then, and compares chats by that session. Without `--owner` the
-coordinator is the chat crew runs in, which agent-mail knows by its session, and `$CREW_REPORT_TO`.
-A plain shell that has neither stops nothing until it passes `--owner @ADDR` or `--any-owner`, which takes
+coordinator is the chat crew runs in, which agent-mail knows by its session, and `$CREW_REPORT_TO`; an agy
+chat started from a Claude Code chat carries both chats' sessions, and the nearer process decides, as in
+agent-mail. A name several chats share takes none of them until its `[ref]` picks one. A plain shell that has neither stops nothing until it passes `--owner @ADDR` or `--any-owner`, which takes
 every worker, also one started outside crew. A worker named by `NAME` is stopped whoever owns it.
 
 For each worker, one after another:
@@ -83,22 +84,27 @@ For each worker, one after another:
    carries the worker's `CREW_WORKER` mark, and every process below one, also one it left in the
    background or in a session of its own. crew waits up to `--grace` seconds again, then sends SIGTERM and
    SIGKILL, 3 seconds each, and compares each process's start time before a signal, so a process ID the
-   system gave to another process is left alone. crew's own tmux server is never a worker's process. A
+   system gave to another process is left alone. A second round ends what the first one's processes
+   started meanwhile, and a last look counts what the second one's started as still running. crew's own
+   tmux server is never a worker's process. A
    shared server or daemon the worker started first (a tmux server, the Roslyn or Razor compiler server,
    an MSBuild node, a Gradle or Kotlin daemon, gpg-agent, ssh-agent, an ssh connection master, git's
    fsmonitor daemon) carries the mark too, but other sessions use it: crew leaves it and everything below
    it running and names it. A tmux server passes the mark to every session it runs, also other agents', so
    when the worker started one, crew ends only the window's processes, names the other marked ones and
-   exits 1. On macOS `ps` shows no environment for Apple's own programs (seen 2026-12-14), so one such as
+   exits 1. A tmux client, such as a `crew ls` in the window, is no server. On macOS `ps` shows no environment for Apple's own programs (seen 2026-12-14), so one such as
    `sleep` whose parent already ended is not found.
 3. `agent-mail leave @address [ref]` signs it out of the roster at once.
 4. A Neon worker's conversation is deleted with `agy conversations clean --yes <id>`, and the brain folder
    agy 1.5.30 leaves behind goes to the Trash.
-5. Its order, log and record go to the Trash. If a process survived, they stay, so another `crew stop`
-   can finish the job.
+5. Its order, log and record go to the Trash. If something stayed (below), they stay too, so another
+   `crew stop` still knows the worker and its mark and can finish the job. When what stayed can't go,
+   such as marked processes that are another agent's, `--forget` moves the files to the Trash anyway and
+   leaves the rest as it is.
 
 Claude Code keeps a Claude worker's transcript like any session's: transcripts are how a coordinator's
 and a worker's steps are traced afterwards (the spec's Sources did that on 2026-12-14). `--all` leaves the
 window crew itself runs in, and removes the tmux socket file when a connection to it is refused. Without
 `ps` or `tmux` on PATH, `crew stop` stops nothing and says why. It exits 1 when something stayed behind:
-a process, the agent-mail sign-out (also when agent-mail did not answer), the agy conversation or a file.
+its window, a process, the agent-mail sign-out (also when agent-mail did not answer, or when a Neon
+worker's log names no conversation), the agy conversation or a file.

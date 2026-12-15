@@ -90,8 +90,9 @@ role has one text for both kinds. A role names the work, not a rank (Delegation,
 - `crew ls` lists coordinators and workers: name, harness, model, folder, running or exited, and whether
   its work order still owes a report.
 - `crew peek <name> [--lines N]` prints the end of a worker's screen; `crew attach` shows the tmux server.
-- `crew stop <name> | --all [--owner @ADDR | --any-owner] [--grace S]` disposes of workers (below);
-  `--all` takes the workers of one coordinator, and `stop` exits 1 when something stayed behind.
+- `crew stop <name> | --all [--owner @ADDR | --any-owner] [--forget] [--grace S]` disposes of workers
+  (below); `--all` takes the workers of one coordinator, and `stop` exits 1 when something stayed behind
+  and keeps the worker's files for another stop, unless `--forget`.
 
 ## Lifecycle of a worker
 
@@ -305,6 +306,43 @@ in the tmux session `crew`. What that run measured:
   one more thing `stop` has to dispose of.
 - agent-mail's `Report to:` pattern lives in `mail_addressing.py` of agent-messaging; crew's copy is
   compared with it by a test when agent-messaging is installed.
+
+### Fourth review: pull request 105 (2026-12-15)
+
+An independent reviewer read `bc64281..d75fc43`. What was fixed, and what was measured on the way:
+
+- An agy chat started from a Claude Code chat inherits `CLAUDE_CODE_SESSION_ID`, and crew took it for
+  that Claude chat: its `stop --all` took the Claude chat's workers, its `crew worker` recorded the
+  Claude chat as `started_by`. agent-mail's CLI names no calling chat (`report-to` shows only the target,
+  `list --json` marks no entry as the caller; read 2026-12-15), so crew decides as agent-mail's `own_chat`
+  does: with both variables set, the nearer of an `agy` and a `claude` process among its ancestors
+  (`ps -o comm=`) picks the chat, and Claude Code without one. An agy chat agent-mail doesn't know is no
+  chat, not the Claude chat it came from. The test reads process tables: on macOS `ps -o comm=` names
+  the interpreter for a script called `agy`, and a copy of `/bin/zsh` named `agy` was killed at its
+  start (exit 137), so no fake process can play an agy chat (both 2026-12-15).
+- A stop that exited 1 moved the worker's files to the Trash anyway, so a second stop said "no worker"
+  and the mark was lost. Now a stop that exits 1 keeps them and says so; `crew stop <name>` tries again.
+  `--forget` moves them to the Trash although something stayed, for what can't go: marked processes
+  that are another agent's, or an agy log that names no conversation.
+- Any `tmux` program counted as a tmux server, so a `crew ls` or `tmux ls` in the window switched on the
+  doubt above and a detached marked process survived the stop (exit 1; measured with the old crew and
+  the new test). A tmux server runs on its own: on macOS it keeps its first client's command line and
+  runs under launchd (crew's own server, pid 67536, had parent 1 on 2026-12-15); on Linux its title
+  reads `tmux: server (…)`. A `tmux` process that was in the window before the interrupt is a client,
+  also once the stop made it an orphan under launchd. Ending the last window ends a tmux server with no
+  other session, and its clients with it, so the test keeps a second worker running.
+- `--owner @twin` took every chat named twin. It refuses a name several chats share and lists their
+  `@name [ref]`, as agent-mail refuses one; so does `$CREW_REPORT_TO`.
+- A stop could exit 0 while something survived. Now a failed `kill-window` whose window tmux still lists
+  fails the stop; after the two rounds that end processes, a third only looks, and a process it finds
+  (one that a process of the second round started as it ended) still runs and fails the stop (the old
+  crew exited 0 with it running); and a Neon worker whose log has no `init` line fails the stop, which
+  says that the agent-mail sign-out and `agy conversations clean` were skipped.
+- `crew stop` read start times before the process table, so a process started between the two `ps`
+  calls had no start time and was dropped. A second read after the table names it. Open: a pid that
+  ends between the mark scan (`ps -E`) and the table and is given to another process in that moment
+  would be taken for the worker's. macOS hands out pids in order (six processes started in a row got
+  consecutive pids, 2026-12-15), so that needs a full turn of pids within milliseconds.
 
 ## Sources
 
