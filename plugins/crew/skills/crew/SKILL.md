@@ -123,7 +123,8 @@ and goes on.
 
 `--orphans` is the sweep: it takes a worker only when its coordinator is provably gone, that is, no chat
 that owns it (as `--all` decides, by session) is in agent-mail's roster, or each such chat there signed
-out (`signedOut`, set by Claude Code's SessionEnd and `agent-mail leave`, since 2026-12-15). agent-mail
+out (`signedOut`, set by Claude Code's SessionEnd except for `/clear`, by `agent-mail leave`, and for an agy chat
+by a presence lock file no process holds; since 2026-12-15). agent-mail
 drops a chat 24 hours after its lease ended. A listed chat that did not sign out counts as present
 whatever its `live` and `reachable` say: agent-mail renews a lease only on the chat's own hooks and its
 idle waiter, so a coordinator over an hour in one tool call, or idle over a day, is neither. A listed

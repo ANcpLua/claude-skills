@@ -575,10 +575,11 @@ time (dotfiles `tests/test_agent_mail_signed_out.py`).
 - The contract test that pins the fields crew reads from `list --json` includes `signedOut`, null or a UTC
   time (`test_agent_mail_lists_the_fields_crew_reads`). An agent-mail without the field counts every
   listed chat as present, as before.
-- Not covered: an agy chat has no SessionEnd hook. agent-mail signs out an agy chat whose presence lock
-  went (a closed window, a crash) without setting `signedOut` (`reconcile_agy_peers` in `mail_hooks.py`,
-  read 2026-12-15), so an agy coordinator that ended without `agent-mail leave` still counts until its row
-  leaves the roster a day later.
+- Closed the same day by dotfiles `1886bde` (2026-12-15): an agy chat has no SessionEnd hook, so agent-mail
+  sets `signedOut` when its presence lock file exists and no process holds it; a missing file proves nothing,
+  because an agy subagent's conversation never has one. And a SessionEnd for `/clear` sets nothing, since
+  that chat goes on in the same window, so `--orphans` never takes the workers of a coordinator that only
+  cleared its context.
 
 ## Sources
 
