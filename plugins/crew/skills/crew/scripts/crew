@@ -60,15 +60,21 @@ DEFAULTS = {
     "tool_timeout": 60.0,  # seconds a call of tmux, ps or agent-mail may take
     "agy_clean_timeout": 120.0,  # seconds `agy conversations clean` may take
     "neon_name_wait": 60.0,  # seconds `crew worker --neon` waits for agy to name the conversation and agent-mail to list it
+    # How long `claude -p` waits for a Claude worker's own background tasks (a reviewer subagent, a CI watch, a gate
+    # in a heavy slot) after its last turn before it stops them, report unsent. Above an hour, which a gate with its
+    # CI run can take; finite, so a hung task doesn't hold a worker that nobody stops forever.
+    "claude_bg_wait_ms": 3 * 60 * 60 * 1000,
     "window": ("200", "50"),  # columns and rows of the workers' windows, set when crew's tmux server starts
 }
 
 # The only variables a worker takes from the caller: it runs on the sign-in under its own identity, never the
-# caller's. TERM comes from tmux (ENTER); crew adds the mark and, for Claude, the skip variable.
+# caller's. TERM comes from tmux (ENTER); crew adds the mark and, for Claude, CLAUDE_ENV.
 KEEP_ENV = ("HOME", "USER", "LOGNAME", "SHELL", "LANG", "PATH", "TMPDIR")
 # Without it a Claude worker stops at an `rm` over a variable or glob. Passed explicitly, so the launch path doesn't
 # matter: `env -i` with `sh -c` drops it, with `zsh -c` ~/.zshenv sets it again (docs/specs/crew.md, Lifecycle).
 CLAUDE_SKIP = {"CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS": "1"}
+# What a Claude worker gets beyond the clean environment: the skip variable and its wait for background tasks.
+CLAUDE_ENV = CLAUDE_SKIP | {"CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS": str(DEFAULTS["claude_bg_wait_ms"])}
 # Every process of a worker inherits this variable, also one it started in the background or in a session of its
 # own, so `crew stop` finds them all by it. The value carries a random token, which crew puts on no command line
 # that lasts: only the short-lived tmux client and the window's first command, which execs zsh, see it.
@@ -87,6 +93,9 @@ REPORT_LINE = re.compile(
     re.IGNORECASE | re.MULTILINE,
 )
 WORKER = re.compile(r"worker([1-9][0-9]*)")
+# agent-mail's dynamic alias names whichever chat was set last, so no record is compared with it by name, and
+# re-pointing it moves no worker (docs/specs/crew.md, Fifth review).
+DYNAMIC = "orchestrator"
 ADDRESS = re.compile(r"@?[^\s@]+")
 # A Claude session or agy conversation id becomes a folder name and an argument of agy, so only a UUID counts.
 UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
@@ -172,6 +181,12 @@ def address_ref(value) -> str | None:
     return found.group(1).lower() if found else None
 
 
+def same_ref(a, b) -> bool:
+    """Whether two refs name one chat: either may be the other's prefix, as agent-mail takes them."""
+    a, b = str(a or "").lower(), str(b or "").lower()
+    return bool(a and b) and (a.startswith(b) or b.startswith(a))
+
+
 def entry_names(entry: dict, *fields: str) -> set[str]:
     return {address_key(n) for f in fields for n in (entry.get(f) if f == "aliases" else [entry.get(f)]) or [] if n}
 
@@ -184,10 +199,7 @@ def resolve(value, roster: list[dict]) -> list[dict]:
         return []
     found = [e for e in roster if key in entry_names(e, "address", "label")]
     found = found or [e for e in roster if key in entry_names(e, "name", "aliases")]
-    if ref:
-        found = [e for e in found if e.get("ref") and (str(e["ref"]).lower().startswith(ref)
-                                                        or ref.startswith(str(e["ref"]).lower()))]
-    return found
+    return [e for e in found if same_ref(e.get("ref"), ref)] if ref else found
 
 
 def one_chat(value, found: list[dict]) -> list[dict]:
@@ -243,12 +255,12 @@ def sessions(entries) -> list[str]:
 
 
 class Owner(NamedTuple):
-    """Whose workers `stop --all` takes. sessions: the chats, compared by session. names: compared with a record
-    that kept no session (from before crew kept them, or an address no chat had when the worker started). gone:
-    names no chat in agent-mail's roster has now, compared with every record's report_to and started_by, so
-    `--owner @old` still finds the workers of a chat agent-mail no longer lists (it keeps an ended chat 24 hours)."""
+    """Whose workers `stop --all` takes. sessions: the chats the owner reaches in agent-mail's roster now, compared
+    by session. names: (name, ref or None) of those chats, compared with a record that kept no session for where it
+    reports (an address no chat had when the worker started, or a record from before crew kept sessions). gone:
+    (name, ref or None) given that reach no chat in the roster now, as `--owner @old` once agent-mail forgot old."""
     sessions: frozenset
-    names: frozenset
+    names: frozenset = frozenset()
     gone: frozenset = frozenset()
 
 
@@ -258,52 +270,62 @@ def recorded_sessions(meta: dict) -> set[str]:
                                                         if meta.get("started_by_session") else set())
 
 
+def names_chat(meta: dict, key: str, ref: str | None, fields=("report_to", "started_by")) -> bool:
+    """Whether the worker's record names the chat key [ref] as where it reports or as the chat that started it. A ref
+    given must be one the record kept, in the address or, for report_to, in report_to_refs (the refs of the chats it
+    reached when the worker started), so a name two chats shared never stands for the other one."""
+    for field in fields:
+        address = meta.get(field)
+        if not key or key == DYNAMIC or address_key(address) != key:
+            continue
+        kept = [address_ref(address)] + list(meta.get("report_to_refs") or [] if field == "report_to" else [])
+        if ref is None or any(same_ref(ref, r) for r in kept):
+            return True
+    return False
+
+
 def reporting_now(meta: dict, target, found: list[dict]) -> set[str]:
     """The session of the chat the worker reports to now by agent-mail's roster: target is the reportTo of the
     worker's own entry there, found the chats it reaches. `agent-mail take-over` moves reportTo to the successor and
-    a rename of the coordinator changes it, so a target other than the recorded one, and the dynamic alias
-    @orchestrator, name the chat that gets the report now. The recorded name, unchanged, still means the recorded
-    chat: one that took that name after the recorded chat left the roster takes none of its workers."""
+    a rename of the coordinator changes it, so a target other than the recorded one names the chat that gets the
+    report now. The recorded name, unchanged, still means the recorded chat: one that took that name after the
+    recorded chat left the roster takes none of its workers. The dynamic alias moves none either: the chat it names
+    now gets the reports, and stops the workers of the chat it named before only by their names."""
+    if not target or address_key(target) == DYNAMIC:
+        return set()
     recorded = set(meta.get("report_to_sessions") or [])
     if len(found) > 1:
         found = [e for e in found if str(e.get("session", "")).lower() in recorded]
-    if not target or len(found) != 1:
+    if len(found) != 1:
         return set()
     now = set(sessions(found))
-    moved = address_key(target) != address_key(meta.get("report_to")) or address_key(target) == "orchestrator"
+    moved = address_key(target) != address_key(meta.get("report_to"))
     return now if moved or not recorded or now <= recorded else set()
 
 
-def owns(meta: dict, owner: Owner, now: set[str] = frozenset()) -> bool:
+def owns(meta: dict, owner: Owner, now: set[str] = frozenset(), listed: set[str] = frozenset()) -> bool:
     """Whether the worker of meta belongs to owner: it reports to that chat (now, reporting_now, or when it
     started), or that chat started it. Chats are compared by session, so a chat that took over another's name or
-    alias takes none of its workers; an address agent-mail knew no chat for (a plain shell's CREW_REPORT_TO) is
-    compared by name, and a name no chat has now (Owner.gone) by the names the record kept."""
-    if (recorded_sessions(meta) | set(now)) & owner.sessions:
-        return True
-    if {address_key(meta.get("report_to")), address_key(meta.get("started_by"))} & (owner.gone - {""}):
-        return True
-    return not meta.get("report_to_sessions") and address_key(meta.get("report_to")) in owner.names - {""}
-
-
-def chat_present(entry: dict) -> bool:
-    """Whether agent-mail still has the chat: in a turn (`live`), or waiting for mail it acts on (`reachable`: an
-    idle Claude Code chat whose waiter wakes it, an agy chat within an hour of its last turn), so an idle coordinator
-    counts. A hosted chat counts while agent-mail lists it, as agent-mail's own Stop reminder counts it."""
-    return bool(entry.get("live") or entry.get("reachable") or entry.get("harness") == "cloud")
-
-
-def orphaned(meta: dict, now: set[str], roster: list[dict], by_name: list[dict]) -> bool | None:
-    """Whether the worker's coordinator is gone from agent-mail: no chat that owns it (owns, by session) is present
-    (chat_present). by_name are the chats the recorded report_to reaches now, for a record that kept no session.
-    None when the record names no owner at all, so nobody can tell."""
+    alias takes none of its workers; a record that kept no session for where it reports is compared by name. A name
+    that reaches no chat now (Owner.gone) takes a worker by the names and refs its record kept, and never one whose
+    chats are still in agent-mail's roster (listed, their sessions): those chats own it."""
     theirs = recorded_sessions(meta) | set(now)
-    if theirs:
-        present = {str(e.get("session", "")).lower() for e in roster if chat_present(e)}
-        return not theirs & present
-    if not address_key(meta.get("report_to")):
-        return None
-    return not any(chat_present(e) for e in by_name)
+    if theirs & owner.sessions:
+        return True
+    if not theirs & set(listed) and any(names_chat(meta, key, ref) for key, ref in owner.gone):
+        return True
+    return not meta.get("report_to_sessions") and any(names_chat(meta, key, ref, ("report_to",))
+                                                      for key, ref in owner.names)
+
+
+def orphaned(meta: dict, now: set[str], listed: set[str]) -> bool | None:
+    """Whether the worker's coordinator is provably gone: no chat that owns it (owns, by session) is in agent-mail's
+    roster any more (listed, the sessions there). A listed chat counts whatever its live and reachable say: agent-mail
+    renews a lease only on the chat's own hooks and its idle waiter, so a coordinator stuck over an hour in one tool
+    call is neither, and a hosted chat counts while it is listed. None when the record names no chat by session, so
+    nobody can tell."""
+    theirs = recorded_sessions(meta) | set(now)
+    return not theirs & set(listed) if theirs else None
 
 
 def flag_value(value: str, what: str) -> str:
@@ -340,7 +362,7 @@ def window_argv(neon: bool, agent: list[str], log: Path, order: Path, folder: Pa
     """What the tmux window runs: tmux's TERM and a clean environment, zsh (which reads ~/.zshenv), the agent, its
     log."""
     name, _, value = mark.partition("=")
-    env = clean_env(environ) | ({} if neon else CLAUDE_SKIP) | {name: value}
+    env = clean_env(environ) | ({} if neon else CLAUDE_ENV) | {name: value}
     head = ["/bin/sh", "-c", ENTER, "crew-env", *[f"{k}={v}" for k, v in env.items()], "/bin/zsh", "-c"]
     if neon:
         argv = [*head, RUN_NEON, "crew-worker", str(log), str(order), str(folder), python, str(crew), *agent]
@@ -766,7 +788,7 @@ def orchestrator_alias() -> str | None:
 
 def reach(value, roster: list[dict]) -> list[dict]:
     """resolve, with agent-mail's dynamic alias @orchestrator followed to the chat it points to now."""
-    if address_key(value) == "orchestrator" and (target := orchestrator_alias()):
+    if address_key(value) == DYNAMIC and (target := orchestrator_alias()):
         value = target
     return resolve(value, roster)
 
@@ -909,7 +931,7 @@ def cmd_worker(args) -> int:
     me = caller(mail)
     # A name several chats share reaches none: agent-mail refuses the report, and `stop --all` couldn't tell whose.
     target = report_target(order, report_to)
-    target_sessions = sessions(one_chat(target, reach(target, mail or [])))
+    target_chats = one_chat(target, reach(target, mail or []))
     with spawn_lock() as lock:
         # The name is taken once its window exists, so the lock holds until then.
         wins = windows()
@@ -931,8 +953,9 @@ def cmd_worker(args) -> int:
             "effort": agent[agent.index("--effort") + 1] if "--effort" in agent else None,
             "dir": str(folder), "checkout": top, "session": None if args.neon else session, "token": token,
             # Whose worker it is, for `stop --all`: where it reports and the chat that started it, each with the
-            # sessions agent-mail knows them by now.
-            "report_to": target, "report_to_sessions": target_sessions,
+            # sessions agent-mail knows them by now, and the refs that tell them from a chat that takes the name later.
+            "report_to": target, "report_to_sessions": sessions(target_chats),
+            "report_to_refs": sorted({str(e["ref"]).lower() for e in target_chats if e.get("ref")}),
             "started_by": f"@{me['address']}" + (f" [{me['ref']}]" if me.get("ref") else "") if me else None,
             "started_by_session": (sessions([me]) or [None])[0] if me else None,
             "started": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
@@ -954,9 +977,12 @@ def cmd_worker(args) -> int:
         if done.returncode:
             for path in (meta, order_file):
                 path.unlink(missing_ok=True)
-            if item:
-                run(["vitals", "checklist", "remove", args.list, item, "--actor", "crew"], env=tool_env(os.environ))
-            raise SystemExit(f"crew: tmux could not start {name}: {failure(done)}")
+            why = f"crew: tmux could not start {name}: {failure(done)}"
+            if item and (removed := run(["vitals", "checklist", "remove", args.list, item, "--actor", "crew"],
+                                        env=tool_env(os.environ))).returncode:
+                why += (f"; its Vitals line {item} stays on {args.list}, as vitals checklist remove failed: "
+                        f"{failure(removed)}")
+            raise SystemExit(why)
         lock.seek(0)
         lock.truncate()
         lock.write(f"{today} {n}\n")
@@ -1213,37 +1239,40 @@ def keep_record(failed: bool, forget: bool) -> bool:
     return failed and not forget
 
 
-def stop_owner(args, mail: list[dict] | None, environ, me: dict | None) -> Owner | None:
+NO_ROSTER = "agent-mail did not answer or listed no chat, so no coordinator can be told; nothing stopped"
+
+
+def stop_owner(args, mail: list[dict], environ, me: dict | None) -> Owner | None:
     """The chat whose workers `stop --all` takes (owns), or None for every worker. --owner names it; without it, the
     chat crew runs in (me, its roster entry) and $CREW_REPORT_TO, which workers started from this shell report to. A
     shell that has neither stops nothing until it passes --owner or --any-owner, and a name several chats share stops
     nothing until its [ref] picks one."""
     if args.any_owner:
         return None
-    roster_now = mail or []
     found, names, gone = set(), set(), set()
     for value in [args.owner] if args.owner else [environ.get("CREW_REPORT_TO")]:
         if value:
-            chats = one_chat(value, reach(value, roster_now))
+            chats = one_chat(value, reach(value, mail))
             found |= set(sessions(chats))
-            names.add(address_key(value))
-            gone |= set() if chats else {address_key(value)}
+            if address_key(value) != DYNAMIC:
+                (names if chats else gone).add((address_key(value), address_ref(value)))
+            elif not chats:
+                raise SystemExit(f"crew: {value} names no chat now; name the coordinator by its own address")
     if me and not args.owner:
         found |= set(sessions([me]))
-        names |= entry_names(me, "address", "label", "name", "aliases")
-    if not found and not names:
-        why = "agent-mail did not answer" if mail is None else "this shell is no chat agent-mail knows"
-        raise SystemExit(f"crew: stop --all takes the workers of one coordinator, and {why} and CREW_REPORT_TO is "
-                         f"not set; pass --owner @ADDR for the workers that report to ADDR, or --any-owner for every "
-                         f"worker")
+        names |= {(n, None) for n in entry_names(me, "address", "label", "name", "aliases")}
+    if not found and not names and not gone:
+        raise SystemExit("crew: stop --all takes the workers of one coordinator, and this shell is no chat agent-mail "
+                         "knows and CREW_REPORT_TO is not set; pass --owner @ADDR for the workers that report to ADDR, "
+                         "or --any-owner for every worker")
     return Owner(frozenset(found), frozenset(names), frozenset(gone))
 
 
 def owner_now(meta: dict, mail: list[dict]) -> set[str]:
-    """reporting_now for a worker: the reportTo of its own entry in agent-mail's roster, followed to the chat."""
+    """reporting_now for a worker: the reportTo of its own entry in agent-mail's roster, and the chats it reaches."""
     entry = roster_entry(mail, meta.get("harness"), session_of(meta)) or {}
     target = entry.get("reportTo")
-    return reporting_now(meta, target, reach(target, mail) if target else [])
+    return reporting_now(meta, target, resolve(target, mail) if target else [])
 
 
 def cmd_stop(args) -> int:
@@ -1254,19 +1283,18 @@ def cmd_stop(args) -> int:
     names, others, unknown = [args.name], [], []
     every = sorted(set(known) | {w for w in wins if WORKER.fullmatch(w)}, key=lambda n: int(n[6:]))
     known = {n: recorded_owner(n, meta) for n, meta in known.items()}
+    # Whose a worker is, and whether its coordinator is gone, is read from agent-mail's roster. Without one (an empty
+    # one lacks the chat running this too) nothing tells, so only --any-owner, which asks no owner, goes on.
+    if (args.orphans or args.all and not args.any_owner) and not mail:
+        raise SystemExit(f"crew: {NO_ROSTER}")
+    listed = {str(e.get("session", "")).lower() for e in mail or [] if e.get("session")}
     if args.all:
-        owner = stop_owner(args, mail, os.environ, caller(mail))
-        names = [n for n in every if owner is None or owns(known.get(n, {}), owner, owner_now(known.get(n, {}),
-                                                                                                mail or []))]
+        owner = stop_owner(args, mail or [], os.environ, caller(mail))
+        names = [n for n in every if owner is None or owns(known.get(n, {}), owner, owner_now(known.get(n, {}), mail),
+                                                          listed)]
         others = [n for n in every if n not in names]
     elif args.orphans:
-        if not mail:
-            # An empty roster is no proof that every coordinator ended: the chat running this is missing from it too.
-            raise SystemExit("crew: agent-mail did not answer or listed no chat, so no coordinator can be told gone; "
-                             "nothing stopped")
-        gone = {n: orphaned(known.get(n, {}), owner_now(known.get(n, {}), mail), mail,
-                            reach(known.get(n, {}).get("report_to"), mail) if known.get(n, {}).get("report_to") else [])
-                for n in every}
+        gone = {n: orphaned(known.get(n, {}), owner_now(known.get(n, {}), mail), listed) for n in every}
         names = [n for n in every if gone[n]]
         others = [n for n in every if gone[n] is False]
         unknown = [n for n in every if gone[n] is None]
@@ -1290,10 +1318,11 @@ def cmd_stop(args) -> int:
                 unfinished.append(name)
     if others:
         print(("crew: left the workers of other coordinators: " if args.all else
-               "crew: left the workers whose coordinator agent-mail still has: ") + ", ".join(
+               "crew: left the workers whose coordinator agent-mail still lists: ") + ", ".join(
             f"{n} ({known.get(n, {}).get('report_to') or 'no owner'})" for n in others))
     if unknown:
-        print("crew: left the workers whose record names no coordinator: " + ", ".join(unknown))
+        print("crew: left the workers whose record names no coordinator's session, so none can be told gone: "
+              + ", ".join(unknown))
     if args.all or args.orphans:
         with spawn_lock():
             # Under the lock no worker starts meanwhile, so a START window is one a failed start left behind.
@@ -1381,7 +1410,7 @@ def main(argv: list[str] | None = None) -> int:
     stop.add_argument("--all", action="store_true",
                       help="every worker of this chat: those that report to it or that it started")
     stop.add_argument("--orphans", action="store_true",
-                      help="every worker whose coordinator agent-mail no longer has as live or reachable")
+                      help="every worker whose coordinator agent-mail's roster no longer lists")
     whose = stop.add_mutually_exclusive_group()
     whose.add_argument("--owner", type=owner_address, help="with --all: the workers that report to this address or that it started")
     whose.add_argument("--any-owner", action="store_true", help="with --all: every worker, whoever owns it")

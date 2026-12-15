@@ -7,7 +7,9 @@ go. Each test skips when its tool is missing, and the module skips off macOS: cr
 CI's tools are not the ones crew meets. docs/specs/crew.md, Built to last, has the dates and versions.
 
 Run them alone from the skill folder: python3 -B -m unittest discover -s tests -p 'test_contracts.py' -v
-The canary that spends a model turn runs only with CREW_CANARY_MODEL_TURN=1.
+The canary that spends a model turn runs only with CREW_CANARY_MODEL_TURN=1. The module's run ends after
+CREW_CONTRACT_SECONDS (default 240; raise it for that canary, whose turn may take 300 s): no tool call starts after
+that, so a hung tool fails its test and the cleanups run before the caller's own timeout ends the process.
 """
 from __future__ import annotations
 
@@ -33,6 +35,17 @@ AGY_BRAIN = REAL_HOME / ".gemini" / "antigravity-cli" / "brain"
 TRUST_PROMPT = "Do you trust"
 # Interactive agy's banner, which the trust prompt's own text ("Antigravity CLI requires permission ...") doesn't match.
 AGY_BANNER = re.compile(r"Antigravity CLI \d+\.\d+")
+# The seconds the module may run in all. mac-versions' row sets them and waits a minute longer (dotfiles checks.py).
+SECONDS = float(os.environ.get("CREW_CONTRACT_SECONDS") or 240)
+DEADLINE: float | None = None  # monotonic time; set when the module's first test starts
+# Ends a private tmux server, and removes its socket file, once the test process ($1) is gone: also when it was
+# killed before its cleanups ran, which would leave an interactive agy running on that server.
+WATCH = 'while kill -0 "$1" 2>/dev/null; do sleep 1; done; "$2" -L "$3" kill-server 2>/dev/null; rm -f -- "$4"'
+
+
+def setUpModule():
+    global DEADLINE
+    DEADLINE = time.monotonic() + SECONDS
 
 
 def load_crew():
@@ -56,9 +69,18 @@ def tool(name: str) -> str:
     return path
 
 
+def time_left(seconds: float) -> float:
+    """seconds, or what is left of the module's run when that is less."""
+    return seconds if DEADLINE is None else min(seconds, DEADLINE - time.monotonic())
+
+
 def call(argv: list[str], timeout: float = 60, **kwargs) -> subprocess.CompletedProcess:
+    """argv's result within timeout and the module's run; a call that would start after the run's end raises
+    TimeoutExpired without starting."""
     kwargs.setdefault("env", env())
-    return subprocess.run(argv, capture_output=True, text=True, timeout=timeout, **kwargs)
+    if (seconds := time_left(timeout)) <= 0:
+        raise subprocess.TimeoutExpired(argv, 0, output=f"the module's {SECONDS:g} s were over")
+    return subprocess.run(argv, capture_output=True, text=True, timeout=seconds, **kwargs)
 
 
 def folder(case: unittest.TestCase, prefix: str) -> Path:
@@ -69,15 +91,21 @@ def folder(case: unittest.TestCase, prefix: str) -> Path:
 
 
 def private_tmux(case: unittest.TestCase) -> str:
-    """A tmux socket of the test's own, never crew's: its server ends and its socket file goes after the test."""
-    name = f"crew-contract-{os.getpid()}-{uuid.uuid4().hex[:6]}"
-    case.addCleanup(lambda: (Path("/tmp") / f"tmux-{os.getuid()}" / name).unlink(missing_ok=True))
-    case.addCleanup(call, [tool("tmux"), "-L", name, "kill-server"])
+    """A tmux socket of the test's own, never crew's: its server ends and its socket file goes after the test, and
+    also once this process is gone, should it be killed first (WATCH)."""
+    tmux, name = tool("tmux"), f"crew-contract-{os.getpid()}-{uuid.uuid4().hex[:6]}"
+    path = Path("/tmp") / f"tmux-{os.getuid()}" / name
+    watcher = subprocess.Popen(["/bin/sh", "-c", WATCH, "crew-contract-watch", str(os.getpid()), tmux, name, str(path)],
+                               start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL, env=env())
+    case.addCleanup(lambda: (watcher.kill(), watcher.wait()))
+    case.addCleanup(lambda: path.unlink(missing_ok=True))
+    case.addCleanup(call, [tmux, "-L", name, "kill-server"])
     return name
 
 
 def wait_for(test, seconds: float):
-    end = time.monotonic() + seconds
+    end = time.monotonic() + time_left(seconds)
     while time.monotonic() < end:
         if found := test():
             return found
@@ -106,6 +134,50 @@ def dispose_agy_chat(agy: str, conversation: str) -> None:
     brain = AGY_BRAIN / conversation
     if brain.is_dir():
         brain.rename(REAL_HOME / ".Trash" / f"crew-contract-agy-brain-{conversation}-{int(time.time())}")
+
+
+# Loads this module in a child that starts a private tmux server, names it and waits to be killed.
+CHILD = """
+import importlib.util, sys, time, unittest
+spec = importlib.util.spec_from_file_location("crew_contracts_child", sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+name = module.private_tmux(unittest.TestCase())
+module.call([module.tool("tmux"), "-L", name, "-f", "/dev/null", "new-session", "-d", "sleep 300"], check=True)
+print(name, flush=True)
+time.sleep(120)
+"""
+
+
+class Harness(unittest.TestCase):
+    """What keeps a hung tool from leaving anything behind: mac-versions' row ends a run that takes too long."""
+
+    def test_no_call_starts_after_the_modules_run_ends(self):
+        global DEADLINE
+        saved, DEADLINE = DEADLINE, time.monotonic() + 1
+        self.addCleanup(lambda: globals().__setitem__("DEADLINE", saved))
+        start = time.monotonic()
+        with self.assertRaises(subprocess.TimeoutExpired):
+            call(["/bin/sleep", "30"])
+        self.assertIsNone(wait_for(lambda: False, 30))
+        with self.assertRaises(subprocess.TimeoutExpired):
+            call(["/usr/bin/true"])
+        self.assertLess(time.monotonic() - start, 5)
+
+    def test_a_private_tmux_server_ends_when_the_test_process_is_killed(self):
+        tmux = tool("tmux")
+        child = subprocess.Popen([sys.executable, "-c", CHILD, __file__], stdout=subprocess.PIPE, text=True, env=env())
+        self.addCleanup(lambda: (child.kill(), child.wait(), child.stdout.close()))
+        name = child.stdout.readline().strip()
+        self.assertTrue(name.startswith("crew-contract-"), name)
+        path = Path("/tmp") / f"tmux-{os.getuid()}" / name
+        self.addCleanup(path.unlink, missing_ok=True)
+        self.addCleanup(call, [tmux, "-L", name, "kill-server"])
+        self.assertEqual(call([tmux, "-L", name, "has-session"]).returncode, 0)
+        child.kill()
+        child.wait()
+        self.assertTrue(wait_for(lambda: call([tmux, "-L", name, "has-session"]).returncode and not path.exists(), 10),
+                        "the private tmux server outlived the test process that was killed")
 
 
 @unittest.skipUnless(sys.platform == "darwin", "the contracts describe the tools on Alexander's Mac; crew is Mac only")

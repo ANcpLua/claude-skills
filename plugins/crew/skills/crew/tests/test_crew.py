@@ -152,16 +152,21 @@ class Owners(unittest.TestCase):
             owner(owner="@twin")
         self.assertEqual(str(caught.exception), "crew: @twin names more than one chat: @twin [ccc333], @twin [ddd444]; "
                                                 "add the [ref] of one")
-        self.assertEqual(owner(owner="@twin [ddd444]"), crew.Owner(frozenset({"t2"}), frozenset({"twin"})))
+        self.assertEqual(owner(owner="@twin [ddd444]"), crew.Owner(frozenset({"t2"}), frozenset({("twin", "ddd444")})))
         with self.assertRaises(SystemExit):
             owner(CREW_REPORT_TO="@twin")
-        self.assertEqual(owner(CREW_REPORT_TO="@twin [ccc333]"), crew.Owner(frozenset({"t1"}), frozenset({"twin"})))
-        # A name no chat has now goes by name, also against records that kept the sessions of its chat.
-        self.assertEqual(owner(owner="@coord9"), crew.Owner(frozenset(), frozenset({"coord9"}), frozenset({"coord9"})))
+        self.assertEqual(owner(CREW_REPORT_TO="@twin [ccc333]"),
+                         crew.Owner(frozenset({"t1"}), frozenset({("twin", "ccc333")})))
+        # A name no chat has now is compared with the names and refs the records kept.
+        self.assertEqual(owner(owner="@coord9"), crew.Owner(frozenset(), frozenset(), frozenset({("coord9", None)})))
+
+    @staticmethod
+    def owner(sessions=(), names=(), gone=()):
+        return crew.Owner(frozenset(sessions), frozenset((n, None) if isinstance(n, str) else n for n in names),
+                          frozenset((n, None) if isinstance(n, str) else n for n in gone))
 
     def test_a_worker_belongs_to_the_chat_it_reports_to_or_that_started_it(self):
-        def owner(sessions=(), names=(), gone=()):
-            return crew.Owner(frozenset(sessions), frozenset(names), frozenset(gone))
+        owner = self.owner
         ys = {"report_to": "@coord1", "report_to_sessions": ["sy"], "started_by": "@coord1 [bbb222]",
               "started_by_session": "sy"}
         x_names = crew.entry_names(self.ROSTER[0], "address", "label", "name", "aliases")
@@ -178,11 +183,34 @@ class Owners(unittest.TestCase):
         self.assertFalse(crew.owns({"report_to": "@coord2", "report_to_sessions": []}, owner({"sy"}, {"coord1"})))
         self.assertFalse(crew.owns({}, owner({"sy"}, {"coord1"})))
         # A name no chat has now (--owner @old once agent-mail forgot old) finds the records that kept it.
-        self.assertTrue(crew.owns(ys, owner(names={"coord1"}, gone={"coord1"})))
+        self.assertTrue(crew.owns(ys, owner(gone={"coord1"})))
         self.assertTrue(crew.owns(dict(ys, report_to="@a"), owner(gone={"coord1"})))
         self.assertFalse(crew.owns(ys, owner(names={"coord1"})))
         # The chat it reports to now, by agent-mail's roster, owns it too.
         self.assertTrue(crew.owns(ys, owner({"succ"}), {"succ"}))
+
+    def test_a_name_that_reaches_no_chat_takes_no_worker_whose_chat_is_listed(self):
+        # @twin [ddd444] left the roster; @twin [ccc333] (t1) is listed. The reviewer's --owner '@twin [ddd444]'
+        # took the worker of the live ccc333 (2026-12-15).
+        listed = {"t1", "sy"}
+        owner = crew.stop_owner(mock.Mock(any_owner=False, owner="@twin [ddd444]"), self.ROSTER[:3], {}, None)
+        self.assertEqual(owner, self.owner(gone={("twin", "ddd444")}))
+        ccc = {"report_to": "@twin [ccc333]", "report_to_sessions": ["t1"], "report_to_refs": ["ccc333"]}
+        self.assertFalse(crew.owns(ccc, owner, set(), listed))
+        # Its chat listed, a worker is that chat's even when its record names no ref.
+        self.assertFalse(crew.owns(dict(ccc, report_to="@twin", report_to_refs=[]), self.owner(gone={"twin"}), set(),
+                                   listed))
+        # The worker of the chat that left goes by the ref its record kept; one that kept none doesn't.
+        ddd = {"report_to": "@twin", "report_to_sessions": ["t2"], "report_to_refs": ["ddd444"]}
+        self.assertTrue(crew.owns(ddd, owner, set(), listed))
+        self.assertFalse(crew.owns(dict(ddd, report_to_refs=[]), owner, set(), listed))
+        self.assertTrue(crew.owns(dict(ddd, report_to_refs=[]), self.owner(gone={"twin"}), set(), listed))
+        # The chat that started it still owns it, so a name its report went to takes it no more.
+        started = {"report_to": "@coord9", "report_to_sessions": ["c9"], "started_by_session": "sy"}
+        self.assertFalse(crew.owns(started, self.owner(gone={"coord9"}), set(), listed))
+        self.assertTrue(crew.owns(started, self.owner(gone={"coord9"}), set(), set()))
+        # The chat it reports to now, after a take-over, too.
+        self.assertFalse(crew.owns(dict(started, started_by_session=None), self.owner(gone={"coord9"}), {"sy"}, listed))
 
     # The roster after `agent-mail take-over @coord1` by the chat succ: the worker's reportTo names succ now.
     WORKER = {"report_to": "@coord1", "report_to_sessions": ["sy"], "started_by_session": "sy"}
@@ -209,32 +237,33 @@ class Owners(unittest.TestCase):
         # A record without sessions goes by name, as owns does.
         self.assertEqual(self.now("@coord1", taker, {"report_to": "@coord1"}), {"sx"})
 
-    def test_the_dynamic_orchestrator_alias_moves_ownership(self):
+    def test_re_pointing_the_orchestrator_alias_moves_no_worker(self):
+        # The coordinator's decision of 2026-12-15: only `agent-mail take-over` moves ownership.
         meta = {"report_to": "@orchestrator", "report_to_sessions": ["sx"]}
-        self.assertEqual(crew.reporting_now(meta, "@orchestrator", [self.ROSTER[1]]), {"sy"})
+        self.assertEqual(crew.reporting_now(meta, "@orchestrator", [self.ROSTER[1]]), set())
+        succ = {"address": "succ", "harness": "claude", "session": "SUCC", "ref": "eee555"}
+        self.assertEqual(crew.reporting_now(meta, "@succ", [succ]), {"succ"})
+        # No record is compared with the alias by name, and an alias that names no chat names no owner.
+        self.assertFalse(crew.names_chat(meta, "orchestrator", None))
+        with mock.patch.object(crew, "orchestrator_alias", return_value=None), self.assertRaises(SystemExit) as caught:
+            crew.stop_owner(mock.Mock(any_owner=False, owner="@orchestrator"), self.ROSTER, {}, None)
+        self.assertIn("@orchestrator names no chat now", str(caught.exception))
+        with mock.patch.object(crew, "orchestrator_alias", return_value="@coord1"):
+            self.assertEqual(crew.stop_owner(mock.Mock(any_owner=False, owner="@orchestrator"), self.ROSTER, {}, None),
+                             crew.Owner(frozenset({"sy"})))
 
-    def test_a_coordinator_is_present_while_live_or_reachable(self):
-        # An idle Claude Code coordinator whose waiter wakes it is reachable, not live (agent-mail list, 2026-12-15).
-        self.assertTrue(crew.chat_present({"live": False, "reachable": True}))
-        self.assertTrue(crew.chat_present({"live": True, "reachable": False}))
-        self.assertTrue(crew.chat_present({"harness": "cloud", "live": False}))
-        self.assertFalse(crew.chat_present({"harness": "claude", "live": False, "reachable": False}))
-
-    def test_a_worker_is_orphaned_when_no_chat_that_owns_it_is_present(self):
-        roster = [{"session": "sy", "live": False, "reachable": True}, {"session": "sx", "live": False},
-                  {"session": "succ", "live": True}]
-        self.assertFalse(crew.orphaned(self.WORKER, set(), roster, []))
-        gone = {"report_to": "@coordx", "report_to_sessions": ["sx"], "started_by_session": "sx"}
-        self.assertTrue(crew.orphaned(gone, set(), roster, []))
+    def test_a_worker_is_orphaned_only_when_no_chat_that_owns_it_is_listed(self):
+        # sy is neither live nor reachable: a coordinator over an hour in one tool call, whose lease agent-mail renews
+        # only on its own hooks and idle waiter. Listed, it keeps its worker.
+        listed = {str(e["session"]).lower() for e in self.ROSTER} | {"succ"}
+        self.assertFalse(crew.orphaned(self.WORKER, set(), listed))
+        gone = {"report_to": "@coordx", "report_to_sessions": ["old"], "started_by_session": "old"}
+        self.assertTrue(crew.orphaned(gone, set(), listed))
         # A successor that took over keeps it.
-        self.assertFalse(crew.orphaned(gone, {"succ"}, roster, []))
-        # A chat agent-mail no longer lists at all is gone too.
-        self.assertTrue(crew.orphaned({"report_to_sessions": ["old"]}, set(), roster, []))
-        # A record without sessions goes by the chats its name reaches now; one without an owner can't be told.
-        self.assertFalse(crew.orphaned({"report_to": "@coord2"}, set(), roster, [{"live": True}]))
-        self.assertTrue(crew.orphaned({"report_to": "@coord2"}, set(), roster, [{"live": False}]))
-        self.assertTrue(crew.orphaned({"report_to": "@coord2"}, set(), roster, []))
-        self.assertIsNone(crew.orphaned({"name": "worker3"}, set(), roster, []))
+        self.assertFalse(crew.orphaned(gone, {"succ"}, listed))
+        # A record that names no chat by session can't be told, whatever its name reaches now.
+        self.assertIsNone(crew.orphaned({"report_to": "@coord2"}, set(), listed))
+        self.assertIsNone(crew.orphaned({"name": "worker3"}, set(), listed))
 
 
 class AgentArgv(unittest.TestCase):
@@ -279,8 +308,11 @@ class WindowArgv(unittest.TestCase):
         argv = crew.window_argv(False, ["claude", "-p"], Path("/s/w.log"), Path("/s/w.order.txt"), Path("/w/C#x"),
                                 self.MARK, self.ENV)
         env = self.pairs(argv)
-        self.assertEqual(set(env) - set(crew.KEEP_ENV), set(crew.CLAUDE_SKIP) | {"CREW_WORKER"})
+        self.assertEqual(set(env) - set(crew.KEEP_ENV), set(crew.CLAUDE_ENV) | {"CREW_WORKER"})
         self.assertEqual((env["HOME"], env["CREW_WORKER"]), ("/h", "worker1/t0k"))
+        # `claude -p` stopped worker14's background reviewer 10 minutes after its last turn (Claude Code 2.1.347).
+        self.assertEqual(env["CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS"], str(3 * 60 * 60 * 1000))
+        self.assertGreater(int(env["CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS"]), 60 * 60 * 1000)
         zsh = argv.index("/bin/zsh")
         # The folder is an argument for cd, so tmux never sees it as an option it expands.
         self.assertEqual(argv[zsh + 1:zsh + 7],
@@ -670,13 +702,15 @@ args = sys.argv[1:]
 assert args[-2] == "--", args
 sid, name, prompt = args[args.index("--session-id") + 1], args[args.index("--name") + 1], args[-1]
 os.makedirs(f"{home}/calls", exist_ok=True)
-json.dump({"args": args, "env": sorted(os.environ), "term": os.environ.get("TERM"), "cwd": os.getcwd()},
+json.dump({"args": args, "env": sorted(os.environ), "term": os.environ.get("TERM"), "cwd": os.getcwd(),
+           "ceiling": os.environ.get("CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS")},
           open(f"{home}/calls/claude-{name}.json", "w"))
 open(f"{home}/calls/claude-{name}.pid", "w").write(str(os.getpid()))
 entry = {"harness": "claude", "session": sid, "address": name, "ref": sid[:6], "live": True,
          "leaveFails": "NOLEAVE" in prompt}
 if "Report to:" in prompt:
-    entry.update(reportTo=prompt.rsplit("Report to: ", 1)[1].strip(), reported=True)
+    # agent-mail takes the last Report to line, and the line ends the address (the Worker line may follow).
+    entry.update(reportTo=prompt.rsplit("Report to: ", 1)[1].splitlines()[0].strip(), reported=True)
 os.makedirs(f"{home}/roster", exist_ok=True)
 json.dump(entry, open(f"{home}/roster/{sid}.json", "w"))
 quiet = dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -780,7 +814,7 @@ if checklist != LIST:
 if command == "add":
     print(json.dumps({"id": checklist, "items": [{"id": "item-1", "text": args[3], "done": False}],
                       "audit": [{"action": "added", "itemID": "item-1", "text": args[3]}]}))
-elif command == "check" and os.path.exists(f"{home}/vitals-locked"):
+elif command in ("check", "remove") and os.path.exists(f"{home}/vitals-locked"):
     print("vitals checklist: the list is locked", file=sys.stderr)
     sys.exit(1)
 else:
@@ -793,6 +827,10 @@ home = os.environ["HOME"]
 roster = [json.load(open(p)) for p in sorted(glob.glob(f"{home}/roster/*.json"))]
 if sys.argv[1:] == ["list", "--json"]:
     print(json.dumps(roster))
+elif sys.argv[1:] == ["orchestrator"]:
+    # The chat the dynamic alias @orchestrator names, which a test sets in the file.
+    alias = f"{home}/orchestrator"
+    print(json.dumps({"address": open(alias).read().strip() if os.path.exists(alias) else None}))
 elif sys.argv[1:3] == ["join", "--name"] and len(sys.argv) == 5:
     # agent-mail join --name NAME @address [ref]: names another agy chat, keeping its address as an alias.
     os.makedirs(f"{home}/calls", exist_ok=True)
@@ -870,11 +908,11 @@ class OnTmux(unittest.TestCase):
         return subprocess.run([sys.executable, "-B", str(CREW), *args], input=stdin, capture_output=True, text=True,
                               env=env, timeout=90)
 
-    def crew_in_process(self, *args, replace, code=0):
+    def crew_in_process(self, *args, replace, code=0, env=None, stdin=""):
         """crew run in this process with some of its parts replaced (name -> a function of the original), so a test
         can switch a safeguard off or make a tool fail."""
         out = io.StringIO()
-        with mock.patch.dict(os.environ, self.env, clear=True):
+        with mock.patch.dict(os.environ, env or self.env, clear=True), mock.patch("sys.stdin", io.StringIO(stdin)):
             module = load()
             for name, change in replace.items():
                 setattr(module, name, change(getattr(module, name)))
@@ -966,6 +1004,7 @@ class OnTmux(unittest.TestCase):
             self.assertNotIn(leaked, claude["env"])
         self.assertIn("CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS", claude["env"])
         self.assertIn("CREW_WORKER", claude["env"])
+        self.assertEqual(claude["ceiling"], str(crew.DEFAULTS["claude_bg_wait_ms"]))
         # The pane's TERM is the one tmux gives its panes, not the caller's.
         self.assertEqual(claude["term"], self.tmux("show-options", "-gv", "default-terminal").stdout.strip())
         self.assertNotEqual(claude["term"], "xterm-caller")
@@ -1279,29 +1318,100 @@ class OnTmux(unittest.TestCase):
         # Once the stop is done, the lock is free again.
         self.assertEqual(subprocess.run([sys.executable, "-c", probe, str(self.state / "spawn.lock")]).returncode, 0)
 
-    def test_stop_orphans_takes_the_workers_whose_coordinator_is_gone(self):
-        # The calling chat @coord1 is idle: reachable through its waiter, not live. coord9's chat ended.
+    def test_stop_orphans_takes_only_the_workers_whose_coordinator_left_the_roster(self):
+        # The calling chat @coord1 is idle: reachable through its waiter, not live. coord9 is neither, as a
+        # coordinator over an hour in one tool call is: agent-mail renews a lease only on the chat's own hooks.
         caller = self.home / "roster" / "the-caller.json"
         caller.write_text(json.dumps(dict(json.loads(caller.read_text()), live=False, reachable=True)))
-        (self.home / "roster" / "coord9.json").write_text(json.dumps(
-            {"harness": "claude", "session": "coord9-session", "address": "coord9", "ref": "999999", "live": False,
-             "reachable": False}))
+        coord9 = self.home / "roster" / "coord9.json"
+        coord9.write_text(json.dumps({"harness": "claude", "session": "coord9-session", "address": "coord9",
+                                      "ref": "999999", "live": False, "reachable": False}))
         self.assertEqual(self.start("SLEEP\n"), "worker1")
         self.assertEqual(self.crew("worker", "--dir", str(self.work), "--report-to", "@coord9", stdin="SLEEP\n",
                                    env=self.shell).strip(), "worker2")
-        first, second = self.pid("claude-worker1.pid"), self.pid("claude-worker2.pid")
+        # A plain shell's CREW_REPORT_TO that no chat has: its record names no coordinator by session.
+        self.assertEqual(self.crew("worker", "--dir", str(self.work), stdin="SLEEP\n",
+                                   env=dict(self.shell, CREW_REPORT_TO="@coord5")).strip(), "worker3")
+        first, second, third = (self.pid(f"claude-worker{n}.pid") for n in (1, 2, 3))
         # Without agent-mail's roster no coordinator can be told gone.
         with self.assertRaises(SystemExit) as caught:
             self.crew_in_process("stop", "--orphans", replace={"roster": lambda roster: lambda: None})
         self.assertIn("nothing stopped", str(caught.exception))
         out = self.crew("stop", "--orphans", "--grace", "2", env=self.shell)
+        self.assertIn("crew: no workers whose coordinator is gone", out)
+        self.assertIn("crew: left the workers whose coordinator agent-mail still lists: worker1 (@coord1), "
+                      "worker2 (@coord9)", out)
+        self.assertIn("crew: left the workers whose record names no coordinator's session, so none can be told gone: "
+                      "worker3", out)
+        # agent-mail dropped coord9 (24 hours after its lease ended): now it is provably gone.
+        coord9.unlink()
+        out = self.crew("stop", "--orphans", "--grace", "2", env=self.shell)
         self.assertIn("worker2: stopped", out)
-        self.assertIn("crew: left the workers whose coordinator agent-mail still has: worker1 (@coord1)", out)
         self.assertTrue(self.gone(second))
+        self.assertTrue(self.running(first) and self.running(third))
+        self.assertEqual(sorted(self.ls()), ["worker1", "worker3"])
+        self.crew("stop", "--all", "--any-owner", "--grace", "2")
+
+    def test_an_owner_that_reaches_no_chat_leaves_the_worker_of_a_listed_chat(self):
+        # The reviewer's two cases of 2026-12-15: @twin [ddd444] left the roster, @twin [ccc333] is listed.
+        (self.home / "roster" / "twin.json").write_text(json.dumps(
+            {"harness": "claude", "session": "twin-one", "address": "twin", "ref": "ccc333", "live": True}))
+        self.assertEqual(self.crew("worker", "--dir", str(self.work), stdin="SLEEP\nReport to: @twin [ccc333]\n",
+                                   env=self.shell).strip(), "worker1")
+        first = self.pid("claude-worker1.pid")
+        out = self.crew("stop", "--all", "--owner", "@twin [ddd444]", "--grace", "2", env=self.shell)
+        self.assertIn("crew: no workers of this coordinator", out)
         self.assertTrue(self.running(first))
-        self.assertEqual(sorted(self.ls()), ["worker1"])
-        self.assertIn("crew: no workers whose coordinator is gone", self.crew("stop", "--orphans", env=self.shell))
-        self.crew("stop", "--all", "--grace", "2")
+        # Without agent-mail's roster, CREW_REPORT_TO names no chat that can be told from another: nothing stops.
+        with self.assertRaises(SystemExit) as caught:
+            self.crew_in_process("stop", "--all", "--grace", "2", replace={"roster": lambda roster: lambda: None},
+                                 env=dict(self.shell, CREW_REPORT_TO="@twin [ccc333]"))
+        self.assertEqual(str(caught.exception), "crew: " + crew.NO_ROSTER)
+        self.assertTrue(self.running(first))
+        # --any-owner asks no owner, so it needs no roster.
+        out = self.crew_in_process("stop", "--all", "--any-owner", "--grace", "2",
+                                   replace={"roster": lambda roster: lambda: None}, env=self.shell, code=1)
+        self.assertIn("worker1: stopped", out)
+        self.assertTrue(self.gone(first))
+
+    def test_re_pointing_the_orchestrator_alias_hands_over_no_worker(self):
+        alias = self.home / "orchestrator"
+        alias.write_text("@coord1")
+        self.assertEqual(self.crew("worker", "--dir", str(self.work), stdin="SLEEP\nReport to: @orchestrator\n")
+                         .strip(), "worker1")
+        first = self.pid("claude-worker1.pid")
+        meta = json.loads((self.state / "worker1.json").read_text())
+        self.assertEqual((meta["report_to"], meta["report_to_sessions"], meta.get("report_to_refs")),
+                         ("@orchestrator", ["the-caller"], ["c0ffee"]))
+        # The alias names another chat now: it gets the reports, and the workers stay the first chat's.
+        (self.home / "roster" / "next.json").write_text(json.dumps(
+            {"harness": "claude", "session": "next-chat", "address": "next", "ref": "9e4700", "live": True}))
+        alias.write_text("@next")
+        next_chat = dict(self.env, CLAUDE_CODE_SESSION_ID="next-chat")
+        self.assertIn("crew: no workers of this coordinator", self.crew("stop", "--all", "--grace", "2", env=next_chat))
+        self.assertIn("crew: no workers of this coordinator",
+                      self.crew("stop", "--all", "--owner", "@orchestrator", "--grace", "2", env=self.shell))
+        self.assertTrue(self.running(first))
+        self.assertIn("worker1: stopped", self.crew("stop", "--all", "--grace", "2"))
+
+    def test_a_failed_start_says_which_vitals_line_stayed(self):
+        def refuse(tmux):
+            return lambda *args: (subprocess.CompletedProcess(args, 1, "", "tmux: no room")
+                                  if args[0] == "new-window" else tmux(*args))
+        start = ("worker", "--dir", str(self.work), "--report-to", "@coord1", "--list", self.LIST)
+        (self.home / "vitals-locked").write_text("")
+        with self.assertRaises(SystemExit) as caught:
+            self.crew_in_process(*start, replace={"tmux": refuse}, stdin="x\n")
+        self.assertEqual(str(caught.exception), f"crew: tmux could not start worker1: tmux: no room; its Vitals line "
+                                                f"item-1 stays on {self.LIST}, as vitals checklist remove failed: "
+                                                f"vitals checklist: the list is locked")
+        # A remove that works leaves nothing to say.
+        (self.home / "vitals-locked").unlink()
+        with self.assertRaises(SystemExit) as caught:
+            self.crew_in_process(*start, replace={"tmux": refuse}, stdin="x\n")
+        self.assertEqual(str(caught.exception), "crew: tmux could not start worker1: tmux: no room")
+        self.assertEqual([call[1] for call in self.vitals_calls()], ["show", "add", "remove"] * 2)
+        self.assertEqual(sorted(p.name for p in self.state.iterdir()), ["spawn.lock"])
 
     def test_after_a_take_over_the_successor_owns_the_workers(self):
         self.assertEqual(self.start("SLEEP\n"), "worker1")
