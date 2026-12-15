@@ -8,7 +8,10 @@ description: Use when Alexander types /tgc, asks an agent about memory or what i
 `/tgc` clears what agents leave on the Mac and first rescues what old transcripts still hold. `/tgc 7` takes
 transcripts untouched for 7 days instead of 15. `fleet.py` is in this skill's folder (the base directory Claude Code
 names when the skill loads) and `verify.py` proves it in a throwaway home: run that after changing `fleet.py`, and
-keep [references/fleet.md](references/fleet.md), how the fleet is built and why, in step with it.
+keep [references/fleet.md](references/fleet.md), how the fleet is built and why, in step with it. `tmux_core.py`
+beside them, the chats' tmux server, windows, clean environment and stop, is a byte-identical copy of the crew
+skill's `scripts/tmux_core.py`: change both together and run crew's tests too (`scripts/check_skills.py` of
+ANcpLua/claude-skills fails when they differ).
 
 ## Memory
 
@@ -76,7 +79,9 @@ that an owner's command refills may be cleared once the inventory was shown.
    sessions that showed it. After an xhigh change an independent reviewer of
    another model reads the diff before it lands: on 2026-12-11 such a review found two real holes in a change that
    passed all its tests. The Neon chats only find; tell each one which of its findings goes ahead and that it can
-   end. Then `fleet.py finish RUN --yes` ends the chats, deletes
-   their agy conversations so `/resume` in agy lists Alexander's own again, and moves the run folder to the Trash.
+   end. Then `fleet.py finish RUN --yes` ends the chats and what they left running in the background (every
+   process of a chat carries its mark), deletes their agy conversations so `/resume` in agy lists Alexander's own
+   again, and moves the run folder to the Trash. When a process stays, it names it, exits 1 and keeps the
+   conversations and the run folder, and `finish` again takes up what is left.
    Check the `<N> agy conversations deleted` line it prints (or `agy conversations list`) to confirm none of the
    run's chats remain; how `finish` matches and cleans them is in [references/fleet.md](references/fleet.md).

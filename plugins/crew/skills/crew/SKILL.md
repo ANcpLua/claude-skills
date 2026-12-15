@@ -11,8 +11,10 @@ On the Mac the dotfiles put it on PATH as `crew`, a link to that file in the clo
 `~/RiderProjects/claude-skills` (since 2026-12-15); elsewhere call it by its path. Its tests run from this
 folder with `python3 -B -m unittest discover -s tests -v`: `tests/test_crew.py` against fake agents on a
 private tmux server (the tmux ones need tmux and zsh), and `tests/test_contracts.py` against the tools
-installed on this Mac. The design, its decisions and their dates are in `docs/specs/crew.md` of that
-repository.
+installed on this Mac. The tmux server, the workers' windows, their clean environment and the stop are
+`scripts/tmux_core.py`, which tgc's skill folder carries as a byte-identical copy for its fleet: change both
+together and run tgc's `verify.py` too (the repository's `scripts/check_skills.py` fails when they differ). The
+design, its decisions and their dates are in `docs/specs/crew.md` of that repository.
 
 ## Contracts and canaries
 

@@ -66,3 +66,43 @@ class EveryPluginFolderTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CopiesTests(unittest.TestCase):
+    """A file two skill folders share stays one file: COPIES lists every copy, and they are equal byte for byte."""
+
+    def setUp(self) -> None:
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.copies = {"core.py": ("plugins/a/skills/x/scripts/core.py", "plugins/b/skills/y/core.py")}
+        for path in self.copies["core.py"]:
+            (self.root / path).parent.mkdir(parents=True)
+            (self.root / path).write_bytes(b"one core\n")
+
+    def problems(self) -> list[str]:
+        with mock.patch.object(check_skills, "COPIES", self.copies):
+            return check_skills.copy_problems(self.root)
+
+    def test_equal_copies_pass(self) -> None:
+        self.assertEqual(self.problems(), [])
+
+    def test_a_copy_that_drifted_fails(self) -> None:
+        (self.root / "plugins/b/skills/y/core.py").write_bytes(b"one core\n# edited here only\n")
+        (problem,) = self.problems()
+        self.assertIn("core.py differs between plugins/a/skills/x/scripts/core.py and plugins/b/skills/y/core.py",
+                      problem)
+
+    def test_a_missing_copy_fails(self) -> None:
+        (self.root / "plugins/b/skills/y/core.py").unlink()
+        self.assertEqual(self.problems(), ["plugins/b/skills/y/core.py: missing; core.py is kept as a copy in 2 "
+                                           "skill folders (COPIES)"])
+
+    def test_an_unlisted_copy_fails(self) -> None:
+        (self.root / "plugins/b/skills/z").mkdir(parents=True)
+        (self.root / "plugins/b/skills/z/core.py").write_bytes(b"one core\n")
+        self.assertEqual(self.problems(), ["plugins/b/skills/z/core.py: a copy of core.py that COPIES doesn't list, "
+                                           "so nothing keeps it in step"])
+
+    def test_the_repositorys_copies_are_one_file(self) -> None:
+        self.assertEqual(check_skills.copy_problems(check_skills.ROOT), [])
+        for path in check_skills.COPIES["tmux_core.py"]:
+            self.assertTrue((check_skills.ROOT / path).is_file(), path)

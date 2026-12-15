@@ -546,7 +546,7 @@ class Processes(unittest.TestCase):
                 reads.append(argv)
                 return subprocess.CompletedProcess(argv, 0, first if len(reads) == 1 else later, "")
             return subprocess.CompletedProcess(argv, 0, "  1 0 launchd\n 51 1 /bin/zsh\n 77 51 python3 x.py\n", "")
-        with mock.patch.object(crew, "run", ps):
+        with mock.patch.object(crew.tmux_core, "run", ps):
             take, _, _ = crew.worker_processes(None, [51], None)
         self.assertEqual(take, {51: "Mon Dec 14 10:00:01 2026", 77: "Mon Dec 14 10:00:09 2026"})
         self.assertEqual(len(reads), 2)
@@ -669,6 +669,12 @@ class ScreenTail(unittest.TestCase):
 
 
 class Tools(unittest.TestCase):
+    def test_crew_runs_on_the_tmux_core_of_its_own_folder(self):
+        # tgc's skill folder carries a copy, which scripts/check_skills.py of the repository keeps equal to this one.
+        self.assertEqual(Path(crew.tmux_core.__file__).resolve(), CREW.parent / "tmux_core.py")
+        self.assertIs(crew.SERVER.tmux.__func__, crew.tmux_core.Server.tmux)
+        self.assertEqual((crew.SERVER.name, crew.START), (crew.SOCKET, "crew-start"))
+
     def test_a_missing_tool_is_a_failed_result(self):
         done = crew.run(["crew-no-such-tool-xyz", "list"])
         self.assertEqual(done.returncode, 127)
@@ -956,12 +962,16 @@ class OnTmux(unittest.TestCase):
 
     def crew_in_process(self, *args, replace, code=0, env=None, stdin=""):
         """crew run in this process with some of its parts replaced (name -> a function of the original), so a test
-        can switch a safeguard off or make a tool fail."""
+        can switch a safeguard off or make a tool fail. A name is crew's own, its tmux core's (`tmux_core.NAME`, put
+        back afterwards: every load of crew shares that module) or its tmux server's (`SERVER.tmux`)."""
         out = io.StringIO()
-        with mock.patch.dict(os.environ, env or self.env, clear=True), mock.patch("sys.stdin", io.StringIO(stdin)):
+        with mock.patch.dict(os.environ, env or self.env, clear=True), mock.patch("sys.stdin", io.StringIO(stdin)), \
+                contextlib.ExitStack() as patches:
             module = load()
             for name, change in replace.items():
-                setattr(module, name, change(getattr(module, name)))
+                owner, _, attribute = name.rpartition(".")
+                target = getattr(module, owner) if owner else module
+                patches.enter_context(mock.patch.object(target, attribute, change(getattr(target, attribute))))
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
                 self.assertEqual(module.main(list(args)), code, out.getvalue())
         return out.getvalue()
@@ -1086,7 +1096,8 @@ class OnTmux(unittest.TestCase):
         def marked_server(select):
             return lambda table, marked, roots, own, server: select(table, set(marked) | {server}, roots, own, server)
         out = self.crew_in_process("stop", "worker1", "--grace", "3", replace={
-            "shared_server": lambda shared_server: lambda command, on_its_own: None, "select_processes": marked_server})
+            "tmux_core.shared_server": lambda shared_server: lambda command, on_its_own: None,
+            "tmux_core.select_processes": marked_server})
         self.assertIn("worker1: stopped", out)
         self.assertNotIn("shared with other sessions", out)
         self.assertTrue(self.gone(first))
@@ -1231,7 +1242,7 @@ class OnTmux(unittest.TestCase):
         def refuse(tmux):
             return lambda *args: (subprocess.CompletedProcess(args, 1, "", "tmux: refused")
                                   if args[0] == "kill-window" else tmux(*args))
-        out = self.crew_in_process("stop", "worker1", "--grace", "2", replace={"tmux": refuse}, code=1)
+        out = self.crew_in_process("stop", "worker1", "--grace", "2", replace={"SERVER.tmux": refuse}, code=1)
         self.assertIn("its window stayed: tmux kill-window failed: tmux: refused", out)
         self.assertIn("its files kept", out)
         self.assertIn("worker1: stopped", self.crew("stop", "worker1", "--grace", "2"))
@@ -1472,14 +1483,14 @@ class OnTmux(unittest.TestCase):
         start = ("worker", "--dir", str(self.work), "--report-to", "@coord1", "--list", self.LIST)
         (self.home / "vitals-locked").write_text("")
         with self.assertRaises(SystemExit) as caught:
-            self.crew_in_process(*start, replace={"tmux": refuse}, stdin="x\n")
+            self.crew_in_process(*start, replace={"SERVER.tmux": refuse}, stdin="x\n")
         self.assertEqual(str(caught.exception), f"crew: tmux could not start worker1: tmux: no room; its Vitals line "
                                                 f"item-1 stays on {self.LIST}, as vitals checklist remove failed: "
                                                 f"vitals checklist: the list is locked")
         # A remove that works leaves nothing to say.
         (self.home / "vitals-locked").unlink()
         with self.assertRaises(SystemExit) as caught:
-            self.crew_in_process(*start, replace={"tmux": refuse}, stdin="x\n")
+            self.crew_in_process(*start, replace={"SERVER.tmux": refuse}, stdin="x\n")
         self.assertEqual(str(caught.exception), "crew: tmux could not start worker1: tmux: no room")
         self.assertEqual([call[1] for call in self.vitals_calls()], ["show", "add", "remove"] * 2)
         self.assertEqual(sorted(p.name for p in self.state.iterdir()), ["spawn.lock"])

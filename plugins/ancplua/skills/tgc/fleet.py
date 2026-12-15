@@ -13,7 +13,8 @@
   finish RUN --yes                         end the chats and move RUN's folder to the Trash
 
 Paths follow HOME, so verify.py runs all of it in a temporary home. Standard library only, Python 3.11 or later.
-Pure functions build every command and read every file format; run() and the cmd_* functions hold the effects.
+Pure functions build every command and read every file format; run() and the cmd_* functions hold the effects. The
+chats' tmux server, windows, clean environment and stop are tmux_core.py, which crew's skill folder carries too.
 """
 from __future__ import annotations
 
@@ -22,16 +23,22 @@ import concurrent.futures
 import json
 import os
 import re
-import shlex
 import fcntl
 import shutil
 import sqlite3
 import subprocess
 import sys
 import time
+import uuid
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Callable, Iterable, Mapping, Sequence
+
+HERE = Path(__file__).resolve().parent
+# The tmux core tgc shares with crew, kept as a copy in each skill folder (docs/specs/crew.md, One tmux core).
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+import tmux_core  # noqa: E402
 
 HOME = Path.home()
 PROJECTS = HOME / ".claude" / "projects"
@@ -45,9 +52,18 @@ AGY_HOME = HOME / ".gemini" / "antigravity-cli"
 AGY_SETTINGS = AGY_HOME / "settings.json"
 CHECKOUTS = HOME / "RiderProjects"
 SOCKET = os.environ.get("TGC_TMUX_SOCKET", "tgc")
+# A socket of its own and no config file: Alexander's tmux server and any ~/.tmux.conf stay out of it.
+SERVER = tmux_core.Server(SOCKET, "tgc")
 MODEL, EFFORT = "gemini-4-neon", "xhigh"
-DROPPED_PREFIXES = ("CLAUDE", "ANTIGRAVITY")
-DROPPED_NAMES = ("GEMINI_API_KEY", "GOOGLE_API_KEY", "ANTHROPIC_API_KEY", "TMUX", "TMUX_PANE")
+# Every process of a chat inherits this variable, also one it started in the background, so finish ends them all by
+# it: TGC_CHAT=<run>/<name>/<token>, the token prepare's, in meta.json.
+MARK = "TGC_CHAT"
+TOKEN = re.compile(r"[0-9a-f]{32}")
+# Seconds finish gives a chat's processes to end after its window went, before SIGTERM.
+FINISH_GRACE = 3.0
+# The window's shell line is constant; folder, prompt and agy's arguments reach it as arguments ($1, $2, then agy).
+# The folder is entered with cd, because tmux expands #-sequences in `new-window -c`. With -i the prompt is turn 1.
+RUN_AGY = 'dir=$1 prompt=$2; shift 2; cd -- "$dir" || exit 111; exec "$@" -i "$(<$prompt)"'
 NAME = re.compile(r"[A-Za-z0-9_-]+")
 SESSION_ID = re.compile(r"[0-9A-Fa-f-]{8,64}")  # hex and dashes only, so an id can't walk out of a folder
 RECENT = 3600  # a session touched within the last hour may still be running; prepare leaves it out
@@ -307,40 +323,24 @@ def restart_prompt(prompt: str, work: str, left: Sequence[str]) -> str:
     return f"{head}\n\n{note}\n\n{rest}"
 
 
-def clean_env(env: Mapping[str, str]) -> dict[str, str]:
-    """The caller's environment without its chat identity and API keys: a fleet chat can neither act on the calling
-    chat's messaging channel nor pass for it, and agy stays on the sign-in."""
-    return {k: v for k, v in env.items() if not k.startswith(DROPPED_PREFIXES) and k not in DROPPED_NAMES}
+def agy_argv() -> list[str]:
+    return ["agy", "--dangerously-skip-permissions", "--model", MODEL, "--effort", EFFORT]
 
 
-def tmux(*args: str) -> list[str]:
-    # A socket of its own and no config file: Alexander's tmux server and any ~/.tmux.conf stay out of it.
-    return ["tmux", "-L", SOCKET, "-f", "/dev/null", *args]
+def window_argv(folder: str, prompt: Path, mark: str | None, environ: Mapping[str, str]) -> list[str]:
+    """What a chat's window runs: the core's clean environment (its allowlist, no chat identity, API key, TMUX or
+    other tool's mark) with the chat's own mark, then zsh, which reads ~/.zshenv first, so agy comes from Alexander's
+    PATH. A tmux server started earlier by someone else keeps its own environment; `env -i` leaves it out too."""
+    name, _, value = (mark or "").partition("=")
+    env = tmux_core.clean_env(environ) | ({name: value} if mark else {})
+    return tmux_core.window_argv(env, RUN_AGY, [folder, prompt, *agy_argv()], tool="tgc", role="chat")
 
 
-def window_command(prompt: Path) -> list[str]:
-    # Stripped again inside the window, because a tmux server started earlier by someone else keeps its own
-    # environment. zsh reads ~/.zshenv first, so agy comes from Alexander's PATH.
-    # TMUX goes too: it points at the fleet's server, through which one chat could type into another.
-    script = ("unset -m 'CLAUDE*' 'ANTIGRAVITY*'; unset GEMINI_API_KEY GOOGLE_API_KEY ANTHROPIC_API_KEY TMUX TMUX_PANE; "
-              f"exec agy --dangerously-skip-permissions --model {MODEL} --effort {EFFORT} "
-              f"-i \"$(<{shlex.quote(str(prompt))})\"")
-    return ["/bin/zsh", "-c", script]
-
-
-def open_window(run: str, name: str, folder: str, prompt: Path, session_exists: bool) -> list[str]:
-    # remain-on-exit goes into the same tmux call: set by a second call, a chat that exits at once takes its window
-    # (and a new session) with it before its last screen can be read (tmux 3.8a, 2026-12-11).
-    if session_exists:
-        return tmux("new-window", "-d", "-t", f"={run}:", "-n", name, "-c", folder, *window_command(prompt),
-                    ";", "set-option", "-w", "-t", f"={run}:={name}", "remain-on-exit", "on")
-    return tmux("new-session", "-d", "-s", run, "-n", name, "-c", folder, "-x", "200", "-y", "50",
-                *window_command(prompt), ";", "set-option", "-w", "remain-on-exit", "on",
-                ";", "set-option", "mouse", "on")
-
-
-def restart_window(run: str, name: str, folder: str, prompt: Path) -> list[str]:
-    return tmux("respawn-pane", "-k", "-t", f"={run}:={name}", "-c", folder, *window_command(prompt))
+def chat_mark(run_name: str, item: Mapping) -> str | None:
+    """The chat's process mark, or None for an item prepared before chats had one (or whose token isn't prepare's
+    form)."""
+    token = str(item.get("token") or "")
+    return f"{MARK}={run_name}/{item['name']}/{token}" if TOKEN.fullmatch(token) else None
 
 
 def fold(screen: str) -> list[str]:
@@ -598,19 +598,21 @@ def items(run_name: str) -> list[dict]:
 
 
 def session_exists(run_name: str) -> bool:
-    return run(tmux("has-session", "-t", f"={run_name}"), check=False).returncode == 0
-
-
-def windows(run_name: str) -> list[tuple[str, bool, str]]:
-    out = run(tmux("list-windows", "-t", f"={run_name}", "-F", "#{window_name}\t#{pane_dead}\t#{pane_dead_status}"),
-              check=False).stdout
-    rows = [line.split("\t") for line in out.splitlines() if line]
-    return [(r[0], r[1] == "1", r[2] if len(r) > 2 else "") for r in rows]
+    return SERVER.tmux("has-session", "-t", f"={run_name}").returncode == 0
 
 
 def screen(run_name: str, name: str, lines: int) -> list[str]:
-    raw = run(tmux("capture-pane", "-p", "-J", "-S", f"-{lines}", "-t", f"={run_name}:={name}"), check=False).stdout
-    return fold(raw)
+    return fold(SERVER.tmux("capture-pane", "-p", "-J", "-S", f"-{lines}", "-t", f"={run_name}:={name}").stdout)
+
+
+def with_token(run_name: str, item: dict) -> dict:
+    """item with a token for its chat's mark: one prepare wrote, else a new one, written into its meta.json. The chats
+    can write meta.json, so a name that is no folder of this run gets no token and no file written for it."""
+    if chat_mark(run_name, item) or not NAME.fullmatch(str(item.get("name", ""))):
+        return item
+    item = item | {"token": uuid.uuid4().hex}
+    (run_dir(run_name) / item["name"] / "meta.json").write_text(json.dumps(item, indent=1, ensure_ascii=False))
+    return item
 
 
 def fetch_all() -> list[str]:
@@ -677,7 +679,7 @@ def cmd_prepare(args: argparse.Namespace) -> None:
                                                     report_to=args.report_to, today=today,
                                                     report_file=str(item / "work" / "report.md"), rendered=rendered,
                                                     lines=lines, subagents=subs, tool_results=tool_results))
-        meta = asdict(s) | {"name": name, "workspace": workspace(s.cwd, trusted, str(HOME))}
+        meta = asdict(s) | {"name": name, "workspace": workspace(s.cwd, trusted, str(HOME)), "token": uuid.uuid4().hex}
         (item / "meta.json").write_text(json.dumps(meta, indent=1, ensure_ascii=False))
         print(f"{name:<34} {human(s.size):>9}  {lines} lines rendered, {len(subs)} subagents, "
               f"starts in {meta['workspace']}")
@@ -689,7 +691,7 @@ def cmd_start(args: argparse.Namespace) -> None:
         if not shutil.which(tool):
             sys.exit(f"tgc: {tool} is not on PATH")
     todo = items(args.run)
-    env = clean_env(os.environ)
+    env = tmux_core.tool_env(os.environ)
     usage = usage_left(run(["agy", "usage"], check=False, env=env).stdout)
     print(f"tmux {run(['tmux', '-V'], check=False).stdout.strip()}, {run(['agy', '--version'], check=False, env=env).stdout.strip()}, "
           f"Gemini left: {usage or 'unknown'}")
@@ -697,10 +699,12 @@ def cmd_start(args: argparse.Namespace) -> None:
         print(f"fetch failed, reviewers read the older origin/main: {err}")
     lock = (run_dir(args.run) / ".start.lock").open("w")
     fcntl.flock(lock, fcntl.LOCK_EX)  # a second start at the same moment would open every window twice
-    state = {w: dead for w, dead, _ in windows(args.run)} if session_exists(args.run) else {}
+    state = {w: row["dead"] for w, row in SERVER.windows(args.run).items()}
     for it in todo:
         prompt = run_dir(args.run) / it["name"] / "prompt.md"
         reported = report_path(args.run, it["name"]).exists()
+        it = with_token(args.run, it)
+        mark = chat_mark(args.run, it)
         if it["name"] in state and not state[it["name"]]:
             print(f"{it['name']}: already running")
         elif it["name"] in state and reported:
@@ -712,11 +716,17 @@ def cmd_start(args: argparse.Namespace) -> None:
             left = sorted(p.name + ("/" if p.is_dir() else "") for p in work.iterdir()) if work.is_dir() else []
             again = run_dir(args.run) / it["name"] / "restart.md"
             again.write_text(restart_prompt(prompt.read_text(), str(work), left))
-            run(restart_window(args.run, it["name"], it["workspace"], again), env=env)
+            done = SERVER.tmux("respawn-pane", "-k", "-t", f"={args.run}:={it['name']}",
+                               *window_argv(it["workspace"], again, mark, os.environ))
+            if done.returncode:
+                sys.exit(f"tgc: tmux could not restart {it['name']}: {tmux_core.failure(done)}")
             print(f"{it['name']}: restarted, it had ended without a report")
         else:
-            run(open_window(args.run, it["name"], it["workspace"], prompt, session_exists(args.run)), env=env)
+            done = SERVER.open_window(args.run, it["name"], window_argv(it["workspace"], prompt, mark, os.environ))
+            if done.returncode:
+                sys.exit(f"tgc: tmux could not start {it['name']}: {tmux_core.failure(done)}")
             print(f"{it['name']}: started in {it['workspace']}")
+    SERVER.tmux("set-option", "-t", f"={args.run}", "mouse", "on")
     print(f"watch: tmux -L {SOCKET} attach -t {args.run}   (Ctrl-b w lists the chats, Ctrl-b d leaves)")
 
 
@@ -724,11 +734,11 @@ def cmd_peek(args: argparse.Namespace) -> None:
     run_dir(args.run)
     if not session_exists(args.run):
         sys.exit(f"tgc: no tmux session {args.run} on socket {SOCKET}")
-    for name, dead, status in windows(args.run):
+    for name, row in SERVER.windows(args.run).items():
         if args.name and name != args.name:
             continue
         lines = screen(args.run, name, args.lines)
-        state = f"exited {status}" if dead else "running"
+        state = f"exited {row['status']}" if row["dead"] else "running"
         if args.brief:
             print(f"{name:<34} {state:<10} {activity(lines)}")
         else:
@@ -841,17 +851,40 @@ def cmd_finish(args: argparse.Namespace) -> None:
         sys.exit("tgc: finish ends the chats, deletes their agy conversations and moves the run folder to the Trash; "
                  "pass --yes")
     folder = run_dir(args.run)
-    names = [json.loads(m.read_text())["name"] for m in folder.glob("*/meta.json")] if folder.is_dir() else []
+    chats = {it["name"]: it for it in (json.loads(m.read_text()) for m in folder.glob("*/meta.json"))} \
+        if folder.is_dir() else {}
+    names = list(chats)
+    # Each chat's window goes at once, as kill-session did, and then every process that carries its mark, so what a
+    # chat left running in the background ends too. A chat whose session already ended is looked for by its mark.
+    wins = {n: w for n, w in SERVER.windows(args.run).items() if n != SERVER.start}
+    stayed = []
+    for name in [*wins, *(n for n in chats if n not in wins)]:
+        mark = chat_mark(args.run, chats[name]) if name in chats else None
+        if name not in wins and not mark:
+            continue
+        ended = SERVER.end_window(args.run, name, mark, grace=FINISH_GRACE, interrupt=False)
+        if ended.notes:
+            print(f"{name}: " + "; ".join(ended.notes))
+        if ended.failed:
+            stayed.append(name)
+    if stayed:
+        # The run folder keeps the marks and the conversations stay, so finish again takes up what is left.
+        sys.exit(f"tgc: {', '.join(stayed)} not fully ended, see above; the agy conversations and {folder} stay, and "
+                 f"`fleet.py finish {args.run} --yes` tries again")
     if session_exists(args.run):
-        run(tmux("kill-session", "-t", f"={args.run}"), check=False)
+        SERVER.tmux("kill-session", "-t", f"={args.run}")
+    if wins:
         print(f"tmux session {args.run} ended")
+    # tmux leaves an ended server's socket file behind; with no session left the server ends.
+    if not SERVER.tmux("list-sessions").stdout.strip() and SERVER.remove_dead_socket(wait=2.0):
+        print(f"{SERVER.socket_path} removed, its tmux server had ended")
     # So /resume in agy lists Alexander's own conversations. agy 1.5.28 leaves the conversation's brain folder behind
     # (2026-12-11), so that goes to the Trash too.
     ids = fleet_conversations(args.run, names)
     if ids:
         try:
             done = subprocess.run(["agy", "conversations", "clean", "--yes", *ids], capture_output=True, text=True,
-                                  env=clean_env(os.environ), timeout=120)
+                                  env=tmux_core.tool_env(os.environ), timeout=120)
         except subprocess.TimeoutExpired:
             done = None
         if done is None or done.returncode != 0:

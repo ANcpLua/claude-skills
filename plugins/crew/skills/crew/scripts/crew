@@ -32,8 +32,6 @@ import os
 import re
 import shlex
 import shutil
-import signal
-import socket
 import subprocess
 import sys
 import time
@@ -41,35 +39,41 @@ import uuid
 from pathlib import Path
 from typing import NamedTuple
 
+SELF = Path(__file__).resolve()
+# The tmux core crew shares with tgc's fleet, kept as a copy in each skill folder (tmux_core.py, docs/specs/crew.md).
+if str(SELF.parent) not in sys.path:
+    sys.path.insert(0, str(SELF.parent))
+import tmux_core  # noqa: E402
+from tmux_core import (KEEP_ENV, ENTER, SHARED, clean_env, tool_env, run, failure, socket_answers,  # noqa: E402,F401
+                       descendants, parents, ancestors, start_times, programs, shared_server, commands, marked_in_ps,
+                       select_processes, worker_processes, still_running, wait_gone)
+
 HOME = Path.home()
 STATE = HOME / ".local" / "state" / "crew"
 TRASH = HOME / ".Trash"
 AGY_BRAIN = HOME / ".gemini" / "antigravity-cli" / "brain"
 SOCKET = os.environ.get("CREW_SOCKET", "crew")  # a test runs its own server; everything else uses crew
 SESSION = "crew"
-SELF = Path(__file__).resolve()
+SERVER = tmux_core.Server(SOCKET, "crew")
 
-# Every default crew's behaviour depends on, in one place. Model, effort and grace shape a worker and have flags;
-# the rest keep crew from waiting forever on a tool or are fixed when the tmux server starts, so they have none.
-DEFAULTS = {
+# Every default crew's behaviour depends on, in one place, with the tmux core's (tool_timeout, signal_wait,
+# window). Model, effort and grace shape a worker and have flags; the rest keep crew from waiting forever on a tool or
+# are fixed when the tmux server starts, so they have none.
+DEFAULTS = tmux_core.DEFAULTS | {
     "claude_model": "opus",
     "neon_model": "gemini-4-neon",
     "neon_effort": "xhigh",
     "grace": 10.0,  # seconds `stop` waits after the interrupt, and again for the processes after the window ends
-    "signal_wait": 3.0,  # seconds `stop` waits after SIGTERM, and again after SIGKILL
-    "tool_timeout": 60.0,  # seconds a call of tmux, ps or agent-mail may take
     "agy_clean_timeout": 120.0,  # seconds `agy conversations clean` may take
     "neon_name_wait": 60.0,  # seconds `crew worker --neon` waits for agy to name the conversation and agent-mail to list it
     # How long `claude -p` waits for a Claude worker's own background tasks (a reviewer subagent, a CI watch, a gate
     # in a heavy slot) after its last turn before it stops them, report unsent. Above an hour, which a gate with its
     # CI run can take; finite, so a hung task doesn't hold a worker that nobody stops forever.
     "claude_bg_wait_ms": 3 * 60 * 60 * 1000,
-    "window": ("200", "50"),  # columns and rows of the workers' windows, set when crew's tmux server starts
 }
 
-# The only variables a worker takes from the caller: it runs on the sign-in under its own identity, never the
-# caller's. TERM comes from tmux (ENTER); crew adds the mark and, for Claude, CLAUDE_ENV.
-KEEP_ENV = ("HOME", "USER", "LOGNAME", "SHELL", "LANG", "PATH", "TMPDIR")
+# A worker takes only the core's KEEP_ENV from the caller and TERM from tmux (ENTER); crew adds the mark and, for
+# Claude, CLAUDE_ENV.
 # Without it a Claude worker stops at an `rm` over a variable or glob. Passed explicitly, so the launch path doesn't
 # matter: `env -i` with `sh -c` drops it, with `zsh -c` ~/.zshenv sets it again (docs/specs/crew.md, Lifecycle).
 CLAUDE_SKIP = {"CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS": "1"}
@@ -79,10 +83,8 @@ CLAUDE_ENV = CLAUDE_SKIP | {"CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS": str(DEFAULTS
 # own, so `crew stop` finds them all by it. The value carries a random token, which crew puts on no command line
 # that lasts: only the short-lived tmux client and the window's first command, which execs zsh, see it.
 MARK = "CREW_WORKER"
-# The session's first window, which runs `true` and carries no mark. On macOS the tmux server keeps the command
-# line of the client that started it for its whole life, and `crew stop` reads command lines for the mark, so no
-# worker's command may start the server.
-START = "crew-start"
+# The session's first window, which carries no mark (Server.open_window in tmux_core.py).
+START = SERVER.start
 
 # A copy of agent-mail's own pattern for a work order's line, WORK_ORDER in agent-messaging's mail_addressing.py,
 # so crew adds a line exactly when agent-mail would find none; agent-mail takes the last one. test_crew.py compares
@@ -102,9 +104,6 @@ UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}
 # Model and effort go to tmux as arguments; one ending in ';' would split tmux's command.
 FLAG_VALUE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]*")
 
-# The window starts with sh, which reads the TERM tmux gave the pane before `env -i` clears everything else: the
-# caller's TERM names the caller's terminal, not tmux's.
-ENTER = 'exec /usr/bin/env -i "TERM=$TERM" "$@"'
 # The window's shell line is constant; every value reaches it as an argument, so nothing is quoted by hand.
 # The folder is entered with cd, because tmux expands #-sequences in `new-window -c`.
 # zsh `$(<file)` reads the order; the agent's output also goes to the log; the window keeps the agent's status.
@@ -117,30 +116,6 @@ RUN_CLAUDE = ('log=$1 order=$2 dir=$3; shift 3; cd -- "$dir" || exit 111; '
 RUN_NEON = ('log=$1 order=$2 dir=$3 py=$4 crew=$5; shift 5; cd -- "$dir" || exit 111; '
             '"$@" "-p=$(<$order)" 2>&1 | tee "$log" | { "$py" "$crew" _render; cat >/dev/null; }; '
             'exit $pipestatus[1]')
-
-# Shared servers and per-user daemons: a worker that starts one first passes its mark on to it, but it outlives
-# the worker to serve every later session, and ending it would break their builds or connections. Each is
-# (what it is, its program's file name, a pattern its arguments match or None, whether it counts only when it runs
-# on its own), matched on the program and not on the whole command line, because an agent's command line carries
-# its order. Running on its own means that its parent is none of the worker's processes (launchd, or a subreaper on
-# Linux) and that it was not one of the window's processes: below the worker the same command line is a tmux
-# client or the worker's own ssh.
-SHARED = (
-    # A tmux server keeps the command line of the client that started it: tmux's setproctitle only sets the short
-    # process name on Linux (prctl) and nothing on macOS (docs/specs/crew.md, Fourth review).
-    ("tmux server", r"tmux", None, True),
-    ("Roslyn compiler server", r"VBCSCompiler", None, False),
-    ("Roslyn compiler server", r"dotnet", r"(?:^|[\s/])VBCSCompiler\.dll(?:\s|$)", False),
-    ("MSBuild node", r"MSBuild|dotnet", r"(?:^|\s)[/-]nodemode:", False),
-    ("Razor compiler server", r"dotnet", r"(?:^|[\s/])rzc\.dll(?:\s|$)", False),
-    ("Gradle daemon", r"java", r"\bGradleDaemon\b", False),
-    ("Kotlin daemon", r"java", r"\bKotlinCompileDaemon\b", False),
-    ("gpg-agent", r"gpg-agent|keyboxd|scdaemon|dirmngr", None, False),
-    ("ssh-agent", r"ssh-agent", None, False),
-    ("ssh connection master", r"ssh:?", r"\[mux\]|Control(?:Master|Persist)|(?:^|\s)-M(?:\s|$)", True),
-    ("git fsmonitor daemon", r"git", r"^fsmonitor--daemon(?:\s|$)", False),
-)
-
 
 # --- pure parts ------------------------------------------------------------------------------------------------
 
@@ -364,29 +339,16 @@ def agent_argv(neon: bool, model: str | None, effort: str | None, session_id: st
     return argv + ["-p"]
 
 
-def clean_env(environ) -> dict[str, str]:
-    return {k: environ[k] for k in KEEP_ENV if environ.get(k)}
-
-
-def tool_env(environ) -> dict[str, str]:
-    """The environment of the tools crew calls (tmux, agent-mail, agy): the clean one with the caller's TERM."""
-    return clean_env(environ) | {"TERM": environ.get("TERM") or "xterm-256color"}
-
-
 def window_argv(neon: bool, agent: list[str], log: Path, order: Path, folder: Path, mark: str, environ,
                 python: str = sys.executable, crew: Path = SELF) -> list[str]:
     """What the tmux window runs: tmux's TERM and a clean environment, zsh (which reads ~/.zshenv), the agent, its
     log."""
     name, _, value = mark.partition("=")
     env = clean_env(environ) | ({} if neon else CLAUDE_ENV) | {name: value}
-    head = ["/bin/sh", "-c", ENTER, "crew-env", *[f"{k}={v}" for k, v in env.items()], "/bin/zsh", "-c"]
     if neon:
-        argv = [*head, RUN_NEON, "crew-worker", str(log), str(order), str(folder), python, str(crew), *agent]
-    else:
-        argv = [*head, RUN_CLAUDE, "crew-worker", str(log), str(order), str(folder), *agent]
-    if split := [a for a in argv if a.endswith(";")]:
-        raise SystemExit(f"crew: {split[0]!r} ends in ';', which would split tmux's command")
-    return argv
+        return tmux_core.window_argv(env, RUN_NEON, [log, order, folder, python, crew, *agent], tool="crew",
+                                     role="worker")
+    return tmux_core.window_argv(env, RUN_CLAUDE, [log, order, folder, *agent], tool="crew", role="worker")
 
 
 def worker_numbers(names) -> set[int]:
@@ -508,120 +470,6 @@ def stale_entries(roster: list[dict], workers: dict[tuple[str, str], str], runni
     return found
 
 
-def descendants(ps_lines, roots) -> set[int]:
-    """roots and every process below them, from `ps -A -o pid=,ppid=` lines."""
-    children: dict[int, list[int]] = {}
-    for line in ps_lines:
-        parts = line.split()
-        if len(parts) >= 2 and parts[0].isdigit() and parts[1].isdigit():
-            children.setdefault(int(parts[1]), []).append(int(parts[0]))
-    found, todo = set(), list(roots)
-    while todo:
-        pid = todo.pop()
-        if pid not in found:
-            found.add(pid)
-            todo.extend(children.get(pid, []))
-    return found
-
-
-def parents(ps_lines) -> dict[int, int]:
-    """pid -> parent pid, from `ps -A -o pid=,ppid=` lines."""
-    found = {}
-    for line in ps_lines:
-        parts = line.split()
-        if len(parts) >= 2 and parts[0].isdigit() and parts[1].isdigit():
-            found[int(parts[0])] = int(parts[1])
-    return found
-
-
-def ancestors(ps_lines, pid: int) -> set[int]:
-    """pid and every process above it, from `ps -A -o pid=,ppid=` lines."""
-    parent = parents(ps_lines)
-    found = set()
-    while pid > 1 and pid not in found:
-        found.add(pid)
-        pid = parent.get(pid, 0)
-    return found
-
-
-def start_times(ps_lines) -> dict[int, str]:
-    """pid -> start time, from `ps -A -o pid=,lstart=` lines. A pid with the same start time is the same process."""
-    found = {}
-    for line in ps_lines:
-        pid, _, start = line.strip().partition(" ")
-        if pid.isdigit() and start.strip():
-            found[int(pid)] = " ".join(start.split())
-    return found
-
-
-def programs(command: str) -> list[tuple[str, str]]:
-    """(program file name, its arguments) for a command line: by its first word and, when the words before its
-    first option are one existing file whose path has spaces (/Applications/Android Studio.app/.../java), by that."""
-    words = command.split()
-    found = [(Path(words[0]).name, " ".join(words[1:]))] if words else []
-    head, dash, tail = command.partition(" -")
-    if dash and " " in head.strip() and os.path.isfile(head.strip()):
-        found.append((Path(head.strip()).name, "-" + tail))
-    return found
-
-
-def shared_server(command: str, on_its_own: bool) -> str | None:
-    """What a shared server or daemon is (SHARED), by its command line and whether it runs on its own, or None.
-    crew stop leaves these, and everything below them, running, and names them."""
-    for program, arguments in programs(command):
-        for label, name, pattern, alone in SHARED:
-            if (re.fullmatch(name, program) and (pattern is None or re.search(pattern, arguments))
-                    and (on_its_own or not alone)):
-                return label
-    return None
-
-
-def commands(ps_lines) -> dict[int, str]:
-    """pid -> command line, from `ps -A -o pid=,ppid=,command=` lines."""
-    found = {}
-    for line in ps_lines:
-        parts = line.split(None, 2)
-        if len(parts) == 3 and parts[0].isdigit():
-            found[int(parts[0])] = parts[2]
-    return found
-
-
-def marked_in_ps(ps_lines, mark: str) -> set[int]:
-    """The pids whose `ps -E -ww -o pid=,command=` line (macOS: the command, then the environment) holds mark."""
-    pattern = re.compile(r"(?:^|\s)" + re.escape(mark) + r"(?:\s|$)")
-    found = set()
-    for line in ps_lines:
-        pid, _, rest = line.strip().partition(" ")
-        if pid.isdigit() and pattern.search(rest):
-            found.add(int(pid))
-    return found
-
-
-def select_processes(table, marked, roots, own, server: int | None) -> tuple[set[int], dict[int, str], set[int]]:
-    """(the pids to end, pid -> shared server left running, the pids left in doubt), from `ps -A -o
-    pid=,ppid=,command=` lines: the marked processes, the window's (roots) and every process below one, except
-    crew's tmux server, crew itself and its callers, and shared servers with what runs below them. The tmux server
-    is the parent of every worker's window, so it is no worker's process, whatever its command line or environment
-    carries."""
-    marked, roots = set(marked) - {server}, set(roots) - {server}
-    candidates = descendants(table, marked | roots) - set(own) - {server}
-    names, parent = commands(table), parents(table)
-    # The window's processes: roots are the window's processes as they were before the interrupt, so one of them
-    # that runs under launchd now lost its parent in the stop and was started by the worker in the window.
-    window = descendants(table, roots)
-    shared = {}
-    for pid in candidates:
-        on_its_own = parent.get(pid) not in candidates and pid not in window
-        if label := shared_server(names.get(pid, ""), on_its_own):
-            shared[pid] = label
-    take = candidates - descendants(table, shared)
-    if "tmux server" not in shared.values():
-        return take, shared, set()
-    # A tmux server hands the environment of the client that started it to every session it runs later, other
-    # agents' too, so outside the window's own processes the mark no longer tells whose a process is.
-    return take & window, shared, take - window
-
-
 def screen_tail(lines: list[str], n: int) -> list[str]:
     """The last n lines of a captured screen without the empty rows below the output: tmux writes its
     "Pane is dead" line on the pane's last row, after the empty rest of the screen."""
@@ -675,63 +523,12 @@ def render(lines, out) -> None:
 
 # --- the tools crew stands on ------------------------------------------------------------------------------------
 
-def run(argv: list[str], *, env: dict[str, str] | None = None,
-        timeout: float = DEFAULTS["tool_timeout"]) -> subprocess.CompletedProcess:
-    """A command's result; a tool that is missing or hangs is a failed result, not an exception."""
-    try:
-        return subprocess.run(argv, capture_output=True, text=True, env=env, timeout=timeout)
-    except OSError as error:
-        return subprocess.CompletedProcess(argv, 127, "", f"{argv[0]}: {error}")
-    except subprocess.TimeoutExpired:
-        return subprocess.CompletedProcess(argv, 124, "", f"{argv[0]}: no answer in {timeout:g} s")
-
-
-def failure(done: subprocess.CompletedProcess) -> str:
-    return " ".join((done.stderr or done.stdout or f"exit {done.returncode}").split())[:200]
-
-
 def tmux(*args: str) -> subprocess.CompletedProcess:
-    # Its own socket and no config file, so Alexander's tmux server stays out of it.
-    return run(["tmux", "-L", SOCKET, "-f", "/dev/null", *args], env=tool_env(os.environ))
-
-
-def server_pid() -> int | None:
-    """The pid of crew's tmux server, or None when none runs."""
-    done = tmux("display-message", "-p", "-t", f"={SESSION}", "#{pid}")
-    value = done.stdout.strip()
-    return int(value) if done.returncode == 0 and value.isdigit() else None
-
-
-def socket_path() -> Path:
-    # crew runs tmux without TMUX_TMPDIR (clean_env), so the server's socket is in tmux's default folder.
-    return Path("/tmp") / f"tmux-{os.getuid()}" / SOCKET
-
-
-def socket_answers(path: Path) -> bool:
-    """Whether a server listens on the socket file. Only a refused connection counts as none."""
-    probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    try:
-        probe.connect(str(path))
-        return True
-    except ConnectionRefusedError:
-        return False
-    except OSError:
-        return True
-    finally:
-        probe.close()
+    return SERVER.tmux(*args)
 
 
 def windows() -> dict[str, dict]:
-    done = tmux("list-windows", "-t", f"={SESSION}", "-F",
-                "#{window_name}\t#{pane_dead}\t#{pane_dead_status}\t#{pane_pid}")
-    if done.returncode in (124, 127):  # tmux missing or hanging is no empty server
-        raise SystemExit(f"crew: {failure(done)}")
-    rows = {}
-    if done.returncode == 0:
-        for line in done.stdout.splitlines():
-            name, dead, status, pid = (line.split("\t") + ["", "", "", ""])[:4]
-            rows[name] = {"dead": dead == "1", "status": status, "pid": int(pid) if pid.isdigit() else None}
-    return rows
+    return SERVER.windows(SESSION)
 
 
 def roster() -> list[dict] | None:
@@ -841,47 +638,6 @@ def processes() -> list[str]:
     return run(["ps", "-A", "-o", "pid=,ppid="]).stdout.splitlines()
 
 
-def worker_processes(mark: str | None, roots=(), server: int | None = None) \
-        -> tuple[dict[int, str], dict[int, str], dict[int, str]]:
-    """(pid -> start time, pid -> shared server left running, pid -> command left in doubt): every process whose
-    environment holds mark, roots, and every process below one, as select_processes sorts them. macOS's ps shows no
-    environment for Apple's own programs (/bin/sleep, /bin/zsh), so those count through their parent or the
-    window's processes; one whose parent ended before the stop goes unseen."""
-    starts = start_times(run(["ps", "-A", "-o", "pid=,lstart="]).stdout.splitlines())
-    hits: set[int] = set()
-    if mark and Path("/proc/self/environ").exists():
-        want = mark.encode()
-        for folder in Path("/proc").iterdir():
-            if folder.name.isdigit():
-                try:
-                    if want in (folder / "environ").read_bytes().split(b"\0"):
-                        hits.add(int(folder.name))
-                except OSError:
-                    pass
-    elif mark:
-        hits |= marked_in_ps(run(["ps", "-A", "-E", "-ww", "-o", "pid=,command="]).stdout.splitlines(), mark)
-    table = run(["ps", "-A", "-ww", "-o", "pid=,ppid=,command="]).stdout.splitlines()
-    take, shared, doubt = select_processes(table, hits, roots, ancestors(table, os.getpid()), server)
-    if take - set(starts):
-        # Started after the first read of start times: a second read, after the table, names them too.
-        starts = start_times(run(["ps", "-A", "-o", "pid=,lstart="]).stdout.splitlines()) | starts
-    names = commands(table)
-    return {pid: starts[pid] for pid in take if pid in starts}, shared, {pid: names.get(pid, "?") for pid in doubt}
-
-
-def still_running(procs: dict[int, str]) -> dict[int, str]:
-    """The processes of procs that run on: same pid, same start time, so a reused pid is never taken for one."""
-    now = start_times(run(["ps", "-A", "-o", "pid=,lstart="]).stdout.splitlines())
-    return {pid: start for pid, start in procs.items() if now.get(pid) == start}
-
-
-def wait_gone(procs: dict[int, str], seconds: float) -> dict[int, str]:
-    end = time.monotonic() + seconds
-    while (left := still_running(procs)) and time.monotonic() < end:
-        time.sleep(0.3)
-    return left
-
-
 def to_trash(path: Path, label: str) -> str | None:
     """Move path to the Trash; the reason it stayed, or None."""
     stamp = time.strftime("%Y%m%d-%H%M%S")
@@ -977,19 +733,7 @@ def cmd_worker(args) -> int:
             "started": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
             "vitals": {"list": args.list, "item": item} if item else None,
         }, indent=1) + "\n")
-        # remain-on-exit in the same call: set by a second call, a window whose command exits at once is gone
-        # before its last screen can be read. The server starts with START, which keeps the session until the
-        # worker's window exists, so no worker's command line becomes the server's (START).
-        def keep(window):
-            return ";", "set-option", "-w", "-t", f"={SESSION}:={window}", "remain-on-exit", "on"
-        started = tmux("has-session", "-t", f"={SESSION}").returncode != 0
-        if started:
-            width, height = DEFAULTS["window"]
-            done = tmux("new-session", "-d", "-s", SESSION, "-n", START, "-x", width, "-y", height, "true", *keep(START))
-        if not started or done.returncode == 0:
-            done = tmux("new-window", "-d", "-t", f"={SESSION}:", "-n", name, *command, *keep(name))
-        if started:
-            tmux("kill-window", "-t", f"={SESSION}:={START}")
+        done = SERVER.open_window(SESSION, name, command)
         if done.returncode:
             for path in (meta, order_file):
                 path.unlink(missing_ok=True)
@@ -1054,7 +798,7 @@ def leftovers(wins: dict[str, dict], mail: list[dict] | None, known: dict[str, d
     folder, files of workers without a window, and agent-mail entries of crew's workers marked live with no process
     behind them. Only listed; `crew ls` removes nothing."""
     files = state_files()
-    found = dead_sockets(socket_answers_in(socket_path().parent)) + stale_files(files, wins)
+    found = dead_sockets(socket_answers_in(SERVER.socket_path.parent)) + stale_files(files, wins)
     if mail:
         workers = {(m.get("harness"), session): n for n, m in known.items() if (session := session_of(m))}
         running = {n for n, w in wins.items() if not w["dead"]}
@@ -1102,67 +846,11 @@ def cmd_peek(args) -> int:
 def stop_one(name: str, meta: dict, grace: float, mail: list[dict] | None, forget: bool = False) -> bool:
     """Dispose of one worker and print what happened; False when something stayed behind: its window, a process,
     the agent-mail sign-out, the agy conversation or a file. Its files stay then too, unless forget."""
-    harness, notes, failed = meta.get("harness"), [], False
-    win = windows().get(name)  # read again: an earlier stop of --all may have taken a while
+    harness = meta.get("harness")
     mark = f"{MARK}={name}/{meta['token']}" if meta.get("token") else None
-    server = server_pid()
-    # The window's processes, taken before the interrupt while the window still holds them, count with the marked
-    # ones: ps shows no environment for Apple's programs on macOS (the window's zsh, tee), and a worker without a
-    # mark (another launcher's, or an older record) has nothing else to follow them by.
-    pane = win["pid"] if win and not win["dead"] and win["pid"] else None
-    tree, _, _ = worker_processes(None, [pane], server) if pane else ({}, {}, {})
     # What an earlier stop left running, with its start time, so a second stop finds it also without a mark.
     earlier = {int(pid): start for pid, start in (meta.get("left") or {}).items() if str(pid).isdigit()}
-    tree |= earlier
-    if win is not None:
-        if not win["dead"]:
-            # Gently first, so heavy slots, child processes and the agent's own end hooks get their turn. A pane
-            # someone scrolled is in copy mode, where Ctrl-c only leaves that mode.
-            tmux("send-keys", "-t", f"={SESSION}:={name}", "-X", "cancel")
-            tmux("send-keys", "-t", f"={SESSION}:={name}", "C-c")
-            end = time.monotonic() + grace
-            while time.monotonic() < end and not windows().get(name, {"dead": True})["dead"]:
-                time.sleep(0.3)
-        killed = tmux("kill-window", "-t", f"={SESSION}:={name}")
-        if killed.returncode and name in windows():
-            failed = True
-            notes.append(f"its window stayed: tmux kill-window failed: {failure(killed)}")
-    left: dict[int, str] = {}
-    spared: dict[int, str] = {}
-    doubt: dict[int, str] = {}
-    # Two rounds end the processes: the second catches one a marked process started while the first was being
-    # ended. A third only looks, for one started during the second; what it finds still runs, and the stop fails.
-    for rounds in range(3):
-        roots = list(still_running(tree))
-        found, shared, unsure = worker_processes(mark, roots, server) if mark or roots else ({}, {}, {})
-        spared |= shared
-        doubt |= unsure
-        if rounds == 2:
-            left |= wait_gone(found, DEFAULTS["signal_wait"])
-            break
-        procs = wait_gone(found, grace if rounds == 0 else 0)
-        for sig in (signal.SIGTERM, signal.SIGKILL):
-            for pid in still_running(procs):
-                try:
-                    os.kill(pid, sig)
-                except OSError as error:
-                    notes.append(f"{sig.name} to {pid}: {error.strerror}")
-            procs = wait_gone(procs, DEFAULTS["signal_wait"])
-        left |= procs
-    if spared:
-        notes.append("left running, shared with other sessions: "
-                     + ", ".join(f"{label} {pid}" for pid, label in sorted(spared.items())))
-    if doubt:
-        failed = True
-        notes.append("left running, as they carry its mark but may be other sessions' (a tmux server it started "
-                     "passes the mark on): " + ", ".join(f"{pid} {' '.join(command.split())[:60]}"
-                                                       for pid, command in sorted(doubt.items())))
-    if left:
-        failed = True
-        notes.append(f"processes {sorted(left)} still run")
-    if not mark:
-        notes.append("no process mark; followed its window's processes" if pane or earlier else
-                     "no process mark and no running window; no process was looked for")
+    left, notes, failed = SERVER.end_window(SESSION, name, mark, grace=grace, earlier=earlier)
     session = session_of(meta)
     entry = roster_entry(mail or [], harness, session)
     if harness == "agy" and not session:
@@ -1345,11 +1033,7 @@ def cmd_stop(args) -> int:
         with spawn_lock():
             # Under the lock no worker starts meanwhile, so a START window is one a failed start left behind.
             tmux("kill-window", "-t", f"={SESSION}:={START}")
-            # tmux leaves an ended server's socket file behind (docs/specs/crew.md, Built to last). A refused
-            # connection means no server uses the file.
-            path = socket_path()
-            if path.is_socket() and not socket_answers(path):
-                path.unlink()
+            SERVER.remove_dead_socket()
     if not names:
         print("crew: no workers" + (" of this coordinator" if args.all and others else
                                     " whose coordinator is gone" if args.orphans else ""))

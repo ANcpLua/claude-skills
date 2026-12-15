@@ -38,7 +38,9 @@ better than you found them.
   mails a Claude Code session with `Report to:`).
 - A skill folder is self-contained: `SKILL.md`, its references, examples and scripts, and the
   verifier that proves them. It works as an ordinary directory copy, with no other files from this
-  repository.
+  repository. A file two skill folders share is therefore a byte-identical copy in each, listed in `COPIES` of
+  `scripts/check_skills.py`, which fails when the copies differ (since 2026-12-15 `tmux_core.py` of crew and
+  tgc, `docs/specs/crew.md`, One tmux core).
 - Before merging, run `python3 scripts/check_skills.py`, `claude plugin validate .`,
   `claude plugin validate plugins/ancplua` and `claude plugin validate plugins/crew`. CI runs the first one and every skill verifier. Then
   test the working tree with `claude --plugin-dir plugins/ancplua` on a prompt that should load the

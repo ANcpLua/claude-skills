@@ -196,9 +196,10 @@ which tests exist), so a change upstream shows up as a red check instead of a si
 - `crew` reads other tools only through their command lines (`agent-mail`, `vitals checklist`, `tmux`,
   `agy`, `claude`), never through their databases or private files, so their internals can change.
 - No model, effort, timeout or window size is fixed in behaviour: each is a default in `DEFAULTS` of
-  `scripts/crew`. Model, effort and `stop`'s grace shape a worker and have flags; the timeouts of the tools
-  crew calls, the waits after SIGTERM and SIGKILL, and the window size, which tmux takes once when its
-  server starts, keep crew itself working and have none. Dates and versions live in the docs only; a
+  `scripts/crew`, which since 2026-12-15 takes in the tmux core's (`DEFAULTS` of `scripts/tmux_core.py`: the
+  tool timeout, the waits after SIGTERM and SIGKILL, the window size). Model, effort and `stop`'s grace shape a
+  worker and have flags; the timeouts of the tools crew calls, the waits after SIGTERM and SIGKILL, and the
+  window size, which tmux takes once when its server starts, keep crew itself working and have none. Dates and versions live in the docs only; a
   comment in the code points here.
 - The plugin measures itself: its references are in `doc-reads`' scope, its skill has cases in
   `scripts/trigger_test.py`, and its verifier runs in CI when its folder changes and every Monday.
@@ -225,7 +226,7 @@ not from prose about them. Every change to `scripts/crew` aims at this shape:
 | A Neon's name in agent-mail | dotfiles `a4c3f69`: `agent-mail join --name NAME @address` names another agy chat; agy 1.5.30 has no `--name` | dotfiles tests; crew's contract and `crew worker --neon` test | done: `crew worker --neon` calls it once agy names the conversation; `neon-<folder>-<hash>` stays an alias |
 | Vitals checklists | vitals repository, `vitals checklist` CLI | vitals' own | stays; `crew` calls the CLI |
 | Launcher draft (`start`, `ls`, `peek`, `stop`) | `~/Downloads/second-opinion/nomercy/worker-draft.py` | none, never run | moves in as `scripts/crew`, with tests |
-| tmux fleet for tgc | this repository, `plugins/ancplua/skills/tgc/fleet.py` | `tgc/verify.py` | stays in tgc; later uses the `crew` core |
+| tmux fleet for tgc | this repository, `plugins/ancplua/skills/tgc/fleet.py` | `tgc/verify.py` | stays in tgc; shares `tmux_core.py` with crew since 2026-12-15 (One tmux core) |
 | Read coverage of instructions, `doc-reads` | dotfiles `home/dot_local/bin/executable_doc-reads` | 5 tests | moves in; skips sessions with a `Worker:` line |
 | CLAUDE.md A/B harness | dotfiles `evals/claude_md_ab.py` | none (spends usage) | open |
 | Pre-push review of CLAUDE.md edits | dotfiles `githooks/` | 6 tests | stays with the file it reviews |
@@ -352,8 +353,9 @@ in the tmux session `crew`. What that run measured:
 - Further facts the code relies on, moved here from its comments: tmux 3.8a expands `#` in
   `new-window -c` (2026-12-14), so the window enters the folder with `cd --`; `remain-on-exit` set by a
   second tmux call comes too late for a window whose command exits at once (tmux 3.8a, tgc's fleet,
-  2026-12-11), so crew sets it in the call that makes the window; tgc's fleet keeps `CREW_*` in its tmux
-  server and the Roslyn compiler server serves every later build (both seen 2026-12-14); agy left the
+  2026-12-11), so crew sets it in the call that makes the window; tgc's fleet kept `CREW_*` in its tmux
+  server until it took crew's allowlist (One tmux core) and the Roslyn compiler server serves every later build
+  (both seen 2026-12-14); agy left the
   conversation's brain folder after `conversations clean` on 1.5.28 (tgc) and 1.5.30 (2026-12-14).
 
 ### Third review: pull request 105 (2026-12-15)
@@ -580,6 +582,84 @@ time (dotfiles `tests/test_agent_mail_signed_out.py`).
   because an agy subagent's conversation never has one. And a SessionEnd for `/clear` sets nothing, since
   that chat goes on in the same window, so `--orphans` never takes the workers of a coordinator that only
   cleared its context.
+
+### One tmux core (2026-12-15)
+
+crew and tgc's fleet each built their own tmux server, windows, clean environment and stop. `worker20` (Opus 5.5,
+a crew worker of `orchestrator2`) measured the two at `aff8190` and moved what they share into one module,
+`tmux_core.py`, on the coordinator's work order of 2026-12-15 (Alexander's go, about 18:45 CET).
+
+What the two duplicated, with `scripts/crew` as `crew:` and `plugins/ancplua/skills/tgc/fleet.py` as `fleet:`:
+
+| Part | crew | tgc's fleet |
+| --- | --- | --- |
+| tmux call | `crew:693`, `-L crew -f /dev/null`, the clean tool environment, 60 s timeout, a failed result instead of an exception (`crew:678`) | `fleet:316`, `-L tgc -f /dev/null`, the caller's environment less a denylist; `run` raises and has no timeout (`fleet:479`) |
+| Server start | a `crew-start` window that runs `true` starts the server, the worker's window follows, then the start window goes (`crew:983`-`992`) | the first chat's `new-session` starts it (`fleet:337`), so on macOS that chat's window command stays the server's command line |
+| Window command | `sh -c` with `env -i` and the allowlist, then `zsh -c`, which enters the folder with `cd --` (`crew:107`-`119`, `crew:376`) | `zsh -c 'unset …; exec agy …'` with `-c <folder>` (`fleet:321`-`339`), where tmux expands `#` |
+| Environment | allowlist `KEEP_ENV` (`crew:72`): seven names, TERM from the pane, the mark | denylist (`fleet:49`-`50`, `fleet:310`): `CLAUDE*`, `ANTIGRAVITY*`, three API keys, `TMUX`, `TMUX_PANE`; everything else passed, a crew worker's `CREW_WORKER` too |
+| Mark | `CREW_WORKER=worker<n>/<token>` on every process (`crew:81`) | none: `finish` finds the agy conversations by the prompt's first line (`fleet:808`), no process |
+| remain-on-exit | in the call that makes the window (`crew:983`) | the same (`fleet:332`-`339`) |
+| Stopping | interrupt, `kill-window`, three rounds over the marked and the window's processes, shared servers left (`crew:1102`-`1164`) | `kill-session` (`fleet:846`): what a chat started in the background ran on |
+| Socket cleanup | `stop --all` and `--orphans` remove the dead socket file (`crew:1345`-`1352`) | none: after `finish` ended the last session, `/tmp/tmux-<uid>/tgc` stayed, and `crew ls` listed it as left behind (`crew:1052`) |
+| agy's brain folder | after `conversations clean`, by the conversation the stream-json `init` line names (`crew:1206`) | the same quirk, by the conversations the marker finds (`fleet:861`-`865`) |
+
+The choices weighed:
+
+- (a) The fleet drives its chats through crew's command line, the rule that crew reads other tools only through
+  their CLIs turned the other way; crew is on PATH on the Mac since dotfiles `4a95854`. Costs: crew starts
+  one-shot workers (`claude -p`, `agy -p`), and the fleet's chats are interactive (`agy -i`): they stay after
+  their report, so that the orchestrator can tell each which finding goes ahead (tgc's SKILL.md, step 5), which
+  needs crew's interactive workers first (Open decisions). Each chat would become a `worker<n>` with its
+  agent-mail name, its Vitals and ownership rules, and the refusal of a second worker in one checkout, which
+  chats that share a workspace folder would each pass with `--shared`; a run of 23 chats would use 23 worker
+  numbers of the day. The fleet's restart (`respawn-pane` on `restart.md`) and its session per run have no crew
+  command. tgc ships in `ancplua`, which claude.ai's account holds, and would depend on a plugin the account
+  doesn't hold; `verify.py`, which CI runs from tgc's folder alone, would need crew's folder or a fake crew, and
+  would no longer prove the tmux side.
+- (b) One module, kept as a byte-identical copy in both skill folders (`plugins/crew/skills/crew/scripts/` and
+  `plugins/ancplua/skills/tgc/`), with a check in `scripts/check_skills.py`. Costs: two copies in the
+  repository, so an edit lands twice; the check names the copies when they differ, and since both folders
+  change, CI runs crew's tests and tgc's verifier. claude.ai's copy of `ancplua` carries one more script that
+  does nothing there, as `fleet.py` already does. No dependency at run time, and each folder still works as a
+  plain copy.
+- (c) One module at the repository's root or in a third folder, imported by both: a skill folder copied alone
+  would lose its core, against the rule that a skill folder is self-contained.
+
+Chosen: (b), because the fleet's chats are interactive and crew's workers are not, because tgc must keep
+working from a plain copy of its folder and on claude.ai's account copy without crew, and because the copy
+costs one check while (a) would cost crew a mode it doesn't have yet and every chat a worker's bookkeeping.
+
+What moved, and what stayed:
+
+- `tmux_core.py` holds the allowlist (`KEEP_ENV`, `clean_env`, `tool_env`), the window command (`ENTER`,
+  `window_argv`, which refuses an argument ending in `;`), `run` and `failure`, and a `Server` per socket:
+  `tmux`, `windows`, `pid`, `open_window` (the start window, remain-on-exit in the same call), `end_window`
+  (the interrupt, `kill-window` and the three rounds by mark and window, with `SHARED` and the doubt a tmux
+  server raises) and `remove_dead_socket`, plus the pure process functions they use. crew's code for these moved
+  verbatim; crew's own names (`START`, `windows`, `tmux`, `worker_processes` and the rest) still answer and its
+  messages are the same, so its stop safety (marks, shared servers, owners) didn't change: its 114 tests passed
+  before and after, with three of them now patching the core where the parts moved.
+- crew keeps names, orders, agent-mail, owners, Vitals, records, the agy conversation by session and the
+  renderer. The fleet keeps transcripts, prompts, the restart prompt, the conversations by marker and the Trash.
+  Both still move agy's brain folder themselves: they find the conversation in different ways, and it is an agy
+  quirk, not tmux.
+- What changed for the fleet: its chats take the allowlist, so a crew worker's mark, the caller's identity and
+  keys don't reach them; each chat carries `TGC_CHAT=<run>/<name>/<token>` (the token is `prepare`'s, in
+  `meta.json`; `start` gives a run prepared before one); its server starts with `tgc-start`, its tmux client
+  with the clean environment, so the server holds no mark or identity for later sessions; the folder goes to
+  `cd --`. `finish` ends each window at once, as `kill-session` did (no interrupt), gives the chat's processes
+  3 s, ends those that carry its mark, also ones in a session of their own, then removes the socket file of
+  a server that ended; when something stays it exits 1 and keeps the agy conversations and the run folder, so
+  `finish` again takes it up.
+- New checks in `verify.py` failed 8 times on `fleet.py` of `aff8190` (two of them only because the chat had no
+  mark to compare): `CREW_WORKER` reached both chats, `finish` left five processes that the chats started in a
+  session of their own running, a server the fleet started carried the caller's crew mark, the first chat's
+  command line became the server's, and the socket file stayed. All pass with the core.
+- `scripts/check_skills.py` lists the copies in `COPIES` and fails when they differ, when one is missing while
+  the other exists, or when a copy turns up that it doesn't list (`scripts/tests/test_check_skills.py`).
+
+Open: the fleet's chats are not crew's interactive workers. Once crew has those (Open decisions), the fleet could
+start its chats through crew after all, and the copy in tgc would go.
 
 ## Sources
 
