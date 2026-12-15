@@ -70,7 +70,7 @@ The plugin defines two kinds of agents, and the difference decides how each one 
 | Runs | inside the coordinator's session (the Agent tool) | in its own session, a window in the tmux server `crew` |
 | Harness | Claude only | Claude Code or agy (Neon) |
 | Address | none; it shares its parent's mailbox | its own agent-mail address, `@worker<n>` |
-| Reports by | its final message, returned to the parent | mail to its `Report to:` chat, tracked in the roster (`reportTo`, `reported`) and reminded once by the Stop hook |
+| Reports by | its final message, returned to the parent | mail to its `Report to:` chat, told by agent-mail's work-order note when the order arrives, tracked in the roster (`reportTo`, `reported`) and reminded once by the Stop hook as the fallback |
 | Use for | short or narrow work whose result the coordinator needs in context | building, long or parallel work, anything Neon does |
 
 A worker runs in one of two modes: one-shot (`claude -p`, `agy -p`: one order, one report, then it exits)
@@ -126,18 +126,21 @@ role has one text for both kinds. A role names the work, not a rank (Delegation,
 about them is written down with its date and checked by a test, so a change upstream shows up as a red
 check instead of a silent break.
 
-- Each assumption is a contract test in crew's tests that runs against the tools installed on this Mac
-  and skips when a tool is missing, as the `Report to:` pattern test does: tmux is there; the agy
-  version, and whether `--settings` still lets interactive agy skip the folder trust prompt;
-  `agent-mail list --json` still has the fields `crew ls` reads (`address`, `reportTo`, `reported`,
-  `ref`); `agent-mail leave @name` exists (dotfiles `36c925c`, 2026-12-14); the Claude Code version for
-  Mods. `mac-versions` runs these tests every day in one row, the way its `skills()` row runs
-  `check_sync.py` (dotfiles `home/dot_local/lib/mac_versions/checks.py`). `crew ls` lists the leftovers:
-  dead tmux sockets, lock files, roster entries marked live with no process behind them.
-- This replaced a `crew doctor` command (decided 2026-12-15 on the third review's point 5): a test is
-  the executable form of an assumption, so a command that repeats it would be a second copy, and
-  `mac-versions` checked none of these contracts before (read 2026-12-15), so the daily run adds
-  something.
+- Planned on 2026-12-15, not built yet (only the `Report to:` pattern test exists): each assumption
+  becomes a contract test in crew's tests that runs against the tools installed on this Mac and skips
+  when a tool is missing, as the `Report to:` pattern test does: tmux is there; the agy version, and
+  whether `--settings` still lets interactive agy skip the folder trust prompt; `agent-mail list --json`
+  still has the fields `crew ls` reads (`address`, `reportTo`, `reported`, `ref`); `agent-mail leave
+  @name` exists (dotfiles `36c925c`, 2026-12-14); the Claude Code version for Mods. `mac-versions` runs
+  these tests in one row whenever it runs, the way its `skills()` row runs `check_sync.py` (dotfiles
+  `home/dot_local/lib/mac_versions/checks.py`). `crew ls` lists the leftovers: dead tmux sockets, record
+  files of workers that no longer run, roster entries marked live with no process behind them; not
+  `spawn.lock`, which stays on purpose.
+- This replaces the `crew doctor` command planned before (decided 2026-12-15 on point 5 of `sunday3pm`'s
+  read-only review of pull request 105, 2026-12-14): a test is the executable form of an assumption, so a
+  command that repeats it would be a second copy. `mac-versions` reported the agy and Claude Code versions
+  and whether tmux is installed (through `brew bundle check`), but none of the contracts above (read
+  2026-12-15), so the row adds something.
 - A harness quirk the plugin works around gets a canary test, like dotfiles
   `tests/test_upstream_canaries.py`: it switches the workaround off, expects the quirk, and turns red
   when upstream fixes it, so the workaround can go. A quirk with no workaround in crew gets no canary.
@@ -197,10 +200,11 @@ through `gemini-web-skill-sync` for the skills that belong there.
 - Alexander chose this repository on 2026-12-14, against a proposal to keep the Mac-only code in the
   dotfiles so that claude.ai stays clean: one repository keeps one review and sync path, and `ancplua`
   already carries Mac-only skills (tgc, competitive-review) that do nothing elsewhere.
-- `crew` stays a plugin of its own rather than a skill in `plugins/ancplua` (the third review's point 4,
-  declined 2026-12-15). As a skill there, `link-skills`, `check_sync.py` and the export would pick it up
-  with no change. But the goal is a plugin with agents, commands and Mods, and `ancplua@synced` doesn't
-  load as a plugin on the Mac since 2026-12-13. The cost is that the scripts named in the next point go
+- `crew` stays a plugin of its own rather than a skill in `plugins/ancplua` (point 4 of `sunday3pm`'s
+  read-only review of pull request 105, declined 2026-12-15). As a skill there, `link-skills` and
+  `check_sync.py` would pick it up with no change. But the goal is a plugin with agents, commands and
+  Mods, and `ancplua@synced` doesn't load as a plugin on the Mac since 2026-12-13. The cost is that
+  `check_skills.py`, `export_gemini_web.py`, `check_sync.py`, `trigger_test.py` and `link-skills` go
   through every folder in `plugins/` instead of naming `plugins/ancplua`.
 - The "1 notice" claude.ai shows after a merge that changes scripts asks for nothing (dotfiles
   `docs/mac/skills.md`, seen 2026-12-09); `ancplua` already ships 17 scripts. It is no reason to keep
