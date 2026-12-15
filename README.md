@@ -216,8 +216,8 @@ python3 scripts/export_gemini_web.py --output /tmp/gemini-web-skills --manifest 
 By default, the script exports the 11 web-usable skills (`csharp-15`, `csharp-union-types`,
 `document-requests`, `dotnet-package-api`, `editing-instructions`, `grill-me`, `mac-agents`, `mstest`,
 `mstest-assertions`, `nami-typespec`, `writing-documents`) keeping `.md` and `.json` files
-byte-identical so SHA-256 digests match the skill folders under `plugins/`. `use-railway` (requires local
-`railway` CLI and `.py`/`.sh` scripts), `agent-outbox` (requires `claude.ai` artifact database
+byte-identical so SHA-256 digests match the skill folders under `plugins/`. `use-railway` (requires the local
+`railway` CLI), `agent-outbox` (requires `claude.ai` artifact database
 tools and `outbox.html`), `tgc` (runs only on the Mac, with tmux and agy on Alexander's sign-in, and ships
 `fleet.py`) and `competitive-review` (runs only on the Mac, on agy's sign-in or the
 Gemini key Vitals holds, and ships `run.py`) and `crew` (runs only on the Mac, with tmux, agy and
@@ -227,10 +227,7 @@ agent-mail, and ships `scripts/crew`) stay excluded unless named explicitly with
 `--zip` to also write one `.zip` archive per skill.
 
 Gemini Web has no marketplace sync (2026-12-06): a changed skill reaches it only through the skill's
-More > Replace skill, one upload per skill. On every push to `main` that changes a skill, the workflow
-`.github/workflows/gemini-web-export.yml` exports only the changed skills with `--wrap-examples
---drop-harnesses --zip` and uploads them as the `gemini-web-skills` artifact. Its job summary names
-each skill to replace and lists changed skills that stay out of Gemini Web, with the reason.
+More > Replace skill, one upload per skill.
 Measured 2026-12-06 on `debug-trace` from `ANcpLua/RefTrace`: Gemini Web's Skills > the skill > More >
 Replace skill took this exporter's `.zip` (`<skill>/SKILL.md` inside) although its upload dialog lists
 only PDF, CSV, PY, TXT and MD files and folders. It reported "Upload successful" and showed the name,
@@ -239,13 +236,12 @@ so Gemini stops using it: install it again with the skill's More > Install. The 
 only after about 10 seconds and a reload. Measured on 2026-12-07 on the six installed skills of this plugin.
 On the Mac, an agent with Claude in Chrome runs those Replace and Install clicks through the Mac skill
 `gemini-web-skill-sync` (dotfiles `home/dot_claude/skills/gemini-web-skill-sync`), which exports the
-local clones, hashes what Gemini Web holds from inside its page, replaces only stale skills and verifies
+local clones with `--wrap-examples --drop-harnesses --zip`, hashes what Gemini Web holds from inside its page, replaces only stale skills and verifies
 the hashes; `agy` has no browser, so Neon mails a Claude Code session with `Report to:`. Measured
 2026-12-08: `gemini-web-skill-sync` found 2 of 8 installed skills stale and replaced and re-installed both,
 and uploaded a new skill (`document-requests`) through Create > Upload + Save skill, which installed
 directly without a separate Install click.
-`scripts/gemini_web_changed.py` picks the skills; a change to the export itself, or
-`gh workflow run gemini-web-export.yml`, exports all of them. A new skill must be added to
+A new skill must be added to
 `DEFAULT_SKILLS` or `EXCLUDED_SKILLS` in `scripts/export_gemini_web.py`; a unit test fails until it is.
 
 ## Upstream

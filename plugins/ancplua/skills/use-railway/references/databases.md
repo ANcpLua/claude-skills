@@ -1,6 +1,6 @@
 # Database operations
 
-Use native CLI commands for database recovery, high availability, and connection pooling. Use [analyze-db.md](analyze-db.md) for performance analysis and [setup.md](setup.md) to create a database or connect a local client.
+Use native CLI commands for database recovery, high availability, and connection pooling. Use [operate.md](operate.md) for metrics and database inspection, and [setup.md](setup.md) to create a database or connect a local client.
 
 ## Choose the engine and scope
 
@@ -99,7 +99,7 @@ railway mysql history --service <mysql> --limit 10 --json
 railway redis history --service <redis> --limit 10 --json
 ```
 
-History is a **local** operation trail, not a complete account audit log. Pair it with fresh native status, scoped deployment status, and logs. Do not infer that no changes happened just because this machine has no history. Follow [operate.md](operate.md) for deployment/log triage and [analyze-db.md](analyze-db.md) for deeper queries.
+History is a **local** operation trail, not a complete account audit log. Pair it with fresh native status, scoped deployment status, and logs. Do not infer that no changes happened just because this machine has no history. Follow [operate.md](operate.md) for deployment/log triage and database inspection.
 
 ## Validated against
 
