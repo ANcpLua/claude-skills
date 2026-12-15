@@ -197,9 +197,9 @@ the clone too. Gemini Web doesn't get it either (below).
 
 - Listing a plugin in the marketplace doesn't install it on the account. After pull request 107 (`2ed81c8`)
   merged, neither a `claude -p` start nor an interactive Claude Code start brought crew to the Mac: `claude
-  plugin list` showed only `ancplua@synced` and `ancplua-lean-proof@synced`, and the bucket manifest under
-  `~/.claude/plugins/synced` had no crew and kept its time of 2026-12-14 20:42 UTC (coordinator, 2026-12-15
-  about 02:30 CET). Turning it on is a click in claude.ai's Customize > Plugins. Alexander may still make it;
+  plugin list` showed no `crew@synced`, and the bucket manifest under `~/.claude/plugins/synced` had no crew
+  and kept its time of 2026-12-14 20:42 UTC (coordinator, 2026-12-15 about 02:30 CET; `claude plugin list`
+  read again with the same result about 03:20 CET). Turning it on is a click in claude.ai's Customize > Plugins. Alexander may still make it;
   then `check_sync.py` checks crew like `ancplua` (`crew@synced` off, the account copy equal to `origin/main`).
   Until then it prints a NOTE for crew instead of failing (`MAC_ONLY` in `scripts/check_sync.py`).
 - Since 2026-12-15 `.claude-plugin/marketplace.json` lists `crew`; until then nothing loaded it. Its skill
