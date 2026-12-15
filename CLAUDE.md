@@ -26,7 +26,10 @@ better than you found them.
   manifest's `version` isn't read for a marketplace hosted on claude.ai (read 2026-12-13).
 - Whoever merges runs `git pull --ff-only` in `~/RiderProjects/claude-skills` at once: since
   2026-12-13 Claude Code on the Mac reads these skills from that clone through links in
-  `~/.claude/skills`, with `ancplua@synced` off (and `crew@synced` once crew has synced), and open sessions pick up the edit live; agy reads
+  `~/.claude/skills`, with `ancplua@synced` off, and open sessions pick up the edit live. crew needs
+  no account copy: only the Mac can run it, and the account doesn't install a newly listed plugin by
+  itself (no Claude Code start brought `crew@synced` after pull request 107, measured 2026-12-15);
+  if Alexander turns it on in Customize > Plugins, `crew@synced` goes off too. agy reads
   the clone through `~/.gemini/config/skills.json` (read 2026-12-08). A skill change needs no word
   to Alexander; a merge that adds commands, agents, hooks or MCP servers, which load at start, is
   told to them with a restart (dotfiles `docs/mac/skills.md`, After a merge). For the same reason, edit on a branch in a worktree and leave that clone on
@@ -71,8 +74,9 @@ better than you found them.
   should load none) and keep its cases in step with the skills.
 - After a merge and that pull, start Claude Code once (the account copy, which the other surfaces
   load, reaches the Mac only at a start) and run `python3 scripts/check_sync.py`. Every line must
-  read PASS. If its no-drift line fails after a merge that changed `plugins/ancplua` without raising
-  `version`, the version raise comes back: in this file, in `check_skills.py` and in its CI step.
+  read PASS or NOTE; crew's NOTE says the account doesn't hold it, which it needn't. If its no-drift
+  line fails after a merge that changed `plugins/ancplua` without raising `version`, the version
+  raise comes back: in this file, in `check_skills.py` and in its CI step.
 - When Alexander says they created a skill on claude.ai, adopt it with
   `python3 scripts/adopt_account_skill.py <name>` and follow what it prints.
 - The repository is public. Write an outside issue in a commit message as `owner/repo 123`,

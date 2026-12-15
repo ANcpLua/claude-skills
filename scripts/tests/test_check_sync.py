@@ -105,5 +105,69 @@ class MacReadsTheCloneTests(unittest.TestCase):
         self.assertNotIn("ancplua@synced", line)
 
 
+class MacOnlyPluginTests(unittest.TestCase):
+    """Since 2026-12-15 crew needs no account copy: listing it in the marketplace didn't install it on the account,
+    the Mac reads it from the clone, and no other surface can run it. Turned on in Customize > Plugins, it gets the
+    usual checks; every other plugin keeps them either way."""
+
+    def setUp(self) -> None:
+        import tempfile
+        self.root = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(__import__("shutil").rmtree, self.root)
+        self.upstream = {"ancplua": {"skills/tgc/SKILL.md": b"tgc"}, "crew": {"skills/crew/SKILL.md": b"crew"}}
+
+    def account_copy(self, plugin: str, content: dict[str, bytes]) -> tuple[Path, dict]:
+        folder = self.root / plugin
+        for name, data in content.items():
+            (folder / name).parent.mkdir(parents=True, exist_ok=True)
+            (folder / name).write_bytes(data)
+        return folder, {"version": "0063", "updatedAt": "2026-12-14T20:42:00Z"}
+
+    def checks(self, synced: dict[str, tuple[Path, dict]], enabled: dict[str, bool]) -> tuple[list[tuple[bool, str]], list[str]]:
+        return check_sync.plugin_checks(["ancplua", "crew"], synced, enabled, [], [], self.upstream.__getitem__)
+
+    def test_crew_is_the_mac_only_plugin_and_ancplua_is_not(self) -> None:
+        self.assertIn("crew", check_sync.MAC_ONLY)
+        self.assertNotIn("ancplua", check_sync.MAC_ONLY)
+
+    def test_a_mac_only_plugin_the_account_lacks_is_a_note_not_a_failure(self) -> None:
+        results, notes = self.checks({"ancplua": self.account_copy("ancplua", self.upstream["ancplua"])},
+                                     {"ancplua@synced": False})
+        self.assertTrue(all(ok for ok, _ in results), results)
+        self.assertEqual(len(results), 2)  # one pipe, and no drift for ancplua alone
+        self.assertNotIn("crew", " ".join(line for _, line in results))
+        self.assertEqual(len(notes), 1)
+        self.assertTrue(notes[0].startswith("crew: Mac only, read from the clone"))
+        self.assertIn("account copy is optional", notes[0])
+
+    def test_a_mac_only_plugin_the_account_holds_gets_the_usual_checks(self) -> None:
+        synced = {"ancplua": self.account_copy("ancplua", self.upstream["ancplua"]),
+                  "crew": self.account_copy("crew", {"skills/crew/SKILL.md": b"old crew"})}
+        results, notes = self.checks(synced, {"ancplua@synced": False})
+        self.assertEqual(notes, [])
+        (pipe_ok, pipe), _, (drift_ok, drift) = results
+        self.assertFalse(pipe_ok)
+        self.assertIn("claude plugin disable crew@synced", pipe)
+        self.assertFalse(drift_ok)
+        self.assertIn("account copy of crew", drift)
+        self.assertIn("skills/crew/SKILL.md", drift)
+
+        synced["crew"] = self.account_copy("crew", self.upstream["crew"])
+        results, notes = self.checks(synced, {"ancplua@synced": False, "crew@synced": False})
+        self.assertTrue(all(ok for ok, _ in results), results)
+        self.assertIn("crew@synced off", results[0][1])
+        self.assertEqual(notes, [])
+
+    def test_any_other_plugin_the_account_lacks_still_fails(self) -> None:
+        results, notes = self.checks({}, {})
+        (pipe_ok, pipe), (drift_ok, drift) = results
+        self.assertFalse(pipe_ok)
+        self.assertIn("ancplua has not synced yet", pipe)
+        self.assertNotIn("crew has not synced yet", pipe)
+        self.assertFalse(drift_ok)
+        self.assertEqual(drift, "no drift: nothing to compare until ancplua syncs")
+        self.assertEqual(len(notes), 1)
+
+
 if __name__ == "__main__":
     unittest.main()
