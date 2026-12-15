@@ -52,8 +52,9 @@ AGY_HOME = HOME / ".gemini" / "antigravity-cli"
 AGY_SETTINGS = AGY_HOME / "settings.json"
 CHECKOUTS = HOME / "RiderProjects"
 SOCKET = os.environ.get("TGC_TMUX_SOCKET", "tgc")
-# A socket of its own and no config file: Alexander's tmux server and any ~/.tmux.conf stay out of it.
-SERVER = tmux_core.Server(SOCKET, "tgc")
+# A socket of its own and no config file: Alexander's tmux server and any ~/.tmux.conf stay out of it. The socket
+# follows TMUX_TMPDIR, which scripts/tgc_eval.py of the repository sets to keep an eval's fleet in its throwaway root.
+SERVER = tmux_core.Server(SOCKET, "tgc", os.environ.get("TMUX_TMPDIR"))
 MODEL, EFFORT = "gemini-4-neon", "xhigh"
 # Every process of a chat inherits this variable, also one it started in the background, so finish ends them all by
 # it: TGC_CHAT=<run>/<name>/<token>, the token prepare's, in meta.json.
@@ -606,8 +607,9 @@ def screen(run_name: str, name: str, lines: int) -> list[str]:
 
 
 def with_token(run_name: str, item: dict) -> dict:
-    """item with a token for its chat's mark: one prepare wrote, else a new one, written into its meta.json. The chats
-    can write meta.json, so a name that is no folder of this run gets no token and no file written for it."""
+    """item with a token for the mark of the chat start opens: one prepare wrote, else a new one, written into its
+    meta.json. A chat that already runs without one keeps none, so finish follows its window instead of a mark nothing
+    carries. The chats can write meta.json, so a name that is no folder of this run gets no token and no file."""
     if chat_mark(run_name, item) or not NAME.fullmatch(str(item.get("name", ""))):
         return item
     item = item | {"token": uuid.uuid4().hex}
@@ -703,8 +705,6 @@ def cmd_start(args: argparse.Namespace) -> None:
     for it in todo:
         prompt = run_dir(args.run) / it["name"] / "prompt.md"
         reported = report_path(args.run, it["name"]).exists()
-        it = with_token(args.run, it)
-        mark = chat_mark(args.run, it)
         if it["name"] in state and not state[it["name"]]:
             print(f"{it['name']}: already running")
         elif it["name"] in state and reported:
@@ -716,12 +716,14 @@ def cmd_start(args: argparse.Namespace) -> None:
             left = sorted(p.name + ("/" if p.is_dir() else "") for p in work.iterdir()) if work.is_dir() else []
             again = run_dir(args.run) / it["name"] / "restart.md"
             again.write_text(restart_prompt(prompt.read_text(), str(work), left))
+            mark = chat_mark(args.run, with_token(args.run, it))
             done = SERVER.tmux("respawn-pane", "-k", "-t", f"={args.run}:={it['name']}",
                                *window_argv(it["workspace"], again, mark, os.environ))
             if done.returncode:
                 sys.exit(f"tgc: tmux could not restart {it['name']}: {tmux_core.failure(done)}")
             print(f"{it['name']}: restarted, it had ended without a report")
         else:
+            mark = chat_mark(args.run, with_token(args.run, it))
             done = SERVER.open_window(args.run, it["name"], window_argv(it["workspace"], prompt, mark, os.environ))
             if done.returncode:
                 sys.exit(f"tgc: tmux could not start {it['name']}: {tmux_core.failure(done)}")
@@ -869,8 +871,9 @@ def cmd_finish(args: argparse.Namespace) -> None:
             stayed.append(name)
     if stayed:
         # The run folder keeps the marks and the conversations stay, so finish again takes up what is left.
-        sys.exit(f"tgc: {', '.join(stayed)} not fully ended, see above; the agy conversations and {folder} stay, and "
-                 f"`fleet.py finish {args.run} --yes` tries again")
+        sys.exit(f"tgc: {', '.join(stayed)} not fully ended, see above; the agy conversations and {folder} stay. End "
+                 f"what it names (a tmux server a chat started leaves its other marked processes in doubt), then "
+                 f"`fleet.py finish {args.run} --yes` again")
     if session_exists(args.run):
         SERVER.tmux("kill-session", "-t", f"={args.run}")
     if wins:

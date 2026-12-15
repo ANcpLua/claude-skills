@@ -56,10 +56,10 @@ SOCKET = os.environ.get("CREW_SOCKET", "crew")  # a test runs its own server; ev
 SESSION = "crew"
 SERVER = tmux_core.Server(SOCKET, "crew")
 
-# Every default crew's behaviour depends on, in one place, with the tmux core's (tool_timeout, signal_wait,
-# window). Model, effort and grace shape a worker and have flags; the rest keep crew from waiting forever on a tool or
-# are fixed when the tmux server starts, so they have none.
-DEFAULTS = tmux_core.DEFAULTS | {
+# Every default crew's behaviour depends on, beside the tmux core's (DEFAULTS in tmux_core.py: the tool timeout, the
+# waits after SIGTERM and SIGKILL, the window size). Model, effort and grace shape a worker and have flags; the rest
+# keep crew from waiting forever on a tool, so they have none.
+DEFAULTS = {
     "claude_model": "opus",
     "neon_model": "gemini-4-neon",
     "neon_effort": "xhigh",

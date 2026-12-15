@@ -82,6 +82,7 @@ that an owner's command refills may be cleared once the inventory was shown.
    end. Then `fleet.py finish RUN --yes` ends the chats and what they left running in the background (every
    process of a chat carries its mark), deletes their agy conversations so `/resume` in agy lists Alexander's own
    again, and moves the run folder to the Trash. When a process stays, it names it, exits 1 and keeps the
-   conversations and the run folder, and `finish` again takes up what is left.
+   conversations and the run folder; end what it names (a tmux server a chat started leaves the chat's other
+   processes in doubt), then run `finish` again.
    Check the `<N> agy conversations deleted` line it prints (or `agy conversations list`) to confirm none of the
    run's chats remain; how `finish` matches and cleans them is in [references/fleet.md](references/fleet.md).

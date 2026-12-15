@@ -90,8 +90,11 @@ to 5), and why. Keep it in step with `fleet.py` and `verify.py`.
   2026-12-15), gives its processes 3 s, then ends every process that carries the chat's mark, also one in a session
   of its own such as a waiter or a server the chat started; shared servers and daemons (the Roslyn compiler server,
   MSBuild nodes, gpg-agent and the rest of `SHARED` in `tmux_core.py`) stay. The token comes from `prepare`, in
-  `meta.json`. When a process stays, `finish` names it, exits 1 and keeps the agy conversations and the run folder,
-  and `finish` again takes it up. Then it removes the socket file a server with no session left leaves behind
+  `meta.json`. When a process stays, `finish` names it, exits 1 and keeps the agy conversations and the run folder;
+  `finish` again takes up what is left once it can end it. A tmux server a chat started keeps the chat's other marked
+  processes in doubt (it hands the mark to whatever it runs, crew's rule in `tmux_core.py`), so that server is ended
+  first. The socket follows `TMUX_TMPDIR` when the caller sets it, as `scripts/tgc_eval.py` does to keep an eval's
+  fleet in its throwaway root. Then it removes the socket file a server with no session left leaves behind
   (tmux 3.8a). `verify.py` has the fake agy leave such a process and checks that `finish` ends it.
 - **Size and usage:** one chat per transcript. Before `start`, check `agy usage` (`start` prints it as
   `Gemini left: ...` before opening windows) and `tmux ls` on both the default and the `tgc` socket

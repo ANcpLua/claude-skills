@@ -59,18 +59,22 @@ def text(value: str) -> str:
 
 
 def copy_problems(root: Path) -> list[str]:
-    """What keeps the copies in COPIES from being one file: a copy that differs, one that is missing while
-    another exists, and one under plugins/ that COPIES doesn't list."""
+    """What keeps the copies in COPIES from being one file: a copy that differs, one that is a link (a plain copy of
+    its folder would lose it), one that is missing, and one anywhere in the repository that COPIES doesn't list. A
+    repository without any file of that name has nothing to keep in step."""
     problems = []
     for name, paths in COPIES.items():
-        present = [path for path in paths if (root / path).is_file()]
-        if not present:
+        found = sorted(str(f.relative_to(root)) for f in root.rglob(name)
+                       if ".git" not in f.relative_to(root).parts and (f.is_file() or f.is_symlink()))
+        if not found:
             continue
+        present = [path for path in paths if (root / path).is_file()]
         problems += [f"{path}: missing; {name} is kept as a copy in {len(paths)} skill folders (COPIES)"
                      for path in paths if path not in present]
-        problems += [f"{found}: a copy of {name} that COPIES doesn't list, so nothing keeps it in step"
-                     for found in sorted(str(f.relative_to(root)) for f in (root / "plugins").rglob(name))
-                     if found not in paths]
+        problems += [f"{path}: a link; {name} is kept as a plain copy, so its folder works copied alone"
+                     for path in paths if (root / path).is_symlink()]
+        problems += [f"{other}: a copy of {name} that COPIES doesn't list, so nothing keeps it in step"
+                     for other in found if other not in paths]
         if len({(root / path).read_bytes() for path in present}) > 1:
             problems.append(f"{name} differs between {' and '.join(present)}; change one, copy it over the others "
                             f"and run the tests of each folder")

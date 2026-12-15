@@ -18,8 +18,8 @@ import time
 from pathlib import Path
 from typing import NamedTuple
 
-# The core's own defaults; crew's DEFAULTS takes them in. None has a flag: they keep the tools from waiting forever
-# on tmux or ps, or are fixed when the tmux server starts.
+# The core's own defaults, beside crew's DEFAULTS. None has a flag: they keep the tools from waiting forever on tmux
+# or ps, or are fixed when the tmux server starts.
 DEFAULTS = {
     "tool_timeout": 60.0,  # seconds a call of tmux, ps or another tool may take
     "signal_wait": 3.0,  # seconds end_window waits after SIGTERM, and again after SIGKILL
@@ -287,10 +287,11 @@ class Ended(NamedTuple):
 
 class Server:
     """A tmux server of its own on socket `name`, run by tool (crew, tgc), which names its start window and its
-    messages."""
+    messages. tmpdir is the folder tmux keeps the socket in (TMUX_TMPDIR) when the caller names one; tool_env drops
+    the variable, so without it the socket is in tmux's default folder."""
 
-    def __init__(self, name: str, tool: str):
-        self.name, self.tool = name, tool
+    def __init__(self, name: str, tool: str, tmpdir: str | None = None):
+        self.name, self.tool, self.tmpdir = name, tool, tmpdir or None
         # The session's first window, which runs `true` and carries no mark. On macOS the tmux server keeps the
         # command line of the client that started it for its whole life, and end_window reads command lines for the
         # mark, so no agent's command may start the server.
@@ -298,12 +299,12 @@ class Server:
 
     def tmux(self, *args: str) -> subprocess.CompletedProcess:
         # Its own socket and no config file, so Alexander's tmux server stays out of it.
-        return run(["tmux", "-L", self.name, "-f", "/dev/null", *args], env=tool_env(os.environ))
+        folder = {"TMUX_TMPDIR": self.tmpdir} if self.tmpdir else {}
+        return run(["tmux", "-L", self.name, "-f", "/dev/null", *args], env=tool_env(os.environ) | folder)
 
     @property
     def socket_path(self) -> Path:
-        # tmux runs without TMUX_TMPDIR (tool_env), so the server's socket is in tmux's default folder.
-        return Path("/tmp") / f"tmux-{os.getuid()}" / self.name
+        return Path(self.tmpdir or "/tmp") / f"tmux-{os.getuid()}" / self.name
 
     def windows(self, session: str) -> dict[str, dict]:
         done = self.tmux("list-windows", "-t", f"={session}", "-F", WINDOW_FORMAT)

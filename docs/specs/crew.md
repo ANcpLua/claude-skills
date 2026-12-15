@@ -196,8 +196,8 @@ which tests exist), so a change upstream shows up as a red check instead of a si
 - `crew` reads other tools only through their command lines (`agent-mail`, `vitals checklist`, `tmux`,
   `agy`, `claude`), never through their databases or private files, so their internals can change.
 - No model, effort, timeout or window size is fixed in behaviour: each is a default in `DEFAULTS` of
-  `scripts/crew`, which since 2026-12-15 takes in the tmux core's (`DEFAULTS` of `scripts/tmux_core.py`: the
-  tool timeout, the waits after SIGTERM and SIGKILL, the window size). Model, effort and `stop`'s grace shape a
+  `scripts/crew`, or since 2026-12-15 in `DEFAULTS` of `scripts/tmux_core.py` (the tool timeout, the waits after
+  SIGTERM and SIGKILL, the window size), which the tmux core reads and crew's own doesn't repeat. Model, effort and `stop`'s grace shape a
   worker and have flags; the timeouts of the tools crew calls, the waits after SIGTERM and SIGKILL, and the
   window size, which tmux takes once when its server starts, keep crew itself working and have none. Dates and versions live in the docs only; a
   comment in the code points here.
@@ -650,13 +650,23 @@ What moved, and what stayed:
   `cd --`. `finish` ends each window at once, as `kill-session` did (no interrupt), gives the chat's processes
   3 s, ends those that carry its mark, also ones in a session of their own, then removes the socket file of
   a server that ended; when something stays it exits 1 and keeps the agy conversations and the run folder, so
-  `finish` again takes it up.
+  `finish` again takes it up once it can end it; a tmux server a chat started keeps the chat's other marked
+  processes in doubt, as it does for crew, so that server goes first. The socket follows `TMUX_TMPDIR` when the
+  caller sets it (`Server(..., tmpdir)`), which `scripts/tgc_eval.py` uses to keep an eval's fleet in its throwaway
+  root; crew passes none, as before.
 - New checks in `verify.py` failed 8 times on `fleet.py` of `aff8190` (two of them only because the chat had no
   mark to compare): `CREW_WORKER` reached both chats, `finish` left five processes that the chats started in a
   session of their own running, a server the fleet started carried the caller's crew mark, the first chat's
   command line became the server's, and the socket file stayed. All pass with the core.
-- `scripts/check_skills.py` lists the copies in `COPIES` and fails when they differ, when one is missing while
-  the other exists, or when a copy turns up that it doesn't list (`scripts/tests/test_check_skills.py`).
+- `scripts/check_skills.py` lists the copies in `COPIES` and fails when they differ, when one is missing or a
+  link, or when a copy of that name turns up anywhere in the repository that it doesn't list
+  (`scripts/tests/test_check_skills.py`).
+- A fresh reviewer read the first commit (`1f293dc`) and found, each fixed with a check: the fleet's tmux calls
+  dropped `TMUX_TMPDIR`, so `tgc_eval.py`'s fleet would have aimed at the real `/tmp/tmux-<uid>/tgc` (its sandbox
+  allows only sockets in the eval's root); `finish`'s message promised that running it again clears what a tmux
+  server a chat started keeps in doubt; a second `start` gave a chat that already ran without a mark a token it
+  doesn't carry; the copy check missed copies moved out of the skill folders and a copy replaced by a link;
+  crew's `DEFAULTS` repeated the core's values without being read; and `verify.py` could end a reused pid.
 
 Open: the fleet's chats are not crew's interactive workers. Once crew has those (Open decisions), the fleet could
 start its chats through crew after all, and the copy in tgc would go.

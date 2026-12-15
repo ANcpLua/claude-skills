@@ -3,8 +3,8 @@
 agy that records its folder, arguments, prompt and environment and leaves a process running in the background, as a
 chat may. Spends no Gemini usage and touches nothing of the real HOME: the fleet's PATH holds only the fake agy, the
 system and tmux, so Alexander's agy in ~/.local/bin can't start (it did once on 2026-12-11, when a check ran before
-the fake was in place). The tmux servers run on sockets named after this process in tmux's default folder, which the
-fleet uses because its tmux calls get the core's clean environment (tmux_core.py), without TMUX_TMPDIR.
+the fake was in place). The first tmux server runs on a socket named after this process in tmux's default folder, as
+the fleet's does on the Mac; the second in the throwaway home through TMUX_TMPDIR, as scripts/tgc_eval.py runs it.
 
 Run from anywhere: python3 -B verify.py   (needs tmux and zsh; exits 1 if a check fails)
 """
@@ -26,9 +26,10 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 FAILURES: list[str] = []
 SOCKET = f"tgc-verify-{os.getpid()}"
-FRESH = f"{SOCKET}-fresh"  # a server the fleet starts itself
+FRESH = "fresh"  # a server the fleet starts itself, in the throwaway home (a socket path has room for 104 bytes)
 TMUX_DIR = Path("/tmp") / f"tmux-{os.getuid()}"
-CHILDREN: list[int] = []  # the background processes the fake agy left, ended at the end if a check failed before
+# The background processes the fake agy left, with their start times, ended at the end if a check failed before.
+CHILDREN: dict[int, str] = {}
 
 FAKE_AGY = r"""#!/bin/zsh
 case "$1" in
@@ -89,6 +90,10 @@ def transcript(path: Path, cwd: str, title: str, ask: str, answer: str, age_days
 def age(path: Path, days: float) -> None:
     stamp = time.time() - days * 86400
     os.utime(path, (stamp, stamp))
+
+
+def start_time(pid: int) -> str:
+    return " ".join(subprocess.run(["ps", "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True).stdout.split())
 
 
 def running(pid: int) -> bool:
@@ -224,9 +229,9 @@ def integration(fleet, home: Path) -> None:
     tmux_env = dict(env)
     tmux_env.pop("TMUX")
 
-    def tgc(*args: str, ok: bool = True, socket_name: str = SOCKET) -> subprocess.CompletedProcess:
+    def tgc(*args: str, ok: bool = True, socket_name: str = SOCKET, **extra: str) -> subprocess.CompletedProcess:
         done = subprocess.run([sys.executable, "-B", str(HERE / "fleet.py"), *args], capture_output=True, text=True,
-                              env=dict(env, TGC_TMUX_SOCKET=socket_name), timeout=120)
+                              env=dict(env, TGC_TMUX_SOCKET=socket_name, **extra), timeout=120)
         if ok and done.returncode != 0:
             print(done.stdout, done.stderr)
         return done
@@ -357,7 +362,7 @@ def integration(fleet, home: Path) -> None:
     time.sleep(1)
     wait_for(lambda: len(list(calls.iterdir())) == 5)
     children = [int((call / "child").read_text()) for call in calls.iterdir()]
-    CHILDREN.extend(children)
+    CHILDREN.update({pid: start_time(pid) for pid in children})
     check(len(children) == 5 and all(running(pid) for pid in children),
           f"the chats' background processes outlive their windows ({[running(pid) for pid in children]})")
     peek = tgc("peek", "run1")
@@ -431,16 +436,19 @@ def integration(fleet, home: Path) -> None:
 
 
 def fresh_server(tgc, home: Path, calls: Path, beta: Path) -> None:
-    """A run on a tmux server the fleet starts itself, from a caller that carries a crew worker's mark: the server
-    takes the core's clean environment, so it hands no mark to later sessions, and no chat's command line becomes the
-    server's; finish removes the socket file the ended server leaves."""
+    """A run on a tmux server the fleet starts itself, in a folder TMUX_TMPDIR names, from a caller that carries a
+    crew worker's mark: the server takes the core's clean environment, so it hands no mark to later sessions, and no
+    chat's command line becomes the server's; finish removes the socket file the ended server leaves."""
     age(beta, 20)  # trash kept beta, changed since prepare; a new run takes it as an old session again
-    tgc("prepare", "run2", "--report-to", "@o", "--session", "22222222", socket_name=FRESH)
+    folder = str(home / "tmux")
+    tgc("prepare", "run2", "--report-to", "@o", "--session", "22222222", socket_name=FRESH, TMUX_TMPDIR=folder)
     before = set(calls.iterdir())
-    started = tgc("start", "run2", socket_name=FRESH)
-    check(started.returncode == 0 and wait_for(lambda: len(set(calls.iterdir()) - before) == 1),
-          "start opens the chat on a server of its own")
-    plain = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(home)}
+    opened = tgc("start", "run2", socket_name=FRESH, TMUX_TMPDIR=folder)
+    socket_file = home / "tmux" / f"tmux-{os.getuid()}" / FRESH
+    check(opened.returncode == 0 and wait_for(lambda: len(set(calls.iterdir()) - before) == 1)
+          and socket_file.is_socket() and not (TMUX_DIR / FRESH).exists(),
+          "start opens the chat on a server of its own, in the folder TMUX_TMPDIR names")
+    plain = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(home), "TMUX_TMPDIR": folder}
     tmux = lambda *a: subprocess.run(["tmux", "-L", FRESH, *a], capture_output=True, text=True, env=plain).stdout
     globals_ = tmux("show-environment", "-g").splitlines()
     check(globals_ and not [g for g in globals_ if g.startswith(("CREW_", "CLAUDE", "ANTIGRAVITY", "ANTHROPIC", "GEMINI"))],
@@ -453,9 +461,9 @@ def fresh_server(tgc, home: Path, calls: Path, beta: Path) -> None:
                                                                         (home / ".local/state/tgc/run2").iterdir()
                                                                         if (p / "meta.json").exists()],
           "the start window is gone once the chat's window exists")
-    CHILDREN.extend(int((c / "child").read_text()) for c in set(calls.iterdir()) - before)
-    finished = tgc("finish", "run2", "--yes", socket_name=FRESH)
-    check(finished.returncode == 0 and not (TMUX_DIR / FRESH).exists() and "removed" in finished.stdout,
+    CHILDREN.update({pid: start_time(pid) for c in set(calls.iterdir()) - before if (pid := int((c / "child").read_text()))})
+    finished = tgc("finish", "run2", "--yes", socket_name=FRESH, TMUX_TMPDIR=folder)
+    check(finished.returncode == 0 and not socket_file.exists() and "removed" in finished.stdout,
           f"finish removes the socket file its ended server leaves ({finished.stdout.strip()[-120:]})")
 
 
@@ -466,6 +474,7 @@ def main() -> int:
             return 0
     with tempfile.TemporaryDirectory(prefix="tgc-verify-") as tmp:
         home = Path(tmp).resolve()
+        (home / "tmux").mkdir()
         fleet = load_fleet(home)
         pure(fleet)
         recovery(fleet, home)
@@ -473,11 +482,12 @@ def main() -> int:
             integration(fleet, home)
         finally:
             plain = {k: v for k, v in os.environ.items() if k != "TMUX_TMPDIR"}
-            for name in (SOCKET, FRESH):
-                subprocess.run(["tmux", "-L", name, "kill-server"], capture_output=True, env=plain)
-                (TMUX_DIR / name).unlink(missing_ok=True)
-            for pid in CHILDREN:
-                if running(pid):
+            subprocess.run(["tmux", "-L", SOCKET, "kill-server"], capture_output=True, env=plain)
+            (TMUX_DIR / SOCKET).unlink(missing_ok=True)
+            subprocess.run(["tmux", "-L", FRESH, "kill-server"], capture_output=True,
+                           env=dict(plain, TMUX_TMPDIR=str(home / "tmux")))
+            for pid, start in CHILDREN.items():  # the same start time: the fake's process, not a reused pid
+                if running(pid) and start_time(pid) == start:
                     os.kill(pid, 9)
     print(f"{len(FAILURES)} failed" if FAILURES else "all checks passed")
     return 1 if FAILURES else 0

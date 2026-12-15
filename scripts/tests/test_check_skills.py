@@ -64,9 +64,6 @@ class EveryPluginFolderTests(unittest.TestCase):
         self.assertIn("skill name 'first' is in 2 plugins", out)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class CopiesTests(unittest.TestCase):
     """A file two skill folders share stays one file: COPIES lists every copy, and they are equal byte for byte."""
@@ -102,7 +99,28 @@ class CopiesTests(unittest.TestCase):
         self.assertEqual(self.problems(), ["plugins/b/skills/z/core.py: a copy of core.py that COPIES doesn't list, "
                                            "so nothing keeps it in step"])
 
+    def test_a_copy_that_is_a_link_fails(self) -> None:
+        link = self.root / "plugins/b/skills/y/core.py"
+        link.unlink()
+        link.symlink_to(self.root / "plugins/a/skills/x/scripts/core.py")
+        self.assertEqual(self.problems(), ["plugins/b/skills/y/core.py: a link; core.py is kept as a plain copy, so "
+                                           "its folder works copied alone"])
+
+    def test_copies_moved_out_of_their_folders_still_count(self) -> None:
+        # Both moved to a shared folder and then drifted: the listed copies are missing and the moved ones unlisted.
+        for path in self.copies["core.py"]:
+            (self.root / path).unlink()
+        (self.root / "lib").mkdir()
+        (self.root / "lib/core.py").write_bytes(b"one core\n")
+        problems = self.problems()
+        self.assertEqual(len(problems), 3, problems)
+        self.assertIn("lib/core.py: a copy of core.py that COPIES doesn't list, so nothing keeps it in step", problems)
+
     def test_the_repositorys_copies_are_one_file(self) -> None:
         self.assertEqual(check_skills.copy_problems(check_skills.ROOT), [])
         for path in check_skills.COPIES["tmux_core.py"]:
             self.assertTrue((check_skills.ROOT / path).is_file(), path)
+
+
+if __name__ == "__main__":
+    unittest.main()
