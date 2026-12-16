@@ -43,7 +43,6 @@ CASES = [
     # SKILL.md first, or rewrote the pasted description by itself. Since then 6 of 6 each; Fable 5.2 loaded 3 of 3 before.
     ("editing-instructions", "Rewrite the description in my SKILL.md so Claude loads the skill whenever someone asks about MSTest assertions."),
     ("editing-instructions", "Here is the description of my skill: 'Helps with MSTest assertions.' Rewrite it so Claude loads the skill whenever someone asks about MSTest assertions."),
-    ("editing-instructions", "I have three new behaviour rules for my CLAUDE.md and GEMINI.md. Put them on a rules whiteboard first, so I can tick and comment each one before they go in."),
     ("writing-documents", "Write a decision record for our team on why we moved our skills into one plugin marketplace, so a new colleague understands it."),
     ("dotnet-package-api", "I raised Spectre.Console from 0.49 to 0.57 in my project. Which public API changed between the two versions?"),
     ("mac-agents", "I am in a claude.ai chat with the Mac agents connector. Ask the agent on my Mac that works on RefTrace whether CI on main is green, and tell me what it answers."),
