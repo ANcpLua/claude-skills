@@ -1,6 +1,6 @@
 ---
 name: editing-instructions
-description: "Use when writing or revising instructions for agents: AGENTS.md, CLAUDE.md, GEMINI.md, a SKILL.md, a skill's description or frontmatter, a plugin manifest, setup steps. Also when a skill does not load and its description has to trigger better - words like skill description, trigger, loads the skill, rule file. Load it before drafting, also for a description pasted into the chat: it holds what harnesses enforce (1,024 characters, the allowed frontmatter keys, how a skill is chosen) and how a rule stays true (checked against its source, dated, kept with its owner). For documents people read use writing-documents."
+description: "Use when writing or revising instructions for agents: AGENTS.md, CLAUDE.md, GEMINI.md, a SKILL.md, a skill's description or frontmatter, a plugin manifest, setup steps, or the rules whiteboard on which Alexander ticks new rules before they go in. Also when a skill does not load and its description has to trigger better - words like skill description, trigger, loads the skill, rule file. Load it before drafting, also for a description pasted into the chat: it holds what harnesses enforce (1,024 characters, the allowed frontmatter keys, how a skill is chosen) and how a rule stays true (checked against its source, dated, kept with its owner). For documents people read use writing-documents."
 ---
 
 # Editing agent instructions
@@ -38,6 +38,18 @@ and a public README written for outside readers addresses its reader as "you".
 ## Deployed instructions
 
 When a file is deployed from somewhere else, such as a dotfiles manager, a template repository or a plugin marketplace, edit the source and redeploy; a change made in the deployed copy is lost at the next deploy. Pull with `git pull --ff-only` right before the edit, keep other agents' changes, deploy only the target you changed, and compare the deployed copy with its source before you push.
+
+## A rules whiteboard before the rules
+
+Alexander's working agreement has one source, `home/.chezmoitemplates/mac.md` in the dotfiles (`~/.local/share/chezmoi`), which includes `delegation.md` and `modes.md` and renders `~/.claude/CLAUDE.md`, `~/.gemini/GEMINI.md` and the copy that `mac_rules` serves to claude.ai and Gemini Web chats. A change there that adds or changes a behaviour rule, has several points, or conflicts with existing lines starts as a claude.ai Whiteboard filled from [references/rules-whiteboard.json](references/rules-whiteboard.json): every rule with Alexander's own words, a tick, a comment field, editable text and a Copy button, and beside them one pink card per conflict with an existing line. A typo, path or date fix goes straight to the file. On the first such board (rules a–i, 2026-12-15) Alexander ticked, commented and rewrote rules in place and saw the conflicts before anything reached the file.
+
+1. Read `mac.md`, `delegation.md` and `modes.md`, and the owner of any line a rule touches (a `docs/mac/` file, a skill), for lines the new rules change or contradict. Each becomes a card: `**<rule> ↔ <file>:<line>:**`, what the line says now, and the question it raises. With none, the section holds the template's `none_found` text, which names the files read and the date.
+2. `list_types` gives the Whiteboard type (slug `b4ef24ed-f310-48cd-8ab3-011fe096f376` on 2026-12-16), and `create_from_type` makes the board, titled after the change. These are claude-artifacts tools, loaded with ToolSearch; agy and Gemini Web had none on 2026-12-16, so they mail a Claude Code session for the board.
+3. One `db_write` fills it: `board_meta` and `elements` from the template with every `{{...}}` replaced, and one card per conflict where `conflict_card.layout` puts it. The rules go into `state` of `e3` as a JSON string, each with `id`, `text` as it would stand in the file, `quote` with Alexander's words, `via` where they said them when not in this chat, `status` with the target file and section, `done: false` and `comment: ""`. The embed's `html` stays as it is, because words written into it would become page code.
+4. Alexander gets the link in the chat they read; working from a work order, as a `Human:` line on the task's Vitals list and in the report, since the tick is theirs.
+5. Before writing into the shared source, read `elements/e3` again. A ticked rule (`done: true`) goes in with the text and comment as Alexander left them; an unticked one waits on the board. Then record the commit in that rule's `status`: change that field alone in the state just read and write it with its `ifVersion`, because a write of `state` replaces what Alexander saved.
+
+`tests/test_instruction_budget.py` in the dotfiles holds the rendered files to a byte budget; a rule that doesn't fit goes to its topic's owner, with at most a map row in `mac.md`.
 
 ## Skill descriptions
 
