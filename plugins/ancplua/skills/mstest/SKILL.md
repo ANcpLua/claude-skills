@@ -11,7 +11,7 @@ script and executable fixtures; they work without another skill.
 
 The checked [native stack](references/native-stack.md) is MSTest.Sdk/MSTest
 4.5.3, MTP 2.5.3 and the SDK `Default` extension profile (`TrxReport` and
-Microsoft.CodeCoverage). Preserve the
+`CodeCoverage`). Preserve the
 consumer's pins and runner unless a migration is requested. A conceptual
 question needs no project creation or restore; a review stays read-only.
 

@@ -1,7 +1,7 @@
 # Find observable test gaps
 
 The [opinionated native stack](native-stack.md)
-is MSTest.Sdk 4.5.3 / MTP 2.5.3 with the SDK `Default` extension profile (`TrxReport` and Microsoft.CodeCoverage).
+is MSTest.Sdk 4.5.3 / MTP 2.5.3 with the SDK `Default` extension profile.
 
 Inventory the requested public outcomes and the tests that reach them. The
 checked native baseline is MSTest 4.5.3 / MTP 2.5.3; framework/package uncertainty

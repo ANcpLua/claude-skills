@@ -30,9 +30,11 @@ not to represent an unsuccessful check as a pass.
 | Published generated consumers | Actual managed and Native AOT artifacts execute data rows, a shared assertion library, async lifecycle and generated invocation; source navigation is checked against the original declarations |
 | Negative assertion | Each published consumer deliberately fails one rounded-double-as-Int64 assertion; the verifier requires its exact failed result and original marker |
 
-Verified on 15 November 2026 with MSTest SDK/framework/adapter 4.5.3, MTP 2.5.3,
-.NET SDK 11.0.100 (`--target-framework net11.0`) and Native AOT `linux-x64`; the
-16 October 2026 run covered 4.5.1, MTP 2.5.1, .NET SDK 10.0.401 and `osx-arm64`.
+Verified on 17 December 2026 with MSTest SDK/framework/adapter 4.5.3, MTP 2.5.3,
+the SDK `Default` extension profile, .NET SDK 11.0.101 (`--target-framework net11.0`)
+and Native AOT `osx-arm64`; earlier runs verified 4.5.3 / .NET SDK 11.0.100 on
+`linux-x64` (15 November 2026) and 4.5.1 / MTP 2.5.1 / .NET SDK 10.0.401 on
+`osx-arm64` (16 October 2026).
 Each published consumer has six results: five passes and one owned rejection.
 Optional hosting resolves `MSTest.Extensions.Hosting` 4.5.3-alpha.26561.10 and
 `Microsoft.Testing.Extensions.Hosting` 1.0.0-alpha.26561.10. The verifier checks the
