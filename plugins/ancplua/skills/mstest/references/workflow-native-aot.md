@@ -1,7 +1,7 @@
 # Verify native test execution
 
 The [opinionated native stack](native-stack.md)
-is MSTest.Sdk 4.5.3 / MTP 2.5.3 with the SDK `Default` extension profile (`TrxReport` and Microsoft.CodeCoverage).
+is MSTest.Sdk 4.5.3 / MTP 2.5.3 with the SDK `Default` extension profile.
 
 Establish the consumer's actual SDK, target framework, runtime identifier,
 MSTest packages and runner. The checked baseline is MSTest 4.5.3 with MTP 2.5.3;
