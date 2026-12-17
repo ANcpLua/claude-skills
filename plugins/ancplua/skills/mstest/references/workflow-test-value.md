@@ -1,7 +1,7 @@
 # Assess evidence for a change
 
 The [opinionated native stack](native-stack.md)
-is MSTest.Sdk 4.5.3 / MTP 2.5.3 with `AllMicrosoft` and Microsoft.CodeCoverage.
+is MSTest.Sdk 4.5.3 / MTP 2.5.3 with the SDK `Default` extension profile (`TrxReport` and Microsoft.CodeCoverage).
 
 Bind the requested behavior to a revision or reproducible patch and its related
 MSTest cases. The checked native baseline is 4.5.3 / MTP 2.5.3; use the actual

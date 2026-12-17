@@ -1,7 +1,7 @@
 # Assess formal test smells
 
 The [opinionated native stack](native-stack.md)
-is MSTest.Sdk 4.5.3 / MTP 2.5.3 with `AllMicrosoft` and Microsoft.CodeCoverage.
+is MSTest.Sdk 4.5.3 / MTP 2.5.3 with the SDK `Default` extension profile (`TrxReport` and Microsoft.CodeCoverage).
 
 Use this workflow when the request calls for formal categories or taxonomy.
 Inspect the actual MSTest tests and relevant helpers; use the consumer's API

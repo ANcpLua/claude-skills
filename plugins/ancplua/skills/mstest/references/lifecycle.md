@@ -149,8 +149,8 @@ Native AOT and browser/AOT execution. Confirm current constraints and diagnostic
 from the resolved package before using or rejecting it on a newer release.
 `AddMSTestTestClassInjection` must be registered in the application-owned host
 that actually runs MTP. An arbitrary `CreateHostBuilder` method is not that
-connection, and `AllMicrosoft` does not supply constructor service injection by
-itself. The package is separately versioned and prerelease in the inspected
+connection, and neither the SDK `Default` profile nor `AllMicrosoft` supplies
+constructor service injection by itself. The package is separately versioned and prerelease in the inspected
 4.5.1 source; scope its `MSTESTEXP` acknowledgment to the required code.
 See [known version evidence](version-notes.md) for the source of these limits.
 

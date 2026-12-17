@@ -2,7 +2,7 @@
 
 Use the repository's test entrypoint and its resolved native MTP configuration.
 The [checked stack](native-stack.md) is
-MSTest.Sdk 4.5.3 / MTP 2.5.3 with `AllMicrosoft` and native Microsoft code coverage.
+MSTest.Sdk 4.5.3 / MTP 2.5.3 with the SDK `Default` extension profile (`TrxReport` and native Microsoft code coverage).
 Inspect the selected project's SDK, imported settings and restored packages,
 the effective `global.json`, and actual .NET SDK. Native `dotnet test` requires
 .NET 10+ and `test.runner` set to `Microsoft.Testing.Platform`; SDK 11 also reads
@@ -32,8 +32,11 @@ filter flags. `ClassName` uses the namespace-qualified class name, for example
 `--filter 'ClassName=Example.Tests.ExampleTests'`.
 `--list-tests` proves discovery, not execution.
 
-Use the selected application's help for extension options. `AllMicrosoft`
-includes TRX reporting and `Microsoft.Testing.Extensions.CodeCoverage`; an unrecognized option
+Use the selected application's help for extension options. The SDK `Default`
+profile includes TRX reporting and `Microsoft.Testing.Extensions.CodeCoverage`
+(extra extensions such as `CrashDump`, `HangDump`, `Retry` or `HtmlReport`
+require their individual `EnableMicrosoftTestingExtensions*` property or
+`AllMicrosoft`); an unrecognized option
 requires checking the actual registered profile/packages. Pass MTP options
 directly, without VSTest `--logger` or `--collect` recipes. Collect reports only
 when requested and confirm the resulting files exist; with the SDK artifacts layout,
