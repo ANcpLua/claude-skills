@@ -8,7 +8,7 @@ selects another configuration:
 | MSBuild project SDK | `MSTest.Sdk` 4.5.3 |
 | Framework and adapter | SDK-managed MSTest 4.5.3 |
 | Runner | Native `Microsoft.Testing.Platform` 2.5.3 |
-| Extension profile | `AllMicrosoft` |
+| Extension profile | SDK `Default` (`TrxReport` and `Microsoft.Testing.Extensions.CodeCoverage`; omit `TestingExtensionsProfile`) |
 | Coverage | SDK-managed `Microsoft.Testing.Extensions.CodeCoverage`, enabled when requested |
 | C# version | Target-framework default; omit a speculative `latest` override |
 
@@ -30,17 +30,25 @@ The root configuration for the checked .NET 10 baseline is:
 <Project Sdk="MSTest.Sdk">
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
-    <TestingExtensionsProfile>AllMicrosoft</TestingExtensionsProfile>
   </PropertyGroup>
 </Project>
 ```
 
-Let the SDK import the framework, adapter, native runner entrypoint and profile
-extensions. Do not add another bootstrap, VSTest bridge, duplicate references or
-manual registration for an extension the SDK already supplies. A custom MTP host
-extension is warranted only for actual host behavior. The profile includes
-extensions; runtime use of reporting or coverage can still require its option.
-Do not assume AllMicrosoft also opts into every experimental or API-only feature.
+Let the SDK import the framework, adapter, native runner entrypoint and default
+profile extensions. Do not add another bootstrap, VSTest bridge, duplicate
+references or manual registration for an extension the SDK already supplies. A
+custom MTP host extension is warranted only for actual host behavior. Leaving
+`TestingExtensionsProfile` unset selects `Default` (`TrxReport` and
+`Microsoft.Testing.Extensions.CodeCoverage`, checked against `MSTest.Sdk` 4.5.3
+on 2026-12-17); runtime use of reporting or coverage still requires its CLI
+option. Setting `AllMicrosoft` pulls in 8 additional extensions (`Fakes`,
+`AzureDevOpsReport`, `GitHubActionsReport`, `HtmlReport`, `HotReload`, `Retry`,
+`CrashDump`, `HangDump`), including Windows-only `Microsoft.QualityTools.Testing.Fakes`
+and `.NET 8` `System.Windows.Extensions` / `System.Security.Permissions`
+packages (12+ extra transitive packages per test project, measured 2026-12-17):
+opt into individual `EnableMicrosoftTestingExtensions*` properties — or
+`AllMicrosoft` when explicitly requested — instead of enabling it by default.
+Neither `Default` nor `AllMicrosoft` opts into experimental or API-only features.
 The native coverage extension is `Microsoft.Testing.Extensions.CodeCoverage`;
 do not add a VSTest coverage collector or duplicate profile-owned references.
 

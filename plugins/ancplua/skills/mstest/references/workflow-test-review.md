@@ -1,7 +1,7 @@
 # Review MSTest tests
 
 The [opinionated native stack](native-stack.md)
-is MSTest.Sdk 4.5.3 / MTP 2.5.3 with `AllMicrosoft` and Microsoft.CodeCoverage.
+is MSTest.Sdk 4.5.3 / MTP 2.5.3 with the SDK `Default` extension profile (`TrxReport` and Microsoft.CodeCoverage).
 
 Read the named tests, their helpers and only the production context that changes
 the verdict. Determine the actual runner and dependency boundary. Native MSTest
