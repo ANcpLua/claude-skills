@@ -118,8 +118,9 @@ railway templates delete <id-or-code> --yes --json
 
 Common codes: `postgres`, `redis`, `mysql`, `mongodb`, `minio`, `n8n`, `ghost`, `strapi`, `uptime-kuma`, `umami`.
 
+- **Template variable functions (`docs.railway.com/templates/create.md`):** `${{secret(length?, alphabet?)}}` generates random secrets at deploy time (default 32 alphanumeric chars; also supports custom hex/base64 alphabets) and `${{randomInt(min?, max?)}}` generates random integers. Combine flat `${{secret(32)}}` keys with `${{KEY}}` interpolation inside JSON variables so sibling services can reference keys directly (`${{nami.NAMI_INGEST_KEY}}`).
 - **Private Docker image templates:** Templates can attach hidden registry credentials so users deploy without seeing credentials; Railway disables SSH and locks the Docker image source on those deployed services.
-- **Template metrics:** Track aggregate deployments, earnings, and support health under Workspace Templates → Edit → Metrics.
+- **Template metrics & Open Source Partners (`docs.railway.com/templates/partners.md`):** Track deployments, earnings, and support health under Workspace Templates → Edit → Metrics. Verified OSS partner templates earn 15% base usage kickback + 10% support bonus (25% total) and require a standalone Railway deployment guide in project docs.
 
 ### GraphQL template deploy into a specific environment (`templateDeployV2`)
 

@@ -13,6 +13,7 @@ railway up --new --name <project> --detach --json                            # f
 ```
 
 - `--project <id>` requires `--environment <env>` alongside it.
+- `railway up` respects `.gitignore`: local files matched by `.gitignore` (such as `*.nupkg` in a local NuGet feed) are excluded from the upload archive unless un-ignored (`!local-feed/*.nupkg`).
 - `--detach` (alias `--no-wait`) returns as soon as the archive uploads (`QUEUED`). Non-TTY `railway up` without `--ci`/`--json` also detaches.
 - **Verify deployment outcome:** capture `deploymentId` from `--detach --json` and poll in the same scope:
   ```bash
@@ -116,7 +117,7 @@ Classify before changing config:
 | **Build failure** | `railway logs --latest --build --lines 400 --json` | Lockfile/deps, `build.builder`, `build.buildCommand`, `build.dockerfilePath`, `source.rootDirectory` |
 | **Runtime crash** | `railway logs --latest --lines 400 --json` + `railway variable list --service <svc> --json` | `deploy.startCommand`, missing env vars, port mismatch (listen on `$PORT` and `0.0.0.0`/`::`), failing upstream dependency |
 | **Config regression** | `railway environment config --json` | Compare changed keys/types (e.g. `numReplicas` is an int, not string) |
-| **Networking / DNS** | `domain status`, `private-network status`, `logs --network --status dropped`, `logs --dns --status failed` | Target port mismatch, private IPv6 listener (`::`), missing redeploy after outbound IP change |
+| **Networking / DNS** | `domain status`, `private-network status`, `logs --network --status dropped`, `logs --dns --status failed` | Target port mismatch, private IPv6 listener (`::`, or YAML-quoted `["0.0.0.0","::"]` for Elasticsearch), missing redeploy after outbound IP change |
 | **CDN / WAF (`429` or stale cache)** | `cdn status`, `waf under-attack status`, `curl -I https://<domain>/`, `curl https://<domain>/.railway/cdn-trace?json` | `x-cache: HIT` skipped origin; Under Attack Mode blocks API/webhook clients |
 | **Auth / access error** | Check error code | `OAUTH_INSUFFICIENT_GRANT` means the session lacks access to that workspace/resource (check IDs/membership rather than re-running the same login); transient refresh errors do not mean revoked access |
 
