@@ -39,15 +39,15 @@ railway variable delete KEY --service <svc>                      # check list fi
 
 - Variable writes trigger a redeploy unless `--skip-deploys` is passed. An empty assignment (`KEY=`) sets an empty string, not a deletion.
 - Sealed variables appear as `null` in JSON or `<sealed>` in table output; they are already stored write-only.
-- **Template references** (case-sensitive service names):
+- **Template references** (case-sensitive service names; `${{...}}` also interpolates inside JSON-valued variables such as `NAMI_OTLP_PROJECT_KEYS`, verified live 2026-12-18):
   - Same service: `${{KEY}}`
   - Shared variable: `${{shared.KEY}}`
-  - Another service / database: `${{Postgres.DATABASE_URL}}`, `${{Redis.REDIS_URL}}`, `${{MySQL.MYSQL_URL}}`, `${{MongoDB.MONGO_URL}}`, `http://${{api.RAILWAY_PRIVATE_DOMAIN}}:${{api.PORT}}`
+  - Another service / database: `${{Postgres.DATABASE_URL}}`, `http://${{nami.RAILWAY_PRIVATE_DOMAIN}}:4318`, `${{nami.NAMI_INGEST_KEY}}`
 - **Railway-injected runtime variables:** `RAILWAY_PUBLIC_DOMAIN`, `RAILWAY_PRIVATE_DOMAIN`, `RAILWAY_TCP_PROXY_DOMAIN`, `RAILWAY_TCP_PROXY_PORT`, `RAILWAY_PROJECT_ID`, `RAILWAY_ENVIRONMENT_ID`, `RAILWAY_ENVIRONMENT_NAME`, `RAILWAY_SERVICE_ID`, `RAILWAY_SERVICE_NAME`, `RAILWAY_DEPLOYMENT_ID`, `RAILWAY_REPLICA_ID`, `RAILWAY_REPLICA_REGION`, `RAILWAY_GIT_COMMIT_SHA`/`AUTHOR`/`COMMIT_MESSAGE`/`BRANCH`, `RAILWAY_VOLUME_MOUNT_PATH`/`NAME`.
 
 ## Service config patches (`environment edit`)
 
-Inspect `railway environment config --json` before editing. Use dot-paths for single fields, or a JSON patch keyed by **service ID** (from `railway service list --json`, not name) for multi-field/shared-variable updates:
+Inspect `railway environment config --json` before editing. Use dot-paths for single fields (prompts interactively for `Apply changes now?`), or pipe a JSON patch keyed by **service ID** (from `railway service list --json`, not name) on stdin for non-interactive multi-field updates:
 
 ```bash
 railway environment edit --project <proj> --environment <env> --service-config <svc> deploy.startCommand "bun run start"
@@ -62,7 +62,7 @@ Pass `--stage` to stage without deploying, or `--message "<msg>"` to annotate th
 | --- | --- |
 | `source` | `image`, `repo`, `branch`, `rootDirectory`, `checkSuites` (bool), `commitSha`, `autoUpdates.type` (`disabled`\|`patch`\|`minor`) |
 | `build` | `builder` (`RAILPACK`\|`DOCKERFILE`\|`NIXPACKS`), `buildCommand`, `dockerfilePath`, `watchPatterns` (string[]), `nixpacksConfigPath` |
-| `deploy` | `startCommand`, `preDeployCommand`, `healthcheckPath`, `healthcheckTimeout` (int), `numReplicas` (int), `restartPolicyType` (`ON_FAILURE`\|`ALWAYS`\|`NEVER`), `restartPolicyMaxRetries` (int), `sleepApplication` (bool), `cronSchedule`, `multiRegionConfig` (`{"us-west2":{"numReplicas":2},"europe-west4-drams3a":{"numReplicas":1}}`) |
+| `deploy` | `startCommand`, `preDeployCommand`, `healthcheckPath`, `healthcheckTimeout` (int), `overlapSeconds` (int; set `0` for single-writer DuckDB/SQLite volumes), `drainingSeconds` (int), `numReplicas` (int), `restartPolicyType` (`ON_FAILURE`\|`ALWAYS`\|`NEVER`), `restartPolicyMaxRetries` (int), `sleepApplication` (bool), `cronSchedule`, `multiRegionConfig` (`{"us-west2":{"numReplicas":2},"europe-west4-drams3a":{"numReplicas":1}}`) |
 | `variables` | `variables.<KEY>.value`, `.isOptional`, `.isSealed` (`null` deletes) |
 | `volumeMounts` | `volumeMounts.<vol-id>.mountPath` |
 
@@ -71,13 +71,13 @@ Region identifiers: `us-west2` (Oregon), `us-east4-eqdc4a` (Virginia), `europe-w
 ## Volumes, buckets, and service files
 
 ```bash
-# Volumes (mount paths start with `/`)
+# Volumes (mount paths start with `/`; on CLI 5.91.0, `--service` goes before `add` and `--volume` before `list`/`download`/`upload`)
 railway volume list --json
-railway volume add --service <svc> --mount-path /data --json
-railway volume files list / --volume <vol> --json
-railway volume files download /backup.tar ./backup.tar --volume <vol> --json
-railway volume files upload ./backup.tar /backup.tar --volume <vol> --json   # pass --overwrite to replace
-railway volume files delete /backup.tar --volume <vol> --yes --json
+railway volume --service <svc> add --mount-path /data --json
+railway volume --project <p> --environment <e> files --volume <vol> list / --json
+railway volume --project <p> --environment <e> files --volume <vol> download /backup.tar ./backup.tar --json
+railway volume --project <p> --environment <e> files --volume <vol> upload ./backup.tar /backup.tar --json
+railway volume --project <p> --environment <e> files --volume <vol> delete /backup.tar --yes --json
 railway volume delete --volume <vol> --yes --json
 
 # Service filesystem (running container)
@@ -95,7 +95,7 @@ railway bucket credentials --bucket <name> --json                            # p
 railway bucket delete --bucket <name> --yes                                  # pass --2fa-code if 2FA enabled
 ```
 
-Interactive TUI browsers (`railway volume browse /`, `railway service files browse /app`) are for human terminals; use `list`/`download`/`upload` with `--json` from agent sessions.
+Interactive TUI browsers (`railway volume browse /`, `railway service files browse /app`) are for human terminals; use `list`/`download`/`upload` with `--json` from agent sessions. Railway mounts volumes owned by `root:root`—non-root/chiseled images (`USER app`, UID `1654`) need `RAILWAY_RUN_UID=0` to write cleanly without manual `chown`.
 
 ## Functions and cron services
 
