@@ -38,6 +38,8 @@ CASES = [
     ("mstest", "My MSTest project on Microsoft.Testing.Platform reports zero tests when I run dotnet test with a filter, and ClassInitialize seems to run twice. How do I select the tests correctly and find out why?"),
     ("mstest-assertions", "Which MSTest assertion checks that a collection contains exactly one element, and how do I get that element back?"),
     ("use-railway", "My last Railway deployment failed during the build step. How do I find out why and redeploy?"),
+    ("use-railway", "Write a RailQL query with railway o11y to find HTTP 5xx error rates and slowest endpoints on my staging service."),
+    ("use-railway", "How do I create a read-only credential for my Railway MySQL service and connect to it without restarting the database?"),
     # On Opus 5.5 these two loaded in 4 of 9 and 1 of 9 runs until the description said to load the skill before
     # drafting and named what it holds that a draft without it breaks (2026-12-14): the model searched for the
     # SKILL.md first, or rewrote the pasted description by itself. Since then 6 of 6 each; Fable 5.2 loaded 3 of 3 before.
