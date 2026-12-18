@@ -14,11 +14,11 @@ Railway hierarchy: **Workspace** → **Project** → **Environment** (`productio
 
 - **URL IDs win over local links.** From `https://railway.com/project/<PROJECT_ID>/service/<SERVICE_ID>?environmentId=<ENV_ID>`, pass `--project`, `--environment`, and `--service` directly instead of mutating local directory state with `railway link`. Without `environmentId`, resolve it with `railway environment list --project <PROJECT_ID> --json`.
 - **Unlinked discovery:** `railway whoami --json` (workspaces), `railway project list --json`, `railway status --json`, `railway service list --project <p> --environment <e> --json`.
-- **Choose the interface:**
-  - **CLI (`railway`):** local deploys (`railway up`), file transfers (`service files`, `volume files`), `railway o11y` RailQL queries, `railway connect`/`ssh`/`run`, `.railway/railway.ts` IaC, Postgres ops, usage limits. Pass `--json` on CLI commands (`railway api` emits JSON by default and has no `--json` flag).
-  - **Remote MCP (`https://mcp.railway.com`):** OAuth-scoped discovery, RailQL (`railql-*`) and Observability dashboards, Postgres agent database tools, webhooks, changelog.
+- **Choose the interface (CLI-first):**
+  - **CLI (`railway 5.91+`, default locally):** deploys (`railway up`), file transfers (`service files`, `volume files`), `railway o11y` RailQL queries, `railway connect`/`ssh`/`run`, `.railway/railway.ts` IaC, Postgres ops, templates, usage limits, teardown. Pass `--json` on CLI commands (`railway api` emits JSON by default and has no `--json` flag).
+  - **Remote MCP (`https://mcp.railway.com`, OAuth — on-demand only):** skip `railway mcp install` globally so ~35+ narrow tool schemas do not sit in every session; reach for Remote MCP in hosted/web chats with no CLI or for MCP-only tasks (Observability dashboard blocks, project webhooks, Postgres major-version upgrades).
   - **GraphQL (`railway api`):** operations without a CLI/MCP equivalent (project/service rename, PR deploys, environment-targeted `templateDeployV2`); inspect live types first with `railway api search` and `railway api describe`.
-- **CLI ownership:** upgrade via the owning package manager (`mise` or Homebrew) rather than `railway upgrade`, and skip `railway skills` / `railway setup agent` when skills come from a managed plugin marketplace or symlinked repo.
+- **CLI and plugin ownership:** upgrade `railway` via the owning package manager (`mise` or Homebrew) rather than `railway upgrade`. Skip `railway skills`, `railway setup agent`, and installing upstream `railwayapp/railway-skills` when skills come from a managed plugin marketplace or symlinked repo so symlinked skill folders are not collided with or bloated.
 
 ## Live-proven gotchas (`railway 5.91.0`, 2026-12-18)
 
