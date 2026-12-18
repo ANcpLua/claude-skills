@@ -16,7 +16,7 @@ can run it. The repository's scripts go through every folder in `plugins/` (`scr
 | `mstest-assertions` | Picking the most precise MSTest 4.5 assertion for a test contract |
 | `dotnet-package-api` | When a build, a version raise or contradicting documentation casts doubt on a NuGet package's API: reading the API the version really has, and what changed, with RefTrace and the notes in `ANcpLua/dotnet-api-notes` |
 | `nami-typespec` | Maintaining the TypeSpec contract of `ANcpLua/nami` (models, emitters, lint rules, schema pipeline) and raising its TypeSpec version; its TypeSpec statements are probes that CI compiles against the pinned release |
-| `use-railway` | Operating Railway projects, services, databases, deployments and traces |
+| `use-railway` | Operating Railway via CLI `5.91+`, Remote MCP, and GraphQL: projects, services, IaC, databases (PITR/HA/read-only), RailQL observability (`railway o11y`), OpenTelemetry tracing, sandboxes, cloud agents, feature flags, usage limits, and changelog |
 | `editing-instructions` | Writing AGENTS.md, CLAUDE.md, skills and their descriptions |
 | `writing-documents` | Writing documents people read (specs, decision records, proposals, guides) as Markdown in the repository that owns the topic |
 | `mac-agents` | Reaching the agents on Alexander's Mac (Claude Code sessions and local Neon) from a claude.ai chat, Cowork, a cloud session or Gemini Web through the Mac agents / Agents Relay connector: checklists first, the right recipient, a request that stands alone, waiting, and what a request may set in motion |

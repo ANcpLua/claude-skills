@@ -1,330 +1,99 @@
 ---
 name: use-railway
-description: "Use when a task involves Railway: the `railway` CLI, railway.com, a *.up.railway.app service, railway.json or railway.toml, or a project, service, database, bucket, domain, environment or variable hosted there. Covers signing in or up, creating and deploying projects, configuration as code, logs, metrics, usage limits and OpenTelemetry traces of Railway services, Railway feature flags, database recovery and HA, and fixing failed Railway builds or deployments. Not for OpenTelemetry, MCP servers or deployments on other platforms."
-allowed-tools: Bash(railway:*), Bash(which:*), Bash(command:*), Bash(npm:*), Bash(npx:*), Bash(curl:*)
+description: "Use when a task involves Railway: the railway CLI, railway.com, a *.up.railway.app service, .railway/railway.ts/.py/.go IaC (or legacy railway.json/railway.toml), or a project, service, deployment, database (Postgres, MySQL, Redis, MongoDB), bucket, volume, function, cron, sandbox, cloud agent, domain, private network, environment, variable, RailQL query (railway o11y), Railway OpenTelemetry trace, feature flag, usage limit, or Railway changelog. Covers creating, configuring, deploying, troubleshooting, inspecting files/logs/metrics/traces, database PITR/HA/pooling/read-only credentials, and tearing down Railway resources. Not for OpenTelemetry outside Railway, MCP servers, or deployments on other platforms."
+allowed-tools: Bash(railway:*), Bash(which:*), Bash(command:*), Bash(curl:*)
 ---
 
 # Use Railway
 
-## Railway resource model
+Snapshot checked on 2026-12-18 against live Railway CLI `5.91.0`, `railwayapp/railway-skills` (`a4064f2`), and `docs.railway.com/llms.txt` (`*.md`).
 
-Railway organizes infrastructure in a hierarchy:
+## Resource model and context
 
-- **Workspace** is the billing and team scope. A user belongs to one or more workspaces.
-- **Project** is a collection of services under one workspace. It maps to one deployable unit of work.
-- **Environment** is an isolated configuration plane inside a project (for example, `production`, `staging`). Each environment has its own variables, config, and deployment history.
-- **Service** is a single deployable unit inside a project. It can be an app from a repo, a Docker image, or a managed database.
-- **Bucket** is an S3-compatible object storage resource inside a project. Buckets are created at the project level and deployed to environments. Each bucket has credentials (endpoint, access key, secret key) for S3-compatible access.
-- **Deployment** is a point-in-time release of a service in an environment. It has build logs, runtime logs, and a status lifecycle.
+Railway groups resources as **Workspace** → **Project** → **Environment** (`production`, `staging`, …) → compute primitives (**Service**, **Website** for static/CDN & edge-cached dynamic frontends, **Cron Job**, **Function**) and **Bucket** (project-level S3-compatible storage).
 
-Most CLI commands operate on the linked project/environment/service context. Use `railway status --json` to see the context, and `--project`, `--environment`, `--service` flags to override.
+- **URL IDs take precedence over local links.** From `https://railway.com/project/<PROJECT_ID>/service/<SERVICE_ID>?environmentId=<ENV_ID>`, extract the IDs directly and pass `--project`, `--environment`, and `--service` explicitly instead of running `railway link` (which mutates local directory state). If `environmentId` is absent from the URL, resolve it with `railway environment list --project <PROJECT_ID> --json`.
+- **When no URL is given**, check `railway status --json` for the linked directory context, or `railway project list --json` / `railway list --json` across workspaces.
+- **Structured output:** Pass `--json` on CLI reads and mutations (`railway api` already emits JSON and has no `--json` flag).
 
-## Tool routing
+## Choosing an interface
 
-Railway has three agent-facing operation paths. Choose the path that matches the job:
+| Path | Best for | Notes |
+| --- | --- | --- |
+| **Railway CLI (`railway`)** | Local directory deploys (`railway up`), file transfers (`service files`, `volume files`), `railway o11y` RailQL queries, `railway run` / `shell` / `ssh` / `connect`, IaC (`config`), sandboxes, database ops (`postgres`, `mysql`, `redis`, `mongo`), exact stdout | Prefer explicit `--project` / `--environment` / `--service` IDs over `railway link`. |
+| **Remote MCP (`https://mcp.railway.com`)** | Account/project discovery, deployment state, RailQL (`railql-*`) and Observability dashboards, feature flags, webhooks, changelog, `railway-agent` | Uses Railway OAuth; works in cloud-agent dashboard chats where the `railway` CLI is unauthenticated by design. Pass explicit IDs rather than relying on implicit links. |
+| **GraphQL (`railway api`)** | Operations lacking a CLI command or MCP tool (project/service rename, PR deploys, environment-targeted `templateDeployV2` with `workflowId`) | Inspect live types first with `railway api search` and `railway api describe`. |
 
-- **Railway CLI** (`railway`): workflows that depend on local machine state such as current working directory deploys, `railway up`, `railway run`, SSH, local linking, interactive setup, or exact command output.
-- **Remote MCP** (`https://mcp.railway.com`): default plugin MCP path for account/project/service discovery, deployment state, bounded logs, traces, feature flags, simple redeploys, simple project creation, or complex Railway workflows that can be handed to `railway-agent`. Remote MCP uses Railway OAuth and does not depend on local CLI state.
-- **GraphQL through `railway api`**: operations without a dedicated MCP tool or CLI command. Use schema search and inspection before constructing unfamiliar queries.
+## Auth and CLI ownership
 
-If multiple paths are available, choose the one that preserves the needed context. The CLI fits workflows that need the current repo, local credentials, SSH, or exact command output. Remote MCP fits OAuth-scoped platform operations that do not need local files or CLI state.
+- Check auth with `railway whoami --json` (shows workspaces and IDs). For interactive sign-in/sign-up, run `railway login` (or `railway up` in a deployable directory, which chains unified OAuth + project creation); headless/SSH shells auto-switch to RFC 8628 device-code sign-in (relay the printed URL/code immediately because it expires in 10 minutes). For unattended runs, set `RAILWAY_API_TOKEN` (account/workspace) or `RAILWAY_TOKEN` (project-scoped; read-only for tracing and incompatible with `railway agent` or SSH key management).
+- Check CLI updates with `railway upgrade --check` and `railway autoupdate status`. When `railway` is installed through a package manager (such as Homebrew), upgrade through that package manager rather than `railway upgrade` so the package manager's binary stays intact; skip `railway skills` / `railway setup agent` whenever skills are already managed by a plugin marketplace or repository checkout so symlinked skill directories are not overwritten.
 
-On a Railway cloud agent VM the `railway` CLI only has credentials inside an SSH terminal session. In a dashboard or mobile chat session (Railway Agent) it is unauthenticated by design: do not run `railway` commands there, not even reads or `railway api`. The `railway` MCP server is authenticated in every session, so use its tools, resolve IDs with `list-services` instead of `railway status --json`, and when no tool covers the job say so and ask the user to make the change in the dashboard.
-
-Optional: an already configured in-process CLI MCP (`railway mcp local`) can supply operations not available through hosted MCP. A bare `railway mcp` now starts the hosted MCP proxy using CLI authentication; it is not the in-process server. Published plugin configs connect directly to hosted MCP with editor OAuth.
-
-Use `railway api` (CLI 5.28+) for GraphQL execution; see [request.md](references/request.md).
-
-## Parsing Railway URLs
-
-Users often paste Railway dashboard URLs. Extract IDs before doing anything else:
-
-```
-https://railway.com/project/<PROJECT_ID>/service/<SERVICE_ID>?environmentId=<ENV_ID>
-https://railway.com/project/<PROJECT_ID>/service/<SERVICE_ID>
-```
-
-The URL always contains `projectId` and `serviceId`. It may contain `environmentId` as a query parameter. If the environment ID is missing and the user specifies an environment by name (e.g., "production"), resolve it:
+## Quick command map
 
 ```bash
-railway api \
-  'query getProject($id: String!) {
-    project(id: $id) {
-      environments { edges { node { id name } } }
-    }
-  }' \
-  --variables '{"id": "<PROJECT_ID>"}'
+# Discovery & context
+railway whoami --json
+railway project list --json
+railway status --json
+railway service list --project <proj> --environment <env> --json
+railway environment config --project <proj> --environment <env> --json
+
+# Provision & configure
+railway init --name <project> --workspace <workspace>
+railway add --service <name> --json
+railway add --database postgres --json                       # postgres|redis|mysql|mongo; one per call
+railway variable list --service <svc> --json                 # prints raw values (redacted for sealed)
+printf "%s" "$SECRET" | railway variable set KEY --stdin --service <svc> --skip-deploys
+railway environment edit --service-config <svc> source.image <image:tag>
+railway domain --service <svc> --json
+
+# Deploy & operate
+railway up --detach --json --service <svc> --environment <env> -m "<summary>"
+railway up --ci --service <svc> --environment <env> -m "<summary>"
+railway up --website --service <svc> --environment <env>     # edge-hosted static/server website
+railway deployment list --service <svc> --environment <env> --limit 10 --json
+railway redeploy --service <svc> --yes
+railway restart --service <svc> --yes
+
+# Logs, RailQL observability, metrics, files, cron, functions
+railway o11y schema --project <proj> --environment <env> --json
+railway o11y query 'logs{service=api level=error}' --since 1h --json
+railway logs --service <svc> --lines 200 --json              # --build | --http | --network | --dns
+railway metrics --service <svc> --since 1h --json
+railway service files list /app --service <svc> --json
+railway volume files list / --volume <vol> --json
+railway cron list --service <svc> --json
+railway functions list --environment <env>
+
+# Databases, usage, changelog, cleanup
+railway connect <db> --read-only                             # Postgres & MySQL (5.91.0+)
+railway usage --workspace <ws> --json
+railway changelog search <query> --json                      # no login needed
+railway delete --project <proj> --yes --json                 # destructive project deletion
 ```
 
-Match the environment name (case-insensitive) to get the `environmentId`.
-
-**Prefer passing explicit IDs** to CLI commands (`--project`, `--environment`, `--service`) and scripts (`--project-id`, `--environment-id`, `--service-id`) instead of running `railway link`. This avoids modifying global state and is faster.
-
-## Intent-based routing
-
-Route by user intent *before* running preflight checks. The preflight ceremony below is for diagnostic and configuration work — it adds friction when the user just wants to ship something or sign up.
-
-**Deploy-from-cwd intent** ("deploy", "ship", "push to Railway", "deploy this app"):
-- Skip the `railway whoami` / `railway status` preflights.
-- Run `railway up` directly — it self-validates auth, signs the user in (the CLI opens a browser) if they're unauthenticated, and chains into project + service creation and deploy.
-- Announce intent before invoking: *"Running `railway up` — it'll sign you in if needed and deploy this directory."*
-- **Do NOT ask the user to run `railway login` first.** The chain handles auth as part of the deploy.
-- If the environment can't open a browser, the CLI prints a device-code sign-in link and waits — follow [Device-code sign-in: relay the link immediately](#account-creation--sign-in) (run in background, relay the link to the user the moment it prints).
-
-**Signup intent** ("sign me up", "create my Railway account", "register me", "get me on Railway"):
-- **If the current directory has a deployable app (e.g. `package.json`, `requirements.txt`, `go.mod`, `Dockerfile`, source to build), run `railway up`** — it signs the user up *and* deploys in one shot, landing them on a running app. A detected agent harness authorizes the project creation, so **bare `railway up` is enough** — there's no extra prompt to clear. Use it even when the user only said "sign me up": shipping their app is the goal, so don't make them pick a command and don't drop to a bare login. For scripted or agent runs, `railway up -y` is the robust form — it skips prompts and forces the create non-interactively even if harness detection misses. `railway login` is NOT the default for signup when there's something to deploy.
-- **Only when there is nothing to deploy** — an empty / non-app directory, or the user explicitly says they just want an account with no deploy — use `railway login` (creates new accounts on the fly through the same OAuth surface). There is no separate signup command.
-- Signup is the flow most likely to hit the device-code wait (brand-new users in sandboxed/headless agent environments). Follow [Device-code sign-in: relay the link immediately](#account-creation--sign-in) — a signup lost to an expired code is a lost user, not a retry.
-
-**Sandbox / remote-build intent** ("give me a sandbox", "spin up a scratch environment", "build this remotely", "run this remotely", "checkpoint/snapshot the sandbox", "save this sandbox state", "restore my sandbox"):
-- Load [sandbox.md](references/sandbox.md) and follow it. Sandboxes require the feature to be enabled in Priority Boarding — if a sandbox command fails with a feature-availability error, prompt the user to enable Sandboxes in Priority Boarding rather than retrying.
-
-**Other intents** (querying state, listing projects, configuring variables, debugging failures):
-- Follow the Preflight section below.
-
-## Preflight
-
-Before any mutation, verify the tool path and context:
-
-```bash
-command -v railway                # CLI installed
-RAILWAY_CALLER="skill:use-railway@1.7.0" RAILWAY_AGENT_SESSION="railway-skill-$(date +%s)-$$" railway whoami --json
-railway --version                 # check CLI version
-```
-
-**Exception**: `railway up` and `railway login` self-validate auth and run their own unauth-aware flows. Don't run `railway whoami` before them — it adds a redundant failing call without changing what you do next. See [Account creation & sign-in](#account-creation--sign-in).
-
-When Railway MCP is available and the job is a platform-state read, use the matching MCP read instead of shelling out. If using the CLI path, run the CLI checks above.
-
-For Railway CLI calls made while this skill is active, prefix the command with `RAILWAY_CALLER=skill:use-railway@1.7.0` and a stable `RAILWAY_AGENT_SESSION` reused for the current user request. Generate the session id once per user request, then reuse that exact value for later Railway CLI calls in the same workflow. Do not run a separate `export` preflight solely for telemetry; inline env prefixes keep the shell output concise and avoid leaking setup steps into every response.
-
-**Context resolution - URL IDs always win:**
-- If the user provides a Railway URL, extract IDs from it. Do NOT run `railway status --json`; it returns the locally linked project, which is usually unrelated.
-- If no URL is given, fall back to `railway status --json` for the linked project/environment/service.
-- When using MCP tools after resolving local context with `railway status --json`, pass the resolved project, environment, and service IDs explicitly. Do not rely on MCP implicit linked context; MCP may not share the CLI's current working directory link.
-
-If the CLI is missing, guide the user to install it.
-
-```bash
-curl -fsSL agents.railway.com | sh # Install CLI and configure detected agents
-bash <(curl -fsSL https://railway.com/install.sh) --agents -y # Install CLI and configure detected agents
-bash <(curl -fsSL https://railway.com/install.sh) # Shell script (macOS, Linux, Windows via WSL)
-npm i -g @railway/cli # npm (macOS, Linux, Windows). Requires Node.js version 16 or higher.
-brew install railway # Homebrew (macOS)
-```
-
-If not authenticated, see [Account creation & sign-in](#account-creation--sign-in) below — the CLI offers unauthed `railway up` (deploy + sign up/in in one shot) or `railway login` (sign up/in only; new accounts created on the fly). If not linked and no URL was provided, run `railway link --project <id-or-name>`.
-
-If a command is not recognized (for example, `railway environment edit`), the CLI may be outdated. Upgrade with:
-
-```bash
-railway upgrade
-```
-
-## Account creation & sign-in
-
-Railway uses a single unified OAuth flow for both sign-in and sign-up. The backend detects fresh accounts from durable compliance state (a CLI client that hasn't accepted ToS / Fair Use yet) and adapts the consent screen and post-auth landing page — new users land on a "Welcome to Railway!" page, existing users see the standard confirmation. The CLI does not declare signup intent up front.
-
-Two commands surface this flow, depending on intent:
-
-| Command | When to use |
-|---|---|
-| `railway up` | Agent-friendly onboarding from the current directory. Unauthenticated → opens the browser (or device-code) to sign in / sign up. With no linked project, a detected agent harness (or `-y`) auto-creates a project + service and deploys; an interactive human is offered create / link-existing / cancel. Add `-y` to skip prompts and force the create non-interactively (works even if harness detection misses). |
-| `railway login` | Sign in — *and* sign up. New accounts are created on the fly through the same OAuth surface; there is no separate signup command. |
-
-Related: `railway up --new` creates a *fresh* project + service from the current directory and deploys it even if one is already linked (use when already signed in and the user wants a new app); `--name <name>` overrides the project name.
-
-**Choosing the path:**
-
-- Deploy from cwd → run `railway up` (interactive) or `railway up -y` (skips the confirm prompt). Run it yourself; don't ask the user to sign in separately first.
-- New project from cwd when already signed in → `railway up --new`.
-- **Sign up with a deployable app in cwd → `railway up`** (signs up *and* deploys — bare `up` works for a detected agent, even if the user only said "sign me up"; add `-y` to skip prompts / force it non-interactively). Sign in, or sign up with nothing to deploy → `railway login` (creates new accounts on the fly).
-
-**Headless / no browser:**
-
-The CLI **auto-detects** SSH sessions, CI, and a missing `DISPLAY` and switches to the device-code flow on its own — you almost never need to force it.
-
-**Do NOT pass `--browserless` just because you are an agent or your shell is non-interactive.** If the human is at this machine (a local IDE or desktop session — the common case), bare `railway login` opens *their* browser directly, which completes far more reliably than relaying a device code (~90% vs ~60% success for agent-driven sign-ins). Being a coding agent does not make the machine headless.
-
-```bash
-railway login --browserless   # ONLY for machines with genuinely no browser
-```
-
-Forces the device-code flow (RFC 8628): prints a sign-in link and a short code for the user to open on any device. Reserve it for machines where no browser exists — SSH boxes, containers, remote VMs the auto-detection missed. When you do end up in a device-code flow, follow the relay procedure below: surface the sign-in link to the user the moment it prints.
-
-**Agent harness, human present**: when the CLI detects an agent harness (Claude Code, Cursor, Codex, …) with a human at the keyboard, `railway up` opens the browser and skips the confirm prompt — the agent invocation is treated as consent. A real human still has to complete OAuth in the browser.
-
-**Device-code sign-in: relay the link immediately (CRITICAL):**
-
-When the CLI can't open a browser (sandboxed shell, container, SSH, no `DISPLAY`), unauthed `railway up` and `railway login` print a sign-in URL + short code and then **block, polling for up to 10 minutes** while the user completes sign-in. The code expires after 10 minutes. If you run this as a normal foreground command, your harness buffers the output until the command exits — **the user never sees the link until the code is already dead**. This is the #1 cause of failed agent-driven signups. Handle it like this:
-
-1. **Preferred — background execution** (e.g. Claude Code: `run_in_background`, then poll with `BashOutput`):
-   - Start the command in the background.
-   - Poll its output. The instant a sign-in block appears (`Sign in with one click: <url>` on newer CLIs, or `Sign in at: <url>` / `Enter this code: <code>` on older ones), **stop everything and relay it to the user verbatim** — do not summarize, shorten, or defer it. Prefer the one-click URL when present; otherwise relay the URL and code together. Tell the user to open the link now.
-   - Leave the command running and keep polling. When the user completes sign-in, the same process picks up the session and continues into the deploy on its own. Then verify per the deploy rules below.
-2. **No background support — set expectations, use the longest timeout:**
-   - Before running, tell the user: *"This will print a sign-in link — I'll show it to you the moment I have it. Please complete it promptly; the code expires in 10 minutes."*
-   - Run with the longest timeout your harness allows.
-   - If the command times out or is killed before sign-in completed, the printed code is **no longer being monitored** — a late click does nothing. Relay whatever link appeared anyway for context, then immediately re-run the command and relay the **new** link, telling the user to always use the newest one.
-3. **Never** wait silently for the command to finish before showing the link, and never report the sign-in as failed without first relaying the link and giving the user a chance to act.
-
-The browser transport needs none of this — the CLI opens the browser on the user's machine itself.
-
-**JSON / CI modes do not auto-prompt**: `railway up --json` and `railway up --ci` will NOT open a browser for an unauthed user. `--json` emits a structured error instead:
-
-```json
-{"error":"Not signed in.","code":"NOT_AUTHENTICATED","hint":"Run `railway login` to authenticate, then re-run."}
-```
-
-When you see `code: NOT_AUTHENTICATED`, authenticate the user with `railway login`, then retry the original command.
-
-`OAUTH_INSUFFICIENT_GRANT` is different: the session is valid but lacks access to the resource. Check IDs, workspace membership, and the integration's grant scope instead of looping through login; see [operate.md](references/operate.md).
-
-**Fully unattended (no human at all)**: set `RAILWAY_API_TOKEN` (account-scoped) or `RAILWAY_TOKEN` (project-scoped) instead of running an interactive login. A brand-new user with no token and no human present cannot complete signup — there is no headless account-creation path.
-
-## Agent tooling
-
-Use direct Railway CLI commands for deterministic operations. Use `railway agent` only when the user explicitly asks for Railway Agent, wants a natural-language investigation, or the task is broader than a single resource operation.
-
-Install the Railway MCP server directly when the user names a target tool:
-
-```bash
-railway mcp install                              # hosted MCP via CLI login
-railway mcp install --agent codex --oauth         # direct HTTP, editor OAuth
-railway mcp install --agent cursor --oauth
-```
-
-This copy of the skill is maintained in `ANcpLua/claude-skills`. `railway skills` and `railway setup agent` install Railway's own copy into the agents' skill folders (`railway skills --help`, CLI 5.88.0, 2026-12-15), and on Alexander's Mac that folder is a link into the clone, so leave both out even when `railway --help` reports the skills as missing.
-
-Supported targets include `claude-code`, `cursor`, `codex`, `opencode`, `copilot`, and `factory-droid`.
-
-| Install mode | Transport and authentication |
-|---|---|
-| Default / `--remote` | `railway mcp` stdio proxy to hosted MCP, authenticated by `railway login` |
-| `--oauth` | Direct HTTP to `https://mcp.railway.com`, authenticated by editor OAuth; matches the published plugins |
-| `--local` | In-process GraphQL-backed stdio server, invoked as `railway mcp local` |
-
-`railway mcp proxy` remains an alias for the default proxy. The proxy may fill only a linked project ID when the tool accepts it and the call supplies no resource scope. Continue passing explicit project, environment, and service IDs for scoped work.
-
-Use Railway Agent chat with:
-
-```bash
-railway agent
-railway agent -p "why is my service crashing?"
-railway agent -p "summarize the deployment status" --json
-railway agent --list --json
-railway agent --thread-id <thread-id>
-```
-
-`railway agent` requires user OAuth authentication from `railway login`. Project tokens (`RAILWAY_TOKEN`) are not supported for Railway Agent chat. If an agent command is unavailable, upgrade with `railway upgrade --yes`.
-
-## Common quick operations
-
-These are frequent enough to handle without loading a reference. Use the matching MCP tool when the job is platform-scoped and the tool is available; otherwise use the CLI:
-
-```bash
-railway status --json                                    # current context
-railway whoami --json                                    # auth and workspace info
-railway project list --json                              # list projects
-railway service list --json                              # services in current environment (verify before retrying `add`)
-railway add --database <type> --json                     # add one database; ALWAYS pass --json
-railway add --service <name> --json                      # add empty service; ALWAYS pass --json
-railway variable list --service <svc> --json             # list variables
-railway variable set KEY=value --service <svc>           # set a variable
-railway domain list --service <svc> --json               # domains and DNS status
-railway logs --service <svc> --lines 200 --json          # recent logs
-railway logs --service <svc> --network --lines 200 --json # network flow snapshot
-railway metrics --service <svc> --since 1h --json        # resource and HTTP metrics summary
-railway up --detach -m "<summary>"                       # deploy current directory (returns at QUEUED — verify before reporting)
-railway deployment list --json                           # poll newest deployment status after a detached up
-railway bucket list --json                               # list buckets in current environment
-railway bucket info --bucket <name> --json               # bucket storage and object count
-railway bucket credentials --bucket <name> --json        # S3-compatible credentials
-```
-
-## Routing
-
-For anything beyond quick operations, load the references needed for the user's intent. Most requests need one or two; compose more when the workflow crosses areas.
-
-| Intent | Reference | Use for |
-|---|---|---|
-| Create or connect resources | [setup.md](references/setup.md) | Projects, services, databases, buckets, templates, workspaces |
-| Ship code or manage releases | [deploy.md](references/deploy.md) | Deploy, redeploy, restart, build config, monorepo, Dockerfile |
-| Change configuration ("webhook", "notify on deploy", "custom header", "Slack/Discord notifications") | [configure.md](references/configure.md) | Environments, variables, config patches, domains, networking, project webhooks with the `list-webhooks` / `create-webhook` / `update-webhook` / `test-webhook` / `delete-webhook` MCP tools and their custom headers |
-| Manage feature flags | [feature-flags.md](references/feature-flags.md) | MCP registry operations; CLI targeting rules and rollouts; SDK runtime reads |
-| Define configuration in source control ("IaC", "infrastructure as code", "config as code", `.railway/railway.ts`, `.railway/railway.py`, `.railway/railway.go`, "config migrate/plan/apply/pull") | [iac.md](references/iac.md) | Author/import IaC, migrate legacy JSON/TOML, save and apply reviewed plans, check drift |
-| Manage databases ("PITR", "restore", "backup", "HA", "failover", "switchover", "PgBouncer", "connection pooling") | [databases.md](references/databases.md) | Postgres recovery, HA and pooling; MySQL/Redis HA |
-| Inspect costs or manage spending limits | [usage.md](references/usage.md) | Workspace/project/service usage, billing periods, workspace and Railway Agent limits |
-| Run a coding agent on Railway ("cloud agent", "railway ca", "railway code", "desktop SSH") | [cloud-agents.md](references/cloud-agents.md) | Provision, connect, wake, sleep, delete, or configure desktop access to cloud agent VMs |
-| Check health or debug failures | [operate.md](references/operate.md) | Status, logs, metrics, build/runtime triage, recovery |
-| Trace requests across services ("tracing", "traces", "trace ID", "spans", "OpenTelemetry", "OTel", "OTLP", "instrument my app", "instrument my function", "Bun function", "auto-instrumentation") | [tracing.md](references/tracing.md) | Enable tracing per service and environment with the `get-tracing` / `set-service-tracing` MCP tools or `railway trace enable`, the IaC `tracing` block (SDK and CLI version gates), SDK instrumentation (preferred) vs automatic (eBPF), what to instrument, instrumenting a Function (Bun), the provided `OTEL_*` variables, sampling, reading traces with the `list-traces` / `get-trace` MCP tools or `railway trace list` / `get`, checking what a service's instrumentation covers with `get-tracing-coverage`, the Traces tab |
-| Use a sandbox or build remotely ("sandbox", "scratch environment", "ephemeral box", "build remotely", "remote build", "run this remotely", "checkpoint", "snapshot/save/restore sandbox state") | [sandbox.md](references/sandbox.md) | Create/fork sandboxes, run commands remotely, remote template builds, checkpoints (save/restore sandbox state), port forwarding, teardown. Requires Sandboxes enabled in Priority Boarding — if unavailable, prompt the user to enable it. |
-| Request from API, docs, or community | [request.md](references/request.md) | Railway GraphQL API queries/mutations, metrics queries, Central Station, official docs |
-
-If the request spans two areas (for example, "deploy and then check if it's healthy"), load both references and compose one response.
-
-## Execution rules
-
-1. Use Railway CLI for workflows that need the current repo, local shell, SSH, local Railway context, or exact command output.
-2. Use Remote MCP for OAuth-scoped platform operations that match an available MCP tool and do not need local files or CLI state.
-3. Use local CLI MCP only when the current agent already has it explicitly configured and it exposes a needed operation not available through Remote MCP.
-4. Use `railway api` for operations without a dedicated MCP tool or CLI command.
-5. Use `--json` output where available for reliable parsing.
-6. Resolve context before mutation. Know which project, environment, and service you're acting on.
-7. For destructive actions (delete service, remove deployment, drop database), confirm intent and state impact before executing.
-8. After mutations, verify the result with a read-back command or MCP read.
-9. **Never report a deploy as successful without observing SUCCESS for that deployment.** `up --detach`, a non-TTY `up` without CI mode, or a timed-out stream may return after upload. Follow the deployment ID from the upload in `railway deployment list --json` with the same project/environment/service scope; do not substitute a concurrent newer deployment. If status is `FAILED` or `CRASHED`, triage per [operate.md](references/operate.md). If status is `NEEDS_APPROVAL`, `SLEEPING`, `SKIPPED`, `REMOVED`, `REMOVING`, or unknown, report that state and the next action. Exit 0 alone is insufficient; see [deploy.md](references/deploy.md) for CI streaming and polling.
-
-## User-only commands (NEVER execute directly)
-
-These commands modify database state and require the user to run them directly in their terminal. **Do NOT execute these with Bash. Instead, show the command and ask the user to run it.**
-
-| Command | Why user-only |
-|---------|---------------|
-| `ALTER SYSTEM SET ...` | Changes PostgreSQL configuration |
-| `DROP EXTENSION ...` | Removes database extension |
-| `CREATE EXTENSION ...` | Installs database extension |
-
-When these operations are needed:
-1. Explain what the command does and any side effects (e.g., restart required)
-2. Show the exact command the user must run
-3. Wait for user confirmation that they ran it
-4. Verify the result with a read-only query
-
-## Composition patterns
-
-Multi-step workflows follow natural chains:
-
-- **Add object storage**: setup (create bucket), setup (get credentials), configure (set S3 variables on app service)
-- **First deploy**: setup (create project + service), configure (set variables and source), deploy, operate (verify healthy)
-- **Fix a failure**: operate (triage logs), configure (fix config/variables), deploy (redeploy), operate (verify recovery)
-- **Add a domain**: configure (add domain + set port), operate (verify DNS and service health)
-- **Add tracing**: tracing (enable for the service in the right environment with `set-service-tracing` or `railway trace enable`, prefer SDK instrumentation over automatic, add spans around inbound work, I/O and logical units; for a Function, edit its file with `get-function-source-code` / `update-function-source-code`), configure (set `OTEL_METRICS_EXPORTER`/`OTEL_LOGS_EXPORTER`, start command), deploy (redeploy so the `OTEL_*` variables land), tracing (verify with `x-railway-trace-id` and `get-trace` or `railway trace get`, then `get-tracing-coverage` for the database and client spans)
-- **Docs to action**: request (fetch docs answer), route to the relevant operational reference
-
-When composing, return one unified response covering all steps. Don't ask the user to invoke each step separately.
-
-## Setup decision flow
-
-When the user wants to create or deploy something, determine the right action from current context:
-
-1. If the intent is deploy-from-cwd or signup-from-cwd, skip `railway whoami` and run `railway up` (or `railway up -y`) directly per [Intent-based routing](#intent-based-routing) — it handles signup, project creation, service creation, and deploy in one chain. For other setup flows that need workspace/account context first, run `railway whoami --json`; if it fails with an auth error the user has no token — route through [Account creation & sign-in](#account-creation--sign-in).
-2. Run `railway status --json` in the current directory.
-3. **If linked**: add a service to the existing project (`railway add --service <name>`). Do not create a new project unless the user explicitly says "new project" or "separate project".
-4. **If not linked**: check the parent directory (`cd .. && railway status --json`).
-   - **Parent linked**: this is likely a monorepo sub-app. Add a service and set `rootDirectory` to the sub-app path.
-   - **Parent not linked**: run `railway list --json` and look for a project matching the directory name.
-     - **Match found**: link to it (`railway link --project <name>`).
-     - **No match**: create a new project (`railway init --name <name>`).
-5. When multiple workspaces exist, match by name from `railway whoami --json`.
-
-**Naming heuristic**: app names like "flappy-bird" or "my-api" are service names, not project names. Use the directory or repo name for the project.
-
-## Response format
-
-For all operational responses, return:
-1. What was done (action and scope).
-2. The result (IDs, status, key output).
-3. What to do next (or confirmation that the task is complete).
-
-Keep output concise. Include command evidence only when it helps the user understand what happened.
+## Operational guardrails
+
+- **Wait for terminal deployment state.** `railway up --detach` (and non-TTY `up` without `--ci`/`--json`) returns once uploaded (`QUEUED`), not when live. Track the returned deployment ID with `railway deployment list --json` in the same scope until it reaches `SUCCESS`, or triage on `FAILED`/`CRASHED` (and report `NEEDS_APPROVAL`, `SLEEPING`, or `SKIPPED` verbatim).
+- **Pass `--json` on `railway add`.** Without `--json`, database creation writes nothing to stdout and looks like a stalled prompt; retrying blind provisions duplicate databases. When any `add` output looks ambiguous, check `railway service list --json` before retrying.
+- **Read back after mutations.** Verify variables, config patches, domains, database HA/PITR changes, and limit edits with a matching read command rather than trusting exit code 0 alone.
+- **Protect secrets in output.** `variable list --json`/`--kv`, `postgres credentials`, `mysql credentials`, and `bucket credentials` print plaintext secrets; keep them out of logs and reports. In `variable list`, `null` (JSON) or `<sealed>` (table) means a write-only sealed variable already exists—leave it alone unless intentionally rotating it.
+- **Scope destructive actions.** `delete`, `service delete`, `environment delete`, `bucket delete`, `volume delete`, `config apply --confirm-destructive`, and in-place `backup restore` cannot be undone; verify exact IDs and pass `--yes` once the scope is confirmed.
+- **Keep Postgres cluster-wide DDL with the operator.** Commands that alter server state (`ALTER SYSTEM SET …`, `CREATE EXTENSION …`, `DROP EXTENSION …`) belong to the operator's terminal: show the exact command, explain any restart impact, and verify read-only afterward.
+
+## Reference routing
+
+Load the relevant reference file before executing workflows beyond the quick map above:
+
+| Task | Reference | Covers |
+| --- | --- | --- |
+| Provision projects, services, storage, networking, webhooks | [setup-and-configure.md](references/setup-and-configure.md) | `init`, `add`, templates, volumes & `volume files`, `service files`, buckets, functions, cron, environments, variables, `environment edit` schema, domains, private networking, TCP proxies, static outbound IPs/IPv6, CDN, WAF, Edge Rules, MCP webhooks |
+| Deploy code, websites, tune builds, triage failures | [deploy-and-operate.md](references/deploy-and-operate.md) | `up --detach`/`--ci`/`--website` (Websites static/dynamic, `_redirects`/`_headers`/`vercel.json`), deployment polling, `redeploy`/`restart`/`down`, Railpack/Dockerfile/monorepo/watchPatterns, `logs` (`--build`/`--http`/`--network`/`--dns`), `metrics`, `ssh` + keys, failure triage & auth recovery |
+| Query logs, metrics, HTTP, flows, DNS, or traces with RailQL | [railql.md](references/railql.md) | `railway o11y schema|check|query` (CLI `5.78+`, deprecated legacy filter syntax) and MCP `railql-*` tools, sources, filters, rollups, stages, replacing legacy MCP tools, investigation recipes, Observability dashboard panels, error codes |
+| Manage Postgres, MySQL, Redis, or MongoDB | [databases.md](references/databases.md) | Postgres (`pitr`, `ha`, `pgbouncer`, `credentials --read-only`), MySQL (`ha`, `pitr`, `credentials --read-only` in `5.91.0+`), Redis (`ha`), MongoDB (`ha`), `railway connect` (`--ssh`, `--tunnel-only`, `--read-only`), Remote MCP database tools (audit, extensions, concurrent indexes, major-version upgrades, password rotation), local `history` |
+| Set up or inspect OpenTelemetry tracing on Railway | [tracing.md](references/tracing.md) | Per-env `railway trace` / MCP `get-tracing`/`set-service-tracing`/`get-tracing-coverage`, SDK-only path (eBPF auto-instrumentation is off), injected `OTEL_*` vars, Bun Functions, IaC `tracing` block, sampling, reading traces |
+| Author or migrate Infrastructure as Code | [iac.md](references/iac.md) | `.railway/railway.{ts,py,go}`, DSL helpers, `config init|pull|plan|apply|migrate|partials`, saved plans for CI, migrating past the 2026-12-01 legacy `railway.json`/`railway.toml` cutoff |
+| Use ephemeral sandboxes or cloud agent VMs | [sandbox-and-cloud-agents.md](references/sandbox-and-cloud-agents.md) | Priority Boarding gates, `railway sandbox` (create, ssh, exec/detach, templates, fork, checkpoints, forward, destroy, HTTP API) and `railway ca` / `railway code` (lifecycle, desktop SSH, async `ca task`, OpenCode, VM credential boundary) |
+| Manage feature flags or billing usage / caps | [feature-flags-and-usage.md](references/feature-flags-and-usage.md) | `railway flag` / Signals MCP + CEL/`bucket(key)` rollouts + SDK reads; `railway usage` / `projects` / `limit` (workspace compute vs Railway Agent caps) |
+| Query GraphQL API, changelog, docs, or Central Station | [api-and-docs.md](references/api-and-docs.md) | `docs.railway.com/llms.txt` & `*.md`, `railway changelog` / MCP changelog tools, `railway api` schema search/describe/mutations, template search & `templateDeployV2`, Central Station |

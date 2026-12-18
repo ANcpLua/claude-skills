@@ -1,107 +1,109 @@
 # Database operations
 
-Use native CLI commands for database recovery, high availability, and connection pooling. Use [operate.md](operate.md) for metrics and database inspection, and [setup.md](setup.md) to create a database or connect a local client.
+Manage Postgres, MySQL, Redis, and MongoDB recovery, high availability, pooling, read-only credentials, and client tunnels. Checked against Railway CLI `5.91.0` on 2026-12-18.
 
-## Choose the engine and scope
+## Engine capabilities
 
-| Engine | Commands |
-|---|---|
-| Postgres | `railway postgres pitr`, `ha`, `pgbouncer`, `history` |
-| MySQL | `railway mysql ha`, `history` |
-| Redis | `railway redis ha`, `history` |
+| Engine | CLI tree | Capabilities |
+| --- | --- | --- |
+| **Postgres** | `railway postgres` | `pitr`, `ha`, `pgbouncer`, `credentials --read-only`, `history` |
+| **MySQL** | `railway mysql` | `ha`, `pitr`, `credentials --read-only` (`5.91.0+`), `history` |
+| **Redis** | `railway redis` | `ha`, `history` |
+| **MongoDB** | `railway mongo` | `ha`, `history` |
 
-Postgres operations arrived in CLI 5.33; MySQL/Redis HA in 5.46. Use **5.47.1 or newer for HA mutations**: that release added the revert and scaling fixes (staged member changes, never deleting the acting primary) and `--remove-orphans`. MySQL/Redis do not expose PITR or PgBouncer commands. Availability and image eligibility also depend on Railway's engine templates; a command existing does not make every custom database image eligible.
+All four trees accept `--project`, `--environment`, `--service`, and `--json`. Resolve the primary database service ID first when a URL points at a replica or pooler. Config-changing actions deploy immediately unless `--no-deploy` is passed (which stages the config change without deploying; it is not a dry-run). Image eligibility depends on Railway's engine templates.
 
-All these command trees accept `--project`, `--environment`, `--service`, and `--json`. Resolve the database service and environment first, especially when the supplied URL points at a replica or proxy. Use explicit IDs for cross-project work:
+## Connect and read-only credentials (`5.91.0+`)
 
 ```bash
-railway postgres pitr status --project <project-id> --environment <env> --service <service> --json
-railway postgres ha status --project <project-id> --environment <env> --service <service> --json
-railway postgres pgbouncer status --project <project-id> --environment <env> --service <service> --json
-railway mysql ha status --project <project-id> --environment <env> --service <service> --json
-railway redis ha status --project <project-id> --environment <env> --service <service> --json
+railway connect <db-service> --project <proj> --environment <env>
+railway connect <db-service> --ssh                           # SSH tunnel without public TCP proxy (auto-used when no proxy exists)
+railway connect <db-service> --tunnel-only --port 15432      # holds local tunnel open for TablePlus/DBeaver/pgAdmin
+railway connect <db-service> --read-only --yes               # Postgres & MySQL (5.91.0+); adds read-only credential if missing & opens tunnel
+
+railway postgres credentials --service <pg> --read-only --yes --json
+railway postgres credentials --service <pg> --read-only --reset --yes
+railway mysql credentials --service <mysql> --read-only --yes --json
+railway mysql credentials --service <mysql> --read-only --reset --yes
 ```
 
-The following examples abbreviate scope to `--service`; retain the resolved project and environment in actual calls. Config-changing actions deploy by default. Where supported, `--no-deploy` commits config but defers its runtime effect until the affected services deploy; it is not a dry-run. Use it only when deployment is deliberately deferred. Add `--yes` only for a mutation whose scope and impact the user authorized, and only where the command supports it.
+- `credentials` manages the read-only credential (`--read-only` required); primary credentials live in `railway variable list`. Avoid echoing output from `credentials` or `--tunnel-only` because both print passwords.
+- **Restart behavior difference (verified in CLI `5.91.0`):**
+  - **Postgres:** adding or `--reset`ting the read-only credential restarts the database (rolling one member at a time on HA clusters).
+  - **MySQL (`5.91.0+`):** adding or `--reset`ting creates/rotates the user while MySQL keeps running (no database restart); `--reset` redeploys services referencing the credential. Read-only MySQL has no public URL, so external access uses `railway connect mysql --read-only`.
+- Non-interactive runs pass `--yes` (and `--2fa-code <code>` when 2FA is active). Local client binaries (`psql`, `mysql`, `redis-cli`, `mongosh`) are required unless `--tunnel-only` is used.
 
-## Postgres point-in-time recovery
+## Point-in-time recovery (Postgres and MySQL)
 
 ```bash
-railway postgres pitr status --service <postgres> --json
-railway postgres pitr enable --service <postgres>
-railway postgres pitr disable --service <postgres>
-railway postgres pitr progress --service <postgres> --json
-railway postgres pitr progress --service <postgres> --watch
+railway postgres pitr status --service <pg> --json
+railway postgres pitr enable --service <pg>
+railway postgres pitr disable --service <pg>
+railway postgres pitr progress --service <pg> --json         # HA rolling enable/disable workflow; also cancel|clear
+railway postgres pitr restore --service <pg> --at 2026-12-18T10:00:00Z --new-service-name postgres-restored
+
+railway mysql pitr enable --service <mysql>
+railway mysql pitr restore --service <mysql> --at 2026-12-18T10:00:00Z
 ```
 
-`enable`/`disable` recognize a standalone database or an HA cluster root. Standalone operations support `--no-deploy`; HA enable/disable runs a live rolling workflow. `progress`, `cancel`, and `clear` apply only to that HA workflow. Inspect progress before canceling a stuck workflow; clear a completed snapshot only when intended. Bound a watch process and report its last observed phase if it times out.
+- `pitr restore` creates a **separate** service (it does not switch app traffic); prefer explicit UTC timestamps (relative offsets like `30m` also work) after checking coverage in `pitr status`.
+- `pitr status` runs a best-effort SSH archive probe; `unavailable` means the probe could not connect, not that backups are off.
+- **Postgres backups & schedules:**
+  ```bash
+  railway postgres pitr backup list --service <pg> --json
+  railway postgres pitr backup create --service <pg> --name pre-migration
+  railway postgres pitr backup lock <backup-id> --service <pg>
+  railway postgres pitr backup restore <backup-id> --service <pg>            # overwrites in place; rejected on HA clusters
+  railway postgres pitr backup delete <backup-id> --service <pg>
+  railway postgres pitr schedule list --service <pg> --json
+  railway postgres pitr schedule set --daily --weekly --service <pg>         # --none disables schedules
+  ```
 
-Status includes a best-effort SSH probe of archive coverage and archiver health. `unavailable` or unknown probe results do not mean backups are disabled or healthy. Resolve SSH reachability or report the missing evidence.
-
-To restore to a separate service:
-
-```bash
-railway postgres pitr restore --service <postgres> --at 2026-09-04T10:00:00Z --new-service-name postgres-restored
-```
-
-Use an explicit UTC timestamp to avoid local-time ambiguity. Relative offsets such as `30m` are also accepted. Check available coverage first, then verify the restored service's deployment and data before changing application connection variables. `--source-repo-path` selects an archive history when needed. Creating a restored service does not itself switch application traffic.
-
-### Backups and schedules
-
-```bash
-railway postgres pitr backup list --service <postgres> --json
-railway postgres pitr backup create --service <postgres> --name pre-migration
-railway postgres pitr backup lock <backup-id> --service <postgres>
-railway postgres pitr schedule list --service <postgres> --json
-railway postgres pitr schedule set --daily --weekly --service <postgres>
-railway postgres pitr backup restore <backup-id> --service <postgres>
-railway postgres pitr backup delete <backup-id> --service <postgres>
-```
-
-`backup restore` overwrites the current data; it is different from `pitr restore`, which creates a new service. In-place backup restore on an HA cluster is rejected because replicas would diverge; use the dashboard workflow that reseeds replicas. Do not bypass the guard by restoring the root volume manually. `backup lock` keeps a backup indefinitely. `schedule set --none` removes automatic schedules while keeping existing backups. Verify the backup ID, target, and destructive impact before restore/delete.
-
-## High availability
+## High availability (Postgres, MySQL, Redis, MongoDB)
 
 ```bash
-railway postgres ha convert --service <postgres> --replicas 2 --coordinators 3 --edge 1
-railway postgres ha scale --service <postgres> --replicas 3
-railway postgres ha switchover --service <postgres> --to <replica-name-or-id>
-railway postgres ha revert --service <postgres>
-railway mysql ha convert --service <mysql> --replicas 2
-railway mysql ha scale --service <mysql> --replicas 4
+railway postgres ha status --service <pg> --json
+railway postgres ha convert --service <pg> --replicas 2 --coordinators 3 --edge 1
+railway postgres ha scale --service <pg> --replicas 3
+railway postgres ha switchover --service <pg> --to <replica-name-or-id>
+railway postgres ha revert --service <pg>
+
+railway mysql ha convert --service <mysql> --replicas 2      # MySQL, Redis, MongoDB: odd total voting nodes >= 3 -> even --replicas (2, 4, ...)
 railway redis ha convert --service <redis> --replicas 2
-railway redis ha switchover --service <redis> --to <replica-name-or-id>
+railway mongo ha convert --service <mongo> --replicas 2
 ```
 
-`--replicas` counts replicas **excluding the primary**. Omitted conversion counts preserve the template defaults. MySQL and Redis carry consensus on their data nodes: total data nodes must be odd and at least three, so pass an even replica count such as 2 or 4. These conversions require a source image tagged with an exact major.minor version. Separate `--coordinators` applies only to templates with that tier; its count must be odd. Follow the template's reported constraints rather than copying a Postgres topology to another engine.
+- `--replicas` counts replicas **excluding the primary**. MySQL, Redis, and MongoDB elect primaries among data nodes, so total nodes need to be odd (≥3) → pass an even `--replicas` (`2`, `4`, …). Conversions also require a minor-tagged source image (e.g., `redis:8.2`).
+- After `convert`, `scale`, or `switchover`, reread `ha status --json` to confirm primary role and healthy replication; config commit alone does not confirm sync.
+- `ha revert` returns the database to standalone while protecting the acting primary (and preserving Postgres's PgBouncer pooler). Pass `--remove-orphans` only after inspecting live config and history, because orphaned nodes can lose cluster-ownership metadata.
 
-Before scaling or switching, inspect live member roles and probe errors. Switchover requires a reachable eligible target and may briefly interrupt connections. After conversion/scale/switchover, reread HA status and verify primary role, replica health, and application connectivity; a committed config alone is not evidence that replication is healthy.
-
-Revert returns the database to standalone and removes cluster members. Current CLI fixes protect the acting primary and retain the independent PgBouncer pooler. `--remove-orphans` is a separate cleanup opt-in: orphaned members may no longer identify which same-engine cluster owned them. Do not add it merely to make a retry succeed. If an operation fails midway, inspect current config, live roles, and history before retrying or cleaning up.
-
-## Postgres connection pooling
+## Postgres PgBouncer pooling
 
 ```bash
-railway postgres pgbouncer status --service <postgres> --json
-railway postgres pgbouncer add --service <postgres> --pool-mode transaction
-railway postgres pgbouncer configure --service <postgres> --max-client-conn 200
-railway postgres pgbouncer scale --service <postgres> --replicas 2
-railway postgres pgbouncer remove --service <postgres>
+railway postgres pgbouncer status --service <pg> --json
+railway postgres pgbouncer add --service <pg> --pool-mode transaction        # transaction|session|statement
+railway postgres pgbouncer configure --service <pg> --max-client-conn 200
+railway postgres pgbouncer scale --service <pg> --replicas 2
+railway postgres pgbouncer remove --service <pg>
 ```
 
-Pooling works with standalone Postgres and HA roots. Modes are `transaction`, `session`, and `statement`; choose based on the application's session/transaction requirements. Check utilization and existing limits before changing connection counts. Verify the pooler's deployment and connection endpoint before wiring the app to it; removing the pooler requires restoring a suitable application connection path.
+Verify the pooler deployment and endpoint before switching app connection strings, and restore a direct path before removing the pooler. When converting a standalone Postgres service to HA via MCP, remove PgBouncer first (then re-add it on top of HA).
 
-## Verify and investigate
+## Remote MCP database tools
+
+Remote MCP (`https://mcp.railway.com`, `docs.railway.com/ai/agent-database-tools.md`) exposes server-checked database tools for official Railway database templates (none execute arbitrary SQL):
+
+- **Inspect (read-only, no credentials):** `describe-database`, `get-database-stats`, `audit-database`.
+- **Features & backups:** `enable-database-feature` / `disable-database-feature` (HA, PITR, PgBouncer; Railway takes a 21-day pre-change backup before HA/PITR changes), `create`/`list`/`restore`/`delete-service-backup`, `update-service-backup-schedule`, `restore-database-to-time`, `accept-deploy`.
+- **Password rotation:** `reset-database-password`, `get-database-password-rotation-progress` (OAuth MCP clients do not receive the new password—read it from dashboard variables).
+- **Postgres extensions & concurrent indexes:** `list`/`install`/`update`/`uninstall-database-extension`, `list`/`create`/`drop-database-index` (`CONCURRENTLY`, without blocking writes).
+- **Postgres major version upgrades:** `upgrade-database-major-version` (stops, backs up, upgrades in place), `get-database-upgrade-status` (kept 30 days), `revert-database-major-upgrade` (restores pre-upgrade backup; discards post-upgrade writes).
+- **2FA boundary over MCP:** OAuth MCP tokens cannot carry 2FA codes, so on 2FA-enabled accounts `delete-service-backup` and `accept-deploy` for staged deletions (HA revert, PgBouncer removal, standalone PITR off) are refused and handled in the dashboard instead.
+
+## Local history and engine inspection
 
 ```bash
-railway postgres history --service <postgres> --limit 10 --json
-railway mysql history --service <mysql> --limit 10 --json
-railway redis history --service <redis> --limit 10 --json
+railway postgres history --service <pg> --limit 10 --json    # also mysql|redis|mongo history
 ```
 
-History is a **local** operation trail, not a complete account audit log. Pair it with fresh native status, scoped deployment status, and logs. Do not infer that no changes happened just because this machine has no history. Follow [operate.md](operate.md) for deployment/log triage and database inspection.
-
-## Validated against
-
-- Docs: [Postgres CLI](https://docs.railway.com/cli/postgres)
-- CLI source (v5.49.1): [postgres.rs](https://github.com/railwayapp/cli/blob/v5.49.1/src/commands/postgres.rs), [mysql.rs](https://github.com/railwayapp/cli/blob/v5.49.1/src/commands/mysql.rs), [redis.rs](https://github.com/railwayapp/cli/blob/v5.49.1/src/commands/redis.rs), [pitr.rs](https://github.com/railwayapp/cli/blob/v5.49.1/src/commands/database/pitr.rs), [ha.rs](https://github.com/railwayapp/cli/blob/v5.49.1/src/commands/database/ha.rs), [pool.rs](https://github.com/railwayapp/cli/blob/v5.49.1/src/commands/database/pool.rs), [ops_log.rs](https://github.com/railwayapp/cli/blob/v5.49.1/src/commands/database/ops_log.rs)
+`history` records **local CLI operations on this machine** only—pair it with fresh `status`, `deployment list`, and logs rather than assuming no remote changes occurred. For query plans, slow queries, bloat, or index inspection, connect with `railway connect <db> --read-only` and query the engine's own statistics views; keep server-altering DDL (`ALTER SYSTEM SET`, `CREATE/DROP EXTENSION`) with the operator's terminal.
