@@ -1,10 +1,10 @@
 # RailQL observability
 
-Query an environment's metrics, runtime/build logs, HTTP requests, DNS queries, network flows, spans, and traces in one language. Available through both the **`railway o11y`** CLI (alias `railway observability`, verified on CLI `5.90.8`/`5.91.0`, Priority Boarding) and **Remote MCP** (`railql-schema`, `railql-validate`, `railql-query`, `get-observability-dashboard`, `update-observability-dashboard`).
+Query an environment's metrics, runtime/build logs, HTTP requests, DNS queries, network flows, spans, and traces in one language. Available through both the **`railway o11y`** CLI (alias `railway observability`, checked against CLI `5.91.2` on 2026-12-19, Priority Boarding) and **Remote MCP** (`railql-schema`, `railql-validate`, `railql-query`, `get-observability-dashboard`, `update-observability-dashboard`).
 
 ## CLI and MCP surfaces
 
-As of 2026-12-18 (`docs.railway.com/observability/log-filter-syntax`), Railway's legacy `@field:value` log filter syntax is deprecated in favor of RailQL (`railway o11y` in the terminal and RailQL on Observability / deployment tabs). Legacy filter syntax remains only in `railway logs --filter`, `railway trace list --filter`, legacy GraphQL `filter` arguments, HA database cluster logs, and sandbox network flows.
+As of 2026-12-18 (`docs.railway.com/observability/log-filter-syntax.md`), Railway's legacy `@field:value` log filter syntax is deprecated in favor of RailQL (`railway o11y` in the terminal and RailQL on Observability / deployment tabs). Legacy filter syntax remains only in `railway logs --filter`, `railway trace list --filter`, legacy GraphQL `filter` arguments, HA database cluster logs, and sandbox network flows.
 
 - **CLI (`railway o11y`):**
   ```bash

@@ -1,6 +1,6 @@
 # Tracing (`.NET 11` and `Bun` / Functions)
 
-Snapshot checked on 2026-12-18 against Railway CLI `5.91.0`, `railwayapp/railway-skills` (`a4064f2`), and `docs.railway.com/observability/tracing.md`. Tracing is a preview feature requiring **Tracing** in Priority Boarding. For languages beyond `.NET` and `Bun`, fetch `https://docs.railway.com/observability/tracing/<lang>.md` (`nodejs`, `python`, `go`, `rust`, `java`, `ruby`, `php`, `deno`).
+Snapshot checked on 2026-12-19 against Railway CLI `5.91.2`, `railwayapp/railway-skills` (`a4064f2`), and `docs.railway.com/observability/tracing.md`. Tracing is a preview feature requiring **Tracing** in Priority Boarding. For languages beyond `.NET` and `Bun`, fetch `https://docs.railway.com/observability/tracing/<lang>.md` (`nodejs`, `python`, `go`, `rust`, `java`, `ruby`, `php`, `deno`).
 
 ## Edge spans vs. SDK-only service spans
 
