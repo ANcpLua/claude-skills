@@ -1,6 +1,6 @@
 # Setup and configure
 
-Provision projects, services, storage, functions, cron jobs, variables, domains, networking, and webhooks. Checked against Railway CLI `5.91.0` on 2026-12-18.
+Provision projects, services, storage, functions, cron jobs, variables, domains, networking, and webhooks. Checked against Railway CLI `5.91.0`, `docs.railway.com/storage-buckets.md`, and Railway Changelog `#0321` on 2026-12-19.
 
 ## Projects and services
 
@@ -87,13 +87,19 @@ railway service files upload ./seed.db /app/seed.db --service <svc> --json
 railway service files rename /app/a /app/b --service <svc> --json
 railway service files delete /app/a --service <svc> --yes --json
 
-# Buckets (project-level S3-compatible storage; regions: sjc|iad|ams|sin)
-railway bucket list --json
-railway bucket create <name> --region iad --json
-railway bucket info --bucket <name> --json
-railway bucket credentials --bucket <name> --json                            # prints secretAccessKey; keep private
-railway bucket delete --bucket <name> --yes                                  # pass --2fa-code if 2FA enabled
+# Buckets (project-level S3-compatible storage on the linked project; regions: sjc|iad|ams|sin; pass -e/--environment to target an environment)
+railway bucket list --environment <env> --json
+railway bucket create <name> --region iad --environment <env> --json
+railway bucket info --bucket <name> --environment <env> --json
+railway bucket credentials --bucket <name> --environment <env> --json                    # prints secretAccessKey; keep private
+railway bucket credentials --bucket <name> --environment <env> --read-only --json        # shows existing read-only keys; keep private
+railway bucket credentials --bucket <name> --environment <env> --read-only --reset --yes # creates or regenerates read-only keys; pass --2fa-code if 2FA enabled
+railway bucket delete --bucket <name> --environment <env> --yes                          # pass --2fa-code if 2FA enabled
 ```
+
+- **Bucket read-only credentials:** read/list objects only (writes, deletes, and CORS/lifecycle edits return `AccessDenied`). Adding read-only credentials enables them across every environment with isolated per-environment key pairs; reference them as `${{Bucket.READ_ONLY_ACCESS_KEY_ID}}` and `${{Bucket.READ_ONLY_SECRET_ACCESS_KEY}}` (sharing `BUCKET`, `ENDPOINT`, `REGION`). On CLI `5.91.0`, `railway bucket credentials` takes `-b`/`--bucket` and `-e`/`--environment` (no `--project` flag; operates on the linked project): `--read-only` displays existing read-only credentials, while `--read-only --reset --yes` creates them if absent or regenerates the target environment's read-only key pair, invalidating the old secret immediately and redeploying services referencing it while leaving read-and-write credentials untouched. Keep command output out of logs and reports.
+- **Bucket CORS & lifecycle (TTL) rules:** configured per environment on a deployed bucket in **Settings → Browser access (CORS)** (exact origin matching, no wildcard subdomain patterns) and **Delete old files (lifecycle rules)** (up to 10 rules per bucket instance; folder prefix without leading `/`, evaluated at midnight UTC, deletions are permanent). Dashboard UI edits stage with environment changes; the same rules can also be managed in `.railway/railway.ts` IaC (`corsRules` / `expiryRules`; see [iac.md](iac.md)) or applied directly via S3 API using the bucket's **read-and-write** credentials and `--endpoint-url https://t3.storageapi.dev` (`aws s3api put-bucket-cors` / `put-bucket-lifecycle-configuration`, which replace all rules of that kind).
+- **Remote MCP bucket tools:** `list-bucket-files` and `get-bucket-file` on `https://mcp.railway.com` browse folders, read files, and fetch download links.
 
 Interactive TUI browsers (`railway volume browse /`, `railway service files browse /app`) are for human terminals; use `list`/`download`/`upload` with `--json` from agent sessions. Railway mounts volumes owned by `root:root`—non-root/chiseled images (`USER app`, UID `1654`) need `RAILWAY_RUN_UID=0` to write cleanly without manual `chown`.
 
