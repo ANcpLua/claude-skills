@@ -1,11 +1,12 @@
 ---
 name: crew
-description: Use when a coordinator on Alexander's Mac hands work to workers - Claude Code or Neon (agy) one-shot sessions in tmux that build while the coordinator talks with Alexander - starting one with a work order, seeing which workers still owe a report, reading a worker's screen, or disposing of workers so nothing is left behind. Words that ask for it - crew, coord1, worker1, start a worker, delegate this, hand this to a worker, who still owes a report, crew ls, crew peek, crew stop, dispose of the workers. Mac only (tmux, agy, agent-mail). For a subagent that runs inside your own session use the Agent tool; for Neon chats that mine old transcripts use tgc. The design is docs/specs/crew.md of ANcpLua/claude-skills.
+description: Use when a coordinator on Alexander's Mac hands work to workers - Claude Code, Neon or Helium (agy) one-shot sessions in tmux that build while the coordinator talks with Alexander - or runs a headless read-only Helium XHigh documentation review gate before merging doc changes: starting a worker with a work order, seeing which workers still owe a report, reading a worker's screen, running crew docs-review, or disposing of workers so nothing is left behind. Words that ask for it - crew, coord1, worker1, start a worker, helium worker, delegate this, hand this to a worker, who still owes a report, crew ls, crew peek, crew stop, crew docs-review, helium docs review, dispose of the workers. Mac only (tmux, agy, agent-mail). For a subagent inside your own session use the Agent tool; for Neon chats that mine old transcripts use tgc; for competing Neon Low commit reviews use competitive-review. The design is docs/specs/crew.md of ANcpLua/claude-skills.
 ---
 
 # crew
 
-`crew` starts workers, shows which still owe a report and disposes of them. Its command line is
+`crew` starts workers, runs headless read-only Helium XHigh documentation reviews, shows which workers still
+owe a report and disposes of them. Its command line is
 `scripts/crew` in this skill's folder, `plugins/crew/skills/crew/scripts/crew` in ANcpLua/claude-skills.
 On the Mac the dotfiles put it on PATH as `crew`, a link to that file in the clone
 `~/RiderProjects/claude-skills` (since 2026-12-15); elsewhere call it by its path. Its tests run from this
@@ -23,10 +24,11 @@ agent-mail and Vitals. A contract that fails means a tool changed under crew. A 
 of crew's off and expects the quirk it works around, so a canary that fails means upstream fixed the quirk
 and the workaround its docstring names can go. A test skips when its tool is missing, and the module skips off
 macOS. Run them alone with
-`python3 -B -m unittest discover -s tests -p 'test_contracts.py' -v` (about 7 s); the canary that spends a
-Neon turn runs only with `CREW_CANARY_MODEL_TURN=1`. No test starts a tool call after `CREW_CONTRACT_SECONDS`
-(default 240) while the cleanups still run, and a private tmux server ends once the test process is gone,
-also a killed one. A run makes
+`python3 -B -m unittest discover -s tests -p 'test_contracts.py' -v` (about 7 s); the two model-turn
+canaries (the Neon brain-folder canary and the Helium `crew docs-review` read-only hook canary) run only with
+`CREW_CANARY_MODEL_TURN=1` (raise `CREW_CONTRACT_SECONDS` above its default 240 if needed). No test starts a
+tool call after `CREW_CONTRACT_SECONDS` while the cleanups still run, and a private tmux server ends once the
+test process is gone, also a killed one. A run makes
 agy write its logs and caches under `~/.gemini` and check for an update (the spec's Built to last).
 `mac-versions` runs the module from the clone whenever it runs, as its row `crew (test_contracts.py)`.
 
@@ -34,13 +36,13 @@ agy write its logs and caches under `~/.gemini` and check for an update (the spe
 
 A subagent runs inside your session and returns its result to you; use it for short or narrow work whose
 result you need in context. A worker runs in its own session with its own agent-mail address and reports
-to you by mail; use it for building, long or parallel work, and anything Neon does. A worker here is
+to you by mail; use it for building, long or parallel work, and anything Neon or Helium does. A worker here is
 one-shot: one order, one report, then it exits.
 
 ## Starting a worker
 
 ```sh
-crew worker [--neon] [--model M] [--effort E] [--dir DIR] [--report-to @ADDR] [--shared] [--list ID] < order.txt
+crew worker [--neon | --helium] [--model M] [--effort E] [--dir DIR] [--report-to @ADDR] [--shared] [--list ID] < order.txt
 ```
 
 It prints the worker's name, `worker1`, `worker2` and so on. Numbers count up within a day and skip every
@@ -54,12 +56,13 @@ report is still owed. All four workers of the checks on 2026-12-14 reported from
 
 - Claude: `claude --session-id <uuid> --name worker<n> -p -- <order>` in the folder, Opus unless `--model`
   says otherwise. Its agent-mail address is `@worker<n>`.
-- Neon (`--neon`): `agy -p=<order>` with `gemini-4-neon` at `xhigh` unless the flags say otherwise, printing
-  stream-json, whose first line names the agy conversation; the window shows it as text. `crew worker` waits
-  (up to 60 s) until that line and agent-mail's entry for the chat exist, then runs
-  `agent-mail join --name worker<n> @neon-<folder>-<hash> [ref]`, so the Neon worker is `@worker<n>` like a
-  Claude worker, and `@neon-<folder>-<hash>` stays an alias. If that fails, it says so on stderr and the
-  worker runs under its `neon-` address.
+- Neon (`--neon`) or Helium (`--helium`): `agy --no-server --dangerously-skip-permissions -p=<order>` with
+  `gemini-4-neon` (`--neon`) or `gemini-helium` (`--helium`) at `xhigh` unless the flags say otherwise, printing
+  stream-json, whose first line names the agy conversation; the window shows it as text. `--neon` and `--helium`
+  are mutually exclusive. `crew worker` waits (up to 60 s) until that line and agent-mail's entry for the chat
+  exist, then runs `agent-mail join --name worker<n> @<neon|helium>-<folder>-<hash> [ref]`, so the agy worker is
+  `@worker<n>` like a Claude worker, and its original `neon-` or `helium-` address stays an alias. If that fails,
+  it says so on stderr and the worker runs under its generated address.
 - `--list ID` adds a line to that Vitals checklist that names the worker, its model, its folder and the
   coordinator it reports to (`vitals checklist add`), and `crew stop` ticks it. A checklist `vitals
   checklist show` doesn't find starts no worker. Without `--list` crew doesn't touch Vitals.
@@ -76,6 +79,49 @@ report is still owed. All four workers of the checks on 2026-12-14 reported from
   after the last turn for the worker's own background tasks (a reviewer, a CI watch) instead of stopping
   them after 10 minutes, report unsent. A failed start removes its Vitals line again, or says that the line
   stayed.
+
+## Headless Helium XHigh docs review
+
+```sh
+crew docs-review [--dir DIR] [--base REF] [--model M] [--effort E] [--round N] [--max-rounds N] [--timeout S] [--prior-findings FILE] [--json] [PATH ...]
+```
+
+Runs a disposable, headless `agy --no-server` review using `gemini-helium` at `xhigh` (`--round` defaults to
+`1`, `--max-rounds` to `4`, `--timeout` to `300` s; defaults in `DEFAULTS`) to verify documentation changes
+against the repository's real source code before a PR merges or a commit is pushed to `main`.
+
+- **Scope**: When `PATH` arguments are omitted, auto-detects changed documentation files (`.md`, `.mdx`, `.rst`,
+  `.adoc`, `.txt`, and extensionless `README`, `CHANGELOG`, `CONTRIBUTING`, `LICENSE`, `SECURITY`, `AGENTS`,
+  `CLAUDE`, `GEMINI`) from `git diff <base>...HEAD` (when `--base` is passed) plus staged, unstaged and
+  untracked working-tree changes. Exits `0` (skipped) when no documentation files changed.
+- **Read-only enforcement** (measured on `agy 1.6.1`, 2026-12-19): `agy -p --mode plan` and `--sandbox` did not
+  block file writes or mutating shell commands. Instead, `crew docs-review` starts `agy` in a disposable
+  temporary guard directory containing `.agents/hooks.json` (`docs_review_hooks()` runs
+  `<python> <script> _readonly-hook` as a `PreToolUse` hook matching `"*"`) and grants access to the repository
+  via `--add-dir <repo>` and `--settings '{"trustedWorkspaces":[...]}'`. The hook allows read-only inspection
+  tools (plus `finish`, the terminal tool `agy --json-schema` calls) and allowlisted read-only shell commands
+  (`READONLY_ALLOW_BINS` in `scripts/crew`, e.g. `cd`, `rg` without `--pre`/`--pre-glob`, `grep`, `cat`,
+  `head`, `tail`, `find` without `-delete`/`-exec*`/`-ok*`/`-fls`/`-fprint*`, `sed` without `-i`/`-f`, read-only
+  `git` subcommands), hard-denying every other tool and mutating shell construct (unquoted `>` other than
+  `/dev/null` and fd-dups such as `2>&1`/`1>&2`, subshells, multiline commands, background `&`). Before and after
+  the run, `workspace_fingerprint()` hashes `git status`, staged/unstaged diffs, and untracked file contents
+  (with a size+mtime fallback outside git) and refuses the verdict (exit `2`) if anything changed.
+- **Loop and exit codes**: Helium returns structured JSON via `agy --output-format json --json-schema`
+  (`approved`, `summary`, `findings` with `blocker`, `major`, `minor`). Any `blocker` or `major` finding forces
+  `approved: false`. With `--json`, `crew docs-review` prints a normalized JSON wrapper (`approved`, `skipped`,
+  `escalated`, `round`, `max_rounds`, `model`, `effort`, `files`, `summary`, `findings`, `conversation_id`,
+  `duration_seconds`, or `error` on exit `2`).
+  - `0`: approved (or no doc changes).
+  - `1`: changes requested (`--round < --max-rounds`); fix the findings and rerun with `--round <N+1>` (optionally
+    passing `--prior-findings FILE`) until `crew docs-review` exits `0`.
+  - `3`: max rounds reached (`--round >= --max-rounds`, default `4`) without approval; escalate to the coordinator
+    or Alexander rather than looping forever.
+  - `2`: pre-flight/invocation error (invalid `--dir`, `--base`, `PATH`, or `--prior-findings`, missing `agy`),
+    non-zero `agy` exit, invalid verdict JSON, or workspace mutation detected.
+- **Cleanup**: `cmd_docs_review`'s `finally:` block always removes the temporary guard directory and, whenever
+  `agy` emitted a `conversation_id`, runs best-effort disposal (`cleanup_agy_conversation()`): signs the
+  conversation out of `agent-mail` if registered, runs `agy conversations clean --yes <id>`, and moves its
+  `brain/<id>` folder to the Trash.
 
 ## Reports and screens
 
@@ -156,8 +202,8 @@ meanwhile:
    environment for Apple's own programs (seen 2026-12-14), so one such as `sleep` whose parent already
    ended is not found, unless an earlier stop named it.
 3. `agent-mail leave @address [ref]` signs it out of the roster at once.
-4. A Neon worker's conversation is deleted with `agy conversations clean --yes <id>`, and the brain folder
-   agy 1.5.30 leaves behind goes to the Trash.
+4. A Neon or Helium worker's conversation is deleted with `agy conversations clean --yes <id>`, and the brain
+   folder agy leaves behind goes to the Trash.
 5. Its Vitals line (`--list`) is ticked, once the rest is gone; while something stays, the line stays open.
 6. Its order, log and record go to the Trash. If something stayed (below), they stay too, and the record
    notes the processes that still ran and whether the agy conversation is already deleted, so another
@@ -170,5 +216,5 @@ and a worker's steps are traced afterwards (the spec's Sources did that on 2026-
 `--orphans` leave the window crew itself runs in, and remove crew's own `crew-start` window that a failed
 start left and its tmux socket file when a connection to it is refused. Without
 `ps` or `tmux` on PATH, `crew stop` stops nothing and says why. It exits 1 when something stayed behind:
-its window, a process, the agent-mail sign-out (also when agent-mail did not answer, or when a Neon
+its window, a process, the agent-mail sign-out (also when agent-mail did not answer, or when an agy
 worker's log names no conversation), the agy conversation, the Vitals tick or a file.

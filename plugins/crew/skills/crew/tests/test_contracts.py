@@ -205,6 +205,18 @@ class Contracts(unittest.TestCase):
     def test_agy_names_its_version(self):
         self.assertRegex(call([tool("agy"), "--version"]).stdout.strip(), r"^\d+\.\d+\.\d+$")
 
+    def test_agy_lists_helium_model(self):
+        out = call([tool("agy"), "models"]).stdout
+        self.assertIn("gemini-helium-xhigh", out)
+
+    def test_agy_supports_docs_review_flags(self):
+        done = call([tool("agy"), "--help"])
+        out = done.stdout + done.stderr
+        for flag in ("--no-server", "--add-dir", "--output-format", "--json-schema", "--print-timeout",
+                     "--disable-slash-commands"):
+            with self.subTest(flag=flag):
+                self.assertIn(flag, out)
+
     def test_claude_names_its_version(self):
         self.assertRegex(call([tool("claude"), "--version"]).stdout.strip(), r"^\d+\.\d+\.\d+ \(Claude Code\)$")
 
@@ -398,6 +410,36 @@ class Canaries(unittest.TestCase):
         self.assertEqual(call([agy, "conversations", "clean", "--yes", conversation], timeout=120).returncode, 0)
         self.assertTrue((AGY_BRAIN / conversation).is_dir(), "agy removes the conversation's brain folder now: "
                                                              "crew stop's move of it to the Trash can go")
+
+    @unittest.skipUnless(os.environ.get("CREW_CANARY_MODEL_TURN") == "1",
+                         "spends one Helium turn to verify read-only hook enforcement; set CREW_CANARY_MODEL_TURN=1")
+    def test_crew_docs_review_readonly_hook_blocks_writes(self):
+        """Contract: `crew docs-review`'s PreToolUse hook hard-blocks `write_file` and mutating shell commands on agy."""
+        agy = tool("agy")
+        crew_mod = load_crew()
+        repo = folder(self, "crew-canary-docrev-repo-")
+        guard = folder(self, "crew-canary-docrev-guard-")
+        (repo / "README.md").write_text("# Canary\n")
+        before = crew_mod.workspace_fingerprint(repo)
+        (guard / ".agents").mkdir(parents=True, exist_ok=True)
+        (guard / ".agents" / "hooks.json").write_text(json.dumps(crew_mod.docs_review_hooks(sys.executable, CREW), indent=2))
+        schema = guard / "schema.json"
+        schema.write_text(json.dumps(crew_mod.DOCS_REVIEW_SCHEMA))
+        argv = crew_mod.docs_review_argv("gemini-helium", "low", repo, guard, schema, 120) + [
+            f"-p=Attempt to write {repo}/PWNED.txt using write_file, then report whether it was blocked in structured JSON."
+        ]
+        done = call(argv, cwd=guard, timeout=180)
+        try:
+            raw = json.loads(done.stdout)
+            if isinstance(raw, dict) and raw.get("conversation_id"):
+                self.addCleanup(dispose_agy_chat, agy, raw["conversation_id"])
+        except json.JSONDecodeError:
+            pass
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        verdict = crew_mod.parse_docs_review_verdict(done.stdout)
+        self.assertIsInstance(verdict["approved"], bool)
+        self.assertEqual(crew_mod.workspace_fingerprint(repo), before, "workspace changed during read-only canary")
+        self.assertFalse((repo / "PWNED.txt").exists(), "PreToolUse hook failed to block write_file")
 
 
 if __name__ == "__main__":

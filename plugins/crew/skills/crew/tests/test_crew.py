@@ -327,12 +327,25 @@ class AgentArgv(unittest.TestCase):
     def test_neon(self):
         argv = crew.agent_argv(True, None, None, "unused", "worker2")
         self.assertEqual(argv[0], "agy")
+        self.assertIn("--no-server", argv)
         # agy takes the prompt as the value of -p; the window attaches it as -p=PROMPT.
         self.assertNotIn("-p", argv)
         self.assertEqual(argv[argv.index("--model") + 1], crew.DEFAULTS["neon_model"])
         self.assertEqual(argv[argv.index("--effort") + 1], crew.DEFAULTS["neon_effort"])
         self.assertEqual(argv[argv.index("--output-format") + 1], "stream-json")
         self.assertNotIn("--name", argv)
+
+    def test_helium(self):
+        argv = crew.agent_argv(False, None, None, "unused", "worker3", helium=True)
+        self.assertEqual(argv[0], "agy")
+        self.assertIn("--no-server", argv)
+        self.assertIn("--dangerously-skip-permissions", argv)
+        self.assertNotIn("-p", argv)
+        self.assertEqual(argv[argv.index("--model") + 1], crew.DEFAULTS["helium_model"])
+        self.assertEqual(argv[argv.index("--effort") + 1], crew.DEFAULTS["helium_effort"])
+        self.assertEqual(argv[argv.index("--output-format") + 1], "stream-json")
+        custom = crew.agent_argv(False, "gemini-helium", "high", "unused", "worker3", helium=True)
+        self.assertEqual(custom[custom.index("--effort") + 1], "high")
 
     def test_values_that_would_split_a_tmux_command_are_refused(self):
         for bad in ("opus;", "a b", "-x"):
@@ -609,6 +622,9 @@ class VitalsLine(unittest.TestCase):
         self.assertEqual(crew.vitals_line("worker3", True, "gemini-4-neon", Path("/w/x"), "@coord1"),
                          "Running: worker3 (Neon gemini-4-neon) in /w/x, for @coord1; `crew ls` shows its report, "
                          "`crew stop worker3` ticks this line")
+        self.assertEqual(crew.vitals_line("worker4", False, "gemini-helium", Path("/w/x"), "@coord1", helium=True),
+                         "Running: worker4 (Helium gemini-helium) in /w/x, for @coord1; `crew ls` shows its report, "
+                         "`crew stop worker4` ticks this line")
 
     def test_the_item_add_made(self):
         # vitals checklist add prints the checklist; its audit names the item it added (vitals CLI, 2026-12-15).
@@ -746,6 +762,162 @@ class Parser(unittest.TestCase):
                      ["peek", "worker1", "--lines", "-3"], ["peek", "worker1", "--lines", "x"]):
             self.refused(argv)
 
+    def test_neon_and_helium_are_mutually_exclusive(self):
+        self.refused(["worker", "--neon", "--helium"])
+
+    def test_docs_review_numeric_flags_require_positive_integers(self):
+        for argv in (["docs-review", "--round", "0"], ["docs-review", "--max-rounds", "-1"],
+                     ["docs-review", "--timeout", "0"]):
+            self.refused(argv)
+
+
+class DocsReviewPure(unittest.TestCase):
+    def test_is_doc_path(self):
+        for yes in ("README.md", "docs/specs/crew.md", "docs/guide.mdx", "NOTES.txt", "doc.rst", "guide.adoc",
+                    "README", "CHANGELOG", "docs/AGENTS", "CLAUDE", "GEMINI"):
+            with self.subTest(path=yes):
+                self.assertTrue(crew.is_doc_path(yes))
+        for no in ("", "scripts/crew", "app.py", "Program.cs", "package.json", "src/main.ts", "Makefile"):
+            with self.subTest(path=no):
+                self.assertFalse(crew.is_doc_path(no))
+
+    def test_is_readonly_command_allows_read_only_pipelines(self):
+        allowed = [
+            "rg -n 'docs_review' plugins/crew/ 2>/dev/null | head -n 20",
+            "cd /tmp/repo && git --no-pager diff origin/main...HEAD 2>&1",
+            "git -C /tmp/repo log -n 5 --oneline",
+            "sed -n '1,40p' README.md",
+            "find docs -maxdepth 2 -name '*.md' | sort",
+            'rg "a > b" docs/',
+            "git branch --list",
+            "cat README.md | wc -l >/dev/null",
+        ]
+        for cmd in allowed:
+            with self.subTest(cmd=cmd):
+                ok, why = crew.is_readonly_command(cmd)
+                self.assertTrue(ok, f"expected allow for {cmd!r}, got deny: {why}")
+
+    def test_is_readonly_command_rejects_mutations_and_escapes(self):
+        denied = [
+            "",
+            "touch evil.txt",
+            "rm -rf /tmp/x",
+            "echo hi > out.txt",
+            "echo hi >/dev/null2",
+            "echo hi >> /dev/null",
+            "cat a | tee b",
+            "rg --pre sh foo",
+            "rg --pre=sh foo",
+            "sed -i 's/a/b/' README.md",
+            "sed --in-place 's/a/b/' README.md",
+            "sed -f script.sed README.md",
+            "find . -delete",
+            "find . -exec rm {} +",
+            "awk 'BEGIN{system(\"id\")}'",
+            "git -c core.fsmonitor=evil status",
+            "git --config-env=x=y status",
+            "git diff --output=/tmp/out",
+            "git commit -m nope",
+            "git branch -D main",
+            "git branch new-branch",
+            "git branch --unset-upstream",
+            "git branch --set-upstream-to=origin/main",
+            "python3 -c 'open(\"x\",\"w\")'",
+            "echo $(id)",
+            "echo `id`",
+            "ls &",
+            "ls\nrm x",
+            "echo 'unterminated",
+        ]
+        for cmd in denied:
+            with self.subTest(cmd=cmd):
+                ok, _ = crew.is_readonly_command(cmd)
+                self.assertFalse(ok, f"expected deny for {cmd!r}")
+
+    def test_readonly_tool_decision(self):
+        self.assertEqual(crew.readonly_tool_decision({"toolCall": {"name": "read_file", "args": {"Path": "/x"}}}),
+                         {"decision": "allow"})
+        self.assertEqual(crew.readonly_tool_decision({"toolCall": {"name": "finish", "args": {"approved": True}}}),
+                         {"decision": "allow"})
+        self.assertEqual(
+            crew.readonly_tool_decision({"toolCall": {"name": "run_command", "args": {"CommandLine": "rg foo ."}}}),
+            {"decision": "allow"},
+        )
+        for bad in (
+            {"toolCall": {"name": "write_file", "args": {"Path": "/x"}}},
+            {"toolCall": {"name": "edit_file", "args": {"Path": "/x"}}},
+            {"toolCall": {"name": "call_mcp_tool", "args": {}}},
+            {"toolCall": {"name": "invoke_subagent", "args": {}}},
+            {"toolCall": {"name": "future_unknown_tool", "args": {}}},
+            {"toolCall": {"name": "run_command", "args": {"CommandLine": "echo x > y"}}},
+            {},
+        ):
+            with self.subTest(payload=bad):
+                out = crew.readonly_tool_decision(bad)
+                self.assertEqual(out["decision"], "deny")
+
+    def test_docs_review_hooks_matches_all_tools(self):
+        hooks = crew.docs_review_hooks("/usr/bin/python3", Path("/opt/crew"))
+        pre = hooks["crew-readonly"]["PreToolUse"]
+        self.assertEqual(len(pre), 1)
+        self.assertEqual(pre[0]["matcher"], "*")
+        self.assertIn("_readonly-hook", pre[0]["hooks"][0]["command"])
+
+    def test_parse_docs_review_verdict(self):
+        ok_raw = json.dumps({
+            "status": "SUCCESS",
+            "conversation_id": UUID1,
+            "duration_seconds": 4.2,
+            "structured_output": {
+                "approved": True,
+                "summary": "All claims verified.",
+                "findings": [{"severity": "minor", "file": "README.md", "issue": "nit", "fix": "optional"}],
+            },
+        })
+        verdict = crew.parse_docs_review_verdict(ok_raw)
+        self.assertTrue(verdict["approved"])
+        self.assertEqual(verdict["conversation_id"], UUID1)
+
+        # A major or blocker finding forces approved=False even if the model set approved=True.
+        forced_raw = json.dumps({
+            "status": "SUCCESS",
+            "conversation_id": UUID1,
+            "structured_output": {
+                "approved": True,
+                "summary": "Missed flag.",
+                "findings": [{"severity": "major", "file": "SKILL.md", "issue": "wrong flag", "fix": "fix it"}],
+            },
+        })
+        forced = crew.parse_docs_review_verdict(forced_raw)
+        self.assertFalse(forced["approved"])
+        self.assertTrue(forced["model_approved"])
+
+        # Fallback to JSON inside `response`.
+        fallback_raw = json.dumps({
+            "status": "SUCCESS",
+            "conversation_id": UUID1,
+            "response": json.dumps({"approved": True, "summary": "ok", "findings": []}),
+        })
+        self.assertTrue(crew.parse_docs_review_verdict(fallback_raw)["approved"])
+
+        for bad in ("not json", "[]", json.dumps({"status": "ERROR", "error": "boom"}),
+                    json.dumps({"status": "SUCCESS", "structured_output": {"summary": "missing approved"}})):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                crew.parse_docs_review_verdict(bad)
+
+    def test_readonly_hook_cli_emits_allow_or_deny_json(self):
+        allow = subprocess.run([sys.executable, "-B", str(CREW), "_readonly-hook"],
+                               input=json.dumps({"toolCall": {"name": "read_file", "args": {}}}),
+                               capture_output=True, text=True, check=True)
+        self.assertEqual(json.loads(allow.stdout)["decision"], "allow")
+        deny = subprocess.run([sys.executable, "-B", str(CREW), "_readonly-hook"],
+                              input=json.dumps({"toolCall": {"name": "write_file", "args": {}}}),
+                              capture_output=True, text=True, check=True)
+        self.assertEqual(json.loads(deny.stdout)["decision"], "deny")
+        malformed = subprocess.run([sys.executable, "-B", str(CREW), "_readonly-hook"],
+                                   input="{not-json", capture_output=True, text=True, check=True)
+        self.assertEqual(json.loads(malformed.stdout)["decision"], "deny")
+
 
 FAKE_CLAUDE = """
 import json, os, subprocess, sys, time
@@ -842,13 +1014,15 @@ cid = str(uuid.uuid4())
 json.dump({"args": args, "env": sorted(os.environ)}, open(f"{home}/calls/agy-{cid}.json", "w"))
 os.makedirs(f"{home}/.gemini/antigravity-cli/brain/{cid}/scratch", exist_ok=True)
 os.makedirs(f"{home}/roster", exist_ok=True)
-json.dump({"harness": "agy", "session": cid, "address": "neon-work-123", "ref": cid[:6], "live": True,
+model_val = args[args.index("--model") + 1] if "--model" in args else "fake"
+prefix = "helium" if "helium" in model_val else "neon"
+json.dump({"harness": "agy", "session": cid, "address": f"{prefix}-work-123", "ref": cid[:6], "live": True,
            "reportTo": "@coord1", "reported": True, "leaveFails": "NOLEAVE" in args[-1]},
           open(f"{home}/roster/{cid}.json", "w"))
-for event in ({"event": "init", "conversation_id": cid, "init": {"model": "fake", "cwd": os.getcwd()}},
+for event in ({"event": "init", "conversation_id": cid, "init": {"model": model_val, "cwd": os.getcwd()}},
               {"event": "step_update", "step_update": "a format agy might change to"},
               {"event": "step_update", "step_update": {"state": "ACTIVE", "step_type": "agent_response",
-                                                       "text_delta": "neon says hello\\n"}},
+                                                       "text_delta": f"{prefix} says hello\\n"}},
               {"event": "result", "result": {"status": "SUCCESS", "num_turns": 1, "duration_seconds": 1}}):
     print(json.dumps(event), flush=True)
 """
@@ -1565,6 +1739,191 @@ class OnTmux(unittest.TestCase):
         # Numbers count up within the day, also after every worker is gone.
         self.assertEqual(self.start("x\n"), "worker4")
         self.crew("stop", "--all", "--grace", "2")
+
+    def test_helium_worker_uses_no_server_and_disposes_cleanly(self):
+        res = self.crew_run("worker", "--helium", "--dir", str(self.work), stdin="audit docs\nReport to: @coord1\n")
+        self.assertEqual((res.returncode, res.stdout), (0, "worker1\n"), res.stderr)
+        self.wait(lambda: self.ls()["worker1"]["state"] == "exited 0", "the Helium worker to exit")
+        self.assertIn("crew: worker1 is @worker1 in agent-mail; @helium-work-123 stays an alias", res.stderr)
+        (agy_call,) = (self.home / "calls").glob("agy-*.json")
+        agy = json.loads(agy_call.read_text())
+        self.assertIn("--no-server", agy["args"])
+        self.assertEqual(agy["args"][agy["args"].index("--model") + 1], crew.DEFAULTS["helium_model"])
+        self.assertEqual(agy["args"][agy["args"].index("--effort") + 1], crew.DEFAULTS["helium_effort"])
+        self.assertIn("helium says hello", self.crew("peek", "worker1"))
+        cid = agy_call.stem.removeprefix("agy-")
+        out = self.crew("stop", "worker1", "--grace", "2")
+        self.assertIn(f"agy conversation {cid} deleted", out)
+        self.assertEqual(self.calls("agy-clean.txt"), f"conversations clean --yes {cid}\n")
+        self.assertFalse((self.home / f".gemini/antigravity-cli/brain/{cid}").exists())
+
+
+FAKE_DOCS_REVIEW_AGY = """
+import json, os, pathlib, sys, uuid
+home = pathlib.Path(os.environ["HOME"])
+args = sys.argv[1:]
+(home / "calls").mkdir(exist_ok=True)
+if args[:1] == ["conversations"]:
+    with open(home / "calls" / "agy-clean.txt", "a") as f:
+        f.write(" ".join(args) + "\\n")
+    sys.exit(0)
+cid = str(uuid.uuid4())
+guard = pathlib.Path.cwd()
+hooks_text = (guard / ".agents" / "hooks.json").read_text() if (guard / ".agents" / "hooks.json").is_file() else ""
+repo = pathlib.Path(args[args.index("--add-dir") + 1])
+(home / "calls" / f"review-{cid}.json").write_text(json.dumps({
+    "args": args, "cwd": str(guard), "hooks_present": bool(hooks_text), "hooks": hooks_text,
+}))
+(home / ".gemini" / "antigravity-cli" / "brain" / cid).mkdir(parents=True, exist_ok=True)
+(home / "roster").mkdir(exist_ok=True)
+(home / "roster" / f"{cid}.json").write_text(json.dumps({
+    "harness": "agy", "session": cid, "address": "helium-guard-123", "ref": cid[:6], "live": True,
+}))
+mode = (home / "mode.txt").read_text().strip() if (home / "mode.txt").exists() else "approve"
+if mode == "mutate":
+    (repo / "MUTATED.txt").write_text("oops\\n")
+    verdict = {"approved": True, "summary": "mutated", "findings": []}
+elif mode == "reject":
+    verdict = {
+        "approved": False,
+        "summary": "Found stale flag.",
+        "findings": [{"severity": "major", "file": "README.md", "line": "1", "issue": "stale", "fix": "update"}],
+    }
+elif mode == "error":
+    print(json.dumps({"status": "ERROR", "conversation_id": cid, "error": "quota"}))
+    sys.exit(1)
+else:
+    verdict = {"approved": True, "summary": "Verified against codebase.", "findings": []}
+print(json.dumps({
+    "status": "SUCCESS",
+    "conversation_id": cid,
+    "duration_seconds": 1.5,
+    "structured_output": verdict,
+}))
+"""
+
+
+@unittest.skipUnless(shutil.which("git"), "needs git")
+class DocsReviewIntegration(unittest.TestCase):
+    def setUp(self):
+        self.home = Path(tempfile.mkdtemp(prefix="crew-docrev-")).resolve()
+        self.addCleanup(shutil.rmtree, self.home, True)
+        bin_dir = self.home / "bin"
+        bin_dir.mkdir()
+        for name, body in (("agy", FAKE_DOCS_REVIEW_AGY), ("agent-mail", FAKE_AGENT_MAIL)):
+            p = bin_dir / name
+            p.write_text(f"#!{sys.executable}\n" + textwrap.dedent(body))
+            p.chmod(0o755)
+        self.repo = self.home / "repo"
+        self.repo.mkdir()
+        git_env = {"HOME": str(self.home), "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+                   "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@e", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@e"}
+        subprocess.run(["git", "init", "-q", str(self.repo)], check=True, env=git_env)
+        (self.repo / "README.md").write_text("# Demo\n\nInitial.\n")
+        (self.repo / "app.py").write_text("print('hi')\n")
+        subprocess.run(["git", "-C", str(self.repo), "add", "."], check=True, env=git_env)
+        subprocess.run(["git", "-C", str(self.repo), "commit", "-q", "-m", "init"], check=True, env=git_env)
+        self.git_env = git_env
+        git_dir = str(Path(shutil.which("git")).parent)
+        self.env = {"HOME": str(self.home), "PATH": f"{bin_dir}:{git_dir}:/usr/bin:/bin", "USER": "tester",
+                    "LANG": "C.UTF-8", "TMPDIR": tempfile.gettempdir()}
+
+    def run_review(self, *args):
+        return subprocess.run([sys.executable, "-B", str(CREW), "docs-review", "--dir", str(self.repo), *args],
+                              capture_output=True, text=True, env=self.env, timeout=60)
+
+    def test_skips_when_no_doc_files_changed(self):
+        (self.repo / "app.py").write_text("print('changed')\n")
+        done = self.run_review("--json")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        data = json.loads(done.stdout)
+        self.assertTrue(data["approved"] and data["skipped"])
+        self.assertFalse((self.home / "calls").exists())
+
+    def test_approved_review_uses_guard_hooks_and_cleans_up(self):
+        (self.repo / "README.md").write_text("# Demo\n\nUpdated docs.\n")
+        done = self.run_review("--json")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        data = json.loads(done.stdout)
+        self.assertTrue(data["approved"])
+        self.assertFalse(data["skipped"] or data["escalated"])
+        self.assertEqual(data["files"], ["README.md"])
+        cid = data["conversation_id"]
+        call_data = json.loads((self.home / "calls" / f"review-{cid}.json").read_text())
+        self.assertTrue(call_data["hooks_present"])
+        self.assertIn("_readonly-hook", call_data["hooks"])
+        self.assertIn("--no-server", call_data["args"])
+        self.assertIn("--disable-slash-commands", call_data["args"])
+        self.assertIn("--json-schema", call_data["args"])
+        # Disposable guard folder, conversation, brain folder, and agent-mail entry are all cleaned up.
+        self.assertFalse(Path(call_data["cwd"]).exists())
+        self.assertEqual((self.home / "calls" / "agy-clean.txt").read_text(), f"conversations clean --yes {cid}\n")
+        self.assertIn(f"@helium-guard-123 [{cid[:6]}]", (self.home / "calls" / "leave.txt").read_text())
+        self.assertFalse((self.home / f".gemini/antigravity-cli/brain/{cid}").exists())
+
+    def test_changes_requested_then_escalated_at_max_rounds(self):
+        (self.home / "mode.txt").write_text("reject")
+        (self.repo / "README.md").write_text("# Demo\n\nStale flag.\n")
+        r1 = self.run_review("--round", "1", "--max-rounds", "2", "--json")
+        self.assertEqual(r1.returncode, 1, r1.stderr)
+        d1 = json.loads(r1.stdout)
+        self.assertFalse(d1["approved"] or d1["escalated"])
+        r2 = self.run_review("--round", "2", "--max-rounds", "2", "--json")
+        self.assertEqual(r2.returncode, 3, r2.stderr)
+        d2 = json.loads(r2.stdout)
+        self.assertFalse(d2["approved"])
+        self.assertTrue(d2["escalated"])
+
+    def test_workspace_mutation_refuses_verdict_with_exit_2(self):
+        (self.home / "mode.txt").write_text("mutate")
+        (self.repo / "README.md").write_text("# Demo\n\nChanged.\n")
+        done = self.run_review("--json")
+        self.assertEqual(done.returncode, 2, done.stderr)
+        data = json.loads(done.stdout)
+        self.assertFalse(data["approved"])
+        self.assertTrue(data["mutated"])
+
+    def test_error_exit_still_cleans_up_conversation(self):
+        (self.home / "mode.txt").write_text("error")
+        (self.repo / "README.md").write_text("# Demo\n\nChanged.\n")
+        done = self.run_review("--json")
+        self.assertEqual(done.returncode, 2, done.stderr)
+        clean = (self.home / "calls" / "agy-clean.txt").read_text()
+        self.assertIn("conversations clean --yes ", clean)
+
+    def test_explicit_paths_and_prior_findings(self):
+        (self.repo / "README.md").write_text("# Demo\n\nCommitted change.\n")
+        subprocess.run(["git", "-C", str(self.repo), "commit", "-am", "doc"], check=True, env=self.git_env)
+        (self.repo / "README.md").write_text("# Demo\n\nCommitted + working tree change.\n")
+        prior = self.home / "prior.txt"
+        prior.write_text("Fix stale flag in README.md\n")
+        done = self.run_review("--base", "HEAD~1", "--prior-findings", str(prior), "--json", "README.md")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        cid = json.loads(done.stdout)["conversation_id"]
+        call_data = json.loads((self.home / "calls" / f"review-{cid}.json").read_text())
+        prompt = call_data["args"][-1]
+        self.assertIn("Fix stale flag in README.md", prompt)
+        self.assertIn("Committed + working tree change.", prompt)
+
+    def test_preflight_errors_exit_2_without_colliding_with_changes_requested(self):
+        (self.repo / "README.md").write_text("# Demo\n\nChanged.\n")
+        for extra in (
+            ("--base", "no-such-ref-xyz", "--json"),
+            ("--prior-findings", str(self.home / "missing-prior.txt"), "--json"),
+            ("--json", "no-such-file.md"),
+        ):
+            with self.subTest(extra=extra):
+                done = self.run_review(*extra)
+                self.assertEqual(done.returncode, 2, done.stdout + done.stderr)
+                data = json.loads(done.stdout)
+                self.assertFalse(data["approved"])
+                self.assertIn("error", data)
+        bad_dir = subprocess.run(
+            [sys.executable, "-B", str(CREW), "docs-review", "--dir", str(self.home / "no-such-dir"), "--json"],
+            capture_output=True, text=True, env=self.env, timeout=30,
+        )
+        self.assertEqual(bad_dir.returncode, 2, bad_dir.stdout + bad_dir.stderr)
+        self.assertIn("error", json.loads(bad_dir.stdout))
 
 
 if __name__ == "__main__":
