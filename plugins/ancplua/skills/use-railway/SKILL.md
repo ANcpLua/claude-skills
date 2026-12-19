@@ -6,7 +6,7 @@ allowed-tools: Bash(railway:*), Bash(which:*), Bash(command:*), Bash(curl:*)
 
 # Use Railway
 
-Snapshot verified live on 2026-12-18 against Railway CLI `5.91.0`, `docs.railway.com/llms.txt` (`*.md`), and a 7-service `.NET 11` + `Bun` + `Docker` + `Postgres` live Railway trial. Tailored to `.NET 11 NativeAOT`, `Bun`, `Docker/GHCR`, `Postgres`, Railway templates, `RailQL`, and billing limits; for anything outside these references (other database engines, sandboxes, cloud agents, feature flags, other SDK languages), fetch `https://docs.railway.com/llms.txt` and read `<path>.md` directly.
+Snapshot checked on 2026-12-19 against Railway CLI `5.91.2` and `docs.railway.com/llms.txt` (`*.md`), incorporating a 7-service `.NET 11` + `Bun` + `Docker` + `Postgres` live Railway trial (2026-12-18). Tailored to `.NET 11 NativeAOT`, `Bun`, `Docker/GHCR`, `Postgres`, Railway templates, `RailQL`, and billing limits; for anything outside these references (other database engines, sandboxes, cloud agents, feature flags, other SDK languages), fetch `https://docs.railway.com/llms.txt` and read `<path>.md` directly.
 
 ## Context and interface choice
 
@@ -20,16 +20,16 @@ Railway hierarchy: **Workspace** → **Project** → **Environment** (`productio
   - **GraphQL (`railway api`):** operations without a CLI/MCP equivalent (project/service rename, PR deploys, environment-targeted `templateDeployV2`); inspect live types first with `railway api search` and `railway api describe`.
 - **CLI and plugin ownership:** upgrade `railway` via the owning package manager (`mise` or Homebrew) rather than `railway upgrade`. Skip `railway skills`, `railway setup agent`, and installing upstream `railwayapp/railway-skills` when skills come from a managed plugin marketplace or symlinked repo so symlinked skill folders are not collided with or bloated.
 
-## Live-proven gotchas (`railway 5.91.0`, 2026-12-18)
+## Live-proven gotchas (2026-12-18 live trial; CLI flags checked against `railway 5.91.2` on 2026-12-19)
 
 1. **`railway add --json`:** without `--json`, provisioning prints nothing and looks stalled; check `railway service list --json` before retrying to avoid duplicate services.
 2. **`railway up` is async and `.gitignore`-aware:** `--detach` (and non-TTY `up` without `--ci`/`--json`) returns at `QUEUED` after upload, not when live—poll `railway deployment list --json` until `SUCCESS`/`FAILED`/`CRASHED` (report `NEEDS_APPROVAL`, `SKIPPED`, or `SLEEPING` verbatim). `railway up` respects `.gitignore`, so local artifacts matched by `.gitignore` (such as `*.nupkg`) are excluded unless un-ignored.
 3. **IPv6 private networking (`::`):** Railway's `*.railway.internal` mesh routes over IPv6. Services bound only to `0.0.0.0` miss sibling traffic—bind dual-stack (`::` / `http://[::]:8080`). For YAML-parsed configs such as Elasticsearch, quote IPv6 in JSON array form (`http.host=["0.0.0.0","::"]`) because bare `::` fails YAML parsing.
 4. **Volumes + non-root containers + single-writer locks:** Railway mounts persistent volumes owned by `root:root`. Chiseled/non-root images (`USER app`, UID `1654`) need `RAILWAY_RUN_UID=0` to write cleanly without manual `chown`. Single-writer file databases (DuckDB, SQLite) need `deploy.overlapSeconds: 0` and `drainingSeconds: 60` so redeploys stop the old replica before starting the replacement against the same volume.
 5. **Template `${{secret(32)}}` inside JSON values:** Railway resolves `${{SERVICE_VAR}}` references cleanly inside JSON-formatted variables (e.g., `NAMI_OTLP_PROJECT_KEYS` referencing flat `${{NAMI_INGEST_KEY}}` and `${{NAMI_READ_KEY}}`), letting sibling services consume `${{nami.NAMI_INGEST_KEY}}` directly without JSON escaping.
-6. **CLI `5.91.0` subcommand flag placement and non-interactive edits:**
+6. **CLI `5.91.2` subcommand flag placement and non-interactive edits:**
    - `railway volume --service <svc> add --mount-path /data --json` (`--service` goes **before** `add`, not after).
-   - `railway volume --project <p> --environment <e> files --volume <id> list / --json` (`--volume` goes **before** `list`/`download`/`upload`).
+   - `railway volume --project <p> --environment <e> files --volume <id> list / --json` (`--volume` goes **before** `list`/`download`/`upload`/`delete`).
    - `railway environment edit --service-config ...` prompts interactively (`Apply changes now? (Y/n)`), whereas piping a JSON patch on stdin (`railway environment edit --project <p> --environment <e> --json < patch.json`) commits non-interactively.
    - `railway delete --project <id> --yes --json` soft-deletes projects for 48 hours (`deletedAt` populated while endpoints return `404` immediately); filter `deletedAt == null` when verifying active projects in `railway project list --json`.
 7. **RailQL replaces deprecated log filter syntax:** prefer `railway o11y query` (CLI `5.78+`; requires user/workspace token—not project `RAILWAY_TOKEN`—and filters service inside `{service=...}` rather than `--service`) or MCP `railql-query`.
@@ -37,7 +37,7 @@ Railway hierarchy: **Workspace** → **Project** → **Environment** (`productio
 ## Safety boundaries
 
 - **Protect secrets:** `variable list --json`/`--kv`, `postgres credentials`, `bucket credentials`, and `connect --tunnel-only` print plaintext secrets—keep values out of logs and reports. In `variable list`, `null` (JSON) or `<sealed>` (table) means a write-only sealed variable already exists; leave it intact unless intentionally rotating.
-- **Confirm destructive scope:** `delete`, `service delete`, `environment delete`, `bucket delete`, `volume delete`, `config apply --confirm-destructive`, and in-place `backup restore` cannot be undone; verify exact IDs before passing `--yes`.
+- **Confirm destructive scope:** `service delete`, `environment delete`, `bucket delete`, `volume delete`, `config apply --confirm-destructive`, and in-place `backup restore` cannot be undone (project `delete` soft-deletes for 48 hours while endpoints return `404` immediately); verify exact IDs before passing `--yes`.
 - **Keep cluster-wide Postgres DDL with the operator:** show exact `ALTER SYSTEM SET` / `CREATE EXTENSION` / `DROP EXTENSION` commands and restart impact for the operator's terminal rather than running them directly.
 
 ## Quick command map

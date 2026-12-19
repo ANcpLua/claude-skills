@@ -1,6 +1,6 @@
 # API, Changelog, Docs, and Templates
 
-Snapshot checked on 2026-12-18 against Railway CLI `5.91.0`, `railwayapp/railway-skills` (`a4064f2`), and `docs.railway.com`.
+Snapshot checked on 2026-12-19 against Railway CLI `5.91.2`, `railwayapp/railway-skills` (`a4064f2`), and `docs.railway.com`.
 
 ## Official documentation
 
@@ -11,7 +11,7 @@ Append `.md` to any `docs.railway.com` URL to fetch clean Markdown directly:
 - **Direct pages:** `https://docs.railway.com/<path>.md` (e.g., `websites.md`, `cli/observability.md`, `networking/edge-rules.md`, `ai/agent-database-tools.md`, `cloud-agents/tasks.md`, `infrastructure-as-code/reference.md`)
 - **Site exports:** `https://railway.com/llms.txt`, `https://railway.com/llms-templates.md`, `https://railway.com/llms-changelog.md`, `https://blog.railway.com/llms-blog.md`
 
-Common doc paths: `cli`, `cli/<cmd>`, `projects`, `deployments`, `variables`, `volumes`, `buckets`, `functions`, `infrastructure-as-code`, `observability/railql`, `observability/tracing`, `databases/postgresql`, `networking/public-networking`, `networking/private-networking`, `networking/domains`, `networking/cdn`, `networking/waf`, `networking/outbound-networking`.
+Common doc paths: `cli`, `cli/<cmd>`, `projects`, `deployments`, `variables`, `volumes`, `storage-buckets`, `functions`, `infrastructure-as-code`, `observability/railql`, `observability/tracing`, `databases/postgresql`, `networking/public-networking`, `networking/private-networking`, `networking/domains`, `networking/cdn`, `networking/waf`, `networking/outbound-networking`.
 
 Fetch official docs first for product behavior; treat Central Station threads below as anecdotal.
 

@@ -1,6 +1,6 @@
 # Usage and spending limits
 
-Inspect billed Railway spend and configure compute or Railway Agent spending caps. Verified against Railway CLI `5.91.0` on 2026-12-18. Usage commands are **workspace-scoped** (`--workspace <ws>` from `railway whoami --json`), not service- or environment-scoped. For live CPU/memory/network telemetry, use [railql.md](railql.md).
+Inspect billed Railway spend and configure compute or Railway Agent spending caps. Checked against Railway CLI `5.91.2` on 2026-12-19. Usage commands are **workspace-scoped** (`--workspace <ws>` from `railway whoami --json`), not service- or environment-scoped. For live CPU/memory/network telemetry, use [railql.md](railql.md).
 
 ## Read billed usage
 

@@ -1,6 +1,6 @@
 # Deploy and operate
 
-Ship code, configure builds, check health, inspect logs and metrics, SSH into containers, and recover from failures. Checked against Railway CLI `5.91.0` on 2026-12-18.
+Ship code, configure builds, check health, inspect logs and metrics, SSH into containers, and recover from failures. Checked against Railway CLI `5.91.2` on 2026-12-19.
 
 ## Deploy code
 

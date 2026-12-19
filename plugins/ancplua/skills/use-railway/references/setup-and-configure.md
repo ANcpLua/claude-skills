@@ -1,6 +1,6 @@
 # Setup and configure
 
-Provision projects, services, storage, functions, cron jobs, variables, domains, networking, and webhooks. Checked against Railway CLI `5.91.0`, `docs.railway.com/storage-buckets.md`, and Railway Changelog `#0321` on 2026-12-19.
+Provision projects, services, storage, functions, cron jobs, variables, domains, networking, and webhooks. Checked against Railway CLI `5.91.2`, `docs.railway.com/storage-buckets.md`, and Railway Changelog `#0321` on 2026-12-19.
 
 ## Projects and services
 
@@ -71,7 +71,7 @@ Region identifiers: `us-west2` (Oregon), `us-east4-eqdc4a` (Virginia), `europe-w
 ## Volumes, buckets, and service files
 
 ```bash
-# Volumes (mount paths start with `/`; on CLI 5.91.0, `--service` goes before `add` and `--volume` before `list`/`download`/`upload`)
+# Volumes (mount paths start with `/`; on CLI 5.91.2, `--service` goes before `add` and `--volume` before `list`/`download`/`upload`/`delete`)
 railway volume list --json
 railway volume --service <svc> add --mount-path /data --json
 railway volume --project <p> --environment <e> files --volume <vol> list / --json
@@ -97,7 +97,7 @@ railway bucket credentials --bucket <name> --environment <env> --read-only --res
 railway bucket delete --bucket <name> --environment <env> --yes                          # pass --2fa-code if 2FA enabled
 ```
 
-- **Bucket read-only credentials:** read/list objects only (writes, deletes, and CORS/lifecycle edits return `AccessDenied`). Adding read-only credentials enables them across every environment with isolated per-environment key pairs; reference them as `${{Bucket.READ_ONLY_ACCESS_KEY_ID}}` and `${{Bucket.READ_ONLY_SECRET_ACCESS_KEY}}` (sharing `BUCKET`, `ENDPOINT`, `REGION`). On CLI `5.91.0`, `railway bucket credentials` takes `-b`/`--bucket` and `-e`/`--environment` (no `--project` flag; operates on the linked project): `--read-only` displays existing read-only credentials, while `--read-only --reset --yes` creates them if absent or regenerates the target environment's read-only key pair, invalidating the old secret immediately and redeploying services referencing it while leaving read-and-write credentials untouched. Keep command output out of logs and reports.
+- **Bucket read-only credentials:** read/list objects only (writes, deletes, and CORS/lifecycle edits return `AccessDenied`). Adding read-only credentials enables them across every environment with isolated per-environment key pairs; reference them as `${{Bucket.READ_ONLY_ACCESS_KEY_ID}}` and `${{Bucket.READ_ONLY_SECRET_ACCESS_KEY}}` (sharing `BUCKET`, `ENDPOINT`, `REGION`). On CLI `5.91.2`, `railway bucket credentials` takes `-b`/`--bucket` and `-e`/`--environment` (no `--project` flag; operates on the linked project): `--read-only` displays existing read-only credentials, while `--read-only --reset --yes` creates them if absent or regenerates the target environment's read-only key pair, invalidating the old secret immediately and redeploying services referencing it while leaving read-and-write credentials untouched. Keep command output out of logs and reports.
 - **Bucket CORS & lifecycle (TTL) rules:** configured per environment on a deployed bucket in **Settings → Browser access (CORS)** (exact origin matching, no wildcard subdomain patterns) and **Delete old files (lifecycle rules)** (up to 10 rules per bucket instance; folder prefix without leading `/`, evaluated at midnight UTC, deletions are permanent). Dashboard UI edits stage with environment changes; the same rules can also be managed in `.railway/railway.ts` IaC (`corsRules` / `expiryRules`; see [iac.md](iac.md)) or applied directly via S3 API using the bucket's **read-and-write** credentials and `--endpoint-url https://t3.storageapi.dev` (`aws s3api put-bucket-cors` / `put-bucket-lifecycle-configuration`, which replace all rules of that kind).
 - **Remote MCP bucket tools:** `list-bucket-files` and `get-bucket-file` on `https://mcp.railway.com` browse folders, read files, and fetch download links.
 

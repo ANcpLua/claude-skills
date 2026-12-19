@@ -1,6 +1,6 @@
 # PostgreSQL operations
 
-Manage Railway PostgreSQL backups, point-in-time recovery (PITR), high availability (HA), PgBouncer pooling, read-only credentials, tunnels, and Remote MCP database tools. Verified against Railway CLI `5.91.0`, `docs.railway.com/databases/postgresql.md`, `docs.railway.com/ai/agent-database-tools.md`, and Railway Changelog `#0321` on 2026-12-19. For MySQL, Redis, or MongoDB, fetch `https://docs.railway.com/databases.md` and engine pages (`databases/mysql.md`, `databases/redis.md`, `databases/mongodb.md`).
+Manage Railway PostgreSQL backups, point-in-time recovery (PITR), high availability (HA), PgBouncer pooling, read-only credentials, tunnels, and Remote MCP database tools. Checked against Railway CLI `5.91.2`, `docs.railway.com/databases/postgresql.md`, `docs.railway.com/ai/agent-database-tools.md`, and Railway Changelog `#0321` on 2026-12-19. For MySQL, Redis, or MongoDB, fetch `https://docs.railway.com/databases.md` and engine pages (`databases/mysql.md`, `databases/redis.md`, `databases/mongodb.md`).
 
 All `railway postgres` subcommands accept `--project`, `--environment`, `--service`, and `--json`. Resolve the primary Postgres service ID first when a URL points at a replica or pooler. Config-changing actions deploy immediately unless `--no-deploy` is passed (which stages the change without deploying; it is not a dry-run).
 
