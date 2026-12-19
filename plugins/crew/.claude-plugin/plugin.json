@@ -1,5 +1,6 @@
 {
   "name": "crew",
+  "version": "0.1.0",
   "description": "What a coordinator on Alexander's Mac uses to run its workers and docs gates: start Claude Code, Neon or Helium one-shot sessions in tmux with a work order, run headless read-only Helium XHigh docs reviews, see which workers still owe a report by agent-mail, read their screens, and dispose of each so nothing is left behind. The design is docs/specs/crew.md.",
   "author": {
     "name": "ANcpLua"
