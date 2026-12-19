@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
-"""crew: start Claude Code or Neon (agy) workers with a work order, see which still owe a report, dispose of them.
+"""crew: start Claude Code, Neon or Helium (agy) workers with a work order, run read-only Helium docs reviews, see which still owe a report, dispose of them.
 
-    crew worker [--neon] [--model M] [--effort E] [--dir DIR] [--report-to @ADDR] [--shared] [--list ID] < order
+    crew worker [--neon | --helium] [--model M] [--effort E] [--dir DIR] [--report-to @ADDR] [--shared] [--list ID] < order
+    crew docs-review [--dir DIR] [--base REF] [--model M] [--effort E] [--round N] [--max-rounds N] [--timeout S] [--json] [PATH ...]
+                                 run a headless read-only Helium XHigh docs review against the codebase (exit 0
+                                 approved, 1 changes requested, 3 max-rounds escalated, 2 error/mutation)
     crew ls [--json]             every worker: harness, model, folder, running or exited, its report; and what
                                  is left behind (dead tmux sockets, files, live agent-mail entries) with the
                                  command that removes each
@@ -15,8 +18,8 @@ A worker is a one-shot session (`claude -p`, `agy -p`) in a window of its own tm
 gets the next free name worker<n> and its order on stdin, with a line `Worker: worker<n>` and, when the order
 names none, a line `Report to: @ADDR` (ADDR from --report-to or $CREW_REPORT_TO). agent-mail reads that line,
 reminds the worker once at its Stop if it has not reported, and `crew ls` shows whether the report went out. A Neon
-worker is named worker<n> in agent-mail too, as a Claude worker is. With --list, a line on that Vitals checklist
-says what runs, and `crew stop` ticks it.
+or Helium worker is named worker<n> in agent-mail too, as a Claude worker is. With --list, a line on that Vitals
+checklist says what runs, and `crew stop` ticks it.
 
 The design, its decisions and their dates are in docs/specs/crew.md of ANcpLua/claude-skills.
 """
@@ -26,6 +29,7 @@ import argparse
 import contextlib
 import datetime as dt
 import fcntl
+import hashlib
 import io
 import json
 import os
@@ -34,6 +38,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import uuid
 from pathlib import Path
@@ -63,13 +68,65 @@ DEFAULTS = {
     "claude_model": "opus",
     "neon_model": "gemini-4-neon",
     "neon_effort": "xhigh",
+    "helium_model": "gemini-helium",
+    "helium_effort": "xhigh",
+    "docs_review_model": "gemini-helium",
+    "docs_review_effort": "xhigh",
+    "docs_review_max_rounds": 4,
+    "docs_review_timeout": 300,
     "grace": 10.0,  # seconds `stop` waits after the interrupt, and again for the processes after the window ends
     "agy_clean_timeout": 120.0,  # seconds `agy conversations clean` may take
-    "neon_name_wait": 60.0,  # seconds `crew worker --neon` waits for agy to name the conversation and agent-mail to list it
+    "neon_name_wait": 60.0,  # seconds `crew worker --neon/--helium` waits for agy to name the conversation and agent-mail to list it
     # How long `claude -p` waits for a Claude worker's own background tasks (a reviewer subagent, a CI watch, a gate
     # in a heavy slot) after its last turn before it stops them, report unsent. Above an hour, which a gate with its
     # CI run can take; finite, so a hung task doesn't hold a worker that nobody stops forever.
     "claude_bg_wait_ms": 3 * 60 * 60 * 1000,
+}
+
+DOC_EXTENSIONS = frozenset({".md", ".mdx", ".rst", ".adoc", ".txt"})
+DOC_BASENAMES = frozenset({"readme", "changelog", "contributing", "license", "security", "agents", "claude", "gemini"})
+READONLY_ALLOW_TOOLS = frozenset({
+    "read_file", "view_file", "view_file_outline", "view_code_item",
+    "find_by_name", "grep_search", "list_dir", "list_resources", "read_resource", "update_steps",
+    "finish",  # agy --json-schema delivers structured_output via the terminal `finish` tool (measured agy 1.6.1, 2026-12-19)
+})
+READONLY_ALLOW_BINS = frozenset({
+    "cd", "rg", "grep", "egrep", "fgrep", "cat", "head", "tail", "wc", "ls", "find", "file", "stat",
+    "readlink", "realpath", "pwd", "dirname", "basename", "sort", "uniq", "cut", "tr", "diff",
+    "comm", "jq", "sed", "awk", "git", "nl", "fold", "fmt", "printf", "echo", "test", "[",
+})
+READONLY_GIT_SUBCOMMANDS = frozenset({
+    "status", "diff", "log", "show", "rev-parse", "ls-files", "ls-tree", "grep", "blame",
+    "cat-file", "describe", "shortlog", "rev-list", "name-rev", "check-ignore", "for-each-ref",
+})
+READONLY_GIT_BRANCH_FLAGS = frozenset({
+    "-a", "--all", "-r", "--remotes", "-l", "--list", "-v", "-vv", "--verbose", "--show-current",
+    "--no-color", "--color", "--merged", "--no-merged", "--contains", "--no-contains",
+    "--points-at", "--sort", "--format", "--abbrev", "--no-abbrev", "--column", "--no-column",
+})
+DOCS_REVIEW_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "approved": {"type": "boolean"},
+        "summary": {"type": "string"},
+        "findings": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "severity": {"type": "string", "enum": ["blocker", "major", "minor"]},
+                    "file": {"type": "string"},
+                    "line": {"type": "string"},
+                    "issue": {"type": "string"},
+                    "fix": {"type": "string"},
+                },
+                "required": ["severity", "file", "issue", "fix"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    "required": ["approved", "summary", "findings"],
+    "additionalProperties": False,
 }
 
 # A worker takes only the core's KEEP_ENV from the caller and TERM from tmux (ENTER); crew adds the mark and, for
@@ -325,12 +382,15 @@ def flag_value(value: str, what: str) -> str:
     return value
 
 
-def agent_argv(neon: bool, model: str | None, effort: str | None, session_id: str, name: str) -> list[str]:
+def agent_argv(neon: bool, model: str | None, effort: str | None, session_id: str, name: str,
+               *, helium: bool = False) -> list[str]:
     """The agent's command line without its prompt, which the window adds (RUN_CLAUDE, RUN_NEON)."""
-    if neon:
-        return ["agy", "--dangerously-skip-permissions",
-                "--model", flag_value(model or DEFAULTS["neon_model"], "model"),
-                "--effort", flag_value(effort or DEFAULTS["neon_effort"], "effort"),
+    if neon or helium:
+        default_model = DEFAULTS["helium_model"] if helium else DEFAULTS["neon_model"]
+        default_effort = DEFAULTS["helium_effort"] if helium else DEFAULTS["neon_effort"]
+        return ["agy", "--no-server", "--dangerously-skip-permissions",
+                "--model", flag_value(model or default_model, "model"),
+                "--effort", flag_value(effort or default_effort, "effort"),
                 "--output-format", "stream-json"]
     argv = ["claude", "--dangerously-skip-permissions", "--model", flag_value(model or DEFAULTS["claude_model"], "model"),
             "--session-id", session_id, "--name", name]
@@ -408,15 +468,307 @@ def leave_target(entry: dict) -> str:
 
 
 def neon_join_argv(name: str, entry: dict) -> list[str]:
-    """The call that gives a Neon worker its crew name in agent-mail: agy has no --name and `/rename` fails in
-    `agy -p`, so agent-mail names the chat from outside and keeps its neon-<folder>-<hash> address as an alias."""
+    """The call that gives a Neon or Helium worker its crew name in agent-mail: agy has no --name and `/rename` fails
+    in `agy -p`, so agent-mail names the chat from outside and keeps its neon-/helium-<folder>-<hash> address as an alias."""
     return ["agent-mail", "join", "--name", name, leave_target(entry)]
 
 
-def vitals_line(name: str, neon: bool, model: str, folder: Path, coordinator: str) -> str:
+def vitals_line(name: str, neon: bool, model: str, folder: Path, coordinator: str, *, helium: bool = False) -> str:
     """The worker's line on the task's Vitals checklist: what runs and how to see that it finished."""
-    return (f"Running: {name} ({'Neon' if neon else 'Claude'} {model}) in {folder}, for {coordinator}; "
+    label = "Helium" if helium else ("Neon" if neon else "Claude")
+    return (f"Running: {name} ({label} {model}) in {folder}, for {coordinator}; "
             f"`crew ls` shows its report, `crew stop {name}` ticks this line")
+
+
+# --- read-only docs-review helpers -------------------------------------------------------------------------------
+
+def is_doc_path(rel_path: str) -> bool:
+    """Whether a repository-relative path is a documentation file for `crew docs-review`."""
+    norm = rel_path.replace("\\", "/").lstrip("./")
+    if not norm:
+        return False
+    p = Path(norm)
+    suffix = p.suffix.lower()
+    stem = p.stem.lower()
+    if suffix in DOC_EXTENSIONS:
+        return True
+    if not suffix and stem in DOC_BASENAMES:
+        return True
+    return False
+
+
+SAFE_REDIR = re.compile(r"(?:[12&]?>/dev/null|[12]>&[12])(?=$|\s|[|;&)])")
+
+
+def is_readonly_command(command: str) -> tuple[bool, str]:
+    """Check whether a shell command line is strictly read-only for `crew docs-review`'s PreToolUse hook."""
+    text = (command or "").strip()
+    if not text:
+        return False, "empty command"
+    if any(tok in text for tok in ("$(", "`", "\n", "\r")):
+        return False, "subshell substitution or multiline command is not allowed in read-only mode"
+    # Strip harmless unquoted /dev/null and fd-dup redirections (e.g. 2>/dev/null, 2>&1), reject any other '>'.
+    cleaned_chars: list[str] = []
+    in_s = in_d = esc = False
+    i = 0
+    while i < len(text):
+        ch = text[i]
+        if esc:
+            cleaned_chars.append(ch)
+            esc = False
+            i += 1
+            continue
+        if ch == "\\" and not in_s:
+            cleaned_chars.append(ch)
+            esc = True
+            i += 1
+            continue
+        if ch == "'" and not in_d:
+            in_s = not in_s
+            cleaned_chars.append(ch)
+            i += 1
+            continue
+        if ch == '"' and not in_s:
+            in_d = not in_d
+            cleaned_chars.append(ch)
+            i += 1
+            continue
+        if not in_s and not in_d:
+            prev_ok = (i == 0) or text[i - 1].isspace() or text[i - 1] in "|;&"
+            if prev_ok and (m := SAFE_REDIR.match(text, i)):
+                cleaned_chars.append(" ")
+                i = m.end()
+                continue
+            if ch == ">":
+                return False, "shell output redirection is not allowed in read-only mode"
+        cleaned_chars.append(ch)
+        i += 1
+    if in_s or in_d:
+        return False, "unterminated quote in command"
+    cleaned = "".join(cleaned_chars).strip()
+    # Split on unquoted |, &&, ||, ; and validate each simple command segment.
+    segments: list[str] = []
+    buf: list[str] = []
+    in_s = in_d = esc = False
+    i = 0
+    while i < len(cleaned):
+        ch = cleaned[i]
+        if esc:
+            buf.append(ch)
+            esc = False
+            i += 1
+            continue
+        if ch == "\\" and not in_s:
+            buf.append(ch)
+            esc = True
+            i += 1
+            continue
+        if ch == "'" and not in_d:
+            in_s = not in_s
+            buf.append(ch)
+            i += 1
+            continue
+        if ch == '"' and not in_s:
+            in_d = not in_d
+            buf.append(ch)
+            i += 1
+            continue
+        if not in_s and not in_d:
+            if cleaned[i:i + 2] in ("&&", "||"):
+                segments.append("".join(buf).strip())
+                buf = []
+                i += 2
+                continue
+            if ch in ("|", ";"):
+                segments.append("".join(buf).strip())
+                buf = []
+                i += 1
+                continue
+            if ch == "&":
+                return False, "background shell execution is not allowed in read-only mode"
+        buf.append(ch)
+        i += 1
+    segments.append("".join(buf).strip())
+    if not any(segments):
+        return False, "empty command"
+    for seg in segments:
+        if not seg:
+            return False, "empty command segment"
+        try:
+            tokens = shlex.split(seg)
+        except ValueError as err:
+            return False, f"unparseable command: {err}"
+        while tokens and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", tokens[0]):
+            tokens = tokens[1:]
+        if not tokens:
+            return False, "assignment-only segment"
+        exe = Path(tokens[0]).name
+        args = tokens[1:]
+        if exe not in READONLY_ALLOW_BINS:
+            return False, f"command {exe!r} is not on the read-only allowlist"
+        if exe == "rg":
+            for a in args:
+                if a in ("--pre", "--pre-glob") or a.startswith(("--pre=", "--pre-glob=")):
+                    return False, f"rg {a} is not allowed in read-only mode"
+        elif exe == "sed":
+            for a in args:
+                if a in ("--in-place", "-f", "--file") or a.startswith(("--in-place=", "--file=")) or re.fullmatch(r"-[^-]*[if].*", a):
+                    return False, "sed in-place editing or script file is not allowed"
+        elif exe == "find":
+            for a in args:
+                if a in ("-delete", "-exec", "-execdir", "-ok", "-okdir", "-fls", "-fprint", "-fprint0", "-fprintf"):
+                    return False, f"find {a} is not allowed in read-only mode"
+        elif exe == "awk":
+            joined = " ".join(args)
+            if "system(" in joined or "getline" in joined:
+                return False, "awk system/getline is not allowed in read-only mode"
+        elif exe == "git":
+            subcmd = None
+            subargs: list[str] = []
+            j = 0
+            while j < len(args):
+                a = args[j]
+                if a in ("-c", "--config-env", "--exec-path") or a.startswith(("--config-env=", "--exec-path=")):
+                    return False, f"git {a} is not allowed in read-only mode"
+                if a in ("-C", "--git-dir", "--work-tree", "--namespace"):
+                    j += 2
+                    continue
+                if a.startswith("-"):
+                    j += 1
+                    continue
+                subcmd = a
+                subargs = args[j + 1:]
+                break
+            if not subcmd:
+                return False, "git without a subcommand"
+            for sa in subargs:
+                if sa == "--output" or sa.startswith("--output="):
+                    return False, "git --output is not allowed in read-only mode"
+            if subcmd == "branch":
+                bad = [a for a in subargs if a.split("=", 1)[0] not in READONLY_GIT_BRANCH_FLAGS]
+                if bad:
+                    return False, "git branch mutations are not allowed in read-only mode"
+            elif subcmd not in READONLY_GIT_SUBCOMMANDS:
+                return False, f"git {subcmd} is not a read-only subcommand"
+    return True, "ok"
+
+
+def readonly_tool_decision(payload: dict) -> dict:
+    """Pure PreToolUse gate for `crew docs-review`: allow read-only tools and read-only shell commands, deny all else."""
+    tool_call = payload.get("toolCall") if isinstance(payload, dict) else None
+    if not isinstance(tool_call, dict):
+        return {"decision": "deny", "reason": "crew docs-review: malformed PreToolUse payload (missing toolCall)"}
+    name = str(tool_call.get("name") or "").strip()
+    if name in READONLY_ALLOW_TOOLS:
+        return {"decision": "allow"}
+    if name == "run_command":
+        tool_args = tool_call.get("args")
+        cmd = str(tool_args.get("CommandLine") or tool_args.get("command") or "") if isinstance(tool_args, dict) else ""
+        ok, why = is_readonly_command(cmd)
+        return {"decision": "allow"} if ok else {
+            "decision": "deny",
+            "reason": f"crew docs-review is strictly read-only: {why}",
+        }
+    return {"decision": "deny", "reason": f"crew docs-review is strictly read-only: tool {name!r} is not allowed"}
+
+
+def docs_review_hooks(python: str = sys.executable, crew_path: Path = SELF) -> dict:
+    """Self-contained `.agents/hooks.json` that hard-blocks every mutating tool and shell command during `crew docs-review`."""
+    hook_cmd = f"{shlex.quote(python)} {shlex.quote(str(crew_path))} _readonly-hook"
+    return {
+        "crew-readonly": {
+            "PreToolUse": [
+                {
+                    "matcher": "*",
+                    "hooks": [
+                        {
+                            "type": "command",
+                            "command": hook_cmd,
+                            "timeout": 5,
+                        }
+                    ],
+                },
+            ]
+        }
+    }
+
+
+def docs_review_argv(model: str, effort: str, repo: Path, guard: Path, schema: Path, timeout_s: int) -> list[str]:
+    """Headless agy command line for `crew docs-review` (without -p=PROMPT)."""
+    settings = json.dumps({"trustedWorkspaces": [str(guard), str(repo)]})
+    return [
+        "agy", "--no-server", "--dangerously-skip-permissions", "--disable-slash-commands",
+        "--model", flag_value(model, "model"),
+        "--effort", flag_value(effort, "effort"),
+        "--add-dir", str(repo),
+        "--output-format", "json",
+        "--json-schema", str(schema),
+        "--print-timeout", f"{int(timeout_s)}s",
+        "--settings", settings,
+    ]
+
+
+def docs_review_prompt(repo: Path, files: list[str], diff_text: str, round_num: int, max_rounds: int,
+                       prior_findings: str | None = None) -> str:
+    """Prompt instructing headless Helium XHigh to review docs only against the read-only codebase."""
+    file_list = "\n".join(f"- {repo / f}" for f in files)
+    trimmed_diff = diff_text[:24000] + ("\n...[diff truncated; read full files directly]..." if len(diff_text) > 24000 else "")
+    prior = f"\nPrevious round findings to verify resolved:\n{prior_findings.strip()}\n" if prior_findings else ""
+    return (
+        f"You are performing a strict, read-only documentation review (round {round_num} of {max_rounds}) "
+        f"of changes in {repo}.\n\n"
+        "Scope and rules:\n"
+        "- Review ONLY the documentation files listed below, NOT application code quality.\n"
+        "- You have read-only access to the full codebase in "
+        f"{repo} (use read_file and read-only rg/git commands to verify every claim).\n"
+        "- Check every documented file path, symbol/function/type name, CLI command and flag, environment variable, "
+        "version pin, config key, link, cross-doc consistency, and accidental AI-slop/leaked internal notes.\n"
+        "- Do NOT attempt to edit files or run mutating commands (write tools are hard-blocked).\n"
+        "- Classify findings strictly:\n"
+        "  - blocker: factually false claim, broken command/flag/path/link, security/credential leak, or contradiction.\n"
+        "  - major: misleading omission, stale version/behavior mismatch, or leaked internal/agent notes in public docs.\n"
+        "  - minor: small polish suggestion that does not block merging.\n"
+        "- Set approved=true ONLY when there are zero blocker and zero major findings. "
+        "Do not block approval over pure stylistic taste once all factual/clarity issues are resolved.\n\n"
+        f"Documentation files to review:\n{file_list}\n"
+        f"{prior}\n"
+        f"Git diff of changed docs:\n```diff\n{trimmed_diff}\n```\n"
+    )
+
+
+def parse_docs_review_verdict(raw_stdout: str) -> dict:
+    """Parse `agy --output-format json --json-schema` output into a normalized verdict dict."""
+    try:
+        payload = json.loads(raw_stdout)
+    except json.JSONDecodeError as err:
+        raise ValueError(f"agy output was not valid JSON: {err}") from err
+    if not isinstance(payload, dict):
+        raise ValueError("agy output JSON was not an object")
+    if payload.get("status") != "SUCCESS":
+        raise ValueError(f"agy returned status {payload.get('status')!r}: {payload.get('error') or payload.get('response') or ''}")
+    structured = payload.get("structured_output")
+    if not isinstance(structured, dict):
+        # Fallback if agy placed valid JSON only in `response`
+        try:
+            structured = json.loads(str(payload.get("response") or "").strip())
+        except json.JSONDecodeError as err:
+            raise ValueError(f"agy returned no structured_output: {err}") from err
+    if not isinstance(structured, dict) or not isinstance(structured.get("approved"), bool):
+        raise ValueError("structured_output missing boolean `approved`")
+    findings = structured.get("findings")
+    if not isinstance(findings, list):
+        raise ValueError("structured_output missing list `findings`")
+    blocking = [f for f in findings if isinstance(f, dict) and f.get("severity") in ("blocker", "major")]
+    approved = bool(structured["approved"]) and not blocking
+    return {
+        "approved": approved,
+        "model_approved": bool(structured["approved"]),
+        "summary": str(structured.get("summary") or "").strip(),
+        "findings": findings,
+        "conversation_id": session_id(payload.get("conversation_id")),
+        "duration_seconds": payload.get("duration_seconds"),
+        "usage": payload.get("usage"),
+    }
 
 
 def added_item(answer: str, text: str) -> str | None:
@@ -664,8 +1016,8 @@ def vitals_add(checklist: str, text: str) -> str:
 
 
 def name_neon(name: str, log: Path, deadline: float) -> str:
-    """Give a Neon worker its crew name in agent-mail (neon_join_argv), once agy's init line names the conversation
-    and agent-mail lists the chat; what happened, as a note for the caller."""
+    """Give a Neon or Helium worker its crew name in agent-mail (neon_join_argv), once agy's init line names the
+    conversation and agent-mail lists the chat; what happened, as a note for the caller."""
     cid, entry = None, None
     while time.monotonic() < deadline:
         if cid is None:
@@ -693,7 +1045,8 @@ def cmd_worker(args) -> int:
     folder = Path(args.dir).expanduser().resolve()
     if not folder.is_dir():
         raise SystemExit(f"crew: {folder} is no folder")
-    for tool in ("tmux", "agy" if args.neon else "claude") + (("vitals",) if args.list else ()):
+    is_agy = bool(args.neon or args.helium)
+    for tool in ("tmux", "agy" if is_agy else "claude") + (("vitals",) if args.list else ()):
         if not shutil.which(tool, path=clean_env(os.environ).get("PATH")):
             raise SystemExit(f"crew: {tool} is not on PATH")
     if args.list and (done := run(["vitals", "checklist", "show", args.list], env=tool_env(os.environ))).returncode:
@@ -715,15 +1068,15 @@ def cmd_worker(args) -> int:
         n = next_number(today, lock.read(), wins, mail or [], state_names())
         name, session, token = f"worker{n}", str(uuid.uuid4()), uuid.uuid4().hex
         meta, order_file, log = files_of(name)
-        agent = agent_argv(args.neon, args.model, args.effort, session, name)
-        command = window_argv(args.neon, agent, log, order_file, folder, f"{MARK}={name}/{token}", os.environ)
+        agent = agent_argv(args.neon, args.model, args.effort, session, name, helium=args.helium)
+        command = window_argv(is_agy, agent, log, order_file, folder, f"{MARK}={name}/{token}", os.environ)
         model = agent[agent.index("--model") + 1]
-        item = vitals_add(args.list, vitals_line(name, args.neon, model, folder, target)) if args.list else None
+        item = vitals_add(args.list, vitals_line(name, args.neon, model, folder, target, helium=args.helium)) if args.list else None
         order_file.write_text(order_text(order, name, report_to))
         meta.write_text(json.dumps({
-            "name": name, "harness": "agy" if args.neon else "claude", "model": model,
+            "name": name, "harness": "agy" if is_agy else "claude", "model": model,
             "effort": agent[agent.index("--effort") + 1] if "--effort" in agent else None,
-            "dir": str(folder), "checkout": top, "session": None if args.neon else session, "token": token,
+            "dir": str(folder), "checkout": top, "session": None if is_agy else session, "token": token,
             # Whose worker it is, for `stop --all`: where it reports and the chat that started it, each with the
             # sessions agent-mail knows them by now, and the refs that tell them from a chat that takes the name later.
             "report_to": target, "report_to_sessions": sessions(target_chats),
@@ -747,13 +1100,246 @@ def cmd_worker(args) -> int:
         lock.truncate()
         lock.write(f"{today} {n}\n")
     print(name)
-    print(f"crew: {name} ({'Neon' if args.neon else 'Claude'}) in {folder}; `crew peek {name}` shows its screen, "
+    label = "Helium" if args.helium else ("Neon" if args.neon else "Claude")
+    print(f"crew: {name} ({label}) in {folder}; `crew peek {name}` shows its screen, "
           f"`crew ls` its report", file=sys.stderr)
     if mail is None:
         print("crew: agent-mail did not answer; the name was chosen without its addresses", file=sys.stderr)
-    if args.neon:
+    if is_agy:
         print(f"crew: {name_neon(name, log, time.monotonic() + DEFAULTS['neon_name_wait'])}", file=sys.stderr)
     return 0
+
+
+def changed_doc_files(repo: Path, base: str | None) -> tuple[list[str], str]:
+    """Changed documentation files in `repo` (relative to `base` if given, plus working tree/untracked) and their diff."""
+    env = tool_env(os.environ)
+    candidates: set[str] = set()
+    if base:
+        diff_names = run(["git", "-C", str(repo), "--no-pager", "diff", "--name-only", f"{base}...HEAD"], env=env)
+        if diff_names.returncode != 0:
+            raise RuntimeError(f"git diff against {base} failed: {failure(diff_names)}")
+        candidates |= {line.strip() for line in diff_names.stdout.splitlines() if line.strip()}
+    wt_names = run(["git", "-C", str(repo), "--no-pager", "-c", "core.quotePath=false", "status", "--porcelain=v1", "-uall"], env=env)
+    if wt_names.returncode == 0:
+        for line in wt_names.stdout.splitlines():
+            if len(line) >= 4:
+                path_part = line[3:].strip()
+                if " -> " in path_part:
+                    path_part = path_part.split(" -> ", 1)[1].strip()
+                candidates.add(path_part.strip('"'))
+    files = sorted(f for f in candidates if is_doc_path(f) and (repo / f).is_file())
+    if not files:
+        return [], ""
+    parts: list[str] = []
+    if base:
+        d = run(["git", "-C", str(repo), "--no-pager", "diff", f"{base}...HEAD", "--", *files], env=env)
+        if d.stdout:
+            parts.append(d.stdout)
+    wt_d = run(["git", "-C", str(repo), "--no-pager", "diff", "HEAD", "--", *files], env=env)
+    if wt_d.stdout:
+        parts.append(wt_d.stdout)
+    # Include untracked doc files explicitly so Helium sees new docs too.
+    tracked = set(run(["git", "-C", str(repo), "--no-pager", "ls-files", "--", *files], env=env).stdout.splitlines())
+    for f in files:
+        if f not in tracked:
+            content = (repo / f).read_text(encoding="utf-8", errors="replace")
+            parts.append(f"--- /dev/null\n+++ b/{f}\n" + "\n".join("+" + ln for ln in content.splitlines()))
+    return files, "\n".join(parts)
+
+
+def workspace_fingerprint(repo: Path) -> str:
+    """Digest of git status, staged/unstaged diffs and untracked doc/workspace files to prove read-only execution."""
+    env = tool_env(os.environ)
+    h = hashlib.sha256()
+    status = run(["git", "-C", str(repo), "--no-pager", "-c", "core.quotePath=false", "status", "--porcelain=v1", "-uall"], env=env)
+    if status.returncode == 0:
+        h.update(status.stdout.encode("utf-8", "replace"))
+        h.update(b"\0")
+        h.update(run(["git", "-C", str(repo), "--no-pager", "diff"], env=env).stdout.encode("utf-8", "replace"))
+        h.update(b"\0")
+        h.update(run(["git", "-C", str(repo), "--no-pager", "diff", "--cached"], env=env).stdout.encode("utf-8", "replace"))
+        for line in status.stdout.splitlines():
+            if line.startswith("?? "):
+                p = repo / line[3:].strip().strip('"')
+                if p.is_file():
+                    h.update(str(p).encode("utf-8"))
+                    h.update(p.read_bytes())
+    else:
+        for p in sorted(repo.rglob("*")):
+            if p.is_file() and ".git" not in p.parts:
+                st = p.stat()
+                h.update(f"{p.relative_to(repo)}:{st.st_size}:{st.st_mtime_ns}\n".encode("utf-8"))
+    return h.hexdigest()
+
+
+def cleanup_agy_conversation(cid: str) -> None:
+    """Best-effort cleanup of a disposable headless agy conversation: agent-mail sign-out, agy clean, brain folder."""
+    env = tool_env(os.environ)
+    if shutil.which("agent-mail", path=env.get("PATH")):
+        entry = roster_entry(roster() or [], "agy", cid)
+        if entry:
+            run(["agent-mail", "leave", leave_target(entry)], env=env)
+    run(["agy", "conversations", "clean", "--yes", cid], env=env, timeout=DEFAULTS["agy_clean_timeout"])
+    brain = AGY_BRAIN / cid
+    if brain.is_dir():
+        to_trash(brain, f"docs-review-agy-brain-{cid}")
+
+
+def cmd_readonly_hook(args) -> int:
+    """Internal PreToolUse hook for `crew docs-review`: allow read-only tools/commands, deny everything else."""
+    try:
+        raw = sys.stdin.read()
+        payload = json.loads(raw) if raw.strip() else {}
+        decision = readonly_tool_decision(payload)
+    except Exception as err:  # noqa: BLE001 - fail closed by emitting explicit deny JSON
+        decision = {"decision": "deny", "reason": f"crew docs-review: PreToolUse hook error: {err}"}
+    print(json.dumps(decision))
+    return 0
+
+
+def docs_review_error(args, message: str, *, files: list[str] | None = None, mutated: bool = False) -> int:
+    """Emit a `crew docs-review` error (JSON or stderr) and return exit code 2 so it never collides with exit 1."""
+    err_msg = f"crew docs-review: {message}"
+    if args.json:
+        payload: dict = {"approved": False, "error": err_msg, "files": files or [], "findings": []}
+        if mutated:
+            payload["mutated"] = True
+        print(json.dumps(payload, indent=2))
+    else:
+        print(err_msg, file=sys.stderr)
+    return 2
+
+
+def cmd_docs_review(args) -> int:
+    folder = Path(args.dir).expanduser().resolve()
+    if not folder.is_dir():
+        return docs_review_error(args, f"{folder} is no folder")
+    if not shutil.which("agy", path=clean_env(os.environ).get("PATH")):
+        return docs_review_error(args, "agy is not on PATH")
+    top = checkout(folder)
+    repo = Path(top) if top else folder
+    if args.paths:
+        files: list[str] = []
+        for raw_p in args.paths:
+            candidate = (folder / raw_p).resolve() if not Path(raw_p).is_absolute() else Path(raw_p).resolve()
+            if not candidate.is_file():
+                return docs_review_error(args, f"doc path {raw_p!r} does not exist")
+            try:
+                files.append(str(candidate.relative_to(repo)))
+            except ValueError:
+                return docs_review_error(args, f"doc path {raw_p!r} is outside {repo}")
+        diff_parts: list[str] = []
+        if top:
+            env = tool_env(os.environ)
+            if args.base:
+                d = run(["git", "-C", str(repo), "--no-pager", "diff", f"{args.base}...HEAD", "--", *files], env=env)
+                if d.returncode != 0:
+                    return docs_review_error(args, f"git diff against {args.base} failed: {failure(d)}", files=files)
+                if d.stdout:
+                    diff_parts.append(d.stdout)
+            wt_d = run(["git", "-C", str(repo), "--no-pager", "diff", "HEAD", "--", *files], env=env)
+            if wt_d.stdout:
+                diff_parts.append(wt_d.stdout)
+            tracked = set(run(["git", "-C", str(repo), "--no-pager", "ls-files", "--", *files], env=env).stdout.splitlines())
+            for f in files:
+                if f not in tracked:
+                    content = (repo / f).read_text(encoding="utf-8", errors="replace")
+                    diff_parts.append(f"--- /dev/null\n+++ b/{f}\n" + "\n".join("+" + ln for ln in content.splitlines()))
+        diff_text = "\n".join(diff_parts) or "\n".join(
+            f"=== {f} ===\n{(repo / f).read_text(encoding='utf-8', errors='replace')}" for f in files
+        )
+    else:
+        if not top:
+            return docs_review_error(args, f"{folder} is not a git repository; pass explicit doc PATH arguments")
+        try:
+            files, diff_text = changed_doc_files(repo, args.base)
+        except RuntimeError as err:
+            return docs_review_error(args, str(err))
+    if not files:
+        out = {
+            "approved": True, "skipped": True, "escalated": False,
+            "round": args.round, "max_rounds": args.max_rounds,
+            "reason": "no documentation files changed", "files": [], "findings": [], "summary": "No documentation changes to review.",
+        }
+        if args.json:
+            print(json.dumps(out, indent=2))
+        else:
+            print("crew docs-review: no documentation files changed; approved (skipped)")
+        return 0
+
+    try:
+        prior_findings = Path(args.prior_findings).read_text(encoding="utf-8") if args.prior_findings else None
+    except OSError as err:
+        return docs_review_error(args, f"could not read --prior-findings {args.prior_findings!r}: {err}", files=files)
+    before = workspace_fingerprint(repo)
+    guard = Path(tempfile.mkdtemp(prefix="crew-docs-review-")).resolve()
+    cid: str | None = None
+    try:
+        (guard / ".agents").mkdir(parents=True, exist_ok=True)
+        (guard / ".agents" / "hooks.json").write_text(json.dumps(docs_review_hooks(sys.executable, SELF), indent=2) + "\n")
+        schema_path = guard / "schema.json"
+        schema_path.write_text(json.dumps(DOCS_REVIEW_SCHEMA, indent=2) + "\n")
+        prompt = docs_review_prompt(repo, files, diff_text, args.round, args.max_rounds, prior_findings=prior_findings)
+        argv = docs_review_argv(args.model, args.effort, repo, guard, schema_path, args.timeout) + [f"-p={prompt}"]
+        try:
+            done = subprocess.run(argv, capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                                  env=clean_env(os.environ), timeout=args.timeout + 30, cwd=str(guard))
+        except OSError as err:
+            done = subprocess.CompletedProcess(argv, 127, "", f"{argv[0]}: {err}")
+        except subprocess.TimeoutExpired:
+            done = subprocess.CompletedProcess(argv, 124, "", f"{argv[0]}: no answer in {args.timeout + 30:g} s")
+        with contextlib.suppress(json.JSONDecodeError, TypeError, AttributeError):
+            maybe = json.loads(done.stdout)
+            if isinstance(maybe, dict):
+                cid = session_id(maybe.get("conversation_id"))
+        if done.returncode != 0:
+            return docs_review_error(args, f"agy exited {done.returncode}: {failure(done)}", files=files)
+        try:
+            verdict = parse_docs_review_verdict(done.stdout)
+        except ValueError as err:
+            return docs_review_error(args, str(err), files=files)
+        cid = verdict.get("conversation_id") or cid
+    finally:
+        if cid:
+            cleanup_agy_conversation(cid)
+        shutil.rmtree(guard, ignore_errors=True)
+
+    after = workspace_fingerprint(repo)
+    if after != before:
+        return docs_review_error(args, f"workspace {repo} was modified during read-only review; refusing verdict",
+                                 files=files, mutated=True)
+
+    approved = bool(verdict["approved"])
+    escalated = (not approved) and (args.round >= args.max_rounds)
+    report = {
+        "approved": approved,
+        "skipped": False,
+        "escalated": escalated,
+        "round": args.round,
+        "max_rounds": args.max_rounds,
+        "model": args.model,
+        "effort": args.effort,
+        "files": files,
+        "summary": verdict["summary"],
+        "findings": verdict["findings"],
+        "conversation_id": cid,
+        "duration_seconds": verdict.get("duration_seconds"),
+    }
+    if args.json:
+        print(json.dumps(report, indent=2))
+    else:
+        status_label = "APPROVED" if approved else ("ESCALATED (max rounds reached)" if escalated else "CHANGES REQUESTED")
+        print(f"crew docs-review [{status_label}] round {args.round}/{args.max_rounds} ({args.model} {args.effort})")
+        print(f"Files: {', '.join(files)}")
+        print(f"Summary: {verdict['summary']}")
+        for idx, f in enumerate(verdict["findings"], 1):
+            loc = f"{f.get('file', '?')}" + (f":{f['line']}" if f.get("line") else "")
+            print(f"  {idx}. [{f.get('severity', '?')}] {loc} — {f.get('issue', '')}")
+            if f.get("fix"):
+                print(f"     Fix: {f['fix']}")
+        if escalated:
+            print("Escalating to coordinator/Alexander: max review rounds reached without approval.", file=sys.stderr)
+    return 0 if approved else (3 if escalated else 1)
 
 
 def rows(wins: dict[str, dict], mail: list[dict] | None, known: dict[str, dict]) -> list[dict]:
@@ -1093,15 +1679,30 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="crew", description=__doc__.split("\n\n")[0])
     sub = parser.add_subparsers(dest="cmd", required=True)
     w = sub.add_parser("worker", help="start the next worker<n> with the order on stdin; prints its name")
-    w.add_argument("--neon", action="store_true", help="a Neon worker (agy) instead of Claude Code")
-    w.add_argument("--model", help=f"default {DEFAULTS['claude_model']}, with --neon {DEFAULTS['neon_model']}")
-    w.add_argument("--effort", help=f"default: Claude Code's own, with --neon {DEFAULTS['neon_effort']}")
+    harness_group = w.add_mutually_exclusive_group()
+    harness_group.add_argument("--neon", action="store_true", help="a Neon worker (agy) instead of Claude Code")
+    harness_group.add_argument("--helium", action="store_true", help="a Helium worker (agy) instead of Claude Code")
+    w.add_argument("--model", help=f"default {DEFAULTS['claude_model']}, with --neon {DEFAULTS['neon_model']}, with --helium {DEFAULTS['helium_model']}")
+    w.add_argument("--effort", help=f"default: Claude Code's own, with --neon/--helium {DEFAULTS['neon_effort']}")
     w.add_argument("--dir", default=".", help="the folder the worker works in (default: here)")
     w.add_argument("--report-to", help="the address its report goes to when the order names none")
     w.add_argument("--shared", action="store_true",
                    help="start it even when a running worker works in the same git checkout")
     w.add_argument("--list", metavar="ID", type=checklist_id,
                    help="add a line for the worker to this Vitals checklist; `crew stop` ticks it")
+    dr = sub.add_parser("docs-review", help="headless read-only Helium XHigh review of changed documentation")
+    dr.add_argument("--dir", default=".", help="repository or working folder to inspect read-only (default: here)")
+    dr.add_argument("--base", help="base git ref to diff changed docs against (e.g., origin/main)")
+    dr.add_argument("--model", default=DEFAULTS["docs_review_model"], help=f"agy model (default {DEFAULTS['docs_review_model']})")
+    dr.add_argument("--effort", default=DEFAULTS["docs_review_effort"], help=f"reasoning effort (default {DEFAULTS['docs_review_effort']})")
+    dr.add_argument("--round", type=line_count, default=1, help="current review round number (1 or more, default 1)")
+    dr.add_argument("--max-rounds", type=line_count, default=DEFAULTS["docs_review_max_rounds"],
+                    help=f"maximum rounds before escalating to coordinator/Alexander (default {DEFAULTS['docs_review_max_rounds']})")
+    dr.add_argument("--timeout", type=line_count, default=DEFAULTS["docs_review_timeout"],
+                    help=f"headless print timeout in seconds (default {DEFAULTS['docs_review_timeout']})")
+    dr.add_argument("--prior-findings", help="optional file with prior round findings to verify resolved")
+    dr.add_argument("--json", action="store_true", help="print structured JSON verdict")
+    dr.add_argument("paths", nargs="*", help="optional explicit doc paths to review instead of auto-detecting git changes")
     ls = sub.add_parser("ls", help="every worker and its report")
     ls.add_argument("--json", action="store_true")
     peek = sub.add_parser("peek", help="the end of a worker's screen")
@@ -1124,13 +1725,14 @@ def main(argv: list[str] | None = None) -> int:
                            f"SIGTERM (default {DEFAULTS['grace']:g})")
     sub.add_parser("attach", help="attach to the workers' tmux server")
     sub.add_parser("_render")
+    sub.add_parser("_readonly-hook")
     args = parser.parse_args(argv)
     if args.cmd == "stop" and [bool(args.name), args.all, args.orphans].count(True) != 1:
         parser.error("stop takes a NAME, --all or --orphans")
     if args.cmd == "stop" and not args.all and (args.owner or args.any_owner):
         parser.error("--owner and --any-owner go with --all")
-    return {"worker": cmd_worker, "ls": cmd_ls, "peek": cmd_peek, "stop": cmd_stop, "attach": cmd_attach,
-            "_render": cmd_render}[args.cmd](args)
+    return {"worker": cmd_worker, "docs-review": cmd_docs_review, "ls": cmd_ls, "peek": cmd_peek, "stop": cmd_stop,
+            "attach": cmd_attach, "_render": cmd_render, "_readonly-hook": cmd_readonly_hook}[args.cmd](args)
 
 
 if __name__ == "__main__":
