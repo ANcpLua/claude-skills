@@ -300,8 +300,10 @@ class Contracts(unittest.TestCase):
                                   env=private).stdout)
         text = "Running: worker1 (Claude opus) in /tmp, for @coord1"
         added = call([vitals, "checklist", "add", created["id"], text, "--actor", "crew"], env=private)
+        # Works with compact add receipts (itemID / item.id) and legacy full checklists (audit / items); show needs no audit.
         item = load_crew().added_item(added.stdout, text)
         self.assertTrue(item, added.stdout + added.stderr)
+        self.assertNotEqual(item, created["id"], added.stdout + added.stderr)
         self.assertEqual(call([vitals, "checklist", "check", created["id"], item, "--actor", "crew"],
                               env=private).returncode, 0)
         shown = json.loads(call([vitals, "checklist", "show", created["id"]], env=private).stdout)
