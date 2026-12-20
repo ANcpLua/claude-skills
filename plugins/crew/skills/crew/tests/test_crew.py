@@ -627,7 +627,8 @@ class VitalsLine(unittest.TestCase):
                          "`crew stop worker4` ticks this line")
 
     def test_the_item_add_made(self):
-        # vitals checklist add prints the checklist; its audit names the item it added (vitals CLI, 2026-12-15).
+        # vitals checklist add may return a compact receipt (itemID / item.id) or a legacy full checklist whose audit
+        # names the item it added (vitals CLI, 2026-12-15), or items without audit.
         answer = json.dumps({"audit": [{"action": "added", "itemID": "old", "text": "t"},
                                        {"action": "checked", "itemID": "old", "text": "t"},
                                        {"action": "added", "itemID": "new", "text": "t"}]})
@@ -635,6 +636,17 @@ class VitalsLine(unittest.TestCase):
         self.assertIsNone(crew.added_item(answer, "other"))
         self.assertIsNone(crew.added_item("not json", "t"))
         self.assertIsNone(crew.added_item("[]", "t"))
+        compact = json.dumps({"id": UUID1, "revision": 2, "itemID": "compact-1", "done": False, "forHuman": False})
+        self.assertEqual(crew.added_item(compact, "t"), "compact-1")
+        nested = json.dumps({"id": UUID1, "revision": 2, "item": {"id": "nested-1"}})
+        self.assertEqual(crew.added_item(nested, "t"), "nested-1")
+        items_only = json.dumps({"id": UUID1, "items": [{"id": "i1", "text": "t"}, {"id": "i2", "text": "other"}]})
+        self.assertEqual(crew.added_item(items_only, "t"), "i1")
+        self.assertEqual(crew.added_item(items_only, "missing"), "i2")
+        empty_audit = json.dumps({"id": UUID1, "audit": [], "items": [{"id": "i1", "text": "t"}]})
+        self.assertEqual(crew.added_item(empty_audit, "t"), "i1")
+        self.assertIsNone(crew.added_item("{}", "t"))
+        self.assertIsNone(crew.added_item(json.dumps({"itemID": ""}), "t"))
 
     def test_a_checklist_id_is_a_uuid(self):
         self.assertEqual(crew.checklist_id(UUID1.upper()), UUID1)

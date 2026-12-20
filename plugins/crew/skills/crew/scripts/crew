@@ -772,14 +772,31 @@ def parse_docs_review_verdict(raw_stdout: str) -> dict:
 
 
 def added_item(answer: str, text: str) -> str | None:
-    """The id of the item `vitals checklist add` just added, from the checklist it prints: the last `added` entry of
-    its audit with that text."""
+    """The id of the item `vitals checklist add` just added, from either a compact receipt (`itemID` or `item.id`)
+    or legacy full checklist JSON (the last `added` entry of `audit` with that text, or `items` when `audit` is
+    absent or empty)."""
     try:
-        audit = json.loads(answer).get("audit") or []
-    except (json.JSONDecodeError, AttributeError):
+        data = json.loads(answer)
+    except json.JSONDecodeError:
         return None
-    found = [a for a in audit if isinstance(a, dict) and a.get("action") == "added" and a.get("text") == text]
-    return str(found[-1].get("itemID") or "") or None if found else None
+    if not isinstance(data, dict):
+        return None
+    if isinstance(item_id := data.get("itemID"), str) and item_id:
+        return item_id
+    if isinstance(item := data.get("item"), dict) and isinstance(nested_id := item.get("id"), str) and nested_id:
+        return nested_id
+    audit = data.get("audit")
+    if isinstance(audit, list) and audit:
+        found = [a for a in audit if isinstance(a, dict) and a.get("action") == "added" and a.get("text") == text]
+        return str(found[-1].get("itemID") or "") or None if found else None
+    items = data.get("items")
+    if isinstance(items, list) and items and all(isinstance(i, dict) for i in items):
+        matched = [i["id"] for i in items if i.get("text") == text and isinstance(i.get("id"), str) and i["id"]]
+        if matched:
+            return matched[-1]
+        if isinstance(last_id := items[-1].get("id"), str) and last_id:
+            return last_id
+    return None
 
 
 def uuids_in(lines) -> set[str]:
