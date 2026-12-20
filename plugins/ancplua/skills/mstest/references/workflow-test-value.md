@@ -25,7 +25,7 @@ Reuse valid evidence while those inputs are unchanged. Keep static findings,
 proposed probes, actual failures and corrected passes distinct. Documentation
 changes do not become executable verification by running unrelated tests.
 
-[Evidence details](test-quality.md) includes
-counterexamples and boundaries. Runner-specific failures can use the existing
+[Test review](workflow-test-review.md) includes
+counterexamples and evidence distinctions. Runner-specific failures can use the existing
 [child verifier](executable-evidence.md), with
 its declared compatibility limits; no new evaluation loop is implied.

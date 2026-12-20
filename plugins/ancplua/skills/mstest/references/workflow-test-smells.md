@@ -26,6 +26,6 @@ No finding is required when the requested scope is clean. Refer to the upstream
 catalog only when the request needs a category not established locally or an
 explicit academic citation; do not invent a formal definition.
 
-[Review calibration](test-quality.md) contains
-source routes and distinctions. [Lifecycle](lifecycle.md)
+[Test review](workflow-test-review.md) contains
+oracle and evidence calibration. [Lifecycle](lifecycle.md)
 resolves native fixture semantics before a lifecycle smell is assigned.

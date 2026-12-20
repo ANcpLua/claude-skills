@@ -26,7 +26,6 @@ and evaluates the selected policies. The fixture provides observation and
 lifetime; the test's contract provides expected values. Neither a shared profile
 constant nor the producer's normalization routine is an independent oracle.
 
-See [telemetry examples](telemetry-contracts.md) when the actual protocol is in
-scope, [execution](execution.md) for composition and result preservation, and
+See [execution](execution.md) for composition and result preservation, and
 [lifecycle](lifecycle.md) for shared versus invocation ownership. These examples
-do not require adding telemetry or custom attributes to ordinary tests.
+do not require adding custom attributes to ordinary tests.

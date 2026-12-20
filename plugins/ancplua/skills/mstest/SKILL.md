@@ -1,6 +1,6 @@
 ---
 name: mstest
-description: "Use when writing, running, reviewing or troubleshooting MSTest tests on Microsoft.Testing.Platform: creating or fixing a test project, `dotnet test` or `dotnet run` selection, filters, TRX and coverage, zero tests discovered, lifecycle and fixtures (AssemblyInitialize, ClassInitialize, TestInitialize, cleanup order), data rows and DynamicData, parallelism, retries and timeouts, custom test attributes and reusable extensions, test-quality, gap and smell reviews, and source-generated or Native AOT test execution. Works from the consumer's resolved MSTest and MTP versions (checked against MSTest 4.5.3 and MTP 2.5.3). For choosing or replacing a built-in assertion use mstest-assertions; for a package's API by version use dotnet-package-api."
+description: "Use when writing, running, reviewing or troubleshooting MSTest tests on Microsoft.Testing.Platform (MSTest.Sdk 4.5.3 / MTP 2.5.3): creating or fixing a test project, `dotnet test` selection, `--filter`, `--treenode-filter`, `--filter-uid`, TRX/coverage, zero tests discovered, `testconfig.json`, lifecycle and fixtures (AssemblyInitialize, ClassInitialize, TestInitialize, cleanup order), `[DataRow]`/`[DynamicData]`/`ITestDataSource`, parallelism, retries and timeouts, custom test attributes, test-quality/gap/smell reviews, source-generated or Native AOT tests, and diagnostics like `MSTEST0049`, `MSTEST0069`, `MSTEST0074`-`MSTEST0076`, `MSTEST0088`, `MSTESTEXP`, `TPEXP` and `AOTSG` generator warnings. Works from the consumer's resolved MSTest and MTP versions. For choosing or replacing a built-in assertion use mstest-assertions; for a package's API by version use dotnet-package-api."
 ---
 
 # Native MSTest testing
@@ -21,37 +21,41 @@ question needs no project creation or restore; a review stays read-only.
    instructions, SDK/package pins and test entrypoint when implementation or
    execution is requested. Use [version resolution](references/version-resolution.md)
    and [the inspector](scripts/inspect_mstest.py) when its API evidence is unclear.
-2. Read the matching workflow below and only the topic references it needs.
-   A command-only answer does not authorize execution; a review does not authorize
-   edits, mutation trials or a suite-wide audit.
+2. Read the matching workflow or topic reference below and only what the task
+   needs. A command-only answer does not authorize execution; a review does not
+   authorize edits, mutation trials or a suite-wide audit.
 3. For changes, verify the observable outcome through the normal repository
    entrypoint. Preserve required failures, cleanup and data-row identity.
    Report static findings, executed results and unresolved limits separately.
 
 | Requested task | Read |
 | --- | --- |
-| API signature, availability, release difference or configuration | [API lookup](references/workflow-api.md) |
-| Write or fix tests, create a test project, repair solution/CI inclusion | [Test implementation](references/workflow-writing-tests.md) |
-| Run or discover tests, choose filters, collect TRX/coverage, diagnose zero tests | [Native MTP execution](references/workflow-run-tests.md) |
-| Reusable data, domain assertions, execution attributes, policies or fixtures | [Extension design](references/workflow-extensions.md) |
-| Practical correctness, ownership, flakiness or maintainability review | [Test review](references/workflow-test-review.md) |
+| Version/SDK pins, declared APIs, `MSTESTEXP` / `TPEXP` or obsolete checks | [Version & API resolution](references/version-resolution.md) |
+| Write or fix tests, boundaries, scopes, or project/solution/CI inclusion | [Test implementation](references/workflow-writing-tests.md), [Project discovery](references/test-projects.md) |
+| Run or discover tests, `--filter` / `--treenode-filter` / `--filter-uid`, TRX/coverage, zero tests | [Native MTP execution](references/workflow-run-tests.md) |
+| `[DataRow]`, `[DynamicData]`, `ITestDataSource`, `TestDataRow<T>`, `ArgumentsDisplayName` | [Data providers](references/data.md) |
+| Lifecycle hooks, `TestContext`, `[ResourceLock]`, parallel state, optional hosting | [Lifecycle and cleanup](references/lifecycle.md) |
+| Custom `TestMethodAttribute`/`TestClassAttribute`, `TestContext.Current`, conditions, retries, `ITestFilter` | [Execution policies](references/execution.md), [Extension design](references/workflow-extensions.md) |
+| Practical correctness, oracle/evidence rubric, ownership, flakiness or maintainability review | [Test review](references/workflow-test-review.md) |
 | Focused report on assertion strength and accepted wrong results | [Assertion review](references/workflow-assertion-review.md) |
 | Explicitly requested formal test-smell taxonomy | [Test smells](references/workflow-test-smells.md) |
 | Outcomes the current suite would miss | [Test gaps](references/workflow-test-gaps.md) |
 | Evidence for an identified change and revision | [Change evidence](references/workflow-test-value.md) |
-| Generated invocation, trimming or published Native AOT tests | [Native verification](references/workflow-native-aot.md) |
+| `EnableMSTestSourceGeneration`, `AOTSG`, MTP host layers, trimming or published Native AOT tests | [Native verification](references/workflow-native-aot.md) |
 
 ## Evidence and API boundaries
 
 Read a signature from the package itself, not from memory: `ref api MSTest.TestFramework <version>
 --type '<type glob>'` lists the declared API of the resolved version, and `--since <older version>`
-lists what changed ([API lookup](references/workflow-api.md)). [Modern examples](references/modern-apis.md) and
-[anti-patterns](references/antipatterns.md) provide dated behavior and analyzer
-notes. Installed packages and matching sources control consumer-specific claims.
+lists what changed ([version resolution](references/version-resolution.md)). [Modern examples](references/modern-apis.md),
+[anti-patterns](references/antipatterns.md), [failure prevention](references/failure-prevention.md),
+[version notes](references/version-notes.md), and [source routes](references/sources.md) provide dated
+behavior, analyzer diagnostics, and upstream references. Installed packages and matching sources control
+consumer-specific claims.
 
-Built-in assertion API selection must preserve the intended equality, identity,
+Built-in assertion API selection should preserve the intended equality, identity,
 ordering and exception contract. [Assertion guidance](references/assertions.md)
-covers API resolution and reusable domain assertions; the separately installable
+covers reusable `Assert.That` domain assertions; the separately installable
 `mstest-assertions` skill provides detailed built-in corrections when that is the
 requested task. Neither skill requires the other to complete its own workflow.
 

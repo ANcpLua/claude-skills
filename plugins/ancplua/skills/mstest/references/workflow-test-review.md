@@ -8,23 +8,59 @@ the verdict. Determine the actual runner and dependency boundary. Native MSTest
 4.5.3 / MTP 2.5.3 is the checked baseline, with the consumer's resolved stack
 controlling version-specific claims.
 
-Trace each significant expectation to its executed assertion. Delegated checks,
-exception assertions, child reports and explicit verification count as checks.
-Unawaited operations, swallowed required failures, conditional required evidence
-and assertions derived from the production algorithm can produce false passes.
+## Choose the question and evidence
+
+| Question | Evidence to collect |
+| --- | --- |
+| Is this test misleading, fragile or difficult to maintain? | Read executed assertions, helpers, fixture and relevant production behavior; report concrete effects. |
+| Which formal test smell applies? | Use [test smells](workflow-test-smells.md) only when requested and justify the category from code. |
+| Does this assertion distinguish correct output from a plausible wrong result? | Compare the oracle with the public contract and name an accepted wrong value ([assertion review](workflow-assertion-review.md)). |
+| Would these tests miss a behavior change? | Map observable outcomes to reaching tests; separate source-proven gaps from unexecuted hypotheses ([test gaps](workflow-test-gaps.md)). |
+| Do these tests verify this fix or feature? | Bind focused passing and failing evidence to revisions or reproducible patches ([change evidence](workflow-test-value.md)). |
+
+## Oracle and assertion checks
+
+Map uncertain behavior explicitly when needed:
+`contract -> input or sequence -> observable result -> named case -> assertion`.
+
+- Trace each significant expectation through custom assertions, fixture
+  callbacks, and child reports before concluding a test has no checks. Report an
+  unawaited assertion or swallowed required failure as a false-pass defect.
+- Derive expected values from requirements, protocol semantics, or independently
+  specified examples rather than re-running the production routine under test.
+  For configuration defaults, arrange an absent override and assert the expected
+  default directly.
+- Assert required preconditions before checking their properties: an `if` guard
+  that silently skips an assertion permits a false pass. Distinguish an
+  intentionally absent result from a required observation that never arrived.
+- Check type, exact identity, order, uniqueness, and absence only where the
+  contract makes them observable; one precise equality assertion can fully
+  verify a behavior without assertion quotas.
+- Use native data rows with stable labels (`ArgumentsDisplayName` where
+  supported) for independent scenarios rather than hiding unrelated cases in one
+  loop; await observable conditions with bounded timeouts and cancellation
+  instead of fixed sleeps.
+
+## Lifetime, seams, and fault probes
 
 Review lifetime and isolation at the relevant scope: data-row mutable state,
 base/derived setup, shared publication, invocation cancellation and cleanup of
-owned work. Real infrastructure is appropriate when it is the declared boundary.
-A shared immutable fixture or a deliberate multi-step workflow is not itself a
-defect. Fixed sleeps and hidden environmental dependencies need concrete effects
-before a severity claim.
+owned work (see [lifecycle](lifecycle.md)). Real infrastructure is appropriate
+when it is the declared boundary; a shared immutable fixture or coherent
+end-to-end workflow is not itself a defect. Trace a suspected static dependency
+or coupling to a concrete testing obstacle before introducing a seam, interface,
+or injected clock.
+
+When failure sensitivity is uncertain and execution is in scope, introduce one
+buildable, relevant fault (restore the defect or substitute a plausible wrong
+output) with assertions intact, confirm the expected failing case and
+diagnostic, then restore the exact original files and reconfirm the pass. A
+compiler error, unrelated setup failure, or killed process does not prove
+assertion sensitivity.
 
 Report confirmed findings by impact, with file/line evidence, the accepted wrong
-behavior or likely race, and a native replacement. Keep static findings separate
-from unexecuted fault hypotheses. Clean code can receive a clean report. This
-workflow does not authorize edits, a repository-wide scan or new model trials.
-
-[Quality and evidence](test-quality.md) provides
-calibration. [Lifecycle](lifecycle.md) provides
-native ordering and cancellation details where those determine a finding.
+behavior or likely race, and a native replacement. Keep static findings,
+unverified fault hypotheses, detected faults, and corrected passes distinct;
+coverage percentages alone establish none of them. Clean code can receive a
+clean report. This workflow stays read-only unless edits or probes are
+requested.

@@ -1,7 +1,7 @@
 # Opinionated native MSTest stack
 
-Use this stack for new tests and extension examples unless Alexander explicitly
-selects another configuration:
+Use this stack for new tests and extension examples unless another
+configuration is explicitly selected:
 
 | Component | Choice |
 | --- | --- |
@@ -73,6 +73,7 @@ settings when migration is requested. Reviews remain read-only. Version
 inspection exists to detect drift and resolve APIs, not to maintain legacy
 fallback implementations in examples.
 
-Sources: [MSTest SDK configuration](https://learn.microsoft.com/en-us/dotnet/core/testing/unit-testing-mstest-sdk)
-and the [runner and generation guidance](runner-and-generation.md). Use the
+Sources: [MSTest SDK configuration](https://learn.microsoft.com/en-us/dotnet/core/testing/unit-testing-mstest-sdk),
+[native execution](workflow-run-tests.md), and
+[native verification](workflow-native-aot.md). Use the
 [lifecycle](lifecycle.md) reference for resource ownership and cleanup.

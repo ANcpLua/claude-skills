@@ -72,7 +72,7 @@ Do not gate a required assertion behind an optional precondition. Assert that
 the required parent, result or event exists first, then check its properties.
 An optional observation needs an explicit scenario contract explaining its
 absence. Follow helper assertions and child-process reports before concluding
-that a method has no checks. See [test quality and evidence](test-quality.md) for
+that a method has no checks. See [test review](workflow-test-review.md) for
 independent oracles and meaningful failure probes.
 
 Sources: [assertion documentation](https://learn.microsoft.com/en-us/dotnet/core/testing/unit-testing-mstest-writing-tests-assertions)

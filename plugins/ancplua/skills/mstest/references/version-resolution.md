@@ -64,6 +64,38 @@ version as a guarantee for every future release. Prefer a newly available
 built-in capability when it meets the task. Preserve consumer versions unless
 an upgrade was requested.
 
+## Check declared APIs and experimental/obsolete markers
+
+When a type or member's availability or signature is uncertain, inspect the
+consumer's resolved package with RefTrace (`dotnet tool install --global RefTrace`,
+0.14.0 or later):
+
+```sh
+ref api MSTest.TestFramework 4.5.3 --type 'Microsoft.VisualStudio.TestTools.UnitTesting.Assert'
+ref api MSTest.TestFramework 4.5.3 --since 4.3.0
+```
+
+`ref api` covers both package assemblies (on .NET 8 and 9, `MSTest.TestFramework`
+delivers `MSTest.TestFramework.Extensions.dll` through build targets);
+`MSTest.Extensions.Hosting` and `Microsoft.Testing.Platform` are separate
+packages. Kept API notes live in
+[ANcpLua/dotnet-api-notes](https://github.com/ANcpLua/dotnet-api-notes).
+
+- Experimental and obsolete members carry `[experimental MSTESTEXP]` or
+  `[obsolete: <message>]` in `ref api` output, and members inherit their
+  containing type's status. MSTest 4.5.3 marks 11 types experimental (including
+  retry, test-filter, and planned-test types) and marks `Assert.Equals` obsolete
+  as an error (checked 2026-11-30; declared API unchanged from 4.5.1 to 4.5.3).
+- Acknowledge `MSTESTEXP` (or `TPEXP` for handwritten experimental MTP calls)
+  locally on the specific member or call site rather than suppressing it
+  project-wide, except where `TPEXP` is emitted by SDK-generated bootstrap code
+  (such as `MicrosoftTestingPlatformEntryPoint` for optional hosting), where
+  `<NoWarn>$(NoWarn);TPEXP</NoWarn>` is scoped to that project
+  ([executable evidence](executable-evidence.md)).
+- Distinguish declared signatures from runtime, serialization, or Native AOT
+  behavior; source `main` is research material rather than proof of a consumer's
+  pinned package contract.
+
 Report versions, target/runner, source revision and focused checks. When updating
 the skill itself, replace stale wording in the relevant reference; record dated
 evidence in [version notes](version-notes.md). Repository verification accepts
