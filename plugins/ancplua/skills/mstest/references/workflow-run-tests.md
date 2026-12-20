@@ -8,11 +8,14 @@ the effective `global.json`, and actual .NET SDK. Native `dotnet test` requires
 .NET 10+ and `test.runner` set to `Microsoft.Testing.Platform`; SDK 11 also reads
 `DOTNET_TEST_RUNNER`, which overrides `global.json`, so check the environment and CI.
 If the repository selects VSTest, report the mismatch; do not add a bridge,
-switch runners or upgrade packages to satisfy an execution request.
+switch runners or upgrade packages to satisfy an execution request. MSTest 4.4+
+MTP integration dropped `VSTestBridge` (checked through 4.5.3); do not
+reintroduce it from older examples, and match CLI, adapter, and extension
+versions when a consumer fails before executing test bodies.
 
 For a command-only question, return the command without running it. For a run,
 select the smallest requested project, solution or test set. Preserve a working
-repository wrapper and CI entrypoint. With native .NET 10 MTP, use:
+repository wrapper and CI entrypoint. With native .NET 10+ MTP, use:
 
 ```sh
 dotnet test --project Tests.csproj
@@ -28,9 +31,14 @@ Replace sample paths and filters with the actual scope. MSTest's `--filter`
 supports `FullyQualifiedName`, `Name`, `ClassName`, `TestCategory` and `Priority`, with
 `=`, `!=`, `~`, `!~`, `&`, `|` and parentheses. Quote the whole expression;
 verify which methods/data rows matched. Do not borrow another framework's
-filter flags. `ClassName` uses the namespace-qualified class name, for example
-`--filter 'ClassName=Example.Tests.ExampleTests'`.
-`--list-tests` proves discovery, not execution.
+filter flags (for example xUnit's `--filter-method`). `ClassName` uses the
+namespace-qualified class name, for example
+`--filter 'ClassName=Example.Tests.ExampleTests'`. MTP also provides
+`--treenode-filter` for hierarchical tree-pattern matching and `--filter-uid`
+for targeting exact `TestNodeUid`s discovered with `--list-tests json`; starting
+in MTP 2.3.0, `--filter-uid` and `--treenode-filter` cannot be combined
+(Microsoft Learn, checked 2026-12-20). `--list-tests` proves discovery, not
+execution.
 
 Use the selected application's help for extension options. The SDK `Default`
 profile includes `TrxReport` and `CodeCoverage` (see

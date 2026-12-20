@@ -23,6 +23,7 @@ requested to close demonstrated gaps, not to fill a quota.
 
 Report each distinct outcome, reaching cases, missing distinguishing check and
 the evidence status. Keep static absence, suspected weakness, detected fault and
-executed survivor separate. [Quality guidance](test-quality.md)
-contains examples and [test scopes](test-scopes.md)
+executed survivor separate. [Test review](workflow-test-review.md)
+contains oracle and evidence checks, and
+[test implementation](workflow-writing-tests.md)
 separates source, component and package-consumer boundaries.

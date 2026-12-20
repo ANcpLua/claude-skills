@@ -23,7 +23,7 @@ class ExportGeminiWebTests(unittest.TestCase):
             "csharp-15": (1, 2),
             "dotnet-package-api": (1, 2),
             "mstest-assertions": (6, 10),
-            "mstest": (29, 41),
+            "mstest": (24, 36),
             "csharp-union-types": (7, 56),
         }
         with tempfile.TemporaryDirectory() as tmp:

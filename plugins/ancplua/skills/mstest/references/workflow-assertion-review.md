@@ -25,5 +25,5 @@ source-proven weakness distinct from an unexecuted hypothetical fault.
 
 [Resolved assertion APIs](assertions.md) supplies precise API behavior
 when the review depends on equality, collection or exception semantics;
-[quality guidance](test-quality.md) calibrates
+[test review](workflow-test-review.md) calibrates
 independent evidence and required preconditions.

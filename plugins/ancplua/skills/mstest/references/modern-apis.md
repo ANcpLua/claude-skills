@@ -1,8 +1,8 @@
 # MSTest 4.5 API examples
 
-Checked against `microsoft/testfx` at `v4.5.1` and the published NuGet packages, and rechecked at `v4.5.3`, whose public API is unchanged. Version notes give the release that introduced an API; "4.5" means 4.5.1, since no 4.5.0 package was published. APIs marked experimental need `#pragma warning disable MSTESTEXP`.
+Checked against `microsoft/testfx` at `v4.5.1` and the published NuGet packages, and rechecked at `v4.5.3`, whose public API is unchanged. Version notes give the release that introduced an API; "4.5" means 4.5.1, since no 4.5.0 package was published. Acknowledge experimental APIs locally with `[Experimental("MSTESTEXP")]` or `#pragma warning disable MSTESTEXP` (and scope `<NoWarn>$(NoWarn);TPEXP</NoWarn>` to the project when `TPEXP` comes from an SDK-generated MTP bootstrap).
 
-Before using an API not shown here, read its declaration from the resolved package as [API lookup](workflow-api.md) describes.
+Before using an API not shown here, read its declaration from the resolved package as [version resolution](version-resolution.md) describes.
 
 ## Integration and end-to-end resource ownership
 
@@ -169,6 +169,6 @@ A programmatic assembly-wide filter is registered with `[assembly: TestFilterPro
 
 - `output.captureTrace` takes `None`, `Result` or `Live` (4.4); `Live` streams console and trace output while the test runs. `true` and `false` still work and mean `Result` and `None`.
 - `execution.captureAssertionFailureDiagnostics` (4.5, default `false`) writes up to three JSON snapshots per failed attempt (`mstest-assertion-failure-state-attempt-*-invocation-*-capture-*.json`) and attaches them to the failed result. It does nothing under Native AOT, on browser/WASI or on UWP/WinUI.
-- Check JSON keys against the pinned schema, not a copied `.runsettings` table. `captureOutput`, `execution.considerFixturesAsSpecialTests` and `execution.treatClassAndAssemblyCleanupWarningsAsErrors` are not properties in that schema, which is unchanged from 4.5.1 to 4.5.3. See the [configuration notes](version-resolution.md).
+- Check JSON keys against the pinned schema, not a copied `.runsettings` table. `captureOutput`, `execution.considerFixturesAsSpecialTests` and `execution.treatClassAndAssemblyCleanupWarningsAsErrors` are not properties in that schema, which is unchanged from 4.5.1 to 4.5.3. See [anti-patterns](antipatterns.md#lifecycle-and-configuration) for configuration pitfalls.
 
 For suite reviews, use the local [anti-pattern reference](antipatterns.md). For resource ownership, use the [lifecycle reference](lifecycle.md).
