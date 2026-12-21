@@ -661,7 +661,9 @@ public struct CStructWithDecimal { public decimal M; }
 
 SDK 11.0.100 compiles with Roslyn `5.12.0-1.26529.118` (`#error version` prints it).
 The `Microsoft.CodeAnalysis.CSharp` 5.12.0 NuGet package, released 2026-11-13, has the
-same API. Reference 5.12.0 or later in analyzers, generators and tests.
+same API. Pin analyzers, generators and their tests to the compiler of the SDK that builds the
+consumers, not to the newest package: an analyzer that references 5.13.0 compiles, but SDK
+11.0.101 (compiler 5.12.0) skips it with warning CS9057 (probed 2026-12-22).
 
 - **Stable:** `ITypeSymbol.IsUnion`, `UnionCaseTypes`, `IsClosed`,
   `GetClosedDerivedTypeInfo(CancellationToken)` (`ClosedDerivedTypes`, `IsComplete`; it
