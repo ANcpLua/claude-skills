@@ -1,6 +1,6 @@
 # Known version evidence
 
-Inspected on 2026-10-15. Snapshots that guide lookups, not limits for later releases; resolve the
+4.4.1 and 4.5.1 inspected on 2026-10-15, later versions below. Snapshots that guide lookups, not limits for later releases; resolve the
 current consumer with [version resolution](version-resolution.md).
 
 | Framework / adapter | MTP with matching SDK | Package repository commit |
@@ -9,16 +9,12 @@ current consumer with [version resolution](version-resolution.md).
 | 4.5.1 | 2.5.1 | `0bf77e3aedbf86f1fa16220bc951d3b52ba56763` |
 | 4.5.3 | 2.5.3 | `0b1d8b5f7b2186835e2cf26292f3478f7cca087e` |
 
-Hosting limits come from the
-[package contract at the 4.5.1 commit](https://github.com/microsoft/testfx/blob/0bf77e3aedbf86f1fa16220bc951d3b52ba56763/src/Adapter/MSTest.Extensions.Hosting/PACKAGE.md).
-
 Relevant 4.5.1 changes:
 
 - `TestContext.Current` is experimental (`MSTESTEXP`); the matching adapter
   establishes it around execution wrappers. It is absent from the inspected
   4.4.1 package. An internal override can declare the experimental dependency
-  without suppressing diagnostics. The class-composition sample checks its token
-  against the context injected into each test invocation.
+  without suppressing diagnostics.
 
 - `DataRowAttribute` and `TestDataRow<T>` gain `ArgumentsDisplayName`, retaining
   the method name. Full `DisplayName` overrides have precedence according to
@@ -28,7 +24,8 @@ Relevant 4.5.1 changes:
   provides `AddMSTestTestClassInjection` with `MSTESTEXP`. The application owns
   the host/root provider; each invocation, data row and retry receives a scope.
   The inspected integration excludes source generation, Native AOT and
-  browser/AOT execution. Recheck restrictions for later versions.
+  browser/AOT execution ([package contract](https://github.com/microsoft/testfx/blob/0bf77e3aedbf86f1fa16220bc951d3b52ba56763/src/Adapter/MSTest.Extensions.Hosting/PACKAGE.md)).
+  Recheck restrictions for later versions.
 - Built-in assertion diagnostics can be enabled with
   `CaptureAssertionFailureDiagnostics` /
   `mstest:execution:captureAssertionFailureDiagnostics`. Inspect this before
@@ -45,7 +42,7 @@ Relevant 4.5.1 changes:
 
 ## 4.5.2 and 4.5.3
 
-Checked on 15 November 2026. The configured public API files list the same
+Checked on 15 November 2026. The `PublicAPI.Shipped.txt` and `PublicAPI.Unshipped.txt` files list the same
 1,279 symbols as 4.5.1. MSTest.Sdk 4.5.3 only moves its defaults (MSTest 4.5.3,
 MTP 2.5.3, `Microsoft.NET.Test.Sdk` 18.10.2 for `UseVSTest`) and drops the
 unpackaged-WinUI `UseVSTest` error. Fixes that affect guidance here:

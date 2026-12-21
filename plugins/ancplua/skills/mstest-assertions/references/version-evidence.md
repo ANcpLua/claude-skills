@@ -1,8 +1,8 @@
 # Version and source evidence
 
 Release baseline: `v4.5.1`, commit `0bf77e3aedbf86f1fa16220bc951d3b52ba56763`, checked 2026-10-27.
-The `Assert` class is the same in 4.5.2 (`ilspycmd` output compared 2026-11-10) and 4.5.3
-([4.5.3 recheck](#453-recheck)).
+The `Assert` class is the same in 4.5.1, 4.5.2 and 4.5.3, method bodies included: `ilspycmd` prints
+identical source for the three `lib/net9.0` assemblies (compared 2026-12-22).
 
 ## Which release has what
 
@@ -28,7 +28,6 @@ The `Assert` class is the same in 4.5.2 (`ilspycmd` output compared 2026-11-10) 
 - [4.2.3 assertion directory](https://github.com/microsoft/testfx/tree/v4.2.3/src/TestFramework/TestFramework/Assertions)
 - [4.3.0 assertion directory](https://github.com/microsoft/testfx/tree/v4.3.0/src/TestFramework/TestFramework/Assertions)
 - [4.4.0 assertion directory](https://github.com/microsoft/testfx/tree/v4.4.0/src/TestFramework/TestFramework/Assertions)
-- [Checked main snapshot](https://github.com/microsoft/testfx/tree/2a0d80af834cf7c861dd0e90e2d84c1e5c7adbef/src/TestFramework/TestFramework/Assertions)
 
 ## 4.5.3 recheck
 
@@ -42,7 +41,7 @@ Checked 2026-11-28 with .NET SDK 11.0.100 (GA) against the restored packages:
   `4.5.3+0b1d8b5f7b2186835e2cf26292f3478f7cca087e`, MVID
   `8f951b3b-bc1a-4a8e-bf50-a078c6ca1c29`. The listing includes
   `IsExactInstanceOfType`, `IsNotExactInstanceOfType`, `IsGreaterThanOrEqualTo`,
-  `IsLessThanOrEqualTo` and `IsNegative`, which SKILL.md now recommends.
+  `IsLessThanOrEqualTo` and `IsNegative`, which SKILL.md recommends.
 - `scripts/verify_examples.py` with the 4.5.3 pins and the examples project in
   `MSTestAnalysisMode` `Recommended` with warnings as errors: 18 managed examples
   passed, none failed or skipped; the typed sample passed AOT analysis; the negative

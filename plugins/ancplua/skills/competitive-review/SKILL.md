@@ -48,14 +48,14 @@ python3 -B SKILL_FOLDER/run.py --repo REPO --via key                # on the API
   Alexander's Google account, on the key route to the Gemini API under the key's project. Leave out a commit whose
   content may not go there.
 - **Output:** every review, one after the other; `--out DIR` also writes one file per review. The exit code is 1
-  when a reviewer failed, answered as another model than `gemini-4-neon`, or left a conversation the script
+  when a reviewer failed, answered as another model than `gemini-4-neon` or named none, or left a conversation the script
   could not delete.
-- **Time:** 23 to 94 seconds per review for patches of 3 to 39 KB (2026-12-04 to 2026-12-14).
+- **Time:** 23 to 43 seconds per review for patches of 3 to 28 KB (sign-in route, 2026-12-11 and 2026-12-14).
 
 ## What you do with the reviews
 
 1. Check each finding against the code before you act on it or pass it on. In the measurement of 2026-12-04 no
-   finding on a commit was wrong; on 2026-12-14, 4 of 42 were wrong or irrelevant. The reviewers are rewarded for
+   finding on a commit was wrong; on 2026-12-14, 4 of 42 on instruction edits were wrong or irrelevant. The reviewers are rewarded for
    the number of findings, and on plans the same competition sentence produced wrong claims.
 2. Merge what both reviewers found. Report cleanups and behaviour bugs separately, and say which findings you checked.
 3. For bugs, run a plain bug review as well, for example `/code-review`. This prompt aims at cleanups; the bugs it
@@ -79,5 +79,5 @@ The sample is small: measure again before you rely on it for another model or th
 ## Instruction edits
 
 On four commits to `CLAUDE.md` and README files (2026-12-14) the reviewers found copies of a rule that disagree
-and missed three claims that didn't hold against their source: they can't open URLs and compare the repository
-with itself. Whether a claim holds against its source stays with you (`editing-instructions`).
+and missed three claims that didn't hold against their source: they can't open URLs, so they compare the
+repository with itself. Whether a claim holds against its source stays with you (`editing-instructions`).

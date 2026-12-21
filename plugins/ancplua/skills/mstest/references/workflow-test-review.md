@@ -13,7 +13,7 @@ controlling version-specific claims.
 | Question | Evidence to collect |
 | --- | --- |
 | Is this test misleading, fragile or difficult to maintain? | Read executed assertions, helpers, fixture and relevant production behavior; report concrete effects. |
-| Which formal test smell applies? | Only when requested; justify the category from code. |
+| Which formal test smell applies? | Only when requested: the code that justifies the category. Native data rows, a declared integration fixture and one assertion without a message are no smells. |
 | Does this assertion distinguish correct output from a plausible wrong result? | Compare the oracle with the public contract and name an accepted wrong value. |
 | Would these tests miss a behavior change? | Map observable outcomes to reaching tests; separate source-proven gaps from unexecuted hypotheses. |
 | Do these tests verify this fix or feature? | Bind focused passing and failing evidence to revisions or reproducible patches. |

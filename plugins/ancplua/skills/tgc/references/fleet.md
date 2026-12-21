@@ -17,7 +17,7 @@ to 5), and why. Keep it in step with `fleet.py` and `verify.py`.
   kept, false, decided or gone, and low worth is marked, not dropped. The README of ANcpLua/claude-skills
   (Measuring whether a skill helps) shows what each rule brought. Rule friction joined on 2026-12-14: with it the
   chats found 10 of 10 known frictions in a held-out set of three transcripts
-  (`evals/tgc/held-out-friction.json` there), without it 3 of 10.
+  (`evals/tgc/held-out-friction.json` there, Claude standing in for Neon, 2 runs each), without it 3 of 10.
 - **Reports are files:** the whole report stays in `work/report.md` and the mail is a short notice, because full
   reports ran 13 to 28 KB on 2026-12-11 and agent-mail's `LIMIT` is 16,000 bytes.
 - **tmux, not terminal windows:** `capture-pane` lets the orchestrating session read every chat's screen; Ghostty's

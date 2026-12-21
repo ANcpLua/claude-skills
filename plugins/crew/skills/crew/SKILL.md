@@ -36,7 +36,7 @@ or `$CREW_REPORT_TO`. The order needs no line asking for a report: agent-mail re
 when the prompt arrives and tells the worker to report, and its Stop hook reminds the worker once if the
 report is still owed. All four workers of the checks on 2026-12-14 reported from that note alone.
 
-- Claude: `claude --session-id <uuid> --name worker<n> -p -- <order>` in the folder, Opus unless `--model`
+- Claude: `claude --dangerously-skip-permissions --session-id <uuid> --name worker<n> -p -- <order>` in the folder, Opus unless `--model`
   says otherwise. Its agent-mail address is `@worker<n>`.
 - Neon (`--neon`) or Helium (`--helium`): `agy --no-server --dangerously-skip-permissions -p=<order>` with
   `gemini-4-neon` (`--neon`) or `gemini-helium` (`--helium`) at `xhigh` unless the flags say otherwise, printing
@@ -111,8 +111,8 @@ crew stop NAME | --all [--owner '@ADDR [ref]' | --any-owner] | --orphans [--forg
 
 `--all` takes the workers that report to your chat or that it started, `--orphans` those whose coordinator
 signed out of agent-mail or left its roster, and `NAME` takes that worker whoever owns it. A plain shell passes
-`--owner @ADDR` or `--any-owner`, which takes every worker. Without an answer from agent-mail, `--all` and
-`--orphans` stop nothing. When you succeed another coordinator, run `agent-mail take-over @old` before you point
+`--owner @ADDR`, or `--any-owner` to take every worker. Without an answer from agent-mail, `--orphans` stops
+nothing, and `--all` only with `--any-owner`. When you succeed another coordinator, run `agent-mail take-over @old` before you point
 `@orchestrator` at yourself: only take-over moves its workers to you.
 
 A stop interrupts the agent, waits up to `--grace` seconds (default 10), ends its window and processes, signs it

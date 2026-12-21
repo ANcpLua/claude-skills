@@ -29,7 +29,7 @@ connector mail, not shared desktop folders.
 - **One `chat` name for the whole conversation** (`<model>-<topic>-<4chars>`), copied verbatim into every
   call, as the tools' `chat` parameter says. Tell Alexander the name on the first send. If a receipt's `note`
   names another active inbox on your platform, or `mail_wait` rejects the name, read your original name
-  with `mail_read` and stop using the new one.
+  (`mail_roster` lists it under `hosted`) with `mail_read` and stop using the new one.
 
 ## The Mac's rules, before your first job
 

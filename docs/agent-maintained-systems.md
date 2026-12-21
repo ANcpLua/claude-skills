@@ -158,7 +158,7 @@ Rules for the ledger itself:
 These stay unsolved here. Each is a good first place to look when the system misbehaves.
 
 - **Correlated blind spots.** A peer agent on the same model and the same context tends to share the builder's mistakes. That is why agreement doesn't count as evidence here. Real independence needs a different model, a different context, or both, and even then a finding needs its evidence.
-- **Calibration.** Agents rarely know when they don't know. This note leans on outside signals (budgets, peer agreement, checks) because self-reported confidence isn't reliable.
+- **Calibration.** Agents rarely know when they don't know. This note leans on outside signals (budgets, checks, peer findings with evidence) because self-reported confidence isn't reliable.
 - **Cost of senses.** Telemetry and analytics stores are usually built, priced and permissioned for humans. Turning them into cheap agent-interfaces is real work.
 - **Doors that change kind.** A decision that looked two-way can turn one-way, for example a library other modules quietly start to depend on. Reclassifying needs a trigger.
 - **Observer attention.** The ledger only creates common knowledge if someone actually reads the digest.

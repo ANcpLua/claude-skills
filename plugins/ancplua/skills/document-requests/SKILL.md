@@ -12,7 +12,7 @@ hands the writing to that session through the relay connector (`Mac agents` on c
 the topic, commits and pushes it, publishes a reading view as a private `claude.ai` artifact when
 running in Claude Code for a Claude surface, and answers with the path, commit and open questions.
 
-Three rules hold the exchange together:
+Four rules hold the exchange together:
 
 - Only the local session writes the document. Its Markdown file in the repository is the source
   and the artifact a copy of it (Alexander agreed on 2026-11-30).
@@ -30,7 +30,8 @@ Three rules hold the exchange together:
    the behaviour they expect. Leave what the repository shows to the local session.
 2. Call `mail_roster` and choose an entry of `peers` whose `folder` is the repository's folder. Prefer
    `harness` `claude` when the answer should come with a private `claude.ai` artifact: an `agy` session
-   commits and pushes the Markdown file without one. When nobody suitable is listed, ask Alexander to
+   commits and pushes the Markdown file without one. How mail wakes an idle one is in `mac-agents`,
+   "Choose the recipient". When nobody suitable is listed, ask Alexander to
    open a local session on the Mac.
 3. Send the request text below with `mail_send` and `request_reply: true`. Keep one `chat` name for
    the whole exchange, because the answer goes to `@cloud-<chat>`.

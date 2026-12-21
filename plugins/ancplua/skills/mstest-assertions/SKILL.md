@@ -10,7 +10,7 @@ consumed from .NET 11), its release sources, and the current TestFX sources,
 then rechecked against **4.5.2** and **4.5.3**. MSTest.Sdk 4.5.3 selects
 Microsoft.Testing.Platform 2.5.3; both were the newest stable releases on nuget.org
 on 2026-11-28. The `Assert` class is the same in 4.5.1, 4.5.2 and 4.5.3; see
-[version evidence](references/version-evidence.md#453-recheck).
+[version evidence](references/version-evidence.md).
 This skill targets the **4.5 API**. The highest priority is the most specific
 assertion that proves the intended contract and produces useful failure evidence.
 Improve an inferior assertion directly; leave an already suitable assertion alone.
@@ -167,5 +167,5 @@ ref aot inspect path/to/resolved/MSTest.TestFramework.dll --json
 correctly say `not-established` for a trimmable DLL. When equality semantics are uncertain, run the
 selected overload with a counterexample.
 
-`python3 scripts/verify_examples.py` proves this skill's examples on .NET 11 in temporary
-directories; run it after changing them.
+`python3 scripts/verify_examples.py` runs this skill's examples and its AOT-analysis probes (no NativeAOT
+publish) in temporary directories, on the SDK `examples/global.json` pins; run it after changing them.

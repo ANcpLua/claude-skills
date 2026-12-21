@@ -7,14 +7,14 @@ description: "Use when writing, reviewing or fixing C# 15 code on .NET 11 (net11
 
 This syntax postdates most training data, and preview-era blog posts disagree with
 what shipped. Write it from this file, not from memory. Every `csharp` block below is
-a complete file-based program checked on SDK 11.0.100 (macOS arm64, Rider 2026.3.0.1).
+a complete file-based program checked on SDK 11.0.100 (macOS arm64, Rider 2026.3.0.1), or on 11.0.101 where it says so.
 A block ending in `// Output:` built with zero warnings and printed exactly that. A
 block ending in `// Errors:` failed to build with exactly those diagnostic IDs.
 
 ## Check the examples
 
-`python3 verify.py` builds and runs every block in this file (`verify.py union.cs closed.cs` for a
-subset); the Roslyn examples restore a NuGet package, so they need network access. To try new
+From this folder, `python3 verify.py` checks every `// file:` block (`python3 verify.py union.cs closed.cs`
+for a subset); the Roslyn examples restore a NuGet package, so they need network access. To try new
 syntax, write `x.cs` and run `dotnet run x.cs`; `#:property Name=Value` lines at the top replace
 csproj properties.
 
@@ -509,7 +509,7 @@ static class Reader
 // CS9362
 ```
 
-A layout field without `safe` or `unsafe` hides the other step-2 errors. This file also
+A layout field without `safe` or `unsafe` hides the other step-2 errors (`CS9360`, `CS9362`). This file also
 calls a requires-unsafe member outside an unsafe context, but only `CS9392` appears
 until the field is marked:
 
@@ -935,7 +935,7 @@ Console.WriteLine($"syntax refs: CompilationReference={viaSource.GetTypeByMetada
   an async method, so keep pointer code out of it or in a separate method.
 - `["a": 1]` dictionary elements are not C# 15 syntax (`CS1003`).
 - File-based apps default to NativeAOT analysis, so reflection such as
-  `Assembly.GetTypes()` warns `IL2026`. The harness fails on that warning.
+  `Assembly.GetTypes()` warns `IL2026`. `verify.py` fails on that warning.
 
 ## Diagnostics
 

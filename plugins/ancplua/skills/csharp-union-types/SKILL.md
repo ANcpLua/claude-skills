@@ -37,7 +37,7 @@ public union Outcome(Approved, Declined, Pending);
 // no outcome
 ```
 
-Built with zero warnings and run on SDK 11.0.101; it is the same program as `union.cs` in the csharp-15 harness.
+Built with zero warnings and run on SDK 11.0.101; it is the same program as `union.cs` in csharp-15.
 
 ### Null and default
 

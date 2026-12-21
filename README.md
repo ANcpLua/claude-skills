@@ -161,10 +161,9 @@ Headless runs write their own transcripts, file-history and session-env under `~
 moves them to the Trash, so tgc's next inventory doesn't list the eval. Every run loads only project
 settings, so Alexander's `bypassPermissions` doesn't apply; a trigger run's writes need an approval a
 headless run never gets, while its read-only commands run against the real Mac. Process and judge runs
-put their Bash commands in Claude Code's sandbox: they read anywhere but write only in the run's own folder and cannot signal other processes
-(measured on 2026-12-11; with the user settings loaded, a write outside went through), and the sandbox docs
-say they get no network by default. The sandbox
-replaced two regex guards that an independent review got past twice. Personal skills come back to the trigger
+put their Bash commands in Claude Code's sandbox: they read anywhere, write only in the run's own folder and the per-user
+temp folder, and cannot signal other processes (measured on 2026-12-11; with the user settings loaded, a write
+outside went through), and the sandbox docs say they get no network by default. The sandbox replaced two regex guards that an independent review got past twice. Personal skills come back to the trigger
 run as a temporary plugin of their SKILL.md copies.
 
 Baseline on 2026-12-11 after two independent reviews fixed the runner (8c3ab5e, Opus 5.5): `trigger`

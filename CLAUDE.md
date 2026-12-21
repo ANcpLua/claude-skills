@@ -27,14 +27,14 @@ and a plugin listed in Claude's directory reaches everyone who uses Claude.
   tgc, `docs/specs/crew.md`, One tmux core).
 - Before merging, run `python3 scripts/check_skills.py` and `claude plugin validate --strict` on `.`,
   `plugins/ancplua` and `plugins/crew`; of these, CI runs only `check_skills.py`. Then try the working tree
-  with `claude --plugin-dir plugins/ancplua` on a prompt that should load the changed skill and on one that
+  with `claude --plugin-dir plugins` on a prompt that should load the changed skill and on one that
   should not.
 - Each skill's verifier command is its job in `.github/workflows/verify.yml`, which runs when the skill's
   folder changed and every Monday; run it from the skill folder before merging. Give
   `mstest/scripts/verify_capabilities.py` an `--output` outside the repository. When the Monday run reports
   a newer package version, recheck the skill against it, then raise the pin.
-- crew's contract tests and canaries (`tests/test_contracts.py`) check the tools installed on the Mac and
-  skip in CI, so run them on the Mac after a change to crew.
+- crew's contract tests and canaries (`tests/test_contracts.py` in its skill folder) check the tools
+  installed on the Mac and skip in CI, so run them on the Mac after a change to crew.
 - The daily `typespec-watch` run stays green by design; `gh issue list --label typespec-watch` shows what
   waits.
 - `python3 scripts/ab_eval.py <skill>` (cases in `evals/<skill>.json`) and, for tgc, `scripts/tgc_eval.py`
