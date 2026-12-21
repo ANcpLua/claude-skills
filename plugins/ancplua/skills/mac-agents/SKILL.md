@@ -189,15 +189,14 @@ mail/checklists, and Alexander's own `ANcpLua` repo files are not outside).
 
 ## Checklists as the shared board
 
-- **Your writes count as Alexander's own (since 2026-12-22).** Vitals records them under your chat
-  name with the platform, and a write wakes the agent that added the line. So tick, edit, remove or
+- **Your writes count as Alexander's own (since 2026-12-21).** Vitals records them under your chat
+  name with the platform, and a write wakes the agent that added the line, or the list's owner. So tick, edit, remove or
   hand back a `Human:` line only when Alexander said so here, a `human required:` line included.
 - On `Agent mail: dead letters` you can tick and remove dead letters when Alexander asks. Held mail
   and loops stopped at the hop limit wait for Alexander's click in Vitals; the write is refused.
 - `checklist_update` (`add`, `check`, `uncheck`, `edit` with the new wording in `text`, `remove`,
-  `assign_human`, `assign_agents`) returns a compact
-  receipt (`id`, `revision`, `itemID`, `done`, `forHuman`, optional `finishedAt`) by default; pass
-  `full: true` only when you need the whole checklist (since 2026-12-20).
+  `assign_human`, `assign_agents`) returns a compact receipt: `id`, `revision`, `itemID`, and `done`
+  with `forHuman`, or `removed` after `remove`. Pass `full: true` only when you need the whole checklist.
 - Agents tick their own work. Send mail too when a local agent has to act on something longer than a line.
 - Add a `Human:` line (or `assign_human`) only for what stays Alexander's (money, public posts outside
   `github.com/ANcpLua`, device prompts/secrets, or product taste forks). By default each one shows a
