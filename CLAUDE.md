@@ -41,8 +41,10 @@ better than you found them.
   repository. A file two skill folders share is therefore a byte-identical copy in each, listed in `COPIES` of
   `scripts/check_skills.py`, which fails when the copies differ (since 2026-12-15 `tmux_core.py` of crew and
   tgc, `docs/specs/crew.md`, One tmux core).
-- Before merging, run `python3 scripts/check_skills.py`, `claude plugin validate .`,
-  `claude plugin validate plugins/ancplua` and `claude plugin validate plugins/crew`. CI runs the first one and every skill verifier. Then
+- Before merging, run `python3 scripts/check_skills.py`, `claude plugin validate --strict .`,
+  `claude plugin validate --strict plugins/ancplua` and `claude plugin validate --strict plugins/crew`
+  (`--strict` fails on warnings the runtime tolerates, such as the `version` field that `plugins/crew`
+  was missing before `2c9a624` added it; all three exit 0 on Claude Code 2.1.353, 2026-12-21). CI runs the first one and every skill verifier. Then
   test the working tree with `claude --plugin-dir plugins/ancplua` on a prompt that should load the
   skill you changed, and on one that should not.
 - After changing a skill with buildable examples, run its verifier from the skill folder with SDK
