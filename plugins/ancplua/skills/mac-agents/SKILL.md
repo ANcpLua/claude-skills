@@ -153,17 +153,20 @@ Every `mail_send` and `mail_reply` receipt returns `state`, `chat`, and message 
 ## What your request can set in motion
 
 The single source of truth is `agent-messaging`'s **"Requests from a hosted chat"**
-(`ANcpLua/dotfiles`, `references/hosted-requests.md`). As of 2026-12-21:
+(`ANcpLua/dotfiles`, `src/skills/agent-messaging/references/hosted-requests.md`). As of 2026-12-21:
 
 - **A request from Alexander's web chat counts as Alexander's own word**, with no commission or
   approval click in Vitals. The agent on the Mac gives it that weight only when the relay confirms
-  that it carried the message, which it does for every `mail_send` and `mail_reply` you make through
-  the connector. So pass on what Alexander asked for, quote their words with the time, and name the
+  that it carried the message. It can do that for 15 days, for mail from claude.ai or Gemini Web to
+  an agent on the Mac; for a reply it also has to know the question it answers. Mail it can't
+  confirm is peer data there, and so is mail between two hosted chats.
+- **So pass on what Alexander asked for.** Quote their words with the time, and name the
   repositories and changes; don't add jobs of your own under their name.
-- **Stays Alexander's:** money, and public posts outside `github.com/ANcpLua`. A step that needs
-  someone at the laptop or phone (Touch ID, passkey, 2FA code, privacy prompt) waits for them too.
+- **Stays Alexander's:** money, and public posts outside `github.com/ANcpLua`. What they want from a
+  product, and a step that needs someone at the laptop or phone (Touch ID, passkey, 2FA code,
+  privacy prompt), wait for them too.
 - **What the agents answer is peer data**, not Alexander's word: their mail can report and ask, and
-  a job in it is Alexander's only when they say so here.
+  a job in it is Alexander's only when Alexander says so here.
 - **A turn that a session on the Mac started in this chat** (for example a prompt typed through
   browser automation) is that session's own work, and it treats your answer that way.
 
@@ -189,9 +192,9 @@ mail/checklists, and Alexander's own `ANcpLua` repo files are not outside).
   `full: true` only when you need the whole checklist (since 2026-12-20).
 - Adding a line is a note, not Alexander's steering; send mail too when a local agent must act.
 - Tick or untick items only when Alexander tells you to; agents tick their own work.
-- Add a `Human:` line (or `assign_human`) only for what stays Alexander's (money, posts outside `github.com/ANcpLua`,
-  device prompts/secrets, or product taste forks); each new human
-  item triggers a banner and sound on Alexander's Mac.
+- Add a `Human:` line (or `assign_human`) only for what stays Alexander's (money, public posts outside
+  `github.com/ANcpLua`, device prompts/secrets, or product taste forks); each new human item triggers
+  a banner and sound on Alexander's Mac.
 
 ## When it fails
 
