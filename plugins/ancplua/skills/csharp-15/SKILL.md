@@ -509,7 +509,7 @@ static class Reader
 // CS9362
 ```
 
-A layout field without `safe` or `unsafe` hides the other step-2 errors (`CS9360`, `CS9362`). This file also
+A layout field without `safe` or `unsafe` hides the step-2 errors in method bodies (`CS9360`, `CS9362`). This file also
 calls a requires-unsafe member outside an unsafe context, but only `CS9392` appears
 until the field is marked:
 
