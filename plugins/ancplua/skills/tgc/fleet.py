@@ -173,8 +173,9 @@ is `neon -p` with its defaults.
 double quotes the shell runs backticks as commands, and a mail of 2026-12-11 lost every word in backticks that way.
 - Report: write the full report to {report_file}, its first line `tgc {name}: N findings` or \
 `tgc {name}: nothing found`, its second line `Read: <each file and the last line you read in it>`, then the findings \
-as above and `## Checked and rejected`. Then send one direct agent-mail to {report_to}: the same first line, one line \
-per finding with its title, and the report file's path. The file has no length limit; a mail stops at 16,000 bytes. \
+as above and `## Checked and rejected`. Then send it on with `agent-mail report <<'EOF'` ... `EOF`, which mails \
+{report_to} and is the only mail that counts as the report: the same first line, one line per finding with its title, \
+and the report file's path. The file has no length limit; a mail stops at 16,000 bytes. \
 Then stop and wait. Expect no answer to the report; you may hear from {report_to} later.
 
 Report to: {report_to}
