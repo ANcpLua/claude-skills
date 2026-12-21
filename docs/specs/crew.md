@@ -253,7 +253,8 @@ the clone too. Gemini Web doesn't get it either (below).
   and kept its time of 2026-12-14 20:42 UTC (coordinator, 2026-12-15 about 02:30 CET; `claude plugin list`
   read again with the same result about 02:40 CET). Turning it on is a click in claude.ai's Customize > Plugins. Alexander may still make it;
   then `check_sync.py` checks crew like `ancplua` (`crew@synced` off, the account copy equal to `origin/main`).
-  Until then it prints a NOTE for crew instead of failing (`MAC_ONLY` in `scripts/check_sync.py`).
+  Until then it prints a NOTE for crew instead of failing (`MAC_ONLY` in `scripts/check_sync.py`). On
+  2026-12-22 the account held crew (server version 0008) and `check_sync.py` passed for it.
 - Since 2026-12-15 `.claude-plugin/marketplace.json` lists `crew`; until then nothing loaded it. Its skill
   folder is self-contained like every one here: `scripts/crew` and `tests/` sit in `plugins/crew/skills/crew`.
 - Since the same day `check_skills.py`, `check_sync.py`, `trigger_test.py` and `export_gemini_web.py`

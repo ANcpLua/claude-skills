@@ -29,39 +29,18 @@ preferences, trade-offs, what they like or miss in what they've used. A lookup t
 holds back only the questions that depend on it; ask the rest now. In Claude Code a subagent with a
 fresh context can run a long lookup while the round is open.
 
-## A round in Claude Code
+## Asking a round
 
-Use AskUserQuestion: up to four questions per call, two to four options each.
+In Claude Code use AskUserQuestion and in agy `ask_question`; their own descriptions give the format. Put your
+recommendation first. Make each question stand on its own, with the thing it is about and what you found inside
+it: while the dialog is open, Alexander may not see your earlier text or tool output. When the frontier holds
+more questions than one call takes, start with those that unlock the most.
 
-- Put your recommended option first and end its label with "(Recommended)".
-- Make each question stand on its own. Name the thing it is about and what you found, inside the
-  question: while the dialog is open, Alexander may not see your earlier text or tool output.
-- Give each question a header of at most 12 characters. Use an option preview only to compare
-  concrete alternatives, such as two layouts or two code snippets.
-- With more than four frontier questions, ask the four that unlock the most and the rest in the next
-  call.
+In claude.ai, Cowork and Gemini, or when agy lists no `ask_question`, write the round as numbered questions in
+Markdown, each with your recommendation, worded so that "yes" accepts it.
 
-## A round in agy
-
-When `ask_question` is in your tool list, call it with one or more multiple-choice questions and
-the same rules as AskUserQuestion above: recommendation first, each question standalone (check the
-tool's schema for its current option format; if it is absent, fall back to the numbered Markdown
-format below). Last check: `ask_question` present (agy 1.5.25 probe, 2026-12-06; still present in
-agy 1.5.30, 2026-12-13).
-
-## A round elsewhere
-
-In claude.ai, Cowork and Gemini, write the round as numbered questions in Markdown, each with
-its recommendation, worded so that "yes" accepts the recommendation:
-
-```
-**Q1 · <title>**: <the question, its options and what you found>
-➡️ Recommendation: <your answer>
-```
-
-agy has a built-in `/grill-me` that asks one question at a time through its `ask_question` tool
-(agy 1.5.25 probe, 2026-12-06; `/grill-me` still listed in agy 1.5.30, 2026-12-13); this skill asks
-a whole round at once.
+agy's built-in `/grill-me` asks one question at a time (agy 1.5.30, 2026-12-13); this skill asks a whole round
+at once.
 
 ## Answers that don't fit the options
 

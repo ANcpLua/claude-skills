@@ -57,18 +57,6 @@ A conditional expression can build that present empty union by accident (checked
 
 The tracked null state of `Value` decides whether the compiler warns. It is "maybe null" for a nullable case type, an unconstrained type-parameter case, a `U?` input, or after a `u is null` test; a missing arm is then `CS8655`. With nonnullable case types a default union is not tracked, whether it is a `default` local, field, array element or argument: a switch without a `null` arm builds with no diagnostic, even with `CS8509`, `CS8655` and `CS8846` promoted to errors, and throws `SwitchExpressionException` at run time. Sources: [Union types, Union exhaustiveness](https://learn.microsoft.com/dotnet/csharp/language-reference/builtin-types/union#union-exhaustiveness) and the [unions tutorial](https://learn.microsoft.com/dotnet/csharp/whats-new/tutorials/unions).
 
-## Agent execution
-
-- Apply the latest user request and the consuming repository's instructions. Inspect existing edits before changing code; do not overwrite unrelated work or rewrite commit authorship.
-- Read only the local reference sections needed for the task. Adapt the checked examples to the project's actual types, contracts and target framework.
-- Make the smallest complete change. Verify changed behavior; do not rerun unchanged probes merely to repeat an explanation. Existing reports describe their recorded run, not later untested edits.
-- Commit and push when authorized. Do not watch CI or wait for publication unless requested.
-- Report the concrete improvement, relevant verification and delivery status briefly. Distinguish completed work from triggered CI or publication.
-
-## Use the bundled knowledge
-
-The skill is self-contained. For ordinary use, read only the needed local reference sections; do not fetch documentation, another repository or run all probes just to answer a covered question. The pinned compiler output and executed local examples supply the evidence. Run relevant checks when changing code or validating a version-specific claim.
-
 ## Establish the compiler and contract
 
 1. Inspect the owning project, `global.json`, inherited build properties and installed SDK. Do not change framework or language version without an upgrade request.

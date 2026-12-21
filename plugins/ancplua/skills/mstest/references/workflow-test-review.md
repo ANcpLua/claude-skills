@@ -13,10 +13,10 @@ controlling version-specific claims.
 | Question | Evidence to collect |
 | --- | --- |
 | Is this test misleading, fragile or difficult to maintain? | Read executed assertions, helpers, fixture and relevant production behavior; report concrete effects. |
-| Which formal test smell applies? | Use [test smells](workflow-test-smells.md) only when requested and justify the category from code. |
-| Does this assertion distinguish correct output from a plausible wrong result? | Compare the oracle with the public contract and name an accepted wrong value ([assertion review](workflow-assertion-review.md)). |
-| Would these tests miss a behavior change? | Map observable outcomes to reaching tests; separate source-proven gaps from unexecuted hypotheses ([test gaps](workflow-test-gaps.md)). |
-| Do these tests verify this fix or feature? | Bind focused passing and failing evidence to revisions or reproducible patches ([change evidence](workflow-test-value.md)). |
+| Which formal test smell applies? | Only when requested; justify the category from code. |
+| Does this assertion distinguish correct output from a plausible wrong result? | Compare the oracle with the public contract and name an accepted wrong value. |
+| Would these tests miss a behavior change? | Map observable outcomes to reaching tests; separate source-proven gaps from unexecuted hypotheses. |
+| Do these tests verify this fix or feature? | Bind focused passing and failing evidence to revisions or reproducible patches. |
 
 ## Oracle and assertion checks
 

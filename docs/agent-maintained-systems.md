@@ -166,5 +166,5 @@ These stay unsolved here. Each is a good first place to look when the system mis
 ## Where this note came from
 
 Worked out with Claude Opus 5.5 on 2026-11-20 from an earlier Gemini draft and kept in a private notes
-repository until 2026-12-14, when it moved here as the background of the editing-instructions skill:
-the principles and the rules that apply them now live in one place.
+repository until 2026-12-14. It is background for people; the rules agents follow are in the
+`editing-instructions` skill.

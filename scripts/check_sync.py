@@ -129,10 +129,8 @@ def files(root: Path) -> dict[str, bytes]:
             if p.is_file() and not set(p.relative_to(root).parts) & IGNORED and "__pycache__" not in p.parts}
 
 
-# Plugins the claude.ai account needn't hold, with the reason. Listing a plugin in the marketplace doesn't install it
-# on the account: after crew's merge (2ed81c8, 2026-12-15) neither a `claude -p` start nor an interactive start
-# brought `crew@synced` to the Mac, and the bucket manifest kept its time of 2026-12-14 20:42 UTC. Turning it on
-# is a click in Customize > Plugins; once someone makes it, the plugin gets the usual checks.
+# Plugins the claude.ai account needn't hold, with the reason. While the account holds one, as it does crew (server
+# version 0008, read 2026-12-22), the plugin gets the usual checks.
 MAC_ONLY = {
     "crew": "read from the clone through ~/.claude/skills/crew and ~/.local/bin/crew; claude.ai, Cowork and cloud "
             "sessions can't run it (it needs tmux, agy and agent-mail)",

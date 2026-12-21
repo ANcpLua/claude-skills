@@ -65,6 +65,3 @@ Read lifecycle's process-global state guidance before changing environment
 variables, console streams or parallel resource locks; analyzer silence alone
 does not establish isolation. Keep downloaded framework research `.cs` files
 outside SDK project compile globs so they are not compiled as part of the suite.
-For conversion, capture or privacy changes, use the relevant
-[failure-prevention lesson](failure-prevention.md)
-to choose a distinguishing case rather than copying an entire scenario suite.
