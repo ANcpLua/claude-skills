@@ -6,11 +6,9 @@ This repository is the only source of the skills in `plugins/<plugin>/skills/`: 
 Mac, which read this clone. [README.md](README.md) explains how
 an edit travels and lists the skills that stay elsewhere because they need this Mac.
 
-Before you change anything here, take a moment. A change reaches every Claude session that loads
-this plugin: claude.ai chat, Cowork, cloud sessions and Claude Code. The repository is public, so
-anyone can read and install what you write, and a plugin listed in Claude's directory reaches
-everyone who uses Claude. Be certain of what you change and why, and leave the skills a little
-better than you found them.
+A change here reaches every Claude session that loads this plugin: claude.ai chat, Cowork, cloud
+sessions and Claude Code. The repository is public, so anyone can read and install what you write,
+and a plugin listed in Claude's directory reaches everyone who uses Claude.
 
 - Edit a skill here and nowhere else. Copies in `~/.claude/skills`, on claude.ai or in a plugin
   cache are deployed output.
