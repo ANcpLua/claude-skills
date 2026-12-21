@@ -103,9 +103,9 @@ directly, and the Mac through skill sync. To make it part of this source:
   skills from the files of `~/RiderProjects/claude-skills`.
 - Test the working tree before merging: `claude --plugin-dir plugins/ancplua` (or `--plugin-dir plugins`
   for every plugin). A `--plugin-dir` plugin replaces the synced copy of the same name for that session.
-- Run `python3 scripts/check_skills.py`, `claude plugin validate .`,
-  `claude plugin validate plugins/ancplua` and `claude plugin validate plugins/crew`. CI repeats the first check and runs every skill's
-  verifier.
+- Run `python3 scripts/check_skills.py`, `claude plugin validate --strict .`,
+  `claude plugin validate --strict plugins/ancplua` and `claude plugin validate --strict plugins/crew`. CI repeats the first
+  check and runs every skill's verifier.
 - Follow the `editing-instructions` skill for descriptions: the trigger comes first, at most
   1,024 characters, and only the six frontmatter keys of the Agent Skills spec.
 - Merge the pull request and follow dotfiles `docs/mac/skills.md` ("After a merge", summarized in
