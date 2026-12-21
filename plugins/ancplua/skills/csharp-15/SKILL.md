@@ -7,28 +7,16 @@ description: "Use when writing, reviewing or fixing C# 15 code on .NET 11 (net11
 
 This syntax postdates most training data, and preview-era blog posts disagree with
 what shipped. Write it from this file, not from memory. Every `csharp` block below is
-a complete file-based program checked on SDK 11.0.100 (macOS arm64, Rider 2026.3.0.1).
+a complete file-based program checked on SDK 11.0.100 (macOS arm64, Rider 2026.3.0.1), or on 11.0.101 where it says so.
 A block ending in `// Output:` built with zero warnings and printed exactly that. A
 block ending in `// Errors:` failed to build with exactly those diagnostic IDs.
 
-## Check the examples (the harness)
+## Check the examples
 
-Run the verifier from the directory containing this skill file.
-
-```bash
-python3 verify.py
-```
-
-The verifier uses `dotnet project convert` to build each file-based example as a
-temporary project with its file directives. It removes the project and build outputs
-when the checks finish. An `// Output:` example must have no warnings, and its
-`dotnet run --no-build` stdout must match. An
-`// Errors:` example must fail with exactly the listed IDs. Pass names to check a
-subset (`verify.py union.cs closed.cs`). The Roslyn examples restore a NuGet package,
-so they need network access. To try new syntax, add a block with a `// file:` first
-line and one of the two tails, run the harness, then keep or delete it.
-For a quick one-off: write `x.cs` and run `dotnet run x.cs`; `#:property Name=Value`
-lines at the top replace csproj properties.
+From this folder, `python3 verify.py` checks every `// file:` block (`python3 verify.py union.cs closed.cs`
+for a subset); the Roslyn examples restore a NuGet package, so they need network access. To try new
+syntax, write `x.cs` and run `dotnet run x.cs`; `#:property Name=Value` lines at the top replace
+csproj properties.
 
 ## Settings per feature
 
@@ -64,13 +52,6 @@ null. Add a `null` arm whenever a default can reach the switch, and prefer it to
 the consuming switches and any JSON classifier. Load **csharp-union-types** for its
 checked examples of exhaustive matches, tagged JSON, result composition, Roslyn API
 queries and polyfills.
-
-| Situation | Null handling | Microsoft Learn example |
-| --- | --- | --- |
-| No default can reach the switch | no `null` arm | `PatternMatching` |
-| A default can reach it and "not set" is valid | `null => value` | `NullHandling`, `Pet.Name`, tutorial `Result<T>` |
-| `U?` input or a nullable case type | `null` arm, else `CS8655` | `Pet?`, `NullablePet(Cat?, Dog, Bird)` |
-| A default is a bug | `null => throw ...` | `Length.TotalMeters` (uses `_ =>`; `null =>` keeps `CS8509`) |
 
 ```csharp
 // file: union.cs
@@ -528,7 +509,7 @@ static class Reader
 // CS9362
 ```
 
-A layout field without `safe` or `unsafe` hides the other step-2 errors. This file also
+A layout field without `safe` or `unsafe` hides the step-2 errors in method bodies (`CS9360`, `CS9362`). This file also
 calls a requires-unsafe member outside an unsafe context, but only `CS9392` appears
 until the field is marked:
 
@@ -945,24 +926,16 @@ Console.WriteLine($"syntax refs: CompilationReference={viaSource.GetTypeByMetada
   you add the polyfills from csharp-union-types. With them, the compiler fills
   `IsClosedTypeAttribute.DerivedTypes` and still reports a missing case with `CS8509`.
   Labeled jumps, which are syntax only, work there.
-- `<UseRuntimeAsync>` has no effect on SDK `11.0.100` or `11.0.101`, `true` or `false`.
-  Only `<Features>runtime-async=on</Features>` turns runtime async on; use the 3-line
-  `[RuntimeAsyncMethodGeneration(false)]` local polyfill to opt a single method back out.
+- `<UseRuntimeAsync>` has no effect on SDK `11.0.100` or `11.0.101`, `true` or `false`; only the
+  `runtime-async=on` feature turns runtime async on.
 - With the updated memory-safety rules, .NET 11 marks `Marshal.Copy` and
   `Marshal.FreeHGlobal` requires-unsafe (`CS9362`), but not `Marshal.AllocHGlobal`. That is
   why Rider's own example wraps them in `unsafe` blocks.
 - `&local` inside an async method warns `CS9123`. Top-level code that contains `await` is
   an async method, so keep pointer code out of it or in a separate method.
-- `[ExtendedLayout]` structs (`CStruct` or `CUnion`) with a reference-type field, a nested
-  `LayoutKind.Auto` struct (including `DateTime`), or a `ref struct` modifier compile with
-  zero warnings and throw `TypeLoadException` the first time they are used.
-- `Dictionary` collection expressions take `with(comparer)` with no elements. Spreads and
-  `new("a", 1)` elements fail with `CS9215`, and `["a": 1]` dictionary elements are not
-  C# 15 syntax (`CS1003`).
-- Under step 2 of memory safety, `CS9392` on a layout field hides `CS9360` and `CS9362`
-  in method bodies. Fix the fields first, then rebuild to see the rest.
+- `["a": 1]` dictionary elements are not C# 15 syntax (`CS1003`).
 - File-based apps default to NativeAOT analysis, so reflection such as
-  `Assembly.GetTypes()` warns `IL2026`. The harness fails on that warning.
+  `Assembly.GetTypes()` warns `IL2026`. `verify.py` fails on that warning.
 
 ## Diagnostics
 

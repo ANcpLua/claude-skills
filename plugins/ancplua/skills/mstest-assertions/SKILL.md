@@ -10,7 +10,7 @@ consumed from .NET 11), its release sources, and the current TestFX sources,
 then rechecked against **4.5.2** and **4.5.3**. MSTest.Sdk 4.5.3 selects
 Microsoft.Testing.Platform 2.5.3; both were the newest stable releases on nuget.org
 on 2026-11-28. The `Assert` class is the same in 4.5.1, 4.5.2 and 4.5.3; see
-[version evidence](references/version-evidence.md#453-recheck).
+[version evidence](references/version-evidence.md).
 This skill targets the **4.5 API**. The highest priority is the most specific
 assertion that proves the intended contract and produces useful failure evidence.
 Improve an inferior assertion directly; leave an already suitable assertion alone.
@@ -60,21 +60,7 @@ exact instance is itself promised, such as preserving a failure object through
 | Recursive public-member graph contract | `AreEquivalent`, explicitly choosing strictness and accounting for its equality shortcuts |
 | Actual Boolean or overloaded-operator contract | `IsTrue` / `IsFalse` |
 
-## Make the improvement and finish
-
-1. Read the affected test and enough implementation or API documentation to
-   understand its contract. Use `ref` or the pinned sources when an overload is
-   uncertain; reuse metadata evidence for the same resolved version. An ordinary
-   assertion edit needs no repository-wide audit, benchmark or extra agent.
-2. Make the justified change. Reduce repeated arrangement when a small fixture
-   clarifies ownership and inputs, keeping meaningful differences visible.
-   Separate scenarios when a failure would hide independent outcomes; do not
-   manufacture cases or abstractions to increase the test count. Share expensive
-   setup only when mutable state and cleanup remain isolated. Per-test processes
-   are a tradeoff, not a universal requirement.
-3. Run the affected checks and fix demonstrated failures. Stop once the change is
-   validated; report what changed and what passed. Do not broaden a focused
-   improvement into a speculative test redesign.
+## Replacements that lose the contract
 
 Do not recommend `CollectionAssert`, `StringAssert`, or `ThrowsException` as
 4.5 alternatives; `ThrowsException` no longer exists (CS0117). Do not replace
@@ -164,50 +150,22 @@ it actually checks. Use [NativeAOT guidance](references/native-aot.md) when the
 test host targets AOT/trimming or an assertion's dynamic-code requirements matter.
 Keep managed-host and published-native evidence distinct.
 
-## Verify changes and new claims
+## Check a signature or a claim
 
-### Getting `ref`
-
-`ref` is the command of the .NET tool package `RefTrace` on nuget.org (0.14.0 on
-2026-11-30; `ref api` needs 0.13.0 or later). Check `dotnet tool list --global` and
-the repository's tool manifest first.
-
-- In a repository whose tool manifest pins it, run `dotnet tool restore`, then
-  `dotnet tool run ref <command>`.
-- Otherwise install it with `dotnet tool install -g RefTrace`.
-- Where neither is possible, read signatures and the `RequiresUnreferencedCode` and
-  `RequiresDynamicCode` attributes with a decompiler such as `ilspycmd`, and
-  report that `ref` evidence was not collected.
-
-The commands below use the global `ref`; prefix them with `dotnet tool run` when
-the tool comes from a manifest. Use `ref help` to select supported commands, then
-inspect the resolved asset:
+`ref` is the command of the .NET tool `RefTrace` (0.14.0 or later). Run it with `dotnet tool run ref`
+where the repository's tool manifest pins it, otherwise after `dotnet tool install -g RefTrace`.
+Without it, read signatures and the `RequiresUnreferencedCode` and `RequiresDynamicCode` attributes
+with a decompiler such as `ilspycmd`, and say so.
 
 ```sh
-ref packages path/to/obj/project.assets.json --json
 ref api MSTest.TestFramework 4.5.3 --type 'Microsoft.VisualStudio.TestTools.UnitTesting.Assert'
-ref assembly path/to/resolved/MSTest.TestFramework.dll --type 'Microsoft.VisualStudio.TestTools.UnitTesting.Assert*' --json
 ref reflection path/to/resolved/MSTest.TestFramework.dll --json
 ref aot inspect path/to/resolved/MSTest.TestFramework.dll --json
 ```
 
-Member presence, annotations, static IL calls, and observed runtime behavior are
-different evidence. `ref reflection` reports catalogued call sites, not executed
-paths; `ref aot inspect` can correctly say `not-established` for a trimmable DLL.
-Read the matching release source for implementation details; compile/run the
-selected overload and a counterexample when equality semantics are uncertain.
+`ref reflection` reports catalogued call sites, not executed paths, and `ref aot inspect` can
+correctly say `not-established` for a trimmable DLL. When equality semantics are uncertain, run the
+selected overload with a counterexample.
 
-For this skill's pinned examples on .NET 11 with Python 3 available:
-
-```sh
-python3 scripts/verify_examples.py
-```
-
-The script runs the example tests, parses their TRX report, and verifies that
-typed assertions pass AOT analysis while the reflection/expression probe fails
-with IL2026 and IL3050. All generated projects live in temporary directories;
-it does not edit the consuming solution, install SDKs, or publish a native app.
-
-When evaluating or revising the skill itself, use the focused scenarios in
-[evaluation.md](references/evaluation.md). These are agent-behavior checks, not
-additional steps required for ordinary test edits.
+`python3 scripts/verify_examples.py` runs this skill's examples and its AOT-analysis probes (no NativeAOT
+publish) in temporary directories, on the SDK `examples/global.json` pins; run it after changing them.

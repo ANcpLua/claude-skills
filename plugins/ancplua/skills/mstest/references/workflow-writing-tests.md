@@ -48,7 +48,7 @@ initialization and `IAsyncDisposable` for awaited acquisition and teardown.
 These styles can coexist. Base/derived setup is a framework lifecycle contract
 ([lifecycle](lifecycle.md)); avoid manually calling base hooks, invoking test
 methods via `MethodInfo.Invoke`, or reflecting over assembly configuration when
-MSBuild properties (`Configuration`, `TargetPath`, RID) already supply build
+MSBuild properties (`Configuration`, `TargetPath`, `RuntimeIdentifier`) already supply build
 metadata. Native `TestContext` supplies cancellation. Shared startup has fixture
 ownership while individual tests can cancel their waits. Cleanup releases and
 joins original work before disposal, including after failed assertions.
@@ -65,6 +65,3 @@ Read lifecycle's process-global state guidance before changing environment
 variables, console streams or parallel resource locks; analyzer silence alone
 does not establish isolation. Keep downloaded framework research `.cs` files
 outside SDK project compile globs so they are not compiled as part of the suite.
-For conversion, capture or privacy changes, use the relevant
-[failure-prevention lesson](failure-prevention.md)
-to choose a distinguishing case rather than copying an entire scenario suite.

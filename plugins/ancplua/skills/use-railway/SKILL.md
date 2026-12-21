@@ -40,39 +40,6 @@ Railway hierarchy: **Workspace** → **Project** → **Environment** (`productio
 - **Confirm destructive scope:** `service delete`, `environment delete`, `bucket delete`, `volume delete`, `config apply --confirm-destructive`, and in-place `backup restore` cannot be undone (project `delete` soft-deletes for 48 hours while endpoints return `404` immediately); verify exact IDs before passing `--yes`.
 - **Keep cluster-wide Postgres DDL with the operator:** show exact `ALTER SYSTEM SET` / `CREATE EXTENSION` / `DROP EXTENSION` commands and restart impact for the operator's terminal rather than running them directly.
 
-## Quick command map
-
-```bash
-# Discovery & provisioning
-railway whoami --json
-railway project list --json
-railway service list --project <p> --environment <e> --json
-railway init --name <project> --workspace <workspace> --json
-railway add --service <name> --json
-railway add --database postgres --json
-railway volume --service <svc> add --mount-path /data --json
-railway domain --service <svc> --port 5100 --json
-
-# Variables & deploy
-printf "%s" "$SECRET" | railway variable set KEY --stdin --service <svc> --skip-deploys
-railway up --detach --json --project <p> --environment <e> --service <svc> -m "<summary>"
-railway up --website --service <svc> --environment <e> --detach --json
-railway deployment list --project <p> --environment <e> --service <svc> --limit 10 --json
-railway restart --project <p> --environment <e> --service <svc> --yes
-railway redeploy --project <p> --environment <e> --service <svc> --yes
-
-# RailQL observability, logs, files, Postgres, usage, changelog, teardown
-railway o11y schema --project <p> --environment <e> --json
-railway o11y query 'logs{service=api level=error}' --project <p> --environment <e> --since 1h --json
-railway logs --project <p> --environment <e> --service <svc> --lines 200 --json
-railway volume --project <p> --environment <e> files --volume <vol> list / --json
-railway service files list /app --service <svc> --json
-railway connect postgres --read-only --yes
-railway usage --workspace <ws> --json
-railway changelog search <query> --json
-railway delete --project <p> --yes --json
-```
-
 ## Reference routing
 
 | Task | Reference | Covers |

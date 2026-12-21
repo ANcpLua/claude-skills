@@ -37,7 +37,7 @@ public union Outcome(Approved, Declined, Pending);
 // no outcome
 ```
 
-Built with zero warnings and run on SDK 11.0.101; it is the same program as `union.cs` in the csharp-15 harness.
+Built with zero warnings and run on SDK 11.0.101; it is the same program as `union.cs` in csharp-15.
 
 ### Null and default
 
@@ -56,18 +56,6 @@ For a nullable union struct `U? value`, `value ?? fallback` selects the fallback
 A conditional expression can build that present empty union by accident (checked 2026-12-11 on SDK `11.0.101`). In `U? value = cond ? existing : null;`, when `U` has exactly one reference-type case, such as `union IntOrStr(int, string)`, `null` converts to `U` itself: `value.HasValue` is `true`, `value ?? fallback` ignores `fallback`, and the build reports no warning (`dotnet/roslyn 86225` adds the warning in a later compiler). With two or more reference-type cases the same line is `CS0037`. Type one branch as `U?`, as in `cond ? existing : (U?)null`, for every union shape.
 
 The tracked null state of `Value` decides whether the compiler warns. It is "maybe null" for a nullable case type, an unconstrained type-parameter case, a `U?` input, or after a `u is null` test; a missing arm is then `CS8655`. With nonnullable case types a default union is not tracked, whether it is a `default` local, field, array element or argument: a switch without a `null` arm builds with no diagnostic, even with `CS8509`, `CS8655` and `CS8846` promoted to errors, and throws `SwitchExpressionException` at run time. Sources: [Union types, Union exhaustiveness](https://learn.microsoft.com/dotnet/csharp/language-reference/builtin-types/union#union-exhaustiveness) and the [unions tutorial](https://learn.microsoft.com/dotnet/csharp/whats-new/tutorials/unions).
-
-## Agent execution
-
-- Apply the latest user request and the consuming repository's instructions. Inspect existing edits before changing code; do not overwrite unrelated work or rewrite commit authorship.
-- Read only the local reference sections needed for the task. Adapt the checked examples to the project's actual types, contracts and target framework.
-- Make the smallest complete change. Verify changed behavior; do not rerun unchanged probes merely to repeat an explanation. Existing reports describe their recorded run, not later untested edits.
-- Commit and push when authorized. Do not watch CI or wait for publication unless requested.
-- Report the concrete improvement, relevant verification and delivery status briefly. Distinguish completed work from triggered CI or publication.
-
-## Use the bundled knowledge
-
-The skill is self-contained. For ordinary use, read only the needed local reference sections; do not fetch documentation, another repository or run all probes just to answer a covered question. The pinned compiler output and executed local examples supply the evidence. Run relevant checks when changing code or validating a version-specific claim.
 
 ## Establish the compiler and contract
 

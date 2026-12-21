@@ -5,13 +5,10 @@ description: "Use when a build fails because a type or member that documentation
 
 # The API a .NET package really has
 
-Documentation lags packages, and so does training data. When there is a reason to doubt an API, take it
-from the package itself. Routine code against a package you know needs none of this.
-
-Observed on 2026-11-29 for System.CommandLine: 3.0.0 was the newest stable version on nuget.org,
-published 2026-11-10. The ten Microsoft Learn pages for it were last updated between 181 and 465 days
-earlier, and the overview page names no package version. The newest entry in the GitHub release list of
-`dotnet/roslyn` was from June 2022. Three rules follow:
+Documentation lags packages, and so does training data: on 2026-11-29 the ten Microsoft Learn pages
+for System.CommandLine were 181 to 465 days older than its newest stable version. When there is a
+reason to doubt an API, take it from the package itself. Routine code against a package you know
+needs none of this.
 
 - **The version** is the one the project resolves. When you choose one, it is the newest stable
   version listed on nuget.org. A GitHub "latest release" can be years old, and a prerelease has a
@@ -67,12 +64,9 @@ push; the repository's README says how.
 
 ## 3. When documentation and the package disagree
 
-1. Name the version each source describes. A Learn page shows its "last updated" date, not a package
-   version; compare that date with the version's publish date.
-2. The package wins. Write the code against the declarations from step 1.
-3. Say which source was stale, with its date, so Alexander can judge the other pages from it.
-4. Don't fall back on what you remember of an older API. If the declaration you need isn't there,
-   look for its replacement in `CHANGES.md` or with `--since`.
+The package wins. Compare a Learn page's "last updated" date with the version's publish date, and say
+which source was stale, with its date, so Alexander can judge the other pages from it. When a
+declaration is gone, look for its replacement in `CHANGES.md` or with `--since`.
 
 ## Analyzers and source generators
 

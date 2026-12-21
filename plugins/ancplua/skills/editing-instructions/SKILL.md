@@ -5,11 +5,6 @@ description: "Use when writing or revising instructions for agents: AGENTS.md, C
 
 # Editing agent instructions
 
-The reasons behind these rules (interpretation as a side effect, deciding by evidence and reversibility,
-halting with a budget, the shared ledger, testing an instruction on its reader) are in
-[references/agent-maintained-systems.md](references/agent-maintained-systems.md). Read it when a rule
-here seems to get in the way, before working around it.
-
 Read the current instruction and the source it describes. Check paths, commands and installed behavior. When the evidence has changed, correct or remove the original line and any copies that point readers elsewhere.
 
 Keep recurring procedures in a skill that loads when that work starts. Keep product facts with the code, machine-wide setup in the dotfiles, and a short pointer wherever a reader needs to find the owner. Link each harness to the canonical skill directory.
@@ -51,5 +46,5 @@ Harnesses read only a skill's `name` and `description` when deciding whether to 
 
 ## Limits outside Claude
 
-- `agy` loads rules from `AGENTS.md`, `GEMINI.md` and `.agents/rules/*.md` in the folder it starts in and each parent up to the repository root, globally from `~/.gemini/GEMINI.md`, `~/.gemini/AGENTS.md` and `~/.gemini/config/` (`AGENTS.md`, `GEMINI.md`, `rules/*.md`), and from plugins, but not from subfolders (antigravity.google/docs/rules, read 2026-12-05; the guide bundled with agy 1.5.25 lists only `GEMINI.md` and `AGENTS.md`). It cuts any rule file past 24,000 bytes, and global and `always_on` rules share a 20,000-token budget past which the largest become pointers (agy 1.5.25, 2026-12-06; on 1.5.23 a 26,870-character file was cut at 23,952); the dotfiles test `tests/test_agy_rule_budget.py` pins these limits against local repositories. `~/.gemini/config/skills.json` takes absolute paths, without `~/`.
+- `agy` loads rules from `AGENTS.md`, `GEMINI.md` and `.agents/rules/*.md` in the folder it starts in and each parent up to the repository root, globally from `~/.gemini/GEMINI.md`, `~/.gemini/AGENTS.md` and `~/.gemini/config/` (`AGENTS.md`, `GEMINI.md`, `rules/*.md`), and from plugins, but not from subfolders (antigravity.google/docs/rules, read 2026-12-05; the guide bundled with agy 1.5.25 lists only `GEMINI.md` and `AGENTS.md`). It cuts any rule file past 24,000 bytes, and global and `always_on` rules share a 20,000-token budget past which the largest become pointers (agy 1.5.25, 2026-12-06; on 1.5.23 a 26,870-character file was cut at 23,952); the dotfiles test `tests/test_agy_rule_budget.py` keeps local rule files below these limits. `~/.gemini/config/skills.json` takes absolute paths, without `~/`.
 - Gemini Web (observed 2026-12-04): although the upload dialog lists `PDF, CSV, PY, TXT, MD` with a kebab-case `SKILL.md`, uploads accept `.md` and `.json`, reject `.cs`, `.csproj`, `.props` and `.targets`, and silently omit extensionless files and dotfiles; Gemini Chat blocks any skill that contains a `.py` script. Re-tested 2026-12-06: Google's help (support.google.com/gemini/answer/17094296) lists `.py` as supported and the upload accepted it, but `@`-invoking a test skill with one `scripts/probe.py` failed twice with "I encountered an error"; the same skill without the `.py` loaded, and Gemini said the session has no Python execution environment. A plain trigger phrase did not load the skill; `@skill-name` did. Build Gemini Web bundles from the skills' source with `scripts/export_gemini_web.py` in `ANcpLua/claude-skills` instead of keeping a second copy.

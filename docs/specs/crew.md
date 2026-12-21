@@ -67,7 +67,7 @@ The plugin defines two kinds of agents, and the difference decides how each one 
 
 | | Subagent | Worker |
 | --- | --- | --- |
-| Defined in | `agents/<role>.md` of the plugin (Claude Code's agent format) | a work order `crew worker` hands to a new session |
+| Defined in | `agents/<role>.md` of the plugin (Claude Code's agent format; planned) | a work order `crew worker` hands to a new session |
 | Runs | inside the coordinator's session (the Agent tool) | in its own session, a window in the tmux server `crew` |
 | Harness | Claude only | Claude Code or agy (Neon, Helium) |
 | Address | none; it shares its parent's mailbox | its own agent-mail address, `@worker<n>` |
@@ -78,13 +78,13 @@ A worker runs in one of two modes: one-shot (`claude -p`, `agy -p`: one order, o
 or interactive (a named session that joins agent-mail and takes several orders). One-shot works today;
 interactive is a later step.
 
-A role (writer, reviewer, evaluator) is a prompt in `skills/crew/roles/<role>.md`. A subagent's
+Planned, with no file yet as of 2026-12-22: a role (writer, reviewer, evaluator) is a prompt in `skills/crew/roles/<role>.md`. A subagent's
 `agents/<role>.md` is a thin wrapper that points to that prompt, and a worker's work order quotes it, so one
 role has one text for both kinds. A role names the work, not a rank (Delegation, point 3).
 
 ## Commands
 
-- `crew coord` starts a coordinator for Alexander and attaches to it when run from a terminal.
+- `crew coord` (planned, not built as of 2026-12-22) starts a coordinator for Alexander and attaches to it when run from a terminal.
 - `crew worker [--neon | --helium] [--model M] [--effort E] [--dir DIR] [--report-to @ADDR] [--shared] [--list ID] < order`
   starts the next free `worker<n>`, detached, and prints its name. `--neon` and `--helium` are mutually exclusive.
   It refuses a git checkout a running worker works in unless `--shared`. `--list` puts the worker's line on that
@@ -251,9 +251,10 @@ the clone too. Gemini Web doesn't get it either (below).
   merged, neither a `claude -p` start nor an interactive Claude Code start brought crew to the Mac: `claude
   plugin list` showed no `crew@synced`, and the bucket manifest under `~/.claude/plugins/synced` had no crew
   and kept its time of 2026-12-14 20:42 UTC (coordinator, 2026-12-15 about 02:30 CET; `claude plugin list`
-  read again with the same result about 02:40 CET). Turning it on is a click in claude.ai's Customize > Plugins. Alexander may still make it;
-  then `check_sync.py` checks crew like `ancplua` (`crew@synced` off, the account copy equal to `origin/main`).
-  Until then it prints a NOTE for crew instead of failing (`MAC_ONLY` in `scripts/check_sync.py`).
+  read again with the same result about 02:40 CET). Turning it on is a click in claude.ai's Customize > Plugins. While
+  the account doesn't hold crew, `check_sync.py` prints a NOTE instead of failing (`MAC_ONLY`). On 2026-12-22 the
+  account held it (server version 0008), so `check_sync.py` checks it like `ancplua` (`crew@synced` off, the
+  account copy equal to `origin/main`).
 - Since 2026-12-15 `.claude-plugin/marketplace.json` lists `crew`; until then nothing loaded it. Its skill
   folder is self-contained like every one here: `scripts/crew` and `tests/` sit in `plugins/crew/skills/crew`.
 - Since the same day `check_skills.py`, `check_sync.py`, `trigger_test.py` and `export_gemini_web.py`
@@ -277,7 +278,7 @@ the clone too. Gemini Web doesn't get it either (below).
   `check_skills.py`, `export_gemini_web.py`, `check_sync.py`, `trigger_test.py` and `link-skills` go
   through every folder in `plugins/` instead of naming `plugins/ancplua`.
 - The "1 notice" claude.ai shows after a merge that changes scripts asks for nothing (dotfiles
-  `docs/mac/skills.md`, seen 2026-12-09); `ancplua` already ships 17 scripts. It is no reason to keep
+  `docs/mac/skills.md`, seen 2026-12-09); `ancplua` shipped 17 scripts then. It is no reason to keep
   `crew` out of this repository.
 - Once `crew` ships agents or hooks, Claude Code loads it as a plugin from the clone; its skill is then not also linked
   into `~/.claude/skills`, because two copies of one skill break `check_sync.py`'s no-duplicates check. agy

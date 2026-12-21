@@ -36,11 +36,7 @@ question needs no project creation or restore; a review stays read-only.
 | `[DataRow]`, `[DynamicData]`, `ITestDataSource`, `TestDataRow<T>`, `ArgumentsDisplayName` | [Data providers](references/data.md) |
 | Lifecycle hooks, `TestContext`, `[ResourceLock]`, parallel state, optional hosting | [Lifecycle and cleanup](references/lifecycle.md) |
 | Custom `TestMethodAttribute`/`TestClassAttribute`, `TestContext.Current`, conditions, retries, `ITestFilter` | [Execution policies](references/execution.md), [Extension design](references/workflow-extensions.md) |
-| Practical correctness, oracle/evidence rubric, ownership, flakiness or maintainability review | [Test review](references/workflow-test-review.md) |
-| Focused report on assertion strength and accepted wrong results | [Assertion review](references/workflow-assertion-review.md) |
-| Explicitly requested formal test-smell taxonomy | [Test smells](references/workflow-test-smells.md) |
-| Outcomes the current suite would miss | [Test gaps](references/workflow-test-gaps.md) |
-| Evidence for an identified change and revision | [Change evidence](references/workflow-test-value.md) |
+| Review tests: correctness, assertion strength, formal test smells, outcomes the suite would miss, evidence for a change, flakiness, maintainability | [Test review](references/workflow-test-review.md) |
 | `EnableMSTestSourceGeneration`, `AOTSG`, MTP host layers, trimming or published Native AOT tests | [Native verification](references/workflow-native-aot.md) |
 
 ## Evidence and API boundaries
@@ -48,10 +44,9 @@ question needs no project creation or restore; a review stays read-only.
 Read a signature from the package itself, not from memory: `ref api MSTest.TestFramework <version>
 --type '<type glob>'` lists the declared API of the resolved version, and `--since <older version>`
 lists what changed ([version resolution](references/version-resolution.md)). [Modern examples](references/modern-apis.md),
-[anti-patterns](references/antipatterns.md), [failure prevention](references/failure-prevention.md),
-[version notes](references/version-notes.md), and [source routes](references/sources.md) provide dated
-behavior, analyzer diagnostics, and upstream references. Installed packages and matching sources control
-consumer-specific claims.
+[anti-patterns](references/antipatterns.md), [version notes](references/version-notes.md), and
+[source routes](references/sources.md) provide dated behavior, analyzer diagnostics, and upstream
+references. Installed packages and matching sources control consumer-specific claims.
 
 Built-in assertion API selection should preserve the intended equality, identity,
 ordering and exception contract. [Assertion guidance](references/assertions.md)

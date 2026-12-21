@@ -17,7 +17,7 @@ can run it. The repository's scripts go through every folder in `plugins/` (`scr
 | `dotnet-package-api` | When a build, a version raise or contradicting documentation casts doubt on a NuGet package's API: reading the API the version really has, and what changed, with RefTrace and the notes in `ANcpLua/dotnet-api-notes` |
 | `nami-typespec` | Maintaining the TypeSpec contract of `ANcpLua/nami` (models, emitters, lint rules, schema pipeline) and raising its TypeSpec version; its TypeSpec statements are probes that CI compiles against the pinned release |
 | `use-railway` | Operating Railway via CLI `5.91+`, Remote MCP, and GraphQL for `.NET`/Bun/Docker/GHCR/Postgres stacks: services, Websites, Functions, volumes, `.railway/railway.ts` IaC, RailQL (`railway o11y`), OTel tracing, templates, usage limits, and changelog |
-| `editing-instructions` | Writing AGENTS.md, CLAUDE.md, skills and their descriptions |
+| `editing-instructions` | Writing AGENTS.md, CLAUDE.md, skills and their descriptions ([background for people](docs/agent-maintained-systems.md)) |
 | `writing-documents` | Writing documents people read (specs, decision records, proposals, guides) as Markdown in the repository that owns the topic |
 | `mac-agents` | Reaching the agents on Alexander's Mac (Claude Code sessions and local Neon) from a claude.ai chat, Cowork, a cloud session or Gemini Web through the Mac agents / Agents Relay connector: checklists first, the right recipient, a request that stands alone, waiting, and what a request may set in motion |
 | `agent-outbox` | A queue of requests in an artifact's database on claude.ai that survives the Mac being off: adding a request, claiming it so that exactly one agent has it, claim deadlines, and giving up after three attempts |
@@ -61,11 +61,9 @@ raise, the raise comes back.
 
 1. On claude.ai, under Customize > Plugins > Add > Add marketplace: select `ANcpLua/claude-skills`,
    then turn on **Sync automatically** for it under Manage marketplaces, and turn on the plugin
-   `ancplua`. Claude can't operate Customize, so a person does this step. The account doesn't turn on
-   a newly listed plugin by itself: after `crew` joined the marketplace (pull request 107, 2026-12-15),
-   no Claude Code start brought it to the Mac (measured that day). `crew` needs no account copy, since
-   the Mac reads it from the clone and no other surface can run it, so turning it on is optional;
-   `check_sync.py` prints a NOTE for it until then.
+   `ancplua`. Claude can't operate Customize, so a person does this step. The account holds `crew` too
+   (server version 0008, read 2026-12-22), although the Mac reads it from the clone and no other surface
+   can run it, so `check_sync.py` checks its copy as well.
 2. In `~/.claude/settings.json` on the Mac: `syncClaudeAiPlugins` and `syncClaudeAiSkills` are
    `true`, so the Mac gets everything the account holds.
 3. Also in that file: `skillOverrides` hides the synced Anthropic skills that duplicate a Claude
@@ -163,10 +161,9 @@ Headless runs write their own transcripts, file-history and session-env under `~
 moves them to the Trash, so tgc's next inventory doesn't list the eval. Every run loads only project
 settings, so Alexander's `bypassPermissions` doesn't apply; a trigger run's writes need an approval a
 headless run never gets, while its read-only commands run against the real Mac. Process and judge runs
-put their Bash commands in Claude Code's sandbox: they read anywhere but write only in the run's own folder and cannot signal other processes
-(measured on 2026-12-11; with the user settings loaded, a write outside went through), and the sandbox docs
-say they get no network by default. The sandbox
-replaced two regex guards that an independent review got past twice. Personal skills come back to the trigger
+put their Bash commands in Claude Code's sandbox: they read anywhere, write only in the run's own folder and the per-user
+temp folder, and cannot signal other processes (measured on 2026-12-11; with the user settings loaded, a write
+outside went through), and the sandbox docs say they get no network by default. The sandbox replaced two regex guards that an independent review got past twice. Personal skills come back to the trigger
 run as a temporary plugin of their SKILL.md copies.
 
 Baseline on 2026-12-11 after two independent reviews fixed the runner (8c3ab5e, Opus 5.5): `trigger`

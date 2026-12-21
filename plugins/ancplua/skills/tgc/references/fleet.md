@@ -12,33 +12,14 @@ to 5), and why. Keep it in step with `fleet.py` and `verify.py`.
   command's output shows; each subagent transcript as its own file with its own line numbers; a pointer to
   `tool-results/`. An 18.7 MB transcript became 1.3 MB in 12,710 lines (2026-12-11). The rendering copies whatever
   the transcript holds, secrets included, and goes to the Trash with the run folder at `finish`.
-- **What a chat looks for:** scripts and code the session built (where they live today, committed or lost),
-  measurements (number, method, date, tool version), decisions (reason, who decided), open bugs (unsolved at the end,
-  or an announced follow-up never done) and, since 2026-12-14, rule friction: where an agent struggled with a rule,
-  read from what it did (hook feedback, refused calls, a command, edit or question coming back), with the rule's owner
-  file and the rule's line before and after a change. It shows whether the rules work for agents. Friction waited for
-  Alexander to notice it before: in a tgc run of 2026-12-11 the work-order Stop reminder fired 11 times in 27 minutes
-  while the orchestrator waited on its fleet, and agent-mail sent it once per order only from 2026-12-13, after
-  Alexander called these false intercepts; on 2026-12-14 a session polled `agent-mail wait` three times for an
-  announced mail, as its startup note said, until Alexander stopped it. On 2026-12-14 a held-out set of three such
-  transcripts (`evals/tgc/held-out-friction.json` in the claude-skills repository, Claude standing in for Neon, 2 runs
-  each) found 3 of 10 known frictions with the four kinds and 10 of 10 with this one, each with its owner file; the
-  reports kept their other findings, and one chat also filed an environment trap (zsh globbing, bash 3.2) as friction.
-  It reads the rendering whole, first to last line in sections, cites
-  `[L<n>]` with a verbatim quote of at most 300 characters, gives each finding a practical example and today's state,
-  and lists `## Checked and rejected` candidates, each only because an equal or better form is kept today (its
-  path:line; other words count, a missing number, case or step doesn't), because it is false (the line or command
-  that shows it), or because it was decided or is gone (the commit or line); low worth is marked, not dropped, and
-  needs the same proof. In the blind judgement of round 3 (2026-12-11), 14 of the 16 holding findings only the
-  skill-less arm had stood in the skill's own rejected lists, dropped as "already documented" or "transient detail".
-  Round 4 kept them and led the skill-less arm 78 to 61 net, but 7 of its 94 findings didn't hold, 6 of them low
-  worth: a recorded decision, a removed tool, a rule kept in other words. In a blind judgement of 2026-12-11
-  over 8 old sessions, a fleet without the skill, briefed with such a rendering and these four kinds, found 53 net
-  findings against the skill's 36 (34 against 14 that held and only one side had); the skill's chats were more
-  precise (1 finding that didn't hold against 6), so the prompt keeps their example and check against today's state.
-  Full reports stay in `work/report.md` with a short mail notice: on 2026-12-11 full mail reports ran 13 to 28 KB
-  against agent-mail's 16,000-byte `LIMIT` (`mail.py`), so the 28 KB one was refused and resent as a file while each
-  filled the orchestrator's context through the mail hook.
+- **What a chat looks for:** scripts, measurements, decisions, open bugs and rule friction, as `PROMPT` in
+  `fleet.py` describes them. Keep its rejection rules when you shorten it: a candidate goes only because it is
+  kept, false, decided or gone, and low worth is marked, not dropped. The README of ANcpLua/claude-skills
+  (Measuring whether a skill helps) shows what each rule brought. Rule friction joined on 2026-12-14: with it the
+  chats found 10 of 10 known frictions in a held-out set of three transcripts
+  (`evals/tgc/held-out-friction.json` there, Claude standing in for Neon, 2 runs each), without it 3 of 10.
+- **Reports are files:** the whole report stays in `work/report.md` and the mail is a short notice, because full
+  reports ran 13 to 28 KB on 2026-12-11 and agent-mail's `LIMIT` is 16,000 bytes.
 - **tmux, not terminal windows:** `capture-pane` lets the orchestrating session read every chat's screen; Ghostty's
   and Terminal's AppleScript can open windows and type, not read. The fleet has its own tmux server (`-L tgc`,
   no config file), so Alexander's tmux and any `~/.tmux.conf` stay out. To watch:

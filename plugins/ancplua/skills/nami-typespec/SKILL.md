@@ -101,16 +101,8 @@ the sentence after it says why.
 
 ## References
 
-- [references/typespec-language.md](references/typespec-language.md): TypeSpec syntax as compiled
-  examples, and the TypeScript and C# habits that fail. Read it before writing `.tsp`.
-- [references/nami-contract.md](references/nami-contract.md): nami's pipeline, layout, commands,
-  the path of a field through the layers, what a change touches, which stage a failure belongs to,
-  lint rules and suppressions. Read it before changing the contract and when a command fails.
-- [references/compiler-and-emitters.md](references/compiler-and-emitters.md): behaviour that
-  changes between releases: configuration and feature flags, decorators, the compiler API in lint
-  rules and scripts, JSON Schema and OpenAPI output, each with the place in nami that depends on it.
-- [references/experimental-syntax.md](references/experimental-syntax.md): what each flagged
-  syntax does (`typeref`, `union ... extends`, inline declarations, `extern fn`, type info
-  provider). Read it when nami considers a flag, uses one, or a release changes the flags.
-- [references/when-typespec-moves.md](references/when-typespec-moves.md): taking a new TypeSpec
-  release in nami, by Renovate or the updater, and making this skill true for it.
+The links above stand where each file is needed; `compiler-and-emitters.md` also covers the feature
+flags and the JSON Schema and OpenAPI output. One more:
+[references/experimental-syntax.md](references/experimental-syntax.md) shows what each flagged
+syntax does (`typeref`, `union ... extends`, inline declarations, `extern fn`, type info provider).
+Read it when nami considers a flag, uses one, or a release changes the flags.
