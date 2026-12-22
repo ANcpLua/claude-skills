@@ -36,6 +36,25 @@ belongs to each invocation. Enum selectors stay typed; shared contract strings
 use published or owned constants. No scenario needs a name copied from another
 repository.
 
+Name rows with `ArgumentsDisplayName` (4.5.1+) and give every row of a method a
+name, or none. `DisplayName` replaces the whole test name, so a report then shows
+`The ceiling` without its method ([display names](data.md#display-names)):
+
+```csharp
+private const long CheckpointReserveBytes = 256L * 1024 * 1024;
+
+[TestMethod]
+[DataRow(2_999_999L, CheckpointReserveBytes, false, ArgumentsDisplayName = "One byte below the ceiling, at reserve")]
+[DataRow(3_000_000L, CheckpointReserveBytes, true, ArgumentsDisplayName = "The ceiling")]
+[DataRow(0L, CheckpointReserveBytes - 1, true, ArgumentsDisplayName = "DuckDB needs room on the volume for its checkpoints")]
+public void Store_IsFullAtItsCeiling_OrWithTooLittleLeftOnItsVolume(long usedBytes, long freeBytes, bool full) =>
+    Assert.AreEqual(full, HostedRules.IsFull(new HostedOptions { StoreMegabytes = 3 }, usedBytes, freeBytes));
+```
+
+A row pair stands on both sides of a boundary, as close as the type allows. An
+assertion that uses none of the row's parameters belongs in a test of its own;
+in the data test it repeats per row and turns every row red.
+
 Prefer the resolved version's specific `Assert` operation, expected/actual order
 and typed result over generic Boolean checks or hard casts. The oracle describes
 the intended behavior independently of its implementation. Required parents,

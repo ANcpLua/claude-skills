@@ -36,6 +36,8 @@ CASES = [
     ("mstest-assertions", "My MSTest tests use Assert.IsTrue(result.Count == 3) and Assert.AreEqual(0.3, total). Replace them with better assertions."),
     ("dotnet-package-api", "The Microsoft Learn tutorial calls rootCommand.SetHandler(...), but with the System.CommandLine 3.0.0 package my build says CS1061: RootCommand has no SetHandler. What is the right API in this version?"),
     ("mstest", "My MSTest project on Microsoft.Testing.Platform reports zero tests when I run dotnet test with a filter, and ClassInitialize seems to run twice. How do I select the tests correctly and find out why?"),
+    ("mstest", "Our test report only shows 'The ceiling' instead of the test's name for some [DataRow] cases. Fix the rows in our C# tests."),
+    ("mstest", "Which commands prove that our C# tests really run as a published Native AOT binary, and that none is missing?"),
     ("mstest-assertions", "Which MSTest assertion checks that a collection contains exactly one element, and how do I get that element back?"),
     ("use-railway", "My last Railway deployment failed during the build step. How do I find out why and redeploy?"),
     ("use-railway", "Write a RailQL query with railway o11y to find HTTP 5xx error rates and slowest endpoints on my staging service."),

@@ -39,6 +39,42 @@ parameters (`MethodInfo`/`ParameterInfo`) are not themselves a reflection
 workaround. Use evaluated MSBuild properties such as `TargetPath` for build
 identity rather than reflecting assembly configuration.
 
+## Commands
+
+```sh
+dotnet publish Tests.csproj -c Release -r osx-arm64 -p:PublishAot=true -p:EmitCompilerGeneratedFiles=true -o out
+grep -E 'AOTSG|IL[23][0-9]{3}|MSTEST00(02|72|88)' publish.log   # publish output, saved before
+out/Tests --list-tests                                # names; `--list-tests json` adds the uid for --filter-uid
+out/Tests --minimum-expected-tests 14                 # 9: fewer ran; 8: none matched the filter
+rg --no-ignore -n ' Name = "|AreAttributesComplete|DynamicDataSources =' obj/Release/net11.0/osx-arm64/generated -g '*Registry.g.cs'
+```
+
+Compare the count of `--list-tests` with the managed run's: that finds tests the
+generator left out. On macOS the link step needs the Xcode command line tools
+(`xcode-select -p`). `PublishAot` in the project file also turns on source generation
+in its `ReflectionFree` mode and reports trim and AOT warnings at every build. With
+`UseArtifactsOutput`, ask for the paths: `dotnet build -getProperty:IntermediateOutputPath`.
+Without `MSTest.Sdk`, `EnableMSTestSourceGeneration` does nothing; reference
+`MSTest.SourceGeneration`.
+
+## What the generator reaches
+
+Published and run on 2026-12-22 (MSTest 4.5.3, SDK 11.0.101, osx-arm64):
+
+| Shape | Generated code | In the AOT run |
+| --- | --- | --- |
+| `[DataRow]` with either name | attribute built in, `AreAttributesComplete = true` | passes |
+| `[DynamicData]` from a `public` or `internal` static property, field or parameterless method | direct accessor | passes |
+| `[DynamicData]` from a `private` source | `DynamicDataSources = Array.Empty<…>()`: reflection | passed here, not guaranteed |
+| `file` or `private` data attribute | `AreAttributesComplete = false`: reflection | passed here, not guaranteed |
+| `file` or `private` test class | skipped, `AOTSG0003` as a warning | **missing, exit code 0** |
+
+Treat `AOTSG0003` as an error (`<WarningsAsErrors>$(WarningsAsErrors);AOTSG0003</WarningsAsErrors>`).
+`IsDescriptorSupported = false` is normal for `[DynamicData]`, async tests, custom
+data attributes and derived `[TestMethod]`s.
+
+## Limits
+
 Async tests, inheritance, custom execution attributes, dynamic data, generic
 tests, inaccessible types, assembly fixture providers, reflection-dependent
 plugins, and optional hosting can take fallback paths or hit AOT restrictions
