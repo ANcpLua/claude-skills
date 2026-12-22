@@ -66,12 +66,12 @@ The plugin defines two kinds of agents, and the difference decides how each one 
 
 | | Subagent | Worker |
 | --- | --- | --- |
-| Defined in | `agents/<role>.md` of the plugin (Claude Code's agent format; planned) | a work order `crew worker` hands to a new session |
-| Runs | inside the coordinator's session (the Agent tool) | in its own session, a window in the tmux server `crew` |
-| Harness | Claude only | Claude Code or agy (Neon, Helium) |
-| Address | none; it shares its parent's mailbox | its own agent-mail address, `@worker<n>` |
-| Reports by | its final message, returned to the parent | mail to its `Report to:` chat, told by agent-mail's work-order note when the order arrives, tracked in the roster (`reportTo`, `reported`) and reminded once by the Stop hook as the fallback |
-| Use for | short or narrow work whose result the coordinator needs in context | building, long or parallel work, anything Neon or Helium does |
+| Defined in | `agents/<role>.md` of the plugin (Claude Code's agent format; planned) or `agy`'s built-in subagent types (`research`, `self`, `image-generator`) and runtime types registered with `define_subagent` | a work order `crew worker` hands to a new session |
+| Runs | inside the coordinator's session (Claude Code's Agent tool or `agy`'s `invoke_subagent`) | in its own session, a window in the tmux server `crew` |
+| Harness | the coordinator's own harness (Claude in Claude Code; any enabled Gemini model on Alexander's Ultra account, including Neon or Helium, in `agy` — measured on `agy 1.6.2`, 2026-12-22, `agy changelog` `1.6.2`) | Claude Code or `agy` (Neon, Helium) |
+| Address | shares its parent's mailbox in Claude Code; addressed by its `agy` `conversationId` in `send_message` (no crew `@worker<n>` address) | its own agent-mail address, `@worker<n>` |
+| Reports by | its final message (or `send_message` in `agy`), returned to the parent | mail to its `Report to:` chat, told by agent-mail's work-order note when the order arrives, tracked in the roster (`reportTo`, `reported`) and reminded once by the Stop hook as the fallback |
+| Use for | short, read-only or scoped work whose result the coordinator needs in context | building in its own checkout or worktree, long or parallel work, or crossing harnesses (Neon/Helium from Claude Code, Claude from `agy`) |
 
 A worker runs in one of two modes: one-shot (`claude -p`, `agy -p`: one order, one report, then it exits)
 or interactive (a named session that joins agent-mail and takes several orders). One-shot works today;

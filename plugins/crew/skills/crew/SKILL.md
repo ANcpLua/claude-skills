@@ -1,6 +1,6 @@
 ---
 name: crew
-description: "Use when a coordinator on Alexander's Mac hands work to workers - Claude Code, Neon or Helium (agy) one-shot sessions in tmux that build while the coordinator talks with Alexander - or runs a headless read-only Helium XHigh documentation review gate before merging doc changes: starting a worker with a work order, seeing which workers still owe a report, reading a worker's screen, running crew docs-review, or disposing of workers so nothing is left behind. Words that ask for it - crew, coord1, worker1, start a worker, helium worker, delegate this, hand this to a worker, who still owes a report, crew ls, crew peek, crew stop, crew docs-review, helium docs review, dispose of the workers. Mac only (tmux, agy, agent-mail). For a subagent inside your own session use the Agent tool; for Neon chats that mine old transcripts use tgc; for competing Neon Low commit reviews use competitive-review. The design is docs/specs/crew.md of ANcpLua/claude-skills."
+description: "Use when a coordinator on Alexander's Mac hands work to workers - Claude Code, Neon or Helium (agy) one-shot sessions in tmux that build while the coordinator talks with Alexander - or runs a headless read-only Helium XHigh documentation review gate before merging doc changes: starting a worker with a work order, seeing which workers still owe a report, reading a worker's screen, running crew docs-review, or disposing of workers so nothing is left behind. Words that ask for it - crew, coord1, worker1, start a worker, helium worker, delegate this, hand this to a worker, who still owes a report, crew ls, crew peek, crew stop, crew docs-review, helium docs review, dispose of the workers. Mac only (tmux, agy, agent-mail). For a subagent inside your own session use the Agent tool (Claude Code) or invoke_subagent (agy); for Neon chats that mine old transcripts use tgc; for competing Neon Low commit reviews use competitive-review. The design is docs/specs/crew.md of ANcpLua/claude-skills."
 ---
 
 # crew
@@ -16,10 +16,13 @@ upstream fixed a quirk and the workaround its docstring names can go.
 
 ## Subagent or worker
 
-A subagent runs inside your session and returns its result to you; use it for short or narrow work whose
-result you need in context. A worker runs in its own session with its own agent-mail address and reports
-to you by mail; use it for building, long or parallel work, and anything Neon or Helium does. A worker here is
-one-shot: one order, one report, then it exits.
+A subagent runs inside your session and returns its result to you: Claude Code's Agent tool (Claude models)
+or `agy`'s `invoke_subagent` (any enabled Gemini model on Alexander's Ultra account; on this Mac, Neon or
+Helium per `docs/mac/agy.md`, including Helium subagents from a Neon chat). Use a subagent for short,
+read-only or scoped work whose result you need in context. A worker runs in its own session with its own
+agent-mail address and reports to you by mail; use it for building in its own checkout or worktree, long or
+parallel work, and crossing harnesses (Neon or Helium from Claude Code, or Claude from `agy`). A worker here
+is one-shot: one order, one report, then it exits.
 
 ## Starting a worker
 
