@@ -82,18 +82,17 @@ against the repository's real source code before a PR merges or a commit is push
   ignores, or one in a folder outside Git, is reviewed when you name it as `PATH`.
 - **Go on working**: the reviewer reads a copy of the tree as it was when the review began (tracked files with
   their uncommitted changes, untracked files that Git doesn't ignore, the Git history), so you and other sessions
-  can edit, commit and switch branches meanwhile. The approval covers the text in that copy: a reviewed document
-  that differs in your tree at the end is named and turns the approval into exit `4`, and one that changed only
-  after the start is listed as not reviewed.
+  can edit, commit and switch branches meanwhile. An approval covers the documents it names, as they were in that
+  copy. When one of them differs in your tree at the end, the result names it and is exit `4` instead of `0`.
 - **Read-only**: a hook refuses every tool and shell command that could write, and the verdict of a reviewer that
   changed its copy anyway is refused. `agy -p --mode plan` and `--sandbox` did not stop writes (agy 1.6.1,
   2026-12-19), so the hook stays; its allowlist is `READONLY_ALLOW_BINS` in `scripts/crew`.
 - **Exit codes**: `0` approved, or no documentation changed. `1` changes requested: fix the findings and run
   again with `--round <N+1>`, optionally with `--prior-findings FILE`. `3` the last round ended without
-  approval: take it to the coordinator or Alexander. `4` approved, but a document has changed since the reviewer
-  read it: run again with that `PATH`. `2` the run itself failed or the reviewer wrote into its copy, and the
-  message says which. Any `blocker` or `major` finding means no approval; `--json` prints the verdict as JSON, with
-  `changed_since` for the reviewed documents that changed and `not_reviewed` for those that changed too late.
+  approval: take it to the coordinator or Alexander. `4` the reviewer approved, but a document has changed since the
+  review began: run again and name it as `PATH`. `2` the run itself failed or the reviewer wrote into its copy, and
+  the message says which. Any `blocker` or `major` finding means no approval. `--json` prints the verdict as JSON:
+  `approved` is true with exit `0` alone, and `changed_since` lists the documents behind exit `4`.
 
 ## Reports and screens
 
