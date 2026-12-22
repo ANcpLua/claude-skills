@@ -729,7 +729,7 @@ def docs_review_prompt(tree: Path, files: list[str], left_out: list[str], diff_t
     file_list = "\n".join(f"- {tree / f}" for f in files)
     trimmed_diff = diff_text[:24000] + ("\n...[diff truncated; read full files directly]..." if len(diff_text) > 24000 else "")
     prior = f"\nPrevious round findings to verify resolved:\n{prior_findings.strip()}\n" if prior_findings else ""
-    ignored = ", ".join(left_out[:100]) + (" and more" if len(left_out) > 100 else "") or "nothing"
+    ignored = ", ".join(left_out[:100]) or "nothing"
     return (
         f"You are performing a strict, read-only documentation review (round {round_num} of {max_rounds}) "
         f"of changes in {tree}.\n\n"
@@ -740,7 +740,8 @@ def docs_review_prompt(tree: Path, files: list[str], left_out: list[str], diff_t
         "was when this review began, with its uncommitted changes and Git history: read the copy, not the folder it was "
         "taken from, which its author goes on changing.\n"
         "- The copy leaves out what Git ignores and what lies outside the project, where a link or a relative path may "
-        f"lead. That such a path is missing here is no finding. Ignored, but there in the project: {ignored}.\n"
+        f"lead. That such a path is missing here is no finding. Ignored, but there in the project: {ignored}. Of any "
+        "other path `git check-ignore -v PATH` tells whether it is ignored.\n"
         "- Check every documented file path, symbol/function/type name, CLI command and flag, environment variable, "
         "version pin, config key, link, cross-doc consistency, and accidental AI-slop/leaked internal notes.\n"
         "- Do NOT attempt to edit files or run mutating commands (write tools are hard-blocked).\n"
@@ -1228,19 +1229,19 @@ def take_snapshot(repo: Path, tree: Path, room: int = DEFAULTS["docs_review_snap
                 raise RuntimeError(f"{repo} holds more than the {DEFAULTS['docs_review_snapshot_bytes'] >> 20} MiB a "
                                    f"snapshot may take: have Git ignore the data, or outside Git pass a smaller --dir")
             shutil.copy(source, target, follow_symlinks=False)
-        except (FileNotFoundError, FileExistsError, NotADirectoryError):
-            pass  # deleted, or its folder is a file now
+        except (FileNotFoundError, FileExistsError, NotADirectoryError, shutil.SpecialFileError):
+            pass  # deleted, its folder is a file now, or it is no file any more
         except PermissionError:
-            if in_git:
+            if in_git and is_doc_path(name):  # a new document would drop out of the review unseen
                 raise
     return room
 
 
 def bring_documents(repo: Path, tree: Path, names: list[str]) -> None:
-    """Put the text of each document into the snapshot that is no file there: one that Git ignores, or a link to what
-    stayed behind."""
+    """Put the text of each document into the snapshot tree that is no file in it: one that Git ignores, or a link that
+    leads to an ignored file or out of the repository."""
     for source, target in ((repo / name, tree / name) for name in names):
-        if not target.is_file():
+        if not (target.is_file() and target.resolve().is_relative_to(tree)):
             target.parent.mkdir(parents=True, exist_ok=True)
             target.unlink(missing_ok=True)
             shutil.copy(source, target)
@@ -1248,15 +1249,16 @@ def bring_documents(repo: Path, tree: Path, names: list[str]) -> None:
 
 def changed_doc_files(repo: Path, tree: Path, base: str | None) -> list[str]:
     """The documents in the snapshot tree that changed since base, if given, or that the working tree changes or adds. A
-    link counts when it leads to a file in repo."""
+    link counts when it leads to a file in repo; what lay in a folder that is a link now is deleted, as Git sees it."""
     names = set(git(tree, "diff", "--name-only", "-z", f"{base}...HEAD").split("\0")) if base else set()
     entries = iter(git(tree, "status", "--porcelain=v1", "-z", "-uall").split("\0"))
     for entry in entries:
         names.add(entry[3:])
         if "R" in entry[:2] or "C" in entry[:2]:
             next(entries)  # the name it had before
-    return sorted(n for n in names if is_doc_path(n)
-                  and ((tree / n).is_file() or (tree / n).is_symlink() and (repo / n).is_file()))
+    documents = {name: tree / name for name in names if is_doc_path(name)}
+    return sorted(name for name, path in documents.items() if path.parent.resolve() == path.parent
+                  and (path.is_file() or path.is_symlink() and (repo / name).is_file()))
 
 
 def docs_diff(tree: Path, files: list[str], base: str | None) -> str:

@@ -791,7 +791,8 @@ What the snapshot holds:
   the same way. A folder outside Git, with named documents, is taken for a repository without a commit.
 - The text of a document that would stay behind: one that Git ignores and the author named, or a changed link that
   leads to an ignored file or out of the repository.
-- Not what Git ignores. The prompt names those paths, so that the reviewer doesn't report them as missing.
+- Not what Git ignores. The prompt names those paths, up to 100, and `git check-ignore` for any other, so that the
+  reviewer doesn't report them as missing.
 
 A snapshot that would take more than 1 GiB (`docs_review_snapshot_bytes`) ends the review with exit `2`, so that a
 document in a home folder outside Git doesn't fill the disk.
@@ -833,8 +834,8 @@ Open:
 - The snapshot borrows the repository's objects. `git gc --prune=now` during a review could remove a commit that only
   the snapshot still names, after a rebase for example; the default keeps such commits for two weeks.
 - What Git looks up by the place of the repository isn't found from the snapshot: settings that a user includes with
-  `includeIf "gitdir:…"`, and a filter's own file in `.git`, where git-crypt keeps its key. The second ends the review
-  with exit `2` (tried with a stand-in). The Mac uses neither.
+  `includeIf "gitdir:…"`, a file in `.git` that the settings include, and a filter's own file there, where git-crypt
+  keeps its key. The last ends the review with exit `2` (tried with a stand-in). The Mac uses none of them.
 
 ## Sources
 

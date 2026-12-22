@@ -92,7 +92,7 @@ against the repository's real source code before a PR merges or a commit is push
   approval: take it to the coordinator or Alexander. `4` the reviewer approved, but a document has changed since the
   review began: run again and name it as `PATH`. `2` the run itself failed or the reviewer wrote into its copy, and
   the message says which. Any `blocker` or `major` finding means no approval. `--json` prints the verdict as JSON:
-  `approved` is true with exit `0` alone, and `changed_since` lists the documents behind exit `4`.
+  `approved` is true with exit `0` alone, and `changed_since` lists the reviewed documents that have changed.
 
 ## Reports and screens
 

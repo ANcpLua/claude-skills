@@ -948,7 +948,7 @@ class DocsReviewPure(unittest.TestCase):
         self.assertIn("- /tmp/s/nami/docs/a.md\n", prompt)
         self.assertIn("full codebase in /tmp/s/nami (", prompt)
         self.assertIn("read the copy, not the folder it was taken from", prompt)
-        self.assertIn("Ignored, but there in the project: .idea/, artifacts/.\n", prompt)
+        self.assertIn("Ignored, but there in the project: .idea/, artifacts/. Of any other path", prompt)
         # doc-reads of the dotfiles tells a review's transcript by how its prompt starts.
         self.assertTrue(prompt.startswith("You are performing a strict, read-only documentation review"))
 
@@ -2018,25 +2018,48 @@ class Snapshot(unittest.TestCase):
             self.commit(repo, {"docs/a.md": "1\n", "other/a.md": "2\n"})
             shutil.rmtree(repo / "docs")
             (repo / "docs").symlink_to(link) if link else (repo / "docs").write_text("a file now\n")
-            self.snapshot(repo)
+            tree = self.snapshot(repo)
+            self.assertEqual(crew.changed_doc_files(repo, tree, None), [], name)  # to Git, docs/a.md is deleted
         self.assertEqual((self.home / "outside" / "a.md").read_text(), "outside\n")
 
     def test_documents_that_stay_behind_are_brought(self):
         # What is no file in the snapshot: a document Git ignores, and links to one and out of the repository.
         self.commit(self.repo, {".gitignore": "notes/\n"})
         self.write(self.home, {"shared.md": "shared\n"})
-        self.write(self.repo, {"notes/plan.md": "plan\n", "notes/other.md": "other\n"})
-        (self.repo / "CLAUDE.md").symlink_to("../shared.md")
-        (self.repo / "README.md").symlink_to("notes/plan.md")
-        (self.repo / "BROKEN.md").symlink_to("nowhere.md")
+        self.write(self.repo, {"notes/plan.md": "plan\n", "notes/other.md": "other\n", "AGENTS.md": "agents\n"})
+        for name, target in {"CLAUDE.md": "../shared.md", "README.md": "notes/plan.md", "BROKEN.md": "nowhere.md",
+                             "GEMINI.md": "AGENTS.md", "SECURITY.md": self.home / "shared.md"}.items():
+            (self.repo / name).symlink_to(target)
         crew.take_snapshot(self.repo, self.tree)
-        self.assertEqual(crew.changed_doc_files(self.repo, self.tree, None), ["CLAUDE.md", "README.md"])
-        crew.bring_documents(self.repo, self.tree, ["CLAUDE.md", "README.md", "notes/plan.md"])
+        names = ["AGENTS.md", "CLAUDE.md", "GEMINI.md", "README.md", "SECURITY.md"]
+        self.assertEqual(crew.changed_doc_files(self.repo, self.tree, None), names)
+        crew.bring_documents(self.repo, self.tree, [*names, "notes/plan.md"])
         self.assertEqual({k: v[1] for k, v in self.files(self.tree).items()},
-                         {".gitignore": "notes/\n", "CLAUDE.md": "shared\n", "README.md": "plan\n",
-                          "notes/plan.md": "plan\n", "BROKEN.md": "nowhere.md"})
+                         {".gitignore": "notes/\n", "AGENTS.md": "agents\n", "CLAUDE.md": "shared\n",
+                          "README.md": "plan\n", "notes/plan.md": "plan\n", "SECURITY.md": "shared\n",
+                          "GEMINI.md": "AGENTS.md", "BROKEN.md": "nowhere.md"})
+        self.assertEqual((self.home / "shared.md").read_text(), "shared\n")
         with self.assertRaises(FileNotFoundError):
             crew.bring_documents(self.repo, self.tree, ["GONE.md"])
+
+    @unittest.skipUnless(os.getuid(), "root reads every file")
+    def test_only_a_document_that_cannot_be_read_stops_a_snapshot(self):
+        self.commit(self.repo, {"README.md": "1\n", "secret.key": "1\n"})
+        (self.repo / "secret.key").chmod(0)
+        crew.take_snapshot(self.repo, self.tree)
+        self.assertEqual(sorted(self.files(self.tree)), ["README.md"])
+        self.write(self.repo, {"NEW.md": "1\n"})
+        (self.repo / "NEW.md").chmod(0)
+        shutil.rmtree(self.tree)
+        with self.assertRaisesRegex(PermissionError, "NEW.md"):
+            crew.take_snapshot(self.repo, self.tree)
+
+    def test_what_is_no_file_any_more_is_left_out(self):
+        self.commit(self.repo, {"README.md": "1\n", "pipe": "1\n"})
+        (self.repo / "pipe").unlink()
+        os.mkfifo(self.repo / "pipe")
+        crew.take_snapshot(self.repo, self.tree)
+        self.assertEqual(sorted(self.files(self.tree)), ["README.md"])
 
     def test_a_repository_without_a_commit(self):
         self.repo.mkdir()
@@ -2165,7 +2188,7 @@ class DocsReviewIntegration(Waiting, unittest.TestCase):
         self.assertIn("--no-server", call_data["args"])
         self.assertIn("--disable-slash-commands", call_data["args"])
         self.assertIn("--json-schema", call_data["args"])
-        self.assertIn("Ignored, but there in the project: build/.\n", call_data["args"][-1])
+        self.assertIn("Ignored, but there in the project: build/. ", call_data["args"][-1])
         # Disposable guard folder, conversation, brain folder, and agent-mail entry are all cleaned up.
         self.assertFalse(Path(call_data["cwd"]).exists())
         self.assertEqual((self.home / "calls" / "agy-clean.txt").read_text(), f"conversations clean --yes {cid}\n")
@@ -2323,16 +2346,11 @@ class DocsReviewIntegration(Waiting, unittest.TestCase):
         self.assertEqual(self.run_review().returncode, 2)  # which documents changed, only Git could tell
 
     def test_a_tree_that_cannot_be_read_is_an_error_and_no_approval(self):
-        (self.repo / "NEW.md").write_text("# New\n")
-        (self.repo / "NEW.md").chmod(0)
-        if os.getuid():  # root reads it all the same
-            done = self.run_review("--json")
-            self.assertEqual(done.returncode, 2, done.stdout + done.stderr)
-            self.assertIn("NEW.md", json.loads(done.stdout)["error"])
+        (self.repo / "README.md").write_text("# Demo\n\nChanged.\n")
         (self.repo / ".git" / "index").write_text("no index")
         done = self.run_review("--json")
         self.assertEqual(done.returncode, 2, done.stdout + done.stderr)
-        self.assertIn("error", json.loads(done.stdout))
+        self.assertIn("index", json.loads(done.stdout)["error"])
 
     def test_preflight_errors_exit_2_without_colliding_with_changes_requested(self):
         (self.repo / "README.md").write_text("# Demo\n\nChanged.\n")
