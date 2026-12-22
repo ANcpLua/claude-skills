@@ -1,6 +1,6 @@
 # Agent-Maintained Systems: Interpretation, Halting, Observability
 
-2026-11-20 · draft v2, updated 2026-12-13
+2026-11-20 · draft v2, updated 2026-12-22
 
 ## Premise and scope
 
@@ -121,7 +121,7 @@ Zoom-out comes before the proof so the cheap check always happens before the exp
 
 The cost is asymmetric on purpose. For an ordinary hard bug, fixing it is easier than writing a convincing contradiction, so agents fix it. For a real contradiction the record is easy to write, because the collision is real.
 
-The harness can make that cost executable. In one setup (2026-12), a question to the human has to carry a tag that names its evidence (`Wall: <kind>`, `Rule: <file>:<line>` or `Asked: "<their words>"`), and a hook refuses an untagged question once.
+The harness can make that cost executable, but a hook that judges prose also stops friendly conversation. One setup refused a question to the human once when it named no evidence, and removed that check on 2026-12-22 for this reason.
 
 Budgets count attempts or steps, not money. Steps keep their meaning when prices and models change.
 
