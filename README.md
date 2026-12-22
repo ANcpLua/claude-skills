@@ -14,7 +14,6 @@ can run it. The repository's scripts go through every folder in `plugins/` (`scr
 | `csharp-union-types` | Designing, matching, null handling and JSON serialization of C# 15 unions and closed hierarchies |
 | `mstest` | Writing, running, reviewing and troubleshooting MSTest tests on Microsoft.Testing.Platform: projects, selection and filters, lifecycle, data rows, extensions, reviews, Native AOT |
 | `mstest-assertions` | Picking the most precise MSTest 4.5 assertion for a test contract |
-| `dotnet-package-api` | When a build, a version raise or contradicting documentation casts doubt on a NuGet package's API: reading the API the version really has, and what changed, with RefTrace and the notes in `ANcpLua/dotnet-api-notes` |
 | `nami-typespec` | Maintaining the TypeSpec contract of `ANcpLua/nami` (models, emitters, lint rules, schema pipeline) and raising its TypeSpec version; its TypeSpec statements are probes that CI compiles against the pinned release |
 | `editing-instructions` | Writing AGENTS.md, CLAUDE.md, skills and their descriptions ([background for people](docs/agent-maintained-systems.md)) |
 | `writing-documents` | Writing documents people read (specs, decision records, proposals, guides) as Markdown in the repository that owns the topic |
@@ -68,7 +67,7 @@ raise, the raise comes back.
    Code skill or only work in the desktop app, and `enabledPlugins` turns off a synced plugin that
    overlaps Claude Code (`mattpocock-skills@synced`) and any marketplace copy of a synced plugin
    (`debug-trace@reftrace`).
-4. On the Mac, `~/.claude/skills/<skill>` links to each skill folder of the clone (`link-skills`,
+4. On the Mac, `~/.claude/skills/<skill>` links to each skill folder of the clone but `mac-agents`, which is for web chats (`link-skills`,
    run by every `chezmoi apply` of the dotfiles), and `claude plugin disable ancplua@synced` keeps
    the account copy from loading beside them; the same holds for `crew@synced` if the account holds crew.
    No other personal copy of these skills belongs there.
@@ -208,8 +207,8 @@ Build clean, uploadable copies outside the repository with:
 python3 scripts/export_gemini_web.py --output /tmp/gemini-web-skills --manifest /tmp/gemini-web-skills/manifest.json
 ```
 
-By default, the script exports the 10 web-usable skills (`csharp-15`, `csharp-union-types`,
-`document-requests`, `dotnet-package-api`, `editing-instructions`, `mac-agents`, `mstest`,
+By default, the script exports the 9 web-usable skills (`csharp-15`, `csharp-union-types`,
+`document-requests`, `editing-instructions`, `mac-agents`, `mstest`,
 `mstest-assertions`, `nami-typespec`, `writing-documents`) keeping `.md` and `.json` files
 byte-identical so SHA-256 digests match the skill folders under `plugins/`. `agent-outbox` (requires `claude.ai` artifact database
 tools and `outbox.html`), `tgc` (runs only on the Mac, with tmux and agy on Alexander's sign-in, and ships
@@ -260,4 +259,4 @@ would trigger and then fail.
 | `pair-sessions` | dotfiles `home/dot_claude/skills/pair-sessions` | Other agent sessions on the same Mac |
 | `gemini-web-connector`, `gemini-web-skill-sync` | dotfiles `home/dot_claude/skills/` | Claude in Chrome on this Mac (Gemini Web custom connectors and skill uploads) |
 | `vitals-checklist`, `vitals-keys` | `ANcpLua/vitals` `skills/` | The `vitals` CLI and the menu app |
-| `debug-trace` | `ANcpLua/RefTrace` marketplace | Already on the account as its own plugin |
+| `ref` | `ANcpLua/RefTrace` marketplace | Already on the account as its own plugin, `debug-trace` |

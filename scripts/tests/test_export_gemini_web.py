@@ -21,7 +21,6 @@ class ExportGeminiWebTests(unittest.TestCase):
     def test_default_export_matches_2026_12_04_counts_and_hashes(self) -> None:
         expected_counts = {
             "csharp-15": (1, 2),
-            "dotnet-package-api": (1, 2),
             "mstest-assertions": (5, 9),
             "mstest": (19, 31),
             "csharp-union-types": (7, 56),

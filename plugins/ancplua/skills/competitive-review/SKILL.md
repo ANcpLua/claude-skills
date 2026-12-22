@@ -29,16 +29,21 @@ sentence is what they are about.
 ```sh
 python3 -B SKILL_FOLDER/run.py --repo REPO                          # every commit of today on the current branch
 python3 -B SKILL_FOLDER/run.py --repo REPO --commit SHA --commit SHA  # named commits
+python3 -B SKILL_FOLDER/run.py --repo REPO --dry-run                # shows the commits and the first prompt, starts nothing
 python3 -B SKILL_FOLDER/run.py --repo REPO --via key                # on the API key instead of the sign-in
 ```
 
+Every commit starts two reviewers, so name the commits on a busy day: nami had 42 on 2026-12-22, which would have
+been 84 reviewers.
+
 - **Two routes:** `--via sign-in`, the default, runs the reviewers on agy's sign-in in the real `HOME`. `--via key`
   runs them on the Gemini API (`modelProvider: "gemini"`) with the key Vitals holds as `neon-review`, each in its own
-  temporary `HOME`; use it when the Ultra allowance is spent (`agy usage`). On 2026-12-11 the key's project answered
-  with HTTP 429, "exceeded its monthly spending cap"; check it again before you rely on it.
-- **What a reviewer sees and may do:** the script unpacks each commit into a temporary folder that the reviewer
-  can only read. Alexander's `GEMINI.md`, MCP servers and hooks stay out, and so do writes, commands and URLs
-  (`AGENT_FILE`, `DENY_RULES` and `quiet_hooks` in `run.py`, with their measurements).
+  temporary `HOME`; use it when the Ultra allowance is spent (`agy usage`). The key's project answered HTTP 429,
+  "exceeded its monthly spending cap", on 2026-12-11 and HTTP 200 on 2026-12-22; check it before you rely on it.
+- **What a reviewer sees and may do:** it reads the commit, which the script unpacks into a temporary folder. The home
+  folder is closed to it, and so are writes, commands and URLs; it can search the web. Alexander's `GEMINI.md`, MCP
+  servers and hooks stay out (`write_settings`, `DENY_RULES`, `AGENT_FILE` and `quiet_hooks` in `run.py`, with their
+  measurements).
 - **Alexander's agy history:** the script deletes each reviewer's conversation, so `/resume` lists Alexander's
   own. A run that stops early can leave one; `agy conversations list` shows it.
 - **Keep the sign-in route in the real `HOME`:** agy keeps its sign-in in the macOS Keychain. With a copied token in
@@ -50,20 +55,21 @@ python3 -B SKILL_FOLDER/run.py --repo REPO --via key                # on the API
 - **Output:** every review, one after the other; `--out DIR` also writes one file per review. The exit code is 1
   when a reviewer failed, answered as another model than `gemini-4-neon` or named none, or left a conversation the script
   could not delete.
-- **Time:** 23 to 43 seconds per review for patches of 3 to 28 KB (sign-in route, 2026-12-11 and 2026-12-14).
+- **Time:** 23 to 52 seconds per review for patches of 2 to 226 KB (sign-in route, 2026-12-11 to 2026-12-22).
 
 ## What you do with the reviews
 
-1. Check each finding against the code before you act on it or pass it on. In the measurement of 2026-12-04 no
-   finding on a commit was wrong; on 2026-12-14, 4 of 42 on instruction edits were wrong or irrelevant. The reviewers are rewarded for
-   the number of findings, and on plans the same competition sentence produced wrong claims.
+1. Check each finding against the code before you act on it or pass it on. Of the findings on code none was wrong on
+   2026-12-04 and 1 of 13 on 2026-12-22, which both reviewers had made: their agreement is no check. Of those on
+   instruction edits, 4 of 42 were wrong or irrelevant (2026-12-14). The reviewers are rewarded for the number of
+   findings, and on plans the same competition sentence produced wrong claims.
 2. Merge what both reviewers found. Report cleanups and behaviour bugs separately, and say which findings you checked.
 3. For bugs, run a plain bug review as well, for example `/code-review`. This prompt aims at cleanups; the bugs it
    finds are a by-product and uneven from run to run.
 
 ## What was measured
 
-On 2026-12-04 three commits (Python, C#, Rust) were reviewed twice with each prompt on Neon LOW. A Claude Opus
+On 2026-12-04, still through Gemini CLI 0.72.0, three commits (Python, C#, Rust) were reviewed twice with each prompt on Neon LOW. A Claude Opus
 judge per commit, who didn't know the prompt, confirmed 7 behaviour bugs and 13 cleanups in total.
 
 | Prompt | Bugs found | Cleanups found | Wrong claims |

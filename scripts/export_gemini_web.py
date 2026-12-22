@@ -50,7 +50,6 @@ DEFAULT_SKILLS = (
     "csharp-15",
     "csharp-union-types",
     "document-requests",
-    "dotnet-package-api",
     "editing-instructions",
     "mac-agents",
     "mstest",

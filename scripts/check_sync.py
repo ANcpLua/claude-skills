@@ -13,7 +13,7 @@ Invariants, each reported as PASS or FAIL:
 1. Settings: plugin sync and skill sync are both on in ~/.claude/settings.json, so everything
    the account holds also reaches Claude Code.
 2. One pipe: since 2026-12-13 the Mac reads the skills from the clone `~/RiderProjects/claude-skills`:
-   each skill folder is linked into ~/.claude/skills (`link-skills` in the dotfiles), `<plugin>@synced`
+   each skill folder but those in WEB_ONLY is linked into ~/.claude/skills (`link-skills` in the dotfiles), `<plugin>@synced`
    is off, and no enabled plugin of a synced name comes from a marketplace on this Mac. Claude Code
    picks up a SKILL.md edit behind such a link within a running session (code.claude.com/docs/en/skills,
    read and measured 2026-12-13), while a synced plugin changes only at the next start.
@@ -47,6 +47,7 @@ from repo_plugins import plugins, skills as skill_folders
 
 HOME = Path.home()
 ANTHROPIC_SOURCES = {"anthropic", "anthropic-example"}
+WEB_ONLY = {"mac-agents"}  # link-skills leaves it out: on the Mac nothing loads it (2026-12-22)
 DECLINED = {"import-memory", "doc-coauthoring"}  # removed for good on 2026-11-28
 REPO = Path(__file__).resolve().parents[1]
 PLUGINS = plugins(REPO)
@@ -199,7 +200,7 @@ def main() -> int:
     doubles = sorted(key for key, on in enabled.items()
                      if on and "@" in key and not key.endswith("@synced") and key.split("@")[0] in synced)
     skills = {name: folder.relative_to(REPO) for name, folder in skill_folders(REPO).items()}
-    checks, optional = plugin_checks(expected, synced, enabled, unlinked(skills, SKILLS_DIR, CLONE), doubles)
+    checks, optional = plugin_checks(expected, synced, enabled, unlinked({name: skills[name] for name in skills if name not in WEB_ONLY}, SKILLS_DIR, CLONE), doubles)
     results += checks
     notes += optional
     head = subprocess.run(["git", "-C", str(CLONE), "rev-parse", "HEAD", "origin/main"], capture_output=True, text=True).stdout.split()
@@ -210,7 +211,8 @@ def main() -> int:
     results.append((current, f"clone current: {CLONE} on main at origin/main, no changes"
                              + ("" if current else "; git pull --ff-only there, on a clean main")))
 
-    personal = sorted(name for name in skills if os.path.lexists(SKILLS_DIR / name) and unlinked({name: skills[name]}, SKILLS_DIR, CLONE))
+    personal = sorted(name for name in skills if os.path.lexists(SKILLS_DIR / name)
+                      and (name in WEB_ONLY or unlinked({name: skills[name]}, SKILLS_DIR, CLONE)))
     results.append(duplicates(personal, loaded_skill_names()))
 
     account = [entry for manifest in (HOME / ".claude/skills/synced").glob("*/manifest.json")

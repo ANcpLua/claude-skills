@@ -15,11 +15,11 @@ describes, and Git keeps its history. Don't put it in a chat reply or a hosted d
 A plain `.md` or `.txt` file needs nothing beyond this skill.
 
 A feature spec, PRD or ADR starts from the forms in `templates/` of
-`ANcpLua/PRD-Template-Product-Requirements-Document` (on the Mac under `~/RiderProjects`). Its README
-says which form fits, where the filled document lives and when it is complete. When the request
-reaches you from a hosted chat through the relay connector (`Mac agents` or `Agents Relay`), use
-document-requests. In a chat without local file access, either draft inline when Alexander asks for
-a draft or delegate through document-requests.
+`ANcpLua/PRD-Template-Product-Requirements-Document` (clone it into a scratch folder; the Mac keeps no
+clone, 2026-12-22). `templates/README.md` there says which form fits, where the filled document lives and
+when it is complete. When the request reaches you from a hosted chat through the relay connector
+(`Mac agents` or `Agents Relay`), use document-requests. In a chat without local file access, either draft
+inline when Alexander asks for a draft or delegate through document-requests.
 
 ## Writing it
 
@@ -39,4 +39,6 @@ is unclear, show them the title and the section headings before drafting.
 
 Then have a fresh agent that hasn't seen this conversation answer two or three of the reader's questions from
 the draft, and fix what it misreads or has to guess. Commit the file the way the repository's instructions say,
-and update or remove any older document it replaces, so readers don't find two versions.
+and update or remove any older document it replaces, so readers don't find two versions. If claude.ai has a page
+titled `<repository folder> documents` that shows the document, publish it again as "Showing a document in the
+browser" in the template README describes, because the page is a copy.
