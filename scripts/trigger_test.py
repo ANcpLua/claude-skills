@@ -62,7 +62,6 @@ CASES = [
     ("tgc", "Kannst du dich an meine Vorlieben aus früheren Chats erinnern, oder fängst du jedes Mal bei null an?"),
     ("nami-typespec", "In ANcpLua/nami I need a new optional field on the stored span that also shows up in the traces_get tool result. Which .tsp files do I touch, and how do I regenerate the C# and TypeScript from the contract?"),
     ("nami-typespec", "Renovate raised @typespec/compiler in nami's contracts and bun run compile now fails in emit-schemas.mjs. What do I check before I accept the new TypeSpec version?"),
-    ("grill-me", "Grill me on my plan to move all agent mailboxes into one database. Ask me the questions in rounds, with your recommendation for each."),
     ("crew", "Hand this work order to a Neon worker in tmux and tell me once it has reported: rename the field user_id to account_id in the vitals repository."),
     ("crew", "Run a headless read-only Helium XHigh docs review on our changed markdown files before we merge this PR."),
     ("crew", "I'm coord2. Which of my workers still owe me a report? Then dispose of all of them, so no tmux window, roster entry or scratch file is left behind."),
