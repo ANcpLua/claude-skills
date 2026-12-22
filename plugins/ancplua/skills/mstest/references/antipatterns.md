@@ -52,6 +52,7 @@ Do not set `TestingPlatformDotnetTestSupport` in new projects.
 | Duplicate `DisplayName` on `[DataRow]`s, or conflicting constant `DisplayName` and `ArgumentsDisplayName` values on one row | `MSTEST0087`, `MSTEST0089` | 4.5 | Name rows with `ArgumentsDisplayName` and keep the names unique yourself: the rule does not compare them ([display names](data.md#display-names)). |
 | `DisplayName` on a `[DataRow]` whose method name should stay visible | none | 4.5.1 | `ArgumentsDisplayName`. |
 | `file` or `private` test class with source generation | `AOTSG0003` (warning) | 4.5 | Make it `internal` or `public`; the tests are missing from the run, which stays green ([native verification](workflow-native-aot.md#what-the-generator-reaches)). |
+| `static` test class with source generation, as `MSTEST0016` suggests for assembly fixtures | `AOTSG0001` (warning) | 4.5 | Keep it an instance class and suppress `MSTEST0016` on it; otherwise its fixtures never run ([native verification](workflow-native-aot.md#what-the-generator-reaches)). |
 
 ## Test quality
 

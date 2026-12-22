@@ -71,6 +71,8 @@ Published and run on 2026-12-22 (MSTest 4.5.3, SDK 11.0.101, osx-arm64):
 | `static` test class, for example one with only assembly fixtures | skipped, `AOTSG0001` as a warning | **its `[AssemblyInitialize]` never runs, exit code 0** |
 | generic test class | skipped, `AOTSG0002` as a warning | **missing, exit code 0** |
 | class that only inherits `[TestClass]` | skipped, `MSTEST0069` as a warning | **missing, exit code 0** |
+| generic test method | `AOTSG0004` as a warning | fails, "missing native code"; passes in a managed run |
+| `ref`, `in` or `out` parameter | `AOTSG0005` as a warning | **discovery stops the whole run, exit code 134**, in a managed run too |
 
 Make these errors: `<WarningsAsErrors>$(WarningsAsErrors);AOTSG0001;AOTSG0002;AOTSG0003;AOTSG0004;AOTSG0005;MSTEST0069</WarningsAsErrors>`.
 `MSTEST0016` asks for the `static` that `AOTSG0001` rejects: with source generation keep
