@@ -10,6 +10,9 @@ file, runs no command and starts no session there; an agent on the Mac does that
 tools' descriptions and the connector's instructions say how to call each tool. This skill holds what they
 leave out.
 
+**A feature spec, PRD or decision record (ADR), new or changed:** load `document-requests` now, before you send
+anything. It has the form the agent on the Mac expects and what comes back.
+
 While the Mac is offline, `mail_roster`, `mac_rules`, `mail_read`, `mail_wait`, `mail_blob`, `mail_cancel`
 and mail between hosted chats still work. The relay keeps inboxes, waiting mail and long messages for 7
 days, and the last roster and rules without a limit (`mirroredAt` shows their age). Mail to the Mac waits
