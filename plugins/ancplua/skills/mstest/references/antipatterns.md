@@ -49,7 +49,9 @@ Do not set `TestingPlatformDotnetTestSupport` in new projects.
 | `[AssemblyFixtureProvider]` with `PublishAot` or `RunAOTCompilation` | `MSTEST0072` | 4.4 | Without dynamic code the providers are ignored at runtime. Declare `[AssemblyInitialize]`/`[AssemblyCleanup]` in the test assembly itself. |
 | `[Timeout]` without `CooperativeCancellation = true` | `MSTEST0045` | 3.10 | Set it, and observe `TestContext.CancellationToken`. |
 | Not passing `TestContext.CancellationToken` where an overload accepts one, synchronous calls such as Roslyn's `GetRoot()` and `GetSymbolInfo()` included | `MSTEST0049` | 3.10 | Pass the token. When the overload that takes it is `[Obsolete]`, as Roslyn's `Compilation.WithAnalyzers(…, CancellationToken)` is in 5.12.0, keep the current overload: pass the token to the next call that accepts one (`GetAnalysisResultAsync`) and move the call into a helper outside the test class, where the rule does not apply (MSTest.Sdk 4.5.2, 2026-11-30). |
-| Duplicate `DisplayName` on `[DataRow]`s, or conflicting constant `DisplayName` and `ArgumentsDisplayName` values on one row | `MSTEST0087`, `MSTEST0089` | 4.5 | Give each row a unique name; for one row, use `DisplayName` for the whole name or `ArgumentsDisplayName` for the arguments part, not both. |
+| Duplicate `DisplayName` on `[DataRow]`s, or conflicting constant `DisplayName` and `ArgumentsDisplayName` values on one row | `MSTEST0087`, `MSTEST0089` | 4.5 | Name rows with `ArgumentsDisplayName` and keep the names unique yourself: the rule does not compare them ([display names](data.md#display-names)). |
+| `DisplayName` on a `[DataRow]` whose method name should stay visible | none | 4.5.1 | `ArgumentsDisplayName`. |
+| `file` or `private` test class with source generation | `AOTSG0003` (warning) | 4.5 | Make it `internal` or `public`; the tests are missing from the run, which stays green ([native verification](workflow-native-aot.md#what-the-generator-reaches)). |
 
 ## Test quality
 

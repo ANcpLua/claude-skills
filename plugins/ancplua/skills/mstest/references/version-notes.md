@@ -17,9 +17,9 @@ Relevant 4.5.1 changes:
   without suppressing diagnostics.
 
 - `DataRowAttribute` and `TestDataRow<T>` gain `ArgumentsDisplayName`, retaining
-  the method name. Full `DisplayName` overrides have precedence according to
-  each type's contract. Dynamic labels need an updated adapter. Automatically
-  generated names also escape control characters differently.
+  the method's display name ([display names](data.md#display-names)). Dynamic
+  labels need an updated adapter. Automatically generated names also escape
+  control characters differently.
 - Optional, independently versioned prerelease `MSTest.Extensions.Hosting`
   provides `AddMSTestTestClassInjection` with `MSTESTEXP`. The application owns
   the host/root provider; each invocation, data row and retry receives a scope.
@@ -60,3 +60,26 @@ Sources: the upstream [framework](https://github.com/microsoft/testfx/blob/74be6
 and [platform](https://github.com/microsoft/testfx/blob/74be6a61c1324c7b4810841ba2716040b47230f4/docs/Changelog-Platform.md#2.5.3)
 changelogs (recorded on `main` after the release), the 4.5.3 tag diff and the
 restored MSTest.Sdk 4.5.3 package.
+
+## 5.0.0 and MTP 3.0.0 (not released)
+
+Read on testfx `main` `d7fa78026`, 2026-12-22: versions 5.0.0 and 3.0.0, both
+"Unreleased", nothing on NuGet. Until the consumer resolves 5.0, none of the new
+APIs exist there; recheck this list against the released changelog.
+
+What 4.5.3 tests can already stop using:
+
+| Gone in 5.0 / 3.0 | Write today |
+| --- | --- |
+| `[DataTestMethod]` | `[TestMethod]`, also on each override: it is not inherited |
+| `StringAssert`, `CollectionAssert` | `Assert.*` (upstream [migration table](https://github.com/microsoft/testfx/blob/main/docs/decisions/legacy-assertion-removal.md)) |
+| .NET 8 and .NET 9 targets | `net10.0` or `net11.0` |
+| `mstest:orderTestsByNameInClass` | `mstest:execution:orderTestsByNameInClass` |
+| `--no-ansi`, `--no-progress` on the test application | `--ansi off`, `--progress off` |
+| `%p` in HangDump file names | `{pid}` |
+
+New there: a trailing `CancellationToken` parameter that MSTest fills in,
+`--partition 2/4` for CI jobs and `--shard-count 4` for local processes (not both),
+`Assert.ContainsOnly`, `[ExpectedDuration]`, `--coverage-threshold-line`,
+`MSTEST0090` to `MSTEST0094`. `MSTEST0094` reports a timeout whose test never
+observes the cancellation token. The display-name rules above are unchanged.

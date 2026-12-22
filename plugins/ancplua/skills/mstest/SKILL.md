@@ -1,6 +1,6 @@
 ---
 name: mstest
-description: "Use when writing, running, reviewing or troubleshooting MSTest tests on Microsoft.Testing.Platform (MSTest.Sdk 4.5.3 / MTP 2.5.3): creating or fixing a test project, `dotnet test` selection, `--filter`, `--treenode-filter`, `--filter-uid`, TRX/coverage, zero tests discovered, `testconfig.json`, lifecycle and fixtures (AssemblyInitialize, ClassInitialize, TestInitialize, cleanup order), `[DataRow]`/`[DynamicData]`/`ITestDataSource`, parallelism, retries and timeouts, custom test attributes, test-quality/gap/smell reviews, source-generated or Native AOT tests, and diagnostics like `MSTEST0049`, `MSTEST0069`, `MSTEST0074`-`MSTEST0076`, `MSTEST0088`, `MSTESTEXP`, `TPEXP` and `AOTSG` generator warnings. Works from the consumer's resolved MSTest and MTP versions. For choosing or replacing a built-in assertion use mstest-assertions; for a package's API by version use dotnet-package-api."
+description: "Use when writing, running, reviewing or troubleshooting MSTest tests on Microsoft.Testing.Platform (MSTest.Sdk 4.5.3 / MTP 2.5.3): creating or fixing a test project, `dotnet test` selection, `--filter`, `--treenode-filter`, `--filter-uid`, TRX/coverage, zero tests discovered, `testconfig.json`, lifecycle and fixtures (AssemblyInitialize, ClassInitialize, TestInitialize, cleanup order), `[DataRow]`/`[DynamicData]`/`TestDataRow`/`ITestDataSource`, row names (`DisplayName`, `ArgumentsDisplayName`), parallelism, retries and timeouts, custom test attributes, test-quality/gap/smell reviews, source-generated or Native AOT tests, moving to MSTest 5, and diagnostics like `MSTEST0049`, `MSTEST0074`-`MSTEST0076`, `MSTEST0087`-`MSTEST0089`, `MSTESTEXP`, `TPEXP` and `AOTSG` generator warnings. Works from the consumer's resolved MSTest and MTP versions. For choosing or replacing a built-in assertion use mstest-assertions; for a package's API by version use dotnet-package-api."
 ---
 
 # Native MSTest testing
@@ -38,6 +38,7 @@ question needs no project creation or restore; a review stays read-only.
 | Custom `TestMethodAttribute`/`TestClassAttribute`, `TestContext.Current`, conditions, retries, `ITestFilter` | [Execution policies](references/execution.md), [Extension design](references/workflow-extensions.md) |
 | Review tests: correctness, assertion strength, formal test smells, outcomes the suite would miss, evidence for a change, flakiness, maintainability | [Test review](references/workflow-test-review.md) |
 | `EnableMSTestSourceGeneration`, `AOTSG`, MTP host layers, trimming or published Native AOT tests | [Native verification](references/workflow-native-aot.md) |
+| Prepare for or move to MSTest 5.0 / MTP 3.0 | [Version notes](references/version-notes.md#500-and-mtp-300-not-released) |
 
 ## Evidence and API boundaries
 
