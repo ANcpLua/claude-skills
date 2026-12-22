@@ -32,7 +32,8 @@ Four rules hold the exchange together:
 2. Call `mail_roster` and choose an entry of `peers` whose `folder` is the repository's folder. Prefer
    `harness` `claude` when the answer should come with an artifact: an `agy` session has no artifact tools (2026-12-04).
    When none fits, go on as in `mac-agents`, "Choose the recipient".
-3. Send the request text below with `mail_send` and `request_reply: true`. Keep one `chat` name for
+3. Send the request text below with `mail_send` and `request_reply: true`. Keep its `Skill:` line: it tells the
+   receiving session where the steps and the form of the answer are. Keep one `chat` name for
    the whole exchange, because the answer goes to `@cloud-<chat>`.
 4. Call `mail_wait` until the answer arrives. The local session reads code, writes, commits and
    publishes, which takes several minutes.
@@ -41,6 +42,7 @@ Four rules hold the exchange together:
 
 ```text
 Document request
+Skill: document-requests
 Type: spec | prd | adr
 Repository: <folder under ~/RiderProjects, or owner/name on GitHub>
 Topic: <one line>
@@ -51,6 +53,7 @@ Not decided: <what Alexander left open, or "nothing">
 
 ```text
 Change request
+Skill: document-requests
 Repository: <as in the document request>
 Document: <path from the earlier answer>
 A2: <the change wanted>
