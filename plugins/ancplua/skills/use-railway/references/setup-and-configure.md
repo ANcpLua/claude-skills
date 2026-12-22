@@ -26,10 +26,10 @@ railway delete --project <project-id> --yes --json               # deletes whole
 ## Environments and variables
 
 ```bash
-railway environment list --project <proj> --json
+railway environment list --json   # linked project only; for another one: railway project list --json
 railway environment new staging --duplicate production --json
 railway environment delete staging --yes --json
-railway environment config --project <proj> --environment <env> --json
+railway environment config --environment <env> --json   # linked project only, no --project (5.91.2)
 
 railway variable list --service <svc> --environment <env> --json # prints raw values
 railway variable set KEY=value --service <svc> --skip-deploys

@@ -12,7 +12,7 @@ Snapshot checked on 2026-12-19 against Railway CLI `5.91.2` and `docs.railway.co
 
 Railway hierarchy: **Workspace** → **Project** → **Environment** (`production`, `staging`, …) → compute primitives (**Service**, **Website**, **Cron Job**, **Function**) and **Bucket**.
 
-- **URL IDs win over local links.** From `https://railway.com/project/<PROJECT_ID>/service/<SERVICE_ID>?environmentId=<ENV_ID>`, pass `--project`, `--environment`, and `--service` directly instead of mutating local directory state with `railway link`. Without `environmentId`, resolve it with `railway environment list --project <PROJECT_ID> --json`.
+- **URL IDs win over local links.** From `https://railway.com/project/<PROJECT_ID>/service/<SERVICE_ID>?environmentId=<ENV_ID>`, pass `--project`, `--environment`, and `--service` directly instead of mutating local directory state with `railway link`. Without `environmentId`, read it from `railway project list --json` (`.[] | select(.id=="<PROJECT_ID>") | .environments.edges[].node`); `railway environment list` and `environment config` take no `--project` and answer for the linked project (CLI 5.91.2, 2026-12-22).
 - **Unlinked discovery:** `railway whoami --json` (workspaces), `railway project list --json`, `railway status --json`, `railway service list --project <p> --environment <e> --json`.
 - **Choose the interface (CLI-first):**
   - **CLI (`railway 5.91+`, default locally):** deploys (`railway up`), file transfers (`service files`, `volume files`), `railway o11y` RailQL queries, `railway connect`/`ssh`/`run`, `.railway/railway.ts` IaC, Postgres ops, templates, usage limits, teardown. Pass `--json` on CLI commands (`railway api` emits JSON by default and has no `--json` flag).
