@@ -39,8 +39,9 @@ more questions than one call takes, start with those that unlock the most.
 In claude.ai, Cowork and Gemini, or when agy lists no `ask_question`, write the round as numbered questions in
 Markdown, each with your recommendation, worded so that "yes" accepts it.
 
-agy's built-in `/grill-me` asks one question at a time (agy 1.5.30, 2026-12-13); this skill asks a whole round
-at once.
+`agy`'s built-in `/grill-me` also asks related questions in rounds with a recommended answer (`agy changelog`
+`1.6.2`, 2026-12-22); this skill carries the same rules across every surface and adds upfront fact lookup,
+confirmation before edits, and writing each decision into its owning file.
 
 ## Answers that don't fit the options
 
