@@ -1,7 +1,8 @@
 # Data providers and scenarios
 
 Use `[TestMethod]` with `[DataRow]` for compile-time constants and `[DynamicData]`
-with a `public static` source (referenced via `nameof(...)`) for computed cases;
+with a `public static` source (referenced via `nameof(...)`; `internal` works in the same
+assembly) for computed cases;
 typed tuples keep the source typed, and `TestDataRow<T>` adds display names,
 categories, and ignore reasons. Avoid obsolete `[DataTestMethod]` in new code.
 For `[CombinatorialData]` and built-in value attributes, see
@@ -82,8 +83,8 @@ public sealed class ReadCasesAttribute : Attribute, ITestDataSource
   blocking; pass immutable descriptions and allocate/dispose resources inside
   the test or lifecycle hooks.
 - **No Roslyn generator required:** Custom data providers run at runtime even
-  when `EnableMSTestSourceGeneration` is enabled. Declare the attribute `internal`
-  or `public`: a `file` or `private` one falls back to reflection
+  when `EnableMSTestSourceGeneration` is enabled. Declare the attribute `public`,
+  or `internal` in the test project itself: any other falls back to reflection
   ([native verification](workflow-native-aot.md#what-the-generator-reaches)).
 
 Sources: [data-driven tests](https://learn.microsoft.com/en-us/dotnet/core/testing/unit-testing-mstest-writing-tests-data-driven)

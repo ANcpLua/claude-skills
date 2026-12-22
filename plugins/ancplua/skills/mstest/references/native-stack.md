@@ -16,11 +16,11 @@ MTP 2.5.3 is the platform version, not the MSTest.Sdk package version. Native MT
 means the supported platform runner; it does not mean every test runs as Native
 AOT. AOT requires separate publication and execution evidence.
 
-The root configuration for the checked .NET 10 baseline is:
+The root configuration is (`net10.0` with SDK 10.0.4xx works the same way):
 
 ```json
 {
-  "sdk": { "version": "10.0.401", "rollForward": "latestFeature" },
+  "sdk": { "version": "11.0.101", "rollForward": "latestPatch" },
   "msbuild-sdks": { "MSTest.Sdk": "4.5.3" },
   "test": { "runner": "Microsoft.Testing.Platform" }
 }
@@ -29,7 +29,8 @@ The root configuration for the checked .NET 10 baseline is:
 ```xml
 <Project Sdk="MSTest.Sdk">
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
+    <TargetFramework>net11.0</TargetFramework>
+    <MSTestAnalysisMode>Recommended</MSTestAnalysisMode>
   </PropertyGroup>
 </Project>
 ```
