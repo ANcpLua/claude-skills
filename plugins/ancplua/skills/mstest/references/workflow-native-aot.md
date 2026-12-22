@@ -43,7 +43,7 @@ identity rather than reflecting assembly configuration.
 
 ```sh
 dotnet publish Tests.csproj -c Release -r osx-arm64 -p:PublishAot=true -p:EmitCompilerGeneratedFiles=true -o out
-grep -E 'AOTSG|IL[23][0-9]{3}|MSTEST00(02|72|88)' publish.log   # publish output, saved before
+grep -E 'AOTSG|IL[23][0-9]{3}|MSTEST00(02|69|72|88)' publish.log   # publish output, saved before
 out/Tests --list-tests                                # names; `--list-tests json` adds the uid for --filter-uid
 out/Tests --minimum-expected-tests 14                 # 9: fewer ran; 8: none matched the filter
 rg --no-ignore -n ' Name = "|AreAttributesComplete|DynamicDataSources =' obj/Release/net11.0/osx-arm64/generated -g '*Registry.g.cs'
@@ -64,12 +64,17 @@ Published and run on 2026-12-22 (MSTest 4.5.3, SDK 11.0.101, osx-arm64):
 | Shape | Generated code | In the AOT run |
 | --- | --- | --- |
 | `[DataRow]` with either name | attribute built in, `AreAttributesComplete = true` | passes |
-| `[DynamicData]` from a `public` or `internal` static property, field or parameterless method | direct accessor | passes |
-| `[DynamicData]` from a `private` source | `DynamicDataSources = Array.Empty<…>()`: reflection | passed here, not guaranteed |
+| `[DynamicData]` from a `public` static property, field or parameterless method, or an `internal` one of the same assembly | direct accessor | passes |
+| `[DynamicData]` from a `private` source; by the generator's source also an `internal` one of another assembly, `InternalsVisibleTo` or not | `DynamicDataSources = Array.Empty<…>()`: reflection | passed here, not guaranteed |
 | `file` or `private` data attribute | `AreAttributesComplete = false`: reflection | passed here, not guaranteed |
 | `file` or `private` test class | skipped, `AOTSG0003` as a warning | **missing, exit code 0** |
+| `static` test class, for example one with only assembly fixtures | skipped, `AOTSG0001` as a warning | **its `[AssemblyInitialize]` never runs, exit code 0** |
+| generic test class | skipped, `AOTSG0002` as a warning | **missing, exit code 0** |
+| class that only inherits `[TestClass]` | skipped, `MSTEST0069` as a warning | **missing, exit code 0** |
 
-Treat `AOTSG0003` as an error (`<WarningsAsErrors>$(WarningsAsErrors);AOTSG0003</WarningsAsErrors>`).
+Make these errors: `<WarningsAsErrors>$(WarningsAsErrors);AOTSG0001;AOTSG0002;AOTSG0003;AOTSG0004;AOTSG0005;MSTEST0069</WarningsAsErrors>`.
+`MSTEST0016` asks for the `static` that `AOTSG0001` rejects: with source generation keep
+the fixture class an instance class and suppress `MSTEST0016` on it.
 `IsDescriptorSupported = false` is normal for `[DynamicData]`, async tests, custom
 data attributes and derived `[TestMethod]`s.
 

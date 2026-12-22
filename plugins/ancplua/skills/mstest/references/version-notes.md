@@ -75,7 +75,7 @@ What 4.5.3 tests can already stop using:
 | `StringAssert`, `CollectionAssert` | `Assert.*` (upstream [migration table](https://github.com/microsoft/testfx/blob/main/docs/decisions/legacy-assertion-removal.md)) |
 | .NET 8 and .NET 9 targets | `net10.0` or `net11.0` |
 | `mstest:orderTestsByNameInClass` | `mstest:execution:orderTestsByNameInClass` |
-| `--no-ansi`, `--no-progress` on the test application | `--ansi off`, `--progress off` |
+| `--no-ansi`, `--no-progress` on the test application; `dotnet test` keeps its own | `--ansi off`, `--progress off` |
 | `%p` in HangDump file names | `{pid}` |
 
 New there: a trailing `CancellationToken` parameter that MSTest fills in,
