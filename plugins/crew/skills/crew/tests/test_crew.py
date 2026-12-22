@@ -15,7 +15,9 @@ import io
 import json
 import os
 import pwd
+import shlex
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -917,6 +919,39 @@ class DocsReviewPure(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 crew.parse_docs_review_verdict(bad)
 
+    def test_an_approval_counts_only_for_the_text_the_reviewer_read(self):
+        outcome = crew.docs_review_outcome
+        self.assertEqual(outcome(True, [], False), (0, "APPROVED"))
+        self.assertEqual(outcome(True, ["README.md"], False)[0], 4)
+        self.assertEqual(outcome(True, ["README.md"], True)[0], 4)  # nothing to escalate: the reviewer asked for nothing
+        self.assertNotIn("APPROVED", outcome(True, ["README.md"], False)[1])
+        for changed_since in ([], ["README.md"]):
+            self.assertEqual(outcome(False, changed_since, False)[0], 1)
+            self.assertEqual(outcome(False, changed_since, True)[0], 3)
+
+    def test_a_crash_is_no_request_for_changes(self):
+        out = io.StringIO()
+        with mock.patch.object(crew, "review_docs", side_effect=KeyError("lost")), contextlib.redirect_stdout(out):
+            self.assertEqual(crew.main(["docs-review", "--json"]), 2)
+        self.assertIn("lost", json.loads(out.getvalue())["error"])
+
+    def test_paths_in_the_snapshot_become_paths_of_the_repository(self):
+        tree, repo = Path("/tmp/crew-docs-review-1-x/snapshot/nami"), Path("/src/nami")
+        verdict = {"summary": f"`git -C {tree} log` agrees", "approved": True, "usage": None,
+                   "findings": [{"file": f"{tree}/docs/a b.md", "issue": f"see {tree}/x.py:3 and docs/b.md"}]}
+        self.assertEqual(crew.with_repository_paths(verdict, tree, repo), {
+            "summary": "`git -C /src/nami log` agrees", "approved": True, "usage": None,
+            "findings": [{"file": "docs/a b.md", "issue": "see x.py:3 and docs/b.md"}]})
+
+    def test_the_prompt_sends_the_reviewer_to_the_snapshot(self):
+        prompt = crew.docs_review_prompt(Path("/tmp/s/nami"), ["docs/a.md"], [".idea/", "artifacts/"], "+new", 1, 4)
+        self.assertIn("- /tmp/s/nami/docs/a.md\n", prompt)
+        self.assertIn("full codebase in /tmp/s/nami (", prompt)
+        self.assertIn("read the copy, not the folder it was taken from", prompt)
+        self.assertIn("Ignored, but there in the project: .idea/, artifacts/. Of any other path", prompt)
+        # doc-reads of the dotfiles tells a review's transcript by how its prompt starts.
+        self.assertTrue(prompt.startswith("You are performing a strict, read-only documentation review"))
+
     def test_readonly_hook_cli_emits_allow_or_deny_json(self):
         allow = subprocess.run([sys.executable, "-B", str(CREW), "_readonly-hook"],
                                input=json.dumps({"toolCall": {"name": "read_file", "args": {}}}),
@@ -1097,8 +1132,30 @@ else:
 """
 
 
+class Waiting:
+    """What a test that starts processes waits for."""
+    def wait(self, test, what, seconds=30):
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            if test():
+                return
+            time.sleep(0.2)
+        self.fail(f"timed out waiting for {what}")
+
+    def gone(self, pid):
+        """Whether pid ended within a few seconds (a killed child may wait a moment for its parent to reap it)."""
+        end = time.monotonic() + 5
+        while time.monotonic() < end:
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                return True
+            time.sleep(0.1)
+        return False
+
+
 @unittest.skipUnless(shutil.which("tmux") and Path("/bin/zsh").exists(), "needs tmux and /bin/zsh")
-class OnTmux(unittest.TestCase):
+class OnTmux(Waiting, unittest.TestCase):
     """crew worker, ls, peek and stop on a private tmux server, as a coordinator runs them; each test has its own
     server and HOME, so one failure leaves the others to run."""
     LIST = "11111111-2222-4333-8444-555555555555"
@@ -1182,14 +1239,6 @@ class OnTmux(unittest.TestCase):
     def listing(self):
         return json.loads(self.crew("ls", "--json"))
 
-    def wait(self, test, what, seconds=30):
-        end = time.monotonic() + seconds
-        while time.monotonic() < end:
-            if test():
-                return
-            time.sleep(0.2)
-        self.fail(f"timed out waiting for {what}")
-
     def calls(self, name):
         path = self.home / "calls" / name
         return path.read_text() if path.exists() else ""
@@ -1200,17 +1249,6 @@ class OnTmux(unittest.TestCase):
         pid = int(self.calls(name))
         self.addCleanup(subprocess.run, ["kill", "-9", str(pid)], capture_output=True)
         return pid
-
-    def gone(self, pid):
-        """Whether pid ended within a few seconds (a killed child may wait a moment for its parent to reap it)."""
-        end = time.monotonic() + 5
-        while time.monotonic() < end:
-            try:
-                os.kill(pid, 0)
-            except ProcessLookupError:
-                return True
-            time.sleep(0.1)
-        return False
 
     def running(self, pid):
         try:
@@ -1771,7 +1809,7 @@ class OnTmux(unittest.TestCase):
 
 
 FAKE_DOCS_REVIEW_AGY = """
-import json, os, pathlib, sys, uuid
+import json, os, pathlib, subprocess, sys, time, uuid
 home = pathlib.Path(os.environ["HOME"])
 args = sys.argv[1:]
 (home / "calls").mkdir(exist_ok=True)
@@ -1783,8 +1821,13 @@ cid = str(uuid.uuid4())
 guard = pathlib.Path.cwd()
 hooks_text = (guard / ".agents" / "hooks.json").read_text() if (guard / ".agents" / "hooks.json").is_file() else ""
 repo = pathlib.Path(args[args.index("--add-dir") + 1])
+if (home / "author.sh").is_file():
+    subprocess.run(["sh", "-e", str(home / "author.sh")], check=True, stdout=subprocess.DEVNULL)
+seen = {str(p.relative_to(repo)): p.read_text() for p in sorted(repo.rglob("*"))
+        if p.is_file() and ".git" not in p.relative_to(repo).parts}
 (home / "calls" / f"review-{cid}.json").write_text(json.dumps({
     "args": args, "cwd": str(guard), "hooks_present": bool(hooks_text), "hooks": hooks_text,
+    "pid": os.getpid(), "folder": str(repo), "seen": seen,
 }))
 (home / ".gemini" / "antigravity-cli" / "brain" / cid).mkdir(parents=True, exist_ok=True)
 (home / "roster").mkdir(exist_ok=True)
@@ -1799,8 +1842,11 @@ elif mode == "reject":
     verdict = {
         "approved": False,
         "summary": "Found stale flag.",
-        "findings": [{"severity": "major", "file": "README.md", "line": "1", "issue": "stale", "fix": "update"}],
+        "findings": [{"severity": "major", "file": f"{repo}/README.md", "line": "1",
+                      "issue": f"stale, see {repo}/app.py", "fix": f"run it in {repo}"}],
     }
+elif mode == "hang":
+    time.sleep(60)
 elif mode == "error":
     print(json.dumps({"status": "ERROR", "conversation_id": cid, "error": "quota"}))
     sys.exit(1)
@@ -1815,8 +1861,268 @@ print(json.dumps({
 """
 
 
+def dates_and_contents(folder):
+    """Every entry below folder with its date, and a file's content: a lock taken and dropped again shows in the date of
+    its folder. Git's objects count without their dates, which Git renews when a clone that borrows one would write it."""
+    return {str(p.relative_to(folder)): (None if "objects" in p.parts else p.lstat().st_mtime_ns,
+                                         p.read_bytes() if p.is_file() else None)
+            for p in [folder, *folder.rglob("*")]}
+
+
 @unittest.skipUnless(shutil.which("git"), "needs git")
-class DocsReviewIntegration(unittest.TestCase):
+class Snapshot(unittest.TestCase):
+    """crew.take_snapshot: what `crew docs-review` lets its reviewer read."""
+
+    def setUp(self):
+        self.home = Path(tempfile.mkdtemp(prefix="crew-snapshot-")).resolve()
+        self.addCleanup(shutil.rmtree, self.home, True)
+        self.repo, self.tree = self.home / "project", self.home / "snapshot" / "project"
+
+    def git(self, folder, *args):
+        identity = ("-c", "user.name=t", "-c", "user.email=t@e", "-c", "protocol.file.allow=always")
+        done = subprocess.run(["git", "-C", str(folder), *identity, *args], capture_output=True, text=True,
+                              env={"HOME": str(self.home), "PATH": os.environ["PATH"]})
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return done.stdout
+
+    def write(self, folder, files):
+        for name, text in files.items():
+            (folder / name).parent.mkdir(parents=True, exist_ok=True)
+            (folder / name).write_text(text)
+
+    def commit(self, repo, files, message="one", init=("-b", "main")):
+        """A commit with files (path -> text) in repo, which is made when it isn't there."""
+        if not repo.exists():
+            subprocess.run(["git", "init", "-q", *init, str(repo)], check=True)
+        self.write(repo, files)
+        self.git(repo, "add", "-A")
+        self.git(repo, "commit", "-qm", message)
+
+    def files(self, folder):
+        """Path -> (mode, text or link) of every file below folder outside Git's own."""
+        return {str(p.relative_to(folder)): (p.lstat().st_mode, os.readlink(p) if p.is_symlink() else p.read_text())
+                for p in folder.rglob("*") if (p.is_symlink() or p.is_file()) and ".git" not in p.parts}
+
+    def snapshot(self, repo, *more):
+        """A snapshot of repo, in which Git says what it says in repo, and which left repo alone."""
+        tree = self.home / "snapshot" / repo.name
+        before = dates_and_contents(repo)
+        crew.take_snapshot(repo, tree)
+        self.assertEqual(dates_and_contents(repo), before)
+        for command in ("status --porcelain=v1 --branch -uall", "diff", "diff --cached", "ls-files --stage",
+                        "log --all --format=%H%d", "for-each-ref", *more):
+            with self.subTest(repo=repo.name, command=command):
+                self.assertEqual(self.git(tree, *command.split()), self.git(repo, *command.split()))
+        return tree
+
+    def in_the_middle_of_work(self, repo):
+        """Every kind of uncommitted change at once: staged, not staged, both, new, renamed, deleted, ignored."""
+        self.write(repo, {"changed.md": "2\n", "staged.md": "2\n", "both.md": "2\n", "added.md": "1\n",
+                          "docs/\u00fcber uns.md": "2\n", "new/deep/untracked.md": "1\n", "build/out.txt": "1\n"})
+        self.git(repo, "mv", "old.md", "renamed.md")
+        self.git(repo, "add", "staged.md", "both.md", "added.md")
+        self.write(repo, {"both.md": "3\n"})
+        (repo / "deleted.md").unlink()
+        (repo / "run.sh").chmod(0o755)
+
+    def test_the_reviewer_sees_what_git_and_the_folder_show_the_author(self):
+        self.commit(self.repo, {"changed.md": "1\n", "staged.md": "1\n", "both.md": "1\n", "old.md": "a longer text\n",
+                                "deleted.md": "1\n", "docs/\u00fcber uns.md": "1\n", "run.sh": "true\n",
+                                ".gitignore": "build/\n"})
+        (self.repo / "link.md").symlink_to("changed.md")
+        self.commit(self.repo, {"later.md": "1\n"}, "two")
+        self.git(self.repo, "tag", "v1", "HEAD~1")
+        # origin/main is not main here.
+        self.git(self.repo, "remote", "add", "origin", "https://example.invalid/project")
+        self.git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD~1")
+        self.git(self.repo, "branch", "-q", "--set-upstream-to", "origin/main")
+        # A linked worktree has a HEAD and an index of its own; a shallow clone ends where its parent is missing.
+        self.git(self.repo, "worktree", "add", "-q", "-b", "side", "../linked")
+        self.git(self.repo, "worktree", "add", "-q", "--detach", "../detached")
+        self.git(self.home, "clone", "-q", "--depth", "1", f"file://{self.repo}", "shallow")
+        self.git(self.home / "shallow", "worktree", "add", "-q", "-b", "side", "../shallow-linked")
+        for name in ("project", "linked", "detached", "shallow", "shallow-linked"):
+            repo = self.home / name
+            self.in_the_middle_of_work(repo)
+            tree = self.snapshot(repo, *(() if "shallow" in name else ("diff origin/main...HEAD", "show v1")))
+            self.assertEqual(self.files(tree), {k: v for k, v in self.files(repo).items() if k != "build/out.txt"})
+
+    def test_settings_decide_what_counts_as_a_change(self):
+        # Without these settings Git would call files changed that nobody touched.
+        def line_ends(repo):
+            (repo / "README.md").unlink()
+            self.git(repo, "checkout", "-q", "README.md")
+            self.assertEqual((repo / "README.md").read_bytes(), b"1\r\n")
+
+        def mode(repo):
+            (repo / "README.md").chmod(0o755)
+
+        def attributes(repo):
+            self.write(repo, {".git/info/attributes": "*.md eol=crlf\n"})
+            line_ends(repo)
+
+        def ignored(repo):
+            self.write(repo, {".git/info/exclude": "private/\n", "private/notes.md": "1\n"})
+
+        for name, settings, change in (
+            ("autocrlf", ["config core.autocrlf true"], line_ends),
+            ("worktree-config", ["config extensions.worktreeConfig true", "config --worktree core.autocrlf true"], line_ends),
+            ("filemode", ["config core.fileMode false"], mode),
+            ("attributes", [], attributes),
+            ("exclude", [], ignored),
+            ("split-index", ["update-index --split-index"], lambda repo: None),
+            ("sparse", ["sparse-checkout set --cone --sparse-index docs"], lambda repo: None),
+        ):
+            repo = self.home / name
+            self.commit(repo, {"README.md": "1\n", "docs/guide.md": "1\n", "src/app.py": "1\n"})
+            for command in settings:
+                self.git(repo, *command.split())
+            change(repo)
+            self.assertEqual(self.git(repo, "status", "--porcelain"), "", name)
+            self.snapshot(repo)
+
+    def test_the_settings_are_those_of_the_start(self):
+        # The author pushes the branch while the review runs, which writes its upstream into the settings.
+        self.commit(self.repo, {"README.md": "1\n"})
+        self.git(self.repo, "remote", "add", "origin", "https://example.invalid/project")
+        self.git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+        crew.take_snapshot(self.repo, self.tree)
+        before = crew.workspace_fingerprint(self.tree)
+        self.git(self.repo, "branch", "-q", "--set-upstream-to", "origin/main")
+        self.assertEqual(crew.workspace_fingerprint(self.tree), before)
+
+    def test_a_repository_of_another_object_format(self):
+        self.commit(self.repo, {"README.md": "1\n"}, init=("-b", "main", "--object-format=sha256"))
+        self.snapshot(self.repo)
+
+    def test_repositories_inside_the_repository_come_along(self):
+        self.commit(self.home / "library", {"lib.md": "1\n"})
+        self.commit(self.repo, {"README.md": "1\n"})
+        self.git(self.repo, "submodule", "--quiet", "add", str(self.home / "library"), "modules/library")
+        self.git(self.repo, "commit", "-qm", "submodule")
+        self.write(self.repo, {"modules/library/lib.md": "2\n"})
+        self.commit(self.repo / "checkout", {"nested.md": "1\n"})
+        tree = self.snapshot(self.repo)
+        self.assertEqual(self.files(tree), self.files(self.repo))
+        for name, text in (("modules/library/lib.md", "+2"), ("checkout/nested.md", "+1")):
+            self.assertIn(f"+++ b/{name}\n{text}", crew.docs_diff(tree, [name], None))
+        # Where a submodule was never fetched, its folder is empty and nothing is missing.
+        self.git(self.repo, "submodule", "--quiet", "deinit", "--force", "--all")
+        shutil.rmtree(tree)
+        self.snapshot(self.repo)
+
+    def test_a_folder_that_became_a_file_or_a_link(self):
+        self.write(self.home / "outside", {"a.md": "outside\n"})
+        for name, link in (("file", None), ("inside", "other"), ("relative", "../outside"), ("absolute", self.home / "outside")):
+            repo = self.home / name
+            self.commit(repo, {"docs/a.md": "1\n", "other/a.md": "2\n"})
+            shutil.rmtree(repo / "docs")
+            (repo / "docs").symlink_to(link) if link else (repo / "docs").write_text("a file now\n")
+            tree = self.snapshot(repo)
+            self.assertEqual(crew.changed_doc_files(repo, tree, None), [], name)  # to Git, docs/a.md is deleted
+        self.assertEqual((self.home / "outside" / "a.md").read_text(), "outside\n")
+
+    def test_documents_that_stay_behind_are_brought(self):
+        # What is no file in the snapshot: a document Git ignores, and links to one and out of the repository.
+        self.commit(self.repo, {".gitignore": "notes/\n"})
+        self.write(self.home, {"shared.md": "shared\n"})
+        self.write(self.repo, {"notes/plan.md": "plan\n", "notes/other.md": "other\n", "AGENTS.md": "agents\n"})
+        for name, target in {"CLAUDE.md": "../shared.md", "README.md": "notes/plan.md", "BROKEN.md": "nowhere.md",
+                             "GEMINI.md": "AGENTS.md", "SECURITY.md": self.home / "shared.md"}.items():
+            (self.repo / name).symlink_to(target)
+        crew.take_snapshot(self.repo, self.tree)
+        names = ["AGENTS.md", "CLAUDE.md", "GEMINI.md", "README.md", "SECURITY.md"]
+        self.assertEqual(crew.changed_doc_files(self.repo, self.tree, None), names)
+        crew.bring_documents(self.repo, self.tree, [*names, "notes/plan.md"])
+        self.assertEqual({k: v[1] for k, v in self.files(self.tree).items()},
+                         {".gitignore": "notes/\n", "AGENTS.md": "agents\n", "CLAUDE.md": "shared\n",
+                          "README.md": "plan\n", "notes/plan.md": "plan\n", "SECURITY.md": "shared\n",
+                          "GEMINI.md": "AGENTS.md", "BROKEN.md": "nowhere.md"})
+        self.assertEqual((self.home / "shared.md").read_text(), "shared\n")
+        with self.assertRaises(FileNotFoundError):
+            crew.bring_documents(self.repo, self.tree, ["GONE.md"])
+
+    @unittest.skipUnless(os.getuid(), "root reads every file")
+    def test_only_a_document_that_cannot_be_read_stops_a_snapshot(self):
+        self.commit(self.repo, {"README.md": "1\n", "secret.key": "1\n"})
+        (self.repo / "secret.key").chmod(0)
+        crew.take_snapshot(self.repo, self.tree)
+        self.assertEqual(sorted(self.files(self.tree)), ["README.md"])
+        self.write(self.repo, {"NEW.md": "1\n"})
+        (self.repo / "NEW.md").chmod(0)
+        shutil.rmtree(self.tree)
+        with self.assertRaisesRegex(PermissionError, "NEW.md"):
+            crew.take_snapshot(self.repo, self.tree)
+
+    def test_what_is_no_file_any_more_is_left_out(self):
+        self.commit(self.repo, {"README.md": "1\n", "pipe": "1\n"})
+        (self.repo / "pipe").unlink()
+        os.mkfifo(self.repo / "pipe")
+        crew.take_snapshot(self.repo, self.tree)
+        self.assertEqual(sorted(self.files(self.tree)), ["README.md"])
+
+    def test_a_repository_without_a_commit(self):
+        self.repo.mkdir()
+        self.git(self.repo, "init", "-q")
+        self.write(self.repo, {"README.md": "1\n"})
+        crew.take_snapshot(self.repo, self.tree)
+        self.assertEqual(crew.changed_doc_files(self.repo, self.tree, None), ["README.md"])
+        self.assertIn("+1", crew.docs_diff(self.tree, ["README.md"], None))
+
+    def test_a_folder_outside_git(self):
+        self.write(self.repo, {"README.md": "1\n", "src/app.py": "1\n"})
+        (self.repo / "link.md").symlink_to("README.md")
+        crew.take_snapshot(self.repo, self.tree)
+        self.assertEqual(self.files(self.tree), self.files(self.repo))
+
+    def test_a_worktree_in_a_folder_outside_git_gets_a_git_of_its_own(self):
+        # Its .git file leads into the repository, whose index a `git status` in a plain copy would write.
+        self.commit(self.repo / "main", {"README.md": "1\n"})
+        self.git(self.repo / "main", "worktree", "add", "-q", "../linked")
+        crew.take_snapshot(self.repo, self.tree)
+        before = dates_and_contents(self.repo)
+        self.assertEqual(self.git(self.tree / "linked", "status", "--porcelain"), "")
+        self.assertEqual(dates_and_contents(self.repo), before)
+
+    def test_a_temporary_folder_inside_the_folder(self):
+        self.tree = self.repo / "tmp" / "crew-docs-review-1-abc" / "snapshot" / "project"
+        for init in (False, True):
+            with self.subTest(git=init):
+                self.write(self.repo, {"README.md": "1\n"})
+                if init:
+                    self.git(self.repo, "init", "-q")
+                crew.take_snapshot(self.repo, self.tree)
+                self.assertEqual(sorted(self.files(self.tree)), ["README.md"])
+                shutil.rmtree(self.repo)
+
+    def test_a_snapshot_has_a_limit(self):
+        self.commit(self.repo, {"README.md": "x" * 400})
+        for name in ("a", "b"):
+            self.commit(self.repo / name, {"README.md": "x" * 400})
+        self.assertEqual(crew.take_snapshot(self.repo, self.tree, room=1200), 0)
+        shutil.rmtree(self.tree)
+        with self.assertRaisesRegex(RuntimeError, "smaller --dir"):
+            crew.take_snapshot(self.repo, self.tree, room=1199)
+
+    def test_what_a_reviewer_writes_shows(self):
+        self.commit(self.repo, {"README.md": "1\n", ".gitignore": "build/\n"})
+        for script, shows in (("touch README.md; git status; git diff; git log", False),
+                              # What a hook of another tool does before each command: it notes the state in .git.
+                              ("git update-ref --create-reflog -m 'ls -la' NOTE_A HEAD", False),
+                              ("echo 2 > README.md", True), ("mkdir build; echo 1 > build/ignored.txt", True),
+                              ("mkdir empty", True), ("chmod +x README.md", True), ("ln -s README.md link", True),
+                              ("rm README.md", True), ("git rm -q --cached README.md", True),
+                              ("git -c user.name=t -c user.email=t@e commit -q --allow-empty -m more", True)):
+            with self.subTest(script=script):
+                crew.take_snapshot(self.repo, self.tree)
+                before = crew.workspace_fingerprint(self.tree)
+                subprocess.run(["sh", "-ec", script], cwd=self.tree, check=True, stdout=subprocess.DEVNULL)
+                self.assertEqual(crew.workspace_fingerprint(self.tree) != before, shows)
+            shutil.rmtree(self.tree)
+
+
+@unittest.skipUnless(shutil.which("git"), "needs git")
+class DocsReviewIntegration(Waiting, unittest.TestCase):
     def setUp(self):
         self.home = Path(tempfile.mkdtemp(prefix="crew-docrev-")).resolve()
         self.addCleanup(shutil.rmtree, self.home, True)
@@ -1837,12 +2143,23 @@ class DocsReviewIntegration(unittest.TestCase):
         subprocess.run(["git", "-C", str(self.repo), "commit", "-q", "-m", "init"], check=True, env=git_env)
         self.git_env = git_env
         git_dir = str(Path(shutil.which("git")).parent)
+        self.tmp = self.home / "tmp"
+        self.tmp.mkdir()
         self.env = {"HOME": str(self.home), "PATH": f"{bin_dir}:{git_dir}:/usr/bin:/bin", "USER": "tester",
-                    "LANG": "C.UTF-8", "TMPDIR": tempfile.gettempdir()}
+                    "LANG": "C.UTF-8", "TMPDIR": str(self.tmp)}
 
     def run_review(self, *args):
         return subprocess.run([sys.executable, "-B", str(CREW), "docs-review", "--dir", str(self.repo), *args],
                               capture_output=True, text=True, env=self.env, timeout=60)
+
+    def author(self, script):
+        """What the author does in the repository while the review runs, after its snapshot and before its verdict."""
+        (self.home / "author.sh").write_text(f"cd {shlex.quote(str(self.repo))}\n{script}\n")
+
+    def reviews(self):
+        """What the fake agy saw in each review, the latest last."""
+        calls = sorted((self.home / "calls").glob("review-*.json"), key=lambda p: p.stat().st_mtime_ns)
+        return [json.loads(p.read_text()) for p in calls]
 
     def test_skips_when_no_doc_files_changed(self):
         (self.repo / "app.py").write_text("print('changed')\n")
@@ -1854,6 +2171,10 @@ class DocsReviewIntegration(unittest.TestCase):
 
     def test_approved_review_uses_guard_hooks_and_cleans_up(self):
         (self.repo / "README.md").write_text("# Demo\n\nUpdated docs.\n")
+        (self.repo / ".git" / "info").mkdir(exist_ok=True)
+        (self.repo / ".git" / "info" / "exclude").write_text("build/\n")
+        (self.repo / "build").mkdir()
+        (self.repo / "build" / "out.txt").write_text("1\n")
         done = self.run_review("--json")
         self.assertEqual(done.returncode, 0, done.stderr)
         data = json.loads(done.stdout)
@@ -1867,6 +2188,7 @@ class DocsReviewIntegration(unittest.TestCase):
         self.assertIn("--no-server", call_data["args"])
         self.assertIn("--disable-slash-commands", call_data["args"])
         self.assertIn("--json-schema", call_data["args"])
+        self.assertIn("Ignored, but there in the project: build/. ", call_data["args"][-1])
         # Disposable guard folder, conversation, brain folder, and agent-mail entry are all cleaned up.
         self.assertFalse(Path(call_data["cwd"]).exists())
         self.assertEqual((self.home / "calls" / "agy-clean.txt").read_text(), f"conversations clean --yes {cid}\n")
@@ -1894,6 +2216,95 @@ class DocsReviewIntegration(unittest.TestCase):
         data = json.loads(done.stdout)
         self.assertFalse(data["approved"])
         self.assertTrue(data["mutated"])
+        self.assertFalse((self.repo / "MUTATED.txt").exists())
+
+    def test_the_author_goes_on_working_while_the_review_runs(self):
+        (self.repo / "README.md").write_text("# Demo\n\nReviewed.\n")
+        self.author("echo 'print(2)' > app.py; echo new > other.md; touch README.md\n"
+                    "git add -A; git -c user.name=t -c user.email=t@e commit -qm 'all of it'")
+        done = self.run_review("--json")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        data = json.loads(done.stdout)
+        self.assertTrue(data["approved"])
+        self.assertEqual((data["files"], data["changed_since"]), (["README.md"], []))
+        # The reviewer read the tree of the start, not the author's next one.
+        self.assertEqual(self.reviews()[-1]["seen"], {"README.md": "# Demo\n\nReviewed.\n", "app.py": "print('hi')\n"})
+
+    def test_an_approval_does_not_cover_a_document_that_changed_since(self):
+        for change in ("echo more >> README.md", "rm README.md"):
+            with self.subTest(change=change):
+                (self.repo / "README.md").write_text("# Demo\n\nReviewed.\n")
+                (self.repo / "GUIDE.md").write_text("# Guide\n")
+                self.author(change)
+                done = self.run_review("--json")
+                self.assertEqual(done.returncode, 4, done.stdout + done.stderr)
+                data = json.loads(done.stdout)
+                self.assertFalse(data["approved"])
+                self.assertEqual((data["files"], data["changed_since"]), (["GUIDE.md", "README.md"], ["README.md"]))
+        (self.repo / "README.md").write_text("# Demo\n\nReviewed.\n")
+        text = self.run_review()
+        self.assertEqual(text.returncode, 4, text.stdout + text.stderr)
+        self.assertNotIn("[APPROVED]", text.stdout)
+        self.assertRegex(text.stdout, r"(?m)^Changed since the review began.*: README\.md$")
+
+    def test_a_document_behind_a_link_out_of_the_repository(self):
+        (self.home / "shared.md").write_text("# Shared\n")
+        (self.repo / "CLAUDE.md").symlink_to("../shared.md")
+        self.author("echo more >> ../shared.md")
+        done = self.run_review("--json")
+        self.assertEqual(done.returncode, 4, done.stdout + done.stderr)
+        data = json.loads(done.stdout)
+        self.assertEqual((data["files"], data["changed_since"]), (["CLAUDE.md"], ["CLAUDE.md"]))
+        self.assertEqual(self.reviews()[-1]["seen"]["CLAUDE.md"], "# Shared\n")
+
+    def test_findings_stand_also_when_their_document_changed_since(self):
+        (self.home / "mode.txt").write_text("reject")
+        (self.repo / "README.md").write_text("# Demo\n\nStale flag.\n")
+        self.author("echo fixed > README.md")
+        done = self.run_review("--json")
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        data = json.loads(done.stdout)
+        self.assertEqual((len(data["findings"]), data["changed_since"]), (1, ["README.md"]))
+
+    def test_findings_name_paths_of_the_repository(self):
+        (self.home / "mode.txt").write_text("reject")
+        (self.repo / "README.md").write_text("# Demo\n\nStale flag.\n")
+        finding = json.loads(self.run_review("--json").stdout)["findings"][0]
+        self.assertEqual((finding["file"], finding["issue"], finding["fix"]),
+                         ("README.md", "stale, see app.py", f"run it in {self.repo}"))
+        self.assertIn("1. [major] README.md:1 \u2014 stale, see app.py", self.run_review().stdout)
+
+    def test_a_review_writes_nothing_into_the_repository(self):
+        (self.repo / "README.md").write_text("# Demo\n\nChanged.\n")
+        # A file with a new date and the old text makes `git status` write the index, under its lock.
+        os.utime(self.repo / "app.py", (1, 1))
+        before = dates_and_contents(self.repo)
+        done = self.run_review("--json")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(dates_and_contents(self.repo), before)
+        self.assertEqual(list(self.tmp.iterdir()), [])
+
+    def test_a_killed_review_leaves_the_repository_alone(self):
+        (self.home / "mode.txt").write_text("hang")
+        (self.repo / "README.md").write_text("# Demo\n\nChanged.\n")
+        before = dates_and_contents(self.repo)
+        for n, (end, left) in enumerate(((signal.SIGTERM, 0), (signal.SIGKILL, 1)), 1):
+            with self.subTest(signal=end.name):
+                review = subprocess.Popen([sys.executable, "-B", str(CREW), "docs-review", "--dir", str(self.repo)],
+                                          env=self.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                self.wait(lambda: len(self.reviews()) == n, "the review to reach agy")
+                agy = self.reviews()[-1]["pid"]
+                self.addCleanup(subprocess.run, ["kill", "-9", str(agy)], capture_output=True)
+                review.send_signal(end)
+                review.wait(10)
+                self.assertEqual(dates_and_contents(self.repo), before)
+                self.assertEqual(len(list(self.tmp.iterdir())), left)
+                if end == signal.SIGTERM:  # its agy would otherwise run on for minutes, unread
+                    self.assertTrue(self.gone(agy))
+        # The next review removes what the killed one could not.
+        (self.home / "mode.txt").write_text("approve")
+        self.assertEqual(self.run_review().returncode, 0)
+        self.assertEqual(list(self.tmp.iterdir()), [])
 
     def test_error_exit_still_cleans_up_conversation(self):
         (self.home / "mode.txt").write_text("error")
@@ -1917,11 +2328,36 @@ class DocsReviewIntegration(unittest.TestCase):
         self.assertIn("Fix stale flag in README.md", prompt)
         self.assertIn("Committed + working tree change.", prompt)
 
+    def test_a_review_leaves_the_folder_of_another_running_one(self):
+        ended = subprocess.Popen(["true"])
+        ended.wait()
+        for pid in (os.getpid(), ended.pid):
+            (self.tmp / f"crew-docs-review-{pid}-abc").mkdir()
+        self.assertEqual(self.run_review().returncode, 0)
+        self.assertEqual([p.name for p in self.tmp.iterdir()], [f"crew-docs-review-{os.getpid()}-abc"])
+
+    def test_a_folder_outside_git(self):
+        shutil.rmtree(self.repo / ".git")
+        self.author("echo new > app.py")
+        self.assertEqual(self.run_review("README.md").returncode, 0)
+        self.assertEqual(self.reviews()[-1]["seen"], {"README.md": "# Demo\n\nInitial.\n", "app.py": "print('hi')\n"})
+        self.author("echo new > README.md")
+        self.assertEqual(self.run_review("README.md").returncode, 4)
+        self.assertEqual(self.run_review().returncode, 2)  # which documents changed, only Git could tell
+
+    def test_a_tree_that_cannot_be_read_is_an_error_and_no_approval(self):
+        (self.repo / "README.md").write_text("# Demo\n\nChanged.\n")
+        (self.repo / ".git" / "index").write_text("no index")
+        done = self.run_review("--json")
+        self.assertEqual(done.returncode, 2, done.stdout + done.stderr)
+        self.assertIn("index", json.loads(done.stdout)["error"])
+
     def test_preflight_errors_exit_2_without_colliding_with_changes_requested(self):
         (self.repo / "README.md").write_text("# Demo\n\nChanged.\n")
         for extra in (
             ("--base", "no-such-ref-xyz", "--json"),
             ("--prior-findings", str(self.home / "missing-prior.txt"), "--json"),
+            ("--model", "two words", "--json"),
             ("--json", "no-such-file.md"),
         ):
             with self.subTest(extra=extra):

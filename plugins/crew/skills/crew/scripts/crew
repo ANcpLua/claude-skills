@@ -3,8 +3,9 @@
 
     crew worker [--neon | --helium] [--model M] [--effort E] [--dir DIR] [--report-to @ADDR] [--shared] [--list ID] < order
     crew docs-review [--dir DIR] [--base REF] [--model M] [--effort E] [--round N] [--max-rounds N] [--timeout S] [--json] [PATH ...]
-                                 run a headless read-only Helium XHigh docs review against the codebase (exit 0
-                                 approved, 1 changes requested, 3 max-rounds escalated, 2 error/mutation)
+                                 run a headless read-only Helium XHigh docs review against a snapshot of the
+                                 codebase (exit 0 approved, 1 changes requested, 3 max-rounds escalated, 4 approved
+                                 but a reviewed file changed since, 2 error/mutation)
     crew ls [--json]             every worker: harness, model, folder, running or exited, its report; and what
                                  is left behind (dead tmux sockets, files, live agent-mail entries) with the
                                  command that removes each
@@ -31,11 +32,13 @@ import datetime as dt
 import fcntl
 import hashlib
 import io
+import itertools
 import json
 import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -63,7 +66,7 @@ SERVER = tmux_core.Server(SOCKET, "crew")
 
 # Every default crew's behaviour depends on, beside the tmux core's (DEFAULTS in tmux_core.py: the tool timeout, the
 # waits after SIGTERM and SIGKILL, the window size). Model, effort and grace shape a worker and have flags; the rest
-# keep crew from waiting forever on a tool, so they have none.
+# keep crew from waiting forever on a tool or filling the disk, so they have none.
 DEFAULTS = {
     "claude_model": "opus",
     "neon_model": "gemini-4-neon",
@@ -74,6 +77,7 @@ DEFAULTS = {
     "docs_review_effort": "xhigh",
     "docs_review_max_rounds": 4,
     "docs_review_timeout": 300,
+    "docs_review_snapshot_bytes": 2**30,  # what a snapshot of the reviewed folder may take, which outside Git could be $HOME
     "grace": 10.0,  # seconds `stop` waits after the interrupt, and again for the processes after the window ends
     "agy_clean_timeout": 120.0,  # seconds `agy conversations clean` may take
     "neon_name_wait": 60.0,  # seconds `crew worker --neon/--helium` waits for agy to name the conversation and agent-mail to list it
@@ -128,6 +132,17 @@ DOCS_REVIEW_SCHEMA = {
     "required": ["approved", "summary", "findings"],
     "additionalProperties": False,
 }
+
+# What docs-review's snapshot adds to its Git config: the repository's own settings, copied beside it, because line
+# endings, filters and file modes decide what counts as a change; and what holds for this working tree alone.
+SNAPSHOT_SETTINGS = """[include]
+\tpath = settings
+\tpath = settings.worktree
+[core]
+\tbare = false
+\tworktree = ..
+\tfsmonitor = false
+"""
 
 # A worker takes only the core's KEEP_ENV from the caller and TERM from tmux (ENTER); crew adds the mark and, for
 # Claude, CLAUDE_ENV.
@@ -708,19 +723,25 @@ def docs_review_argv(model: str, effort: str, repo: Path, guard: Path, schema: P
     ]
 
 
-def docs_review_prompt(repo: Path, files: list[str], diff_text: str, round_num: int, max_rounds: int,
+def docs_review_prompt(tree: Path, files: list[str], left_out: list[str], diff_text: str, round_num: int, max_rounds: int,
                        prior_findings: str | None = None) -> str:
-    """Prompt instructing headless Helium XHigh to review docs only against the read-only codebase."""
-    file_list = "\n".join(f"- {repo / f}" for f in files)
+    """Prompt instructing headless Helium XHigh to review docs only against the read-only snapshot in tree."""
+    file_list = "\n".join(f"- {tree / f}" for f in files)
     trimmed_diff = diff_text[:24000] + ("\n...[diff truncated; read full files directly]..." if len(diff_text) > 24000 else "")
     prior = f"\nPrevious round findings to verify resolved:\n{prior_findings.strip()}\n" if prior_findings else ""
+    ignored = ", ".join(left_out[:100]) or "nothing"
     return (
         f"You are performing a strict, read-only documentation review (round {round_num} of {max_rounds}) "
-        f"of changes in {repo}.\n\n"
+        f"of changes in {tree}.\n\n"
         "Scope and rules:\n"
         "- Review ONLY the documentation files listed below, NOT application code quality.\n"
         "- You have read-only access to the full codebase in "
-        f"{repo} (use read_file and read-only rg/git commands to verify every claim).\n"
+        f"{tree} (use read_file and read-only rg/git commands to verify every claim). It is a copy of the project as it "
+        "was when this review began, with its uncommitted changes and Git history: read the copy, not the folder it was "
+        "taken from, which its author goes on changing.\n"
+        "- The copy leaves out what Git ignores and what lies outside the project, where a link or a relative path may "
+        f"lead. That such a path is missing here is no finding. Ignored, but there in the project: {ignored}. Of any "
+        "other path `git check-ignore -v PATH` tells whether it is ignored.\n"
         "- Check every documented file path, symbol/function/type name, CLI command and flag, environment variable, "
         "version pin, config key, link, cross-doc consistency, and accidental AI-slop/leaked internal notes.\n"
         "- Do NOT attempt to edit files or run mutating commands (write tools are hard-blocked).\n"
@@ -769,6 +790,24 @@ def parse_docs_review_verdict(raw_stdout: str) -> dict:
         "duration_seconds": payload.get("duration_seconds"),
         "usage": payload.get("usage"),
     }
+
+
+def with_repository_paths(value, tree: Path, repo: Path):
+    """A verdict with the snapshot's paths as the repository's: a file by its path in it, the folder itself by its own."""
+    if isinstance(value, str):
+        return value.replace(f"{tree}/", "").replace(str(tree), str(repo))
+    if isinstance(value, list):
+        return [with_repository_paths(v, tree, repo) for v in value]
+    if isinstance(value, dict):
+        return {k: with_repository_paths(v, tree, repo) for k, v in value.items()}
+    return value
+
+
+def docs_review_outcome(approved: bool, changed_since: list[str], last_round: bool) -> tuple[int, str]:
+    """The exit code and the label of a verdict. The reviewer's approval counts only for the text it read."""
+    if approved:
+        return (4, "REVIEW AGAIN") if changed_since else (0, "APPROVED")
+    return (3, "ESCALATED (max rounds reached)") if last_round else (1, "CHANGES REQUESTED")
 
 
 def added_item(answer: str, text: str) -> str | None:
@@ -1127,66 +1166,159 @@ def cmd_worker(args) -> int:
     return 0
 
 
-def changed_doc_files(repo: Path, base: str | None) -> tuple[list[str], str]:
-    """Changed documentation files in `repo` (relative to `base` if given, plus working tree/untracked) and their diff."""
-    env = tool_env(os.environ)
-    candidates: set[str] = set()
-    if base:
-        diff_names = run(["git", "-C", str(repo), "--no-pager", "diff", "--name-only", f"{base}...HEAD"], env=env)
-        if diff_names.returncode != 0:
-            raise RuntimeError(f"git diff against {base} failed: {failure(diff_names)}")
-        candidates |= {line.strip() for line in diff_names.stdout.splitlines() if line.strip()}
-    wt_names = run(["git", "-C", str(repo), "--no-pager", "-c", "core.quotePath=false", "status", "--porcelain=v1", "-uall"], env=env)
-    if wt_names.returncode == 0:
-        for line in wt_names.stdout.splitlines():
-            if len(line) >= 4:
-                path_part = line[3:].strip()
-                if " -> " in path_part:
-                    path_part = path_part.split(" -> ", 1)[1].strip()
-                candidates.add(path_part.strip('"'))
-    files = sorted(f for f in candidates if is_doc_path(f) and (repo / f).is_file())
-    if not files:
-        return [], ""
-    parts: list[str] = []
-    if base:
-        d = run(["git", "-C", str(repo), "--no-pager", "diff", f"{base}...HEAD", "--", *files], env=env)
-        if d.stdout:
-            parts.append(d.stdout)
-    wt_d = run(["git", "-C", str(repo), "--no-pager", "diff", "HEAD", "--", *files], env=env)
-    if wt_d.stdout:
-        parts.append(wt_d.stdout)
-    # Include untracked doc files explicitly so Helium sees new docs too.
-    tracked = set(run(["git", "-C", str(repo), "--no-pager", "ls-files", "--", *files], env=env).stdout.splitlines())
-    for f in files:
-        if f not in tracked:
-            content = (repo / f).read_text(encoding="utf-8", errors="replace")
-            parts.append(f"--- /dev/null\n+++ b/{f}\n" + "\n".join("+" + ln for ln in content.splitlines()))
-    return files, "\n".join(parts)
+def git(folder: Path, *args: str) -> str:
+    """What git prints in folder, without the locks it takes on the side; RuntimeError when it fails."""
+    done = run(["git", "--no-optional-locks", "-C", str(folder), "--no-pager", *args], env=tool_env(os.environ))
+    if done.returncode:
+        raise RuntimeError(f"git {' '.join(args)} failed in {folder}: {failure(done)}")
+    return done.stdout
 
 
-def workspace_fingerprint(repo: Path) -> str:
-    """Digest of git status, staged/unstaged diffs and untracked doc/workspace files to prove read-only execution."""
-    env = tool_env(os.environ)
-    h = hashlib.sha256()
-    status = run(["git", "-C", str(repo), "--no-pager", "-c", "core.quotePath=false", "status", "--porcelain=v1", "-uall"], env=env)
-    if status.returncode == 0:
-        h.update(status.stdout.encode("utf-8", "replace"))
-        h.update(b"\0")
-        h.update(run(["git", "-C", str(repo), "--no-pager", "diff"], env=env).stdout.encode("utf-8", "replace"))
-        h.update(b"\0")
-        h.update(run(["git", "-C", str(repo), "--no-pager", "diff", "--cached"], env=env).stdout.encode("utf-8", "replace"))
-        for line in status.stdout.splitlines():
-            if line.startswith("?? "):
-                p = repo / line[3:].strip().strip('"')
-                if p.is_file():
-                    h.update(str(p).encode("utf-8"))
-                    h.update(p.read_bytes())
-    else:
-        for p in sorted(repo.rglob("*")):
-            if p.is_file() and ".git" not in p.parts:
-                st = p.stat()
-                h.update(f"{p.relative_to(repo)}:{st.st_size}:{st.st_mtime_ns}\n".encode("utf-8"))
-    return h.hexdigest()
+def borrow_git(repo: Path, clone: Path) -> None:
+    """Make the new repository at clone say what repo's Git says now: it reads repo's objects and has its own copies of
+    the refs, HEAD, the index, the settings and the ignore rules."""
+    copies = {"index": "index", "shallow": "shallow", "info/exclude": "info/exclude", "info/attributes": "info/attributes",
+              "config": "settings", "config.worktree": "settings.worktree"}
+    flags = [flag for part in ("objects", *copies) for flag in ("--git-path", part)]
+    objects, *sources = map(Path, git(repo, "rev-parse", "--path-format=absolute", *flags).splitlines())
+    (clone / "objects" / "info" / "alternates").write_text(f"{objects}\n")
+    (clone / "packed-refs").write_text(git(repo, "for-each-ref", "--format=%(objectname) %(refname)"))
+    try:
+        head = "ref: " + git(repo, "symbolic-ref", "HEAD")
+    except RuntimeError:  # detached
+        head = git(repo, "rev-parse", "HEAD")
+    (clone / "HEAD").write_text(head)
+    (clone / "info").mkdir()
+    halves = {half: half.name for half in sources[0].parent.glob("sharedindex.*")}  # what a split index refers to
+    for source, name in (dict(zip(sources, copies.values())) | halves).items():
+        with contextlib.suppress(FileNotFoundError):
+            shutil.copy(source, clone / name)
+
+
+def listed(repo: Path, tree: Path, *which: str) -> list[str]:
+    """The paths in repo that Git lists by the index and the ignore rules in its snapshot tree."""
+    return git(repo, "--git-dir", str(tree / ".git"), "--work-tree", ".", "ls-files", "-z", "--exclude-standard",
+               *which).split("\0")[:-1]
+
+
+def take_snapshot(repo: Path, tree: Path, room: int = DEFAULTS["docs_review_snapshot_bytes"]) -> int:
+    """Copy repo as it is now to tree and write nothing into repo: its Git, and the files Git tracks or would add. A
+    folder outside Git is taken for a repository without a commit. The files may take room bytes; what is left of that
+    comes back."""
+    in_git = (repo / ".git").exists() and checkout(repo) is not None
+    objects = git(repo, "rev-parse", "--show-object-format").strip() if in_git else "sha1"
+    tree.mkdir(parents=True, exist_ok=True)
+    git(tree, "init", "--quiet", "--template=", "--ref-format=files", f"--object-format={objects}")
+    with open(tree / ".git" / "config", "a") as config:
+        config.write(SNAPSHOT_SETTINGS)
+    if in_git:
+        borrow_git(repo, tree / ".git")
+    for name in listed(repo, tree, "--cached", "--others", "--deduplicate"):
+        source, target = repo / name, tree / name
+        if target.parent.resolve() != target.parent:
+            continue  # Git still lists what lay in a folder that is a link now
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if source.is_dir() and not source.is_symlink():  # a repository inside this one, or a submodule not fetched
+                target.mkdir(exist_ok=True)
+                if (source / ".git").exists():
+                    room = take_snapshot(source, target, room)
+                continue
+            room -= source.lstat().st_size
+            if room < 0:
+                raise RuntimeError(f"{repo} holds more than the {DEFAULTS['docs_review_snapshot_bytes'] >> 20} MiB a "
+                                   f"snapshot may take: have Git ignore the data, or outside Git pass a smaller --dir")
+            shutil.copy(source, target, follow_symlinks=False)
+        except (FileNotFoundError, FileExistsError, NotADirectoryError, shutil.SpecialFileError):
+            pass  # deleted, its folder is a file now, or it is no file any more
+        except PermissionError:
+            if in_git and is_doc_path(name):  # a new document would drop out of the review unseen
+                raise
+    return room
+
+
+def bring_documents(repo: Path, tree: Path, names: list[str]) -> None:
+    """Put the text of each document into the snapshot tree that is no file in it: one that Git ignores, or a link that
+    leads to an ignored file or out of the repository."""
+    for source, target in ((repo / name, tree / name) for name in names):
+        if not (target.is_file() and target.resolve().is_relative_to(tree)):
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.unlink(missing_ok=True)
+            shutil.copy(source, target)
+
+
+def changed_doc_files(repo: Path, tree: Path, base: str | None) -> list[str]:
+    """The documents in the snapshot tree that changed since base, if given, or that the working tree changes or adds. A
+    link counts when it leads to a file in repo; what lay in a folder that is a link now is deleted, as Git sees it."""
+    names = set(git(tree, "diff", "--name-only", "-z", f"{base}...HEAD").split("\0")) if base else set()
+    entries = iter(git(tree, "status", "--porcelain=v1", "-z", "-uall").split("\0"))
+    for entry in entries:
+        names.add(entry[3:])
+        if "R" in entry[:2] or "C" in entry[:2]:
+            next(entries)  # the name it had before
+    documents = {name: tree / name for name in names if is_doc_path(name)}
+    return sorted(name for name, path in documents.items() if path.parent.resolve() == path.parent
+                  and (path.is_file() or path.is_symlink() and (repo / name).is_file()))
+
+
+def docs_diff(tree: Path, files: list[str], base: str | None) -> str:
+    """What changed in files since base and in the working tree, a file Git doesn't track as all new; their text when
+    nothing changed."""
+    def text(name: str) -> str:
+        return (tree / name).read_text(encoding="utf-8", errors="replace")
+
+    parts = [git(tree, "diff", f"{base}...HEAD", "--", *files)] if base else []
+    with contextlib.suppress(RuntimeError):  # before the first commit there is no HEAD
+        parts.append(git(tree, "diff", "HEAD", "--", *files))
+    tracked = git(tree, "ls-files", "-z", "--", *files).split("\0")
+    parts += [f"--- /dev/null\n+++ b/{f}\n" + "\n".join("+" + line for line in text(f).splitlines())
+              for f in files if f not in tracked]
+    return "\n".join(filter(None, parts)) or "\n".join(f"=== {f} ===\n{text(f)}" for f in files)
+
+
+def workspace_fingerprint(tree: Path) -> str:
+    """Digest of every entry in tree by path, mode and content, and of HEAD and the index as `git status` tells them: the
+    same one before and after a review proves that the reviewer wrote nothing. The rest of .git doesn't count, because
+    hooks of other tools keep notes there."""
+    digest = hashlib.sha256()
+    if (tree / ".git").exists():
+        digest.update(git(tree, "status", "--porcelain=v2", "--branch").encode())
+    for path in sorted(tree.rglob("*")):
+        name = path.relative_to(tree)
+        if ".git" in name.parts:
+            continue
+        content = os.fsencode(os.readlink(path)) if path.is_symlink() else path.read_bytes() if path.is_file() else b""
+        digest.update(os.fsencode(f"{name}\0{path.lstat().st_mode:o}\0{len(content)}\0") + content)
+    return digest.hexdigest()
+
+
+def changed_files(repo: Path, seen: dict[str, bytes]) -> list[str]:
+    """The files of repo that no longer hold the bytes the reviewer saw."""
+    def holds(name: str) -> bytes | None:
+        try:
+            return (repo / name).read_bytes()
+        except OSError:
+            return None
+
+    return [name for name, content in seen.items() if holds(name) != content]
+
+
+@contextlib.contextmanager
+def review_folder():
+    """A temporary folder for all that a review puts on disk. It goes when the review ends, also by SIGTERM (`pkill`, a
+    stopped background task); its name carries crew's pid, so the next review removes what a killed one left."""
+    for left in Path(tempfile.gettempdir()).glob("crew-docs-review-*-*"):
+        if (pid := left.name.split("-")[3]).isdigit():
+            try:
+                os.kill(int(pid), 0)
+            except OSError:
+                shutil.rmtree(left, ignore_errors=True)
+    signal.signal(signal.SIGTERM, lambda signum, _: sys.exit(128 + signum))
+    folder = Path(tempfile.mkdtemp(prefix=f"crew-docs-review-{os.getpid()}-")).resolve()
+    try:
+        yield folder
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
 
 
 def cleanup_agy_conversation(cid: str) -> None:
@@ -1214,6 +1346,29 @@ def cmd_readonly_hook(args) -> int:
     return 0
 
 
+def ask_reviewer(args, guard: Path, tree: Path, prompt: str) -> dict:
+    """agy's verdict on prompt from a disposable conversation, which starts in guard, whose hook refuses every write,
+    and reads tree; RuntimeError or ValueError when there is none. The conversation goes either way."""
+    (guard / ".agents").mkdir(parents=True)
+    (guard / ".agents" / "hooks.json").write_text(json.dumps(docs_review_hooks(sys.executable, SELF), indent=2) + "\n")
+    schema = guard / "schema.json"
+    schema.write_text(json.dumps(DOCS_REVIEW_SCHEMA, indent=2) + "\n")
+    argv = docs_review_argv(args.model, args.effort, tree, guard, schema, args.timeout) + [f"-p={prompt}"]
+    try:
+        done = subprocess.run(argv, capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                              env=clean_env(os.environ), timeout=args.timeout + 30, cwd=str(guard))
+    except OSError as err:
+        done = subprocess.CompletedProcess(argv, 127, "", f"{argv[0]}: {err}")
+    except subprocess.TimeoutExpired:
+        done = subprocess.CompletedProcess(argv, 124, "", f"{argv[0]}: no answer in {args.timeout + 30:g} s")
+    with contextlib.suppress(json.JSONDecodeError, TypeError, AttributeError):
+        if cid := session_id(json.loads(done.stdout).get("conversation_id")):
+            cleanup_agy_conversation(cid)
+    if done.returncode != 0:
+        raise RuntimeError(f"agy exited {done.returncode}: {failure(done)}")
+    return parse_docs_review_verdict(done.stdout)
+
+
 def docs_review_error(args, message: str, *, files: list[str] | None = None, mutated: bool = False) -> int:
     """Emit a `crew docs-review` error (JSON or stderr) and return exit code 2 so it never collides with exit 1."""
     err_msg = f"crew docs-review: {message}"
@@ -1227,7 +1382,32 @@ def docs_review_error(args, message: str, *, files: list[str] | None = None, mut
     return 2
 
 
+def docs_review_skipped(args) -> int:
+    out = {
+        "approved": True, "skipped": True, "escalated": False,
+        "round": args.round, "max_rounds": args.max_rounds,
+        "reason": "no documentation files changed", "files": [], "findings": [], "summary": "No documentation changes to review.",
+    }
+    if args.json:
+        print(json.dumps(out, indent=2))
+    else:
+        print("crew docs-review: no documentation files changed; approved (skipped)")
+    return 0
+
+
 def cmd_docs_review(args) -> int:
+    """review_docs. What goes wrong there ends with exit 2: Python's own 1 would say that changes are requested."""
+    try:
+        return review_docs(args)
+    except SystemExit as err:
+        if not isinstance(err.code, str):  # a signal ended the review
+            raise
+        return docs_review_error(args, err.code.removeprefix("crew: "))
+    except Exception as err:  # noqa: BLE001 - see above
+        return docs_review_error(args, f"{type(err).__name__}: {err}")
+
+
+def review_docs(args) -> int:
     folder = Path(args.dir).expanduser().resolve()
     if not folder.is_dir():
         return docs_review_error(args, f"{folder} is no folder")
@@ -1235,128 +1415,76 @@ def cmd_docs_review(args) -> int:
         return docs_review_error(args, "agy is not on PATH")
     top = checkout(folder)
     repo = Path(top) if top else folder
-    if args.paths:
-        files: list[str] = []
-        for raw_p in args.paths:
-            candidate = (folder / raw_p).resolve() if not Path(raw_p).is_absolute() else Path(raw_p).resolve()
-            if not candidate.is_file():
-                return docs_review_error(args, f"doc path {raw_p!r} does not exist")
-            try:
-                files.append(str(candidate.relative_to(repo)))
-            except ValueError:
-                return docs_review_error(args, f"doc path {raw_p!r} is outside {repo}")
-        diff_parts: list[str] = []
-        if top:
-            env = tool_env(os.environ)
-            if args.base:
-                d = run(["git", "-C", str(repo), "--no-pager", "diff", f"{args.base}...HEAD", "--", *files], env=env)
-                if d.returncode != 0:
-                    return docs_review_error(args, f"git diff against {args.base} failed: {failure(d)}", files=files)
-                if d.stdout:
-                    diff_parts.append(d.stdout)
-            wt_d = run(["git", "-C", str(repo), "--no-pager", "diff", "HEAD", "--", *files], env=env)
-            if wt_d.stdout:
-                diff_parts.append(wt_d.stdout)
-            tracked = set(run(["git", "-C", str(repo), "--no-pager", "ls-files", "--", *files], env=env).stdout.splitlines())
-            for f in files:
-                if f not in tracked:
-                    content = (repo / f).read_text(encoding="utf-8", errors="replace")
-                    diff_parts.append(f"--- /dev/null\n+++ b/{f}\n" + "\n".join("+" + ln for ln in content.splitlines()))
-        diff_text = "\n".join(diff_parts) or "\n".join(
-            f"=== {f} ===\n{(repo / f).read_text(encoding='utf-8', errors='replace')}" for f in files
-        )
-    else:
-        if not top:
-            return docs_review_error(args, f"{folder} is not a git repository; pass explicit doc PATH arguments")
-        try:
-            files, diff_text = changed_doc_files(repo, args.base)
-        except RuntimeError as err:
-            return docs_review_error(args, str(err))
-    if not files:
-        out = {
-            "approved": True, "skipped": True, "escalated": False,
-            "round": args.round, "max_rounds": args.max_rounds,
-            "reason": "no documentation files changed", "files": [], "findings": [], "summary": "No documentation changes to review.",
-        }
-        if args.json:
-            print(json.dumps(out, indent=2))
-        else:
-            print("crew docs-review: no documentation files changed; approved (skipped)")
-        return 0
-
+    if not (top or args.paths):
+        return docs_review_error(args, f"{folder} is not a git repository; pass explicit doc PATH arguments")
+    files: list[str] = []
+    for raw_p in args.paths:
+        candidate = (folder / raw_p).resolve()
+        if not candidate.is_file():
+            return docs_review_error(args, f"doc path {raw_p!r} does not exist")
+        if not candidate.is_relative_to(repo):
+            return docs_review_error(args, f"doc path {raw_p!r} is outside {repo}")
+        files.append(str(candidate.relative_to(repo)))
     try:
         prior_findings = Path(args.prior_findings).read_text(encoding="utf-8") if args.prior_findings else None
-    except OSError as err:
+    except (OSError, ValueError) as err:
         return docs_review_error(args, f"could not read --prior-findings {args.prior_findings!r}: {err}", files=files)
-    before = workspace_fingerprint(repo)
-    guard = Path(tempfile.mkdtemp(prefix="crew-docs-review-")).resolve()
-    cid: str | None = None
-    try:
-        (guard / ".agents").mkdir(parents=True, exist_ok=True)
-        (guard / ".agents" / "hooks.json").write_text(json.dumps(docs_review_hooks(sys.executable, SELF), indent=2) + "\n")
-        schema_path = guard / "schema.json"
-        schema_path.write_text(json.dumps(DOCS_REVIEW_SCHEMA, indent=2) + "\n")
-        prompt = docs_review_prompt(repo, files, diff_text, args.round, args.max_rounds, prior_findings=prior_findings)
-        argv = docs_review_argv(args.model, args.effort, repo, guard, schema_path, args.timeout) + [f"-p={prompt}"]
-        try:
-            done = subprocess.run(argv, capture_output=True, text=True, stdin=subprocess.DEVNULL,
-                                  env=clean_env(os.environ), timeout=args.timeout + 30, cwd=str(guard))
-        except OSError as err:
-            done = subprocess.CompletedProcess(argv, 127, "", f"{argv[0]}: {err}")
-        except subprocess.TimeoutExpired:
-            done = subprocess.CompletedProcess(argv, 124, "", f"{argv[0]}: no answer in {args.timeout + 30:g} s")
-        with contextlib.suppress(json.JSONDecodeError, TypeError, AttributeError):
-            maybe = json.loads(done.stdout)
-            if isinstance(maybe, dict):
-                cid = session_id(maybe.get("conversation_id"))
-        if done.returncode != 0:
-            return docs_review_error(args, f"agy exited {done.returncode}: {failure(done)}", files=files)
-        try:
-            verdict = parse_docs_review_verdict(done.stdout)
-        except ValueError as err:
-            return docs_review_error(args, str(err), files=files)
-        cid = verdict.get("conversation_id") or cid
-    finally:
-        if cid:
-            cleanup_agy_conversation(cid)
-        shutil.rmtree(guard, ignore_errors=True)
 
-    after = workspace_fingerprint(repo)
-    if after != before:
-        return docs_review_error(args, f"workspace {repo} was modified during read-only review; refusing verdict",
-                                 files=files, mutated=True)
+    with review_folder() as work:
+        # The reviewer reads a copy, so that the author can go on working; what it is told comes from the copy too.
+        tree = work / "snapshot" / repo.name
+        try:
+            base = git(repo, "rev-parse", "--verify", f"{args.base}^{{commit}}").strip() if top and args.base else None
+            take_snapshot(repo, tree)
+            files = files or changed_doc_files(repo, tree, base)
+            if not files:
+                return docs_review_skipped(args)
+            bring_documents(repo, tree, files)
+            seen = {f: (tree / f).read_bytes() for f in files}
+            prompt = docs_review_prompt(tree, files, listed(repo, tree, "--others", "--ignored", "--directory"),
+                                        docs_diff(tree, files, base), args.round, args.max_rounds, prior_findings)
+            before = workspace_fingerprint(tree)
+            verdict = with_repository_paths(ask_reviewer(args, work / "crew-docs-review", tree, prompt), tree, repo)
+            mutated = workspace_fingerprint(tree) != before
+        except (OSError, RuntimeError, ValueError) as err:
+            return docs_review_error(args, with_repository_paths(str(err), tree, repo), files=files)
+    if mutated:
+        return docs_review_error(args, f"the reviewer wrote into its snapshot of {repo}, which it must only read; "
+                                       f"refusing verdict", files=files, mutated=True)
 
-    approved = bool(verdict["approved"])
-    escalated = (not approved) and (args.round >= args.max_rounds)
+    changed_since = changed_files(repo, seen)
+    code, label = docs_review_outcome(verdict["approved"], changed_since, args.round >= args.max_rounds)
     report = {
-        "approved": approved,
+        "approved": code == 0,
         "skipped": False,
-        "escalated": escalated,
+        "escalated": code == 3,
         "round": args.round,
         "max_rounds": args.max_rounds,
         "model": args.model,
         "effort": args.effort,
         "files": files,
+        "changed_since": changed_since,
         "summary": verdict["summary"],
         "findings": verdict["findings"],
-        "conversation_id": cid,
+        "conversation_id": verdict["conversation_id"],
         "duration_seconds": verdict.get("duration_seconds"),
     }
     if args.json:
         print(json.dumps(report, indent=2))
     else:
-        status_label = "APPROVED" if approved else ("ESCALATED (max rounds reached)" if escalated else "CHANGES REQUESTED")
-        print(f"crew docs-review [{status_label}] round {args.round}/{args.max_rounds} ({args.model} {args.effort})")
+        print(f"crew docs-review [{label}] round {args.round}/{args.max_rounds} ({args.model} {args.effort})")
         print(f"Files: {', '.join(files)}")
+        if changed_since:
+            print(f"Changed since the review began, so it does not cover their text now: {', '.join(changed_since)}")
         print(f"Summary: {verdict['summary']}")
         for idx, f in enumerate(verdict["findings"], 1):
             loc = f"{f.get('file', '?')}" + (f":{f['line']}" if f.get("line") else "")
             print(f"  {idx}. [{f.get('severity', '?')}] {loc} — {f.get('issue', '')}")
             if f.get("fix"):
                 print(f"     Fix: {f['fix']}")
-        if escalated:
+        if code == 3:
             print("Escalating to coordinator/Alexander: max review rounds reached without approval.", file=sys.stderr)
-    return 0 if approved else (3 if escalated else 1)
+    return code
 
 
 def rows(wins: dict[str, dict], mail: list[dict] | None, known: dict[str, dict]) -> list[dict]:
