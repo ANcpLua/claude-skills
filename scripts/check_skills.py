@@ -5,7 +5,7 @@ claude.ai accepts only the Agent Skills spec keys, a `name` of lowercase letters
 hyphens that matches the folder, and a `description` of at most 1,024 characters
 (claude.com/docs/skills/how-to and code.claude.com/docs/en/skills, as of 2026-11-28).
 A description also holds no angle brackets: the sync of 2026-11-30 (commit b9b9aa0) warned that
-`ref api <PackageId>` in dotnet-package-api was an XML tag and stored the description on claude.ai
+`ref api <PackageId>` in one description was an XML tag and stored the description on claude.ai
 without the brackets, while Claude Code read the full text from the file.
 
 It goes through every plugin in plugins/ (scripts/repo_plugins.py): each needs an entry in the marketplace,

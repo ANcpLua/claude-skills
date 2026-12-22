@@ -28,7 +28,7 @@ THINKING_LEVEL = "low"
 KEY_NAME = "neon-review"
 REVIEWERS = 2
 AT_ONCE = 6  # twelve ran at once without a rate-limit error on 2026-12-04; six keeps a margin
-DENY_RULES = ("write_file(*)", "command(*)", "mcp(*)", "execute_url(*)", "download_url(*)")
+DENY_RULES = ("write_file(*)", "command(*)", "mcp(*)", "read_url(*)", "execute_url(*)", "download_url(*)")
 # The text the measurement in SKILL.md was made with. The second sentence is the one it is about.
 INSTRUCTION = ("Prüfe den folgenden Commit von heute gegen seinen Vorgänger. Achte auf redundante Logik, "
                "Parameter-Drift und Dead Code.")
@@ -80,8 +80,10 @@ def require_sign_in():
 
 
 def write_settings(directory, folder, via):
-    """`agy` settings for one reviewer: no non-workspace access and read-only permission rules; the key route also
-    selects the Gemini API key provider."""
+    """`agy` settings for one reviewer: read-only permission rules, and the home folder closed, so that what goes to
+    Google is the commit and nothing private. `allowNonWorkspaceAccess: false` alone doesn't close it: a reviewer read
+    a file outside its folder. The deny rule stops that, also through a symbolic link, and beats a narrower allow rule
+    (agy 1.6.2, 2026-12-22). The key route also selects the Gemini API key provider."""
     real_folder = os.path.realpath(folder)
     settings = {
         "allowNonWorkspaceAccess": False,
@@ -89,7 +91,7 @@ def write_settings(directory, folder, via):
         "toolPermission": "always-proceed",
         "permissions": {
             "allow": [f"read_file({real_folder})"],
-            "deny": list(DENY_RULES),
+            "deny": [*DENY_RULES, f"read_file({os.path.realpath(os.path.expanduser('~'))})"],
         },
     }
     if via == "key":
@@ -121,16 +123,17 @@ def write_agent(folder):
 def quiet_hooks(scratch):
     """Environment that keeps the hooks of ~/.gemini/config/hooks.json away from a reviewer, should agy run them.
 
-    agent-aspects switches itself off when its configuration folder holds a file `off`. agent-mail has no switch: an
-    empty registry of its own and a Neon check that gives no answer make it neither register the reviewer nor tell it
-    an address (mail.py, enforce_agy_neon). Measured 2026-12-11 on agy 1.5.28 without the project agent, where both
-    hooks run: neither wrote to Alexander's state.
+    interoception switches itself off when its configuration folder holds a file `off` (tested 2026-12-22). agent-mail
+    has no switch: an empty registry of its own and a Neon check that gives no answer make it neither register the
+    reviewer nor tell it an address (mail.py, enforce_agy_neon; measured 2026-12-11 on agy 1.5.28 without the project
+    agent, where the hooks run).
     """
-    aspects, mail = os.path.join(scratch, "agent-aspects"), os.path.join(scratch, "agent-mail")
-    for folder in (aspects, mail):
+    nerves, mail = os.path.join(scratch, "interoception"), os.path.join(scratch, "agent-mail")
+    for folder in (nerves, mail):
         os.makedirs(folder, mode=0o700)
-    open(os.path.join(aspects, "off"), "w").close()
-    return {"AGENT_ASPECTS_CONFIG": aspects, "AGENT_MAIL_STATE": mail, "AGENT_MAIL_NEON_CHECK_CMD": "/usr/bin/false"}
+    open(os.path.join(nerves, "off"), "w").close()
+    return {"INTEROCEPTION_CONFIG": nerves, "INTEROCEPTION_HOME": nerves, "AGENT_MAIL_STATE": mail,
+            "AGENT_MAIL_NEON_CHECK_CMD": "/usr/bin/false"}
 
 
 def forget(conversation):

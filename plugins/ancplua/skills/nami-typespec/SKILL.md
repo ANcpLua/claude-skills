@@ -1,6 +1,6 @@
 ---
 name: nami-typespec
-description: "Use when working on the TypeSpec contract of ANcpLua/nami: adding or changing a model, field, tool, storage row or enum under contracts/, editing emit-config.tsp, an emitter, a decorator or a nami-lint rule, reading a failure of bun run compile, mise run lint:tsp or contracts:verify, or raising the pinned TypeSpec version. Its TypeSpec syntax and compiler behaviour are probes compiled against the pinned release, so load it before writing .tsp there instead of recalling the language. For consuming the emitted C# unions use csharp-union-types; for .NET build warnings use debug-trace."
+description: "Use when working on the TypeSpec contract of ANcpLua/nami: adding or changing a model, field, tool, storage row or enum under contracts/, editing emit-config.tsp, an emitter, a decorator or a nami-lint rule, reading a failure of bun run compile, mise run lint:tsp or contracts:verify, or raising the pinned TypeSpec version. Its TypeSpec syntax and compiler behaviour are probes compiled against the pinned release, so load it before writing .tsp there instead of recalling the language. For consuming the emitted C# unions use csharp-union-types; for .NET build warnings use ref."
 ---
 
 # nami-typespec
