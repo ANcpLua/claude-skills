@@ -16,7 +16,6 @@ can run it. The repository's scripts go through every folder in `plugins/` (`scr
 | `mstest-assertions` | Picking the most precise MSTest 4.5 assertion for a test contract |
 | `dotnet-package-api` | When a build, a version raise or contradicting documentation casts doubt on a NuGet package's API: reading the API the version really has, and what changed, with RefTrace and the notes in `ANcpLua/dotnet-api-notes` |
 | `nami-typespec` | Maintaining the TypeSpec contract of `ANcpLua/nami` (models, emitters, lint rules, schema pipeline) and raising its TypeSpec version; its TypeSpec statements are probes that CI compiles against the pinned release |
-| `use-railway` | Operating Railway via CLI `5.91+`, Remote MCP, and GraphQL for `.NET`/Bun/Docker/GHCR/Postgres stacks: services, Websites, Functions, volumes, `.railway/railway.ts` IaC, RailQL (`railway o11y`), OTel tracing, templates, usage limits, and changelog |
 | `editing-instructions` | Writing AGENTS.md, CLAUDE.md, skills and their descriptions ([background for people](docs/agent-maintained-systems.md)) |
 | `writing-documents` | Writing documents people read (specs, decision records, proposals, guides) as Markdown in the repository that owns the topic |
 | `mac-agents` | Reaching the agents on Alexander's Mac (Claude Code sessions and local Neon) from a claude.ai chat, Cowork, a cloud session or Gemini Web through the Mac agents / Agents Relay connector: checklists first, the right recipient, a request that stands alone, waiting, and what a request may set in motion |
@@ -212,8 +211,7 @@ python3 scripts/export_gemini_web.py --output /tmp/gemini-web-skills --manifest 
 By default, the script exports the 10 web-usable skills (`csharp-15`, `csharp-union-types`,
 `document-requests`, `dotnet-package-api`, `editing-instructions`, `mac-agents`, `mstest`,
 `mstest-assertions`, `nami-typespec`, `writing-documents`) keeping `.md` and `.json` files
-byte-identical so SHA-256 digests match the skill folders under `plugins/`. `use-railway` (requires the local
-`railway` CLI), `agent-outbox` (requires `claude.ai` artifact database
+byte-identical so SHA-256 digests match the skill folders under `plugins/`. `agent-outbox` (requires `claude.ai` artifact database
 tools and `outbox.html`), `tgc` (runs only on the Mac, with tmux and agy on Alexander's sign-in, and ships
 `fleet.py`) and `competitive-review` (runs only on the Mac, on agy's sign-in or the
 Gemini key Vitals holds, and ships `run.py`) and `crew` (runs only on the Mac, with tmux, agy and

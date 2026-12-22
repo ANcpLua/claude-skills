@@ -39,9 +39,6 @@ CASES = [
     ("mstest", "Our test report only shows 'The ceiling' instead of the test's name for some [DataRow] cases. Fix the rows in our C# tests."),
     ("mstest", "Which commands prove that our C# tests really run as a published Native AOT binary, and that none is missing?"),
     ("mstest-assertions", "Which MSTest assertion checks that a collection contains exactly one element, and how do I get that element back?"),
-    ("use-railway", "My last Railway deployment failed during the build step. How do I find out why and redeploy?"),
-    ("use-railway", "Write a RailQL query with railway o11y to find HTTP 5xx error rates and slowest endpoints on my staging service."),
-    ("use-railway", "How do I attach a persistent Railway volume to my non-root .NET container and connect to Railway Postgres with a read-only credential?"),
     # On Opus 5.5 these two loaded in 4 of 9 and 1 of 9 runs until the description said to load the skill before
     # drafting and named what it holds that a draft without it breaks (2026-12-14): the model searched for the
     # SKILL.md first, or rewrote the pasted description by itself. Since then 6 of 6 each; Fable 5.2 loaded 3 of 3 before.

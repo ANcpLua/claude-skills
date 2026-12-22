@@ -35,7 +35,6 @@ class ExportGeminiWebTests(unittest.TestCase):
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
             by_name = {entry["skill"]: entry for entry in manifest["skills"]}
             self.assertEqual(set(by_name), set(exporter.DEFAULT_SKILLS))
-            self.assertNotIn("use-railway", by_name)
             self.assertNotIn("agent-outbox", by_name)
 
             for skill, (want_exported, want_source) in expected_counts.items():
