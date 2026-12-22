@@ -2,16 +2,19 @@
 
 ## Order, setup and signatures
 
-In the inspected 4.4.1 and 4.5.1 versions, the normal lifecycle is:
+The normal lifecycle, as a run logged it on MSTest 4.5.1 and 4.5.3 (2026-12-22):
 
 ```text
 AssemblyInitialize → ClassInitialize
-→ constructor → TestContext property injection (if present)
-→ GlobalTestInitialize → TestInitialize (base → derived) → test
+→ GlobalTestInitialize → constructor → TestContext property injection (if present)
+→ TestInitialize (base → derived) → test
 → TestContext outcome update
-→ TestCleanup (derived → base) → GlobalTestCleanup
-→ DisposeAsync → Dispose → ClassCleanup → AssemblyCleanup
+→ TestCleanup (derived → base) → DisposeAsync → Dispose → GlobalTestCleanup
+→ ClassCleanup → AssemblyCleanup
 ```
+
+So global hooks never see a live test instance: the first runs before its constructor,
+the last after its disposal.
 
 The test-level portion runs separately for every data row. Ordering among
 multiple global initializers, or among multiple global cleanups, is unspecified;
@@ -74,7 +77,10 @@ the platform and continuation behavior before relying on thread affinity.
 For timeouts, prefer `[Timeout(..., CooperativeCancellation = true)]` and flow
 the native context token through cancellable work. MSTest signals cancellation
 and awaits completion; code that ignores cancellation can still hang. A
-noncooperative timeout can stop waiting while the operation continues. Neither
+noncooperative timeout can stop waiting while the operation continues; cleanup then
+runs beside it and reads `CurrentTestOutcome` as `InProgress`, not `Timeout`. Cleanup
+gets a fresh, uncancelled token. A test with `[Timeout]` that cancels its own context
+token fails even when its body passes (all three measured on 4.5.1 and 4.5.3). Neither
 mode makes it safe to dispose dependencies before the original operation ends.
 
 ## Sequential work, asynchronous work and cancellation scope
@@ -113,7 +119,7 @@ selection should not gain an external-process dependency from loading a library.
 Give caches and mutable resource registries an explicit consuming-run owner; a
 process-wide singleton can couple assemblies and retain disposed resources.
 
-In the inspected 4.5.1 adapter, lifecycle `TestContext.Properties` snapshots flow
+In the 4.5.1 and 4.5.3 adapters, lifecycle `TestContext.Properties` snapshots flow
 reference-valued entries from assembly initialization into later native contexts.
 Use a shared named constant for an owned property key. Do not assume that the
 same dictionary or `TestContext` instance is reused. Verify propagation with the
@@ -133,8 +139,8 @@ own the assembly's resources.
 
 ## Hosting integration when available
 
-Resolve the optional hosting package independently. In the inspected 4.5.1
-release family, `AddMSTestTestClassInjection` connects a caller-owned host's
+Resolve the optional hosting package independently. In the inspected
+4.5.1 to 4.5.3 family, `AddMSTestTestClassInjection` connects a caller-owned host's
 services to test-class construction, with a separate scope per invocation, row,
 and retry. Ordinary test initialization/cleanup still applies. The application
 owns the root host; the integration owns the invocation scope. The checked MTP
@@ -150,8 +156,8 @@ from the resolved package before using or rejecting it on a newer release.
 `AddMSTestTestClassInjection` must be registered in the application-owned host
 that actually runs MTP. An arbitrary `CreateHostBuilder` method is not that
 connection, and neither the SDK `Default` profile nor `AllMicrosoft` supplies
-constructor service injection by itself. The package is separately versioned and prerelease in the inspected
-4.5.1 source; scope its `MSTESTEXP` acknowledgment to the required code.
+constructor service injection by itself. The package is separately versioned and prerelease
+(`4.5.3-alpha.26561.10` for 4.5.3); scope its `MSTESTEXP` acknowledgment to the required code.
 See [known version evidence](version-notes.md) for the source of these limits.
 
 ## Parallel execution and ownership
@@ -197,7 +203,7 @@ participating readers/writers; reading an unchanged ambient environment does
 not establish that a configuration variable is absent. Prefer explicit inputs
 when the actual behavior does not require process-global mutation.
 
-In the inspected 4.5.1 analyzer, `MSTEST0074` examines mutation invocations in
+In the 4.5.1 to 4.5.3 analyzer (same source), `MSTEST0074` examines mutation invocations in
 recognized tests and fixtures; it does not trace arbitrary helper call graphs.
 Encapsulated resource helpers can still be useful, but their callers need an
 explicit matching lock/isolation contract. Do not hide mutations merely to
