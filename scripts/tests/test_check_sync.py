@@ -61,7 +61,7 @@ class MacReadsTheCloneTests(unittest.TestCase):
     with ancplua@synced off: Claude Code picks up a SKILL.md edit there within a running session.
     Since 2026-12-15 the same holds for every plugin of the repository, crew included."""
 
-    SKILLS = {"tgc": Path("plugins/ancplua/skills/tgc"), "grill-me": Path("plugins/ancplua/skills/grill-me"),
+    SKILLS = {"tgc": Path("plugins/ancplua/skills/tgc"), "mstest": Path("plugins/ancplua/skills/mstest"),
               "crew": Path("plugins/crew/skills/crew")}
 
     def setUp(self) -> None:
@@ -80,8 +80,8 @@ class MacReadsTheCloneTests(unittest.TestCase):
         self.assertEqual(check_sync.unlinked(self.SKILLS, self.skills_dir, self.clone), [])
 
     def test_a_missing_link_or_a_copy_is_named(self) -> None:
-        (self.skills_dir / "grill-me").mkdir()
-        self.assertEqual(check_sync.unlinked(self.SKILLS, self.skills_dir, self.clone), ["crew", "grill-me", "tgc"])
+        (self.skills_dir / "mstest").mkdir()
+        self.assertEqual(check_sync.unlinked(self.SKILLS, self.skills_dir, self.clone), ["crew", "mstest", "tgc"])
 
     def test_a_link_into_another_plugins_folder_is_no_link_to_the_skill(self) -> None:
         (self.clone / "plugins/ancplua/skills/crew").mkdir(parents=True)
@@ -96,7 +96,7 @@ class MacReadsTheCloneTests(unittest.TestCase):
         ok, line = check_sync.duplicates([], ["tgc", "ancplua:tgc"])
         self.assertFalse(ok)
         self.assertIn("claude plugin disable ancplua@synced", line)
-        self.assertTrue(check_sync.duplicates([], ["tgc", "grill-me"])[0])
+        self.assertTrue(check_sync.duplicates([], ["tgc", "mstest"])[0])
 
     def test_a_second_plugin_loading_beside_its_link_is_a_duplicate(self) -> None:
         ok, line = check_sync.duplicates([], ["crew", "crew:crew", "tgc"], ["ancplua", "crew"])

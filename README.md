@@ -22,7 +22,6 @@ can run it. The repository's scripts go through every folder in `plugins/` (`scr
 | `mac-agents` | Reaching the agents on Alexander's Mac (Claude Code sessions and local Neon) from a claude.ai chat, Cowork, a cloud session or Gemini Web through the Mac agents / Agents Relay connector: checklists first, the right recipient, a request that stands alone, waiting, and what a request may set in motion |
 | `agent-outbox` | A queue of requests in an artifact's database on claude.ai that survives the Mac being off: adding a request, claiming it so that exactly one agent has it, claim deadlines, and giving up after three attempts |
 | `document-requests` | Having a local Claude Code or `agy` session on the Mac write a feature spec, PRD or ADR requested from a claude.ai chat, Cowork, a cloud session or Gemini Web through the Mac agents / Agents Relay connector, and publish it as a private artifact (on Claude surfaces) |
-| `grill-me` | Questioning Alexander about a plan, design or rule set in rounds of questions with a recommended answer each (AskUserQuestion boxes in Claude Code), until both sides understand it the same way; decisions are written down only after Alexander confirms |
 | `competitive-review` | Two Gemini 4 Neon reviewers at thinking level LOW review the day's commits, code or instructions, for redundant logic, parameter drift and dead code (in instructions: copies of a rule that drift apart), each told that it competes for a promotion; runs on the Mac only |
 | `tgc` | `/tgc`, memory questions and cleanup on the Mac: inventories caches, build output and old Claude Code transcripts, has one Gemini 4 Neon chat per old transcript mine it in a tmux session, forwards what survives judging, and deletes transcripts only on Alexander's word; runs on the Mac only |
 
@@ -210,8 +209,8 @@ Build clean, uploadable copies outside the repository with:
 python3 scripts/export_gemini_web.py --output /tmp/gemini-web-skills --manifest /tmp/gemini-web-skills/manifest.json
 ```
 
-By default, the script exports the 11 web-usable skills (`csharp-15`, `csharp-union-types`,
-`document-requests`, `dotnet-package-api`, `editing-instructions`, `grill-me`, `mac-agents`, `mstest`,
+By default, the script exports the 10 web-usable skills (`csharp-15`, `csharp-union-types`,
+`document-requests`, `dotnet-package-api`, `editing-instructions`, `mac-agents`, `mstest`,
 `mstest-assertions`, `nami-typespec`, `writing-documents`) keeping `.md` and `.json` files
 byte-identical so SHA-256 digests match the skill folders under `plugins/`. `use-railway` (requires the local
 `railway` CLI), `agent-outbox` (requires `claude.ai` artifact database
