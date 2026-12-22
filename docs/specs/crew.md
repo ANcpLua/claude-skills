@@ -54,7 +54,6 @@ Traps this design comes out of, each seen on 2026-12-14:
 
 - Polling `agent-mail wait` for announced mail holds your turn open; end the turn, and the Stop hook's
   waiter wakes you.
-- A question to Alexander needs its tag (`Wall:`, `Rule:`, `Asked:`) or agent-aspects stops it once.
 - A number is measured before it is reported (a byte budget was claimed to fit and was 16 bytes over).
 - An author is no reviewer of its own text: dotfiles `07baa2b` put an unasked rule into CLAUDE.md that
   stood 166 hours, because the coordinator that wrote it was also its second reader.
@@ -93,10 +92,10 @@ role has one text for both kinds. A role names the work, not a rank (Delegation,
   runs a headless, read-only Helium XHigh documentation review against the repository codebase and exits `0`
   (approved or no doc changes), `1` (changes requested), `3` (escalated at `--max-rounds`), or `2` (error or
   workspace mutation).
-- `crew ls` lists coordinators and workers: name, harness, model, folder, running or exited, and whether
-  its work order still owes a report; then what is left behind, each with the command that removes it.
+- `crew ls [--json]` lists the workers: name, harness, model, folder, running or exited, and whether
+  the work order still owes a report; then what is left behind, each with the command that removes it.
 - `crew peek <name> [--lines N]` prints the end of a worker's screen; `crew attach` shows the tmux server.
-- `crew stop <name> | --all [--owner @ADDR | --any-owner] | --orphans [--forget] [--grace S]` disposes of
+- `crew stop <name> | --all [--owner '@ADDR [ref]' | --any-owner] | --orphans [--forget] [--grace S]` disposes of
   workers (below); `--all` takes the workers of one coordinator, `--orphans` those whose coordinator is gone,
   and `stop` exits 1 when something stayed behind and keeps the worker's files for another stop, unless
   `--forget`.
@@ -104,7 +103,7 @@ role has one text for both kinds. A role names the work, not a rank (Delegation,
 ## Lifecycle of a worker
 
 1. Start: harness (Claude, Neon or Helium), model and effort, folder, work order. The order gets a line
-   `Worker: worker<n>`, which tools that read transcripts (doc-reads) use to skip the session, and a line
+   `Worker: worker<n>`, by which tools that read transcripts can tell the session (`doc-reads` doesn't yet), and a line
    `Report to: @<coordinator>` when it has none. A line on the task's Vitals list says what runs and how to
    see that it finished (`crew worker --list <checklist id>`, since 2026-12-15). An agy worker (Neon or Helium)
    starts with `--no-server` and gets its crew name in agent-mail as soon as agy names its conversation
@@ -234,7 +233,7 @@ not from prose about them. Every change to `scripts/crew` aims at this shape:
 | Vitals checklists | vitals repository, `vitals checklist` CLI | vitals' own | stays; `crew` calls the CLI |
 | Launcher draft (`start`, `ls`, `peek`, `stop`) | `~/Downloads/second-opinion/nomercy/worker-draft.py` | none, never run | moves in as `scripts/crew`, with tests |
 | tmux fleet for tgc | this repository, `plugins/ancplua/skills/tgc/fleet.py` | `tgc/verify.py` | stays in tgc; shares `tmux_core.py` with crew since 2026-12-15 (One tmux core) |
-| Read coverage of instructions, `doc-reads` | dotfiles `home/dot_local/bin/executable_doc-reads` | 5 tests | moves in; skips sessions with a `Worker:` line |
+| Read coverage of instructions, `doc-reads` | dotfiles `home/dot_local/bin/executable_doc-reads` | 5 tests | moves in; is to skip sessions with a `Worker:` line (not built as of 2026-12-22; it skips `tgc run`, `crew docs-review` and its own runs) |
 | CLAUDE.md A/B harness | dotfiles `evals/claude_md_ab.py` | none (spends usage) | open |
 | Pre-push review of CLAUDE.md edits | dotfiles `githooks/` | 6 tests | stays with the file it reviews |
 | Eval runners (`ab_eval.py`, `trigger_test.py`, `tgc_eval.py`) | this repository, `scripts/` | `scripts/tests` | stay; `trigger_test.py` loads every plugin and has crew's cases since 2026-12-15, `ab_eval.py` and `tgc_eval.py` measure skills of `ancplua` |
@@ -378,7 +377,7 @@ in the tmux session `crew`. What that run measured:
   with the shared-server check switched off while `worker2` runs.
 - A daemon a worker starts first inherits its mark. `crew stop` ends the window's processes, taken before
   the interrupt, and every marked process with what runs below it, except the shared servers and per-user
-  daemons in `SHARED` of `scripts/crew`: tmux servers, the Roslyn and Razor compiler servers, MSBuild
+  daemons in `SHARED` of `scripts/tmux_core.py`: tmux servers, the Roslyn and Razor compiler servers, MSBuild
   nodes, Gradle and Kotlin daemons, gpg-agent and its helpers, ssh-agent, ssh connection masters and git's
   fsmonitor daemon. Those stay with what runs below them, and `stop` names them; an ssh master counts
   once it runs on its own under launchd, because below the worker the same command line is the worker's
@@ -500,8 +499,9 @@ contract tests, the daily check, the sweep and a Vitals line per worker:
   your organization's settings. Using claude-opus-5-5 instead"; one such probe spent a small Opus turn).
   So the canary on an order that starts with `-` runs `claude --bare`, which reads no sign-in and, without
   `ANTHROPIC_API_KEY`, stops at "Not logged in" instead of a turn.
-- `vitals checklist add` prints the whole checklist; the last `added` entry of its `audit` with the line's
-  text names the new item. `VITALS_CHECKLIST_DIR` points the CLI at another store, which the contract
+- `vitals checklist add` printed the whole checklist, where the last `added` entry of its `audit` with the line's
+  text names the new item. Since `9ceb3e5` (2026-12-20) crew also reads the short receipt that names the item
+  directly (`itemID` or `item.id`). `VITALS_CHECKLIST_DIR` points the CLI at another store, which the contract
   test uses so that no list appears in Vitals.
 - `crew ls --json` prints `{"workers": [...], "leftovers": [...]}` instead of the list of workers: the
   leftovers are no workers, and a mixed list would make every reader sort them out.
