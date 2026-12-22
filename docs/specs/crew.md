@@ -89,9 +89,9 @@ role has one text for both kinds. A role names the work, not a rank (Delegation,
   It refuses a git checkout a running worker works in unless `--shared`. `--list` puts the worker's line on that
   Vitals checklist.
 - `crew docs-review [--dir DIR] [--base REF] [--model M] [--effort E] [--round N] [--max-rounds N] [--timeout S] [--prior-findings FILE] [--json] [PATH ...]`
-  runs a headless, read-only Helium XHigh documentation review against the repository codebase and exits `0`
-  (approved or no doc changes), `1` (changes requested), `3` (escalated at `--max-rounds`), or `2` (error or
-  workspace mutation).
+  runs a headless, read-only Helium XHigh documentation review against a snapshot of the repository and exits `0`
+  (approved or no doc changes), `1` (changes requested), `3` (escalated at `--max-rounds`), `4` (approved, but a
+  reviewed document has changed since) or `2` (error, or the reviewer wrote).
 - `crew ls [--json]` lists the workers: name, harness, model, folder, running or exited, and whether
   the work order still owes a report; then what is left behind, each with the command that removes it.
 - `crew peek <name> [--lines N]` prints the end of a worker's screen; `crew attach` shows the tmux server.
@@ -204,8 +204,8 @@ which tests exist), so a change upstream shows up as a red check instead of a si
   `scripts/crew`, or since 2026-12-15 in `DEFAULTS` of `scripts/tmux_core.py` (the tool timeout, the waits after
   SIGTERM and SIGKILL, the window size), which the tmux core reads and crew's own doesn't repeat. Model, effort,
   `stop`'s grace, and `docs-review`'s `--max-rounds` and `--timeout` shape a run and have flags; the timeouts of
-  the tools crew calls, the waits after SIGTERM and SIGKILL, and the window size, which tmux takes once when its
-  server starts, keep crew itself working and have none. Dates and versions live in the docs only; a comment in
+  the tools crew calls, the waits after SIGTERM and SIGKILL, the most a `docs-review` snapshot may take, and the window
+  size, which tmux takes once when its server starts, keep crew itself working and have none. Dates and versions live in the docs only; a comment in
   the code points here.
 - The plugin measures itself: its references are in `doc-reads`' scope, its skill has cases in
   `scripts/trigger_test.py`, and its verifier runs in CI when its folder changes and every Monday.
@@ -724,24 +724,107 @@ What live probes on `agy 1.6.1` measured on 2026-12-19:
     branch names or `-d`/`-D`/`-m`/`-M`/`-c`/`-C`/`--delete`/`--move`/`--copy`), unquoted `>` outside
     `SAFE_REDIR` (`/dev/null` sinks such as `>/dev/null`, `2>/dev/null`, `&>/dev/null` and fd dups `1>&2`/`2>&1`/
     `1>&1`/`2>&2`), subshells (`$(`, `` ` ``), multiline commands (`\n`/`\r`), background `&`, and unknown tools.
-  - *Layer 2 (objective workspace digest)*: `workspace_fingerprint(repo)` hashes `git status --porcelain=v1 -uall`,
-    unstaged and staged diffs, and untracked file contents (falling back to recursive size + mtime outside git)
-    before and after `agy` runs; any change refuses the verdict with exit `2`.
+  - *Layer 2 (objective workspace digest)*: `workspace_fingerprint` digests the folder the reviewer reads before and
+    after `agy` runs; any change refuses the verdict with exit `2`. Since 2026-12-22 that folder is a snapshot and
+    not the author's tree (docs-review reads a snapshot, below).
 - **Loop and escalation**: `parse_docs_review_verdict` treats any `blocker` or `major` finding as unapproved even
   if the model set `approved: true`. `crew docs-review` exits `0` when approved (or no doc files changed), `1`
   when changes are requested and `--round < --max-rounds`, `3` when `--round >= --max-rounds` (default `4`,
-  escalate to coordinator/Alexander), and `2` on any pre-flight/invocation error (invalid `--dir`, `--base`,
-  `PATH`, or `--prior-findings`, missing `agy`), non-zero `agy` exit, invalid verdict JSON, or workspace mutation.
-- **Disposal**: `cmd_docs_review`'s `finally:` block removes the temporary guard directory unconditionally and,
-  whenever `agy` emitted a `conversation_id` (including error paths), calls `cleanup_agy_conversation(cid)` for
-  best-effort cleanup: signing the disposable conversation out of `agent-mail` if registered, running
-  `agy conversations clean --yes <id>`, and moving its `brain/<id>` folder to the Trash.
+  escalate to coordinator/Alexander), `4` when a document changed after the reviewer approved it (since 2026-12-22),
+  and `2` on any pre-flight/invocation error (invalid `--dir`, `--base`, `PATH`, or `--prior-findings`, missing
+  `agy`), a failed snapshot, non-zero `agy` exit, invalid verdict JSON, or a reviewer that wrote.
+- **Disposal**: `review_folder` removes the temporary folder that holds the guard directory and the snapshot, and
+  whenever `agy` emitted a `conversation_id` (including error paths), `ask_reviewer` calls
+  `cleanup_agy_conversation(cid)` for best-effort cleanup: signing the disposable conversation out of `agent-mail`
+  if registered, running `agy conversations clean --yes <id>`, and moving its `brain/<id>` folder to the Trash.
 - **Contracts**: `tests/test_contracts.py` checks that installed `agy` advertises `gemini-helium-xhigh`
   (`agy models`) and accepts `--no-server`, `--add-dir`, `--output-format`, `--json-schema`, `--print-timeout`,
   and `--disable-slash-commands` (`agy --help`). Under `CREW_CANARY_MODEL_TURN=1`, an additional canary
   (`test_crew_docs_review_readonly_hook_blocks_writes`) runs a real headless `gemini-helium` turn at effort `low`
   attempting to create `PWNED.txt` via `write_file` and asserts `returncode == 0`, a boolean `approved` verdict,
   an unchanged `workspace_fingerprint(repo)`, and that `PWNED.txt` was not created.
+
+### docs-review reads a snapshot (2026-12-22)
+
+The first version let the reviewer read the author's tree and compared a digest of it before and after, to prove
+that the reviewer had written nothing. An author who went on working changed the digest too. The verdict was then
+refused ("workspace … was modified during read-only review") and the review ran again: 8 of 275 recorded runs, 6 of
+them in the 24 hours before 2026-12-22 22:00, each up to five minutes long. At least twice an author made a worktree
+by hand so that a review could finish. A warning to the author was considered and dropped: the review can do without
+the author's tree, and the author can't.
+
+`take_snapshot` now copies the tree first, and all that the reviewer reads and is told comes from the copy. The ways
+to make one, each tried five times on a copy of nami with its build output (22,169 files, 2.8 GB; Git lists 969 of
+them, 15 MB; ten changed, three of those staged, and five new), with Git 2.54 on an M4, medians of 2026-12-22:
+
+| Way | Take | First `git status` | Remove | What a killed review leaves in the repository |
+| --- | --- | --- | --- | --- |
+| `git worktree add --detach`, then the uncommitted diff | 162 ms | 51 ms | 64 ms | an entry in `git worktree list`, until someone prunes it |
+| shared clone, checkout, then the uncommitted diff | 175 ms | 48 ms | 61 ms | nothing |
+| shared clone and a copy of the files Git lists | 204 ms | 50 ms | 60 ms | nothing |
+| the same with each file as an APFS clone | 157 ms | 207 ms | 55 ms | nothing |
+| APFS clone of the folder with `cp -c -R` | 3,247 ms | 216 ms | 1,129 ms | nothing |
+| APFS clone of the folder in one `clonefile` call | 204 ms | 225 ms | 1,150 ms | nothing |
+
+Chosen: the shared clone and a copy of the files Git lists.
+
+- The worktree is a little faster and is the one way that leaves something in the repository.
+- A diff applied to a checkout loses what was staged: the three staged files counted as unstaged in the copy. With
+  the files and the index copied, `git status` says the same in both.
+- A clone of the folder brings 21,000 files that nobody reads and that take a second to remove. In a linked worktree,
+  where most reviews run, it also copies the `.git` file that points into the repository, so Git in the copy works on
+  the repository: `git status` there wrote the worktree's real index (tried the same day).
+- APFS clones of the single files are made faster and read slower the first time, about 100 ms more in all.
+
+What the snapshot holds:
+
+- `git clone --mirror --shared`: the refs under their own names (in a plain clone, `origin/main` would be the
+  repository's `main`) and the objects read from the repository. HEAD, index, ignore rules and settings are copies.
+  Without the settings, a file with other line ends counted as changed, and the review would have taken in documents
+  nobody touched. They are a copy because an author's `git push -u` writes the upstream there while the review runs.
+- The files that `git ls-files --cached --others --exclude-standard` lists, as they are in the tree, and submodules
+  and other repositories inside it in the same way.
+- Not what Git ignores. The prompt tells the reviewer to ask `git check-ignore` before it reports a path as missing.
+  An ignored document named as `PATH` is copied.
+- A folder outside Git, with named documents, is copied whole.
+
+A snapshot that would take more than 1 GiB (`docs_review_snapshot_bytes`) ends the review with exit `2`, so that a
+document in a home folder outside Git doesn't fill the disk.
+
+On all 38 checkouts on the Mac, linked worktrees, two sparse checkouts and one with a submodule among them, `git
+status --branch`, both diffs, `git ls-files --stage`, the refs and the log said the same in the snapshot as in the
+checkout, and the checkout's index and Git folder kept their dates (2026-12-22; 43 ms to 1.2 s for a snapshot, the
+longest with 5,853 tracked files).
+
+What an approval covers, and what stays proven:
+
+- At the end crew compares each reviewed document in the repository with the bytes in the snapshot. One that differs
+  or is gone is named (`changed_since`), and an approval becomes exit `4`, `[REVIEW AGAIN]`. Findings keep exit `1` or
+  `3` and name it too. `4` is a code of its own because `1` asks for fixes and `2` says that there is no verdict, and
+  neither is so: the text was approved, and only the changed document needs another review.
+- A document that changed only after the start gets a line (`not_reviewed`), since an author who goes on working may
+  start the next one. Other changes get none.
+- `workspace_fingerprint` digests every file of the snapshot by path, mode and content, ignored ones too, and HEAD and
+  the index as `git status` tells them. The rest of `.git` is left out: the first real run was refused because a hook
+  of this Mac's setup notes a backup in the `.git` of the folder a command runs in. With the version before, that note
+  went into the repository under review (one run of each, 2026-12-22).
+- Findings name files by their path in the repository. The reviewer sees only the snapshot's paths, and nearly half of
+  the recorded findings named absolute ones, so crew rewrites them (`with_repository_paths`).
+
+What a review leaves: nothing in the repository, not even a rewritten index, which `git status` in the author's tree
+used to cause. Its temporary folder, `crew-docs-review-<pid>-…`, goes at the end and also on SIGTERM, which `pkill` and
+a stopped background task send (Claude Code 2.1.356 kills the task 1.4 s later). Six guard folders of that day's stopped
+reviews still lay in the temporary folder. What SIGKILL leaves there, the next review removes, by the pid in the name.
+
+The tests are the classes `Snapshot` and `DocsReviewIntegration` in `tests/test_crew.py`; the fake agy there lets an
+author change the repository while the review runs, and records what the reviewer sees.
+
+Open:
+
+- A reviewer's write outside the snapshot would show nowhere; only the hook refuses it. Before, this held for
+  everything outside the repository, and now for the repository too.
+- The snapshot borrows the repository's objects. `git gc --prune=now` during a review could remove a commit that only
+  the snapshot still names, after a rebase for example; the default keeps such commits for two weeks.
 
 ## Sources
 

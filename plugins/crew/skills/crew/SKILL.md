@@ -78,14 +78,22 @@ against the repository's real source code before a PR merges or a commit is push
 - **Scope**: When `PATH` arguments are omitted, auto-detects changed documentation files (`.md`, `.mdx`, `.rst`,
   `.adoc`, `.txt`, and extensionless `README`, `CHANGELOG`, `CONTRIBUTING`, `LICENSE`, `SECURITY`, `AGENTS`,
   `CLAUDE`, `GEMINI`) from `git diff <base>...HEAD` (when `--base` is passed) plus staged, unstaged and
-  untracked working-tree changes. Exits `0` (skipped) when no documentation files changed.
-- **Read-only**: a hook refuses every tool and shell command that could write, and a changed working tree voids
-  the verdict. `agy -p --mode plan` and `--sandbox` did not stop writes (agy 1.6.1, 2026-12-19), so the hook
-  stays; its allowlist is `READONLY_ALLOW_BINS` in `scripts/crew`.
+  untracked working-tree changes. Exits `0` (skipped) when no documentation files changed. A document that Git
+  ignores, or one in a folder outside Git, is reviewed when you name it as `PATH`.
+- **Go on working**: the reviewer reads a copy of the tree as it was when the review began (tracked files with
+  their uncommitted changes, untracked files that Git doesn't ignore, the Git history), so you and other sessions
+  can edit, commit and switch branches meanwhile. The approval covers the text in that copy: a reviewed document
+  that differs in your tree at the end is named and turns the approval into exit `4`, and one that changed only
+  after the start is listed as not reviewed.
+- **Read-only**: a hook refuses every tool and shell command that could write, and the verdict of a reviewer that
+  changed its copy anyway is refused. `agy -p --mode plan` and `--sandbox` did not stop writes (agy 1.6.1,
+  2026-12-19), so the hook stays; its allowlist is `READONLY_ALLOW_BINS` in `scripts/crew`.
 - **Exit codes**: `0` approved, or no documentation changed. `1` changes requested: fix the findings and run
   again with `--round <N+1>`, optionally with `--prior-findings FILE`. `3` the last round ended without
-  approval: take it to the coordinator or Alexander. `2` the run itself failed or the working tree changed, and
-  the message says which. Any `blocker` or `major` finding means no approval; `--json` prints the verdict as JSON.
+  approval: take it to the coordinator or Alexander. `4` approved, but a document has changed since the reviewer
+  read it: run again with that `PATH`. `2` the run itself failed or the reviewer wrote into its copy, and the
+  message says which. Any `blocker` or `major` finding means no approval; `--json` prints the verdict as JSON, with
+  `changed_since` for the reviewed documents that changed and `not_reviewed` for those that changed too late.
 
 ## Reports and screens
 
