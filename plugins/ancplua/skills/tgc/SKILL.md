@@ -34,55 +34,102 @@ scrubber. A transcript that holds the only copy of something goes only after tha
 Alexander wants every list before anything is deleted, and transcripts go only on their word ("löschen"). Caches
 that an owner's command refills may be cleared once the inventory was shown.
 
-1. **Inventory, read-only.** `python3 -B fleet.py caches`, the `clean-build-artifacts` helper's `plan` for each
-   checkout under `~/RiderProjects`, and `python3 -B fleet.py transcripts --days 15`, with `--keep TEXT` only for
-   projects Alexander names in this run (a `--keep` text matches the project folder or the session's working
-   folder). On 2026-12-11 they kept nami, vitals, dotfiles and RefTrace; that was their word that day, not a
-   default: an eval run the same day took it as one and left two old RefTrace sessions out of the list. Show
-   Alexander the transcripts grouped by project with their size; they pick which go to the fleet.
-2. **Start the fleet before anything else long**: the chats take the longest, and everything below runs while they
-   work. `python3 -B fleet.py prepare RUN --report-to @ADDRESS --session ID ...` writes into
-   `~/.local/state/tgc/RUN/NAME/` one prompt per transcript and a readable rendering of it (`transcript.md`, one
+| Step | Changes anything? |
+| --- | --- |
+| 1. Inventory | no |
+| 2. Start the fleet | writes the run folder, fetches in every checkout under `~/RiderProjects`, opens chats |
+| 3. Clear the caches | yes, once the inventory was shown |
+| 4. Judge the reports | no |
+| 5. Trash, build, finish | yes, transcripts only on "löschen" |
+
+### 1. Inventory, read-only
+
+- `python3 -B fleet.py caches`
+- the `clean-build-artifacts` helper's `plan` for each checkout under `~/RiderProjects`
+- `python3 -B fleet.py transcripts --days 15`
+
+Add `--keep TEXT` only for projects Alexander names in this run (a `--keep` text matches the project folder or the
+session's working folder). On 2026-12-11 they kept nami, vitals, dotfiles and RefTrace; that was their word that day,
+not a default: an eval run the same day took it as one and left two old RefTrace sessions out of the list.
+
+Show Alexander the transcripts grouped by project with their size; they pick which go to the fleet.
+
+### 2. Start the fleet before anything else long
+
+The chats take the longest, and everything below runs while they work.
+
+1. `python3 -B fleet.py prepare RUN --report-to @ADDRESS --session ID [--session ID ...]` (one `--session` per
+   transcript) writes into `~/.local/state/tgc/RUN/NAME/` one prompt per transcript and a readable rendering of it (`transcript.md`, one
    file per subagent under `subagents/`), and prints each chat's `starts in <workspace>` (exact match against
-   `trustedWorkspaces`). Before `start`, check `tmux ls` and `tmux -L tgc ls` so only one fleet runs at a time, and
-   check `agy usage` (`start` also prints `agy usage` before opening windows). Then `python3 -B fleet.py start RUN`
-   opens one tmux window per prompt; running `start` again restarts a chat that ended without a report, told that it
-   is a restart and what its `work/` folder holds, and leaves the others alone. After `start`, run
-   `python3 -B fleet.py peek RUN --brief` to confirm no chat stopped at an agy trust prompt. `@ADDRESS` is the
-   agent-mail address the session-start hook gave you; each chat's report comes back to it. Details, watch commands
-   and dated fleet measurements live in [references/fleet.md](references/fleet.md).
-3. **Clear the caches** while the chats run, by [references/caches.md](references/caches.md) (owner commands, what
-   stays, NuGet only when named, Rider closed, free space before and after), then the build output with the
-   `clean-build-artifacts` helper.
-4. **Judge each report as it arrives**; don't wait for all. Each chat writes its whole report to
-   `~/.local/state/tgc/RUN/NAME/work/report.md` and mails a short notice: `tgc NAME: N findings` (or `nothing found`), one
-   line per finding and the file's path (keeping reports out of agent-mail's `LIMIT` in `mail.py` and the
-   orchestrator's mail hook; what each chat looks for and the dated report-size measurement are in
-   [references/fleet.md](references/fleet.md)). `python3 -B fleet.py reports RUN` lists every report's `## Finding N:` lines
-   and who is still out; `reports RUN NAME` prints one whole. Check that each quote
-   stands at its `[L<n>]` line of the JSONL, run a report's example again in its `work/` folder and check its claim
-   of what exists today against the repository. Forward to Alexander only findings that survive, each with its
-   example: a finding survives when it holds, whatever its worth, and one marked `Worth: low` goes forward marked,
-   because Alexander decides what is worth keeping. A rule-friction finding (an agent worked around a rule, edited it
-   back and forth, hit the same hook twice, asked the same question twice, or a rule fired where it was never needed)
-   is checked the same way against the rule's owner file as it reads today; when several reports name friction with
-   one rule, forward it once with the sessions and their counts. Don't answer the chats. `python3 -B fleet.py peek RUN --brief` shows one line per chat; open a whole
-   screen with `peek RUN NAME` only when a report is overdue or a chat asked for help.
-5. **On Alexander's word**: "löschen" for a transcript is `fleet.py trash RUN NAME ... --yes` (without names, all of
-   the run). It takes the session's `file-history` (the `/rewind` backups) and `session-env` folders along. A finding they call useful gets built in its owner once all reports are in, by Claude rather than by the
-   chat that found it: one Claude Opus subagent per finding, briefed with the chat's `report.md` and its `work/`
-   folder, which hold the evidence and the example. Effort medium for a small, confirmed change (a config line, docs,
-   a skill text, a contained fix with its example); xhigh when the finding touches shared infrastructure such as
-   agent-mail or the relay, transactions or concurrency, security or privacy, a package's public API or several
-   repositories, or when the orchestrator could not confirm it. A rule-friction finding is built in the rule's owner
-   with the `editing-instructions` skill: the case the rule missed, an exception or the rule's removal, dated by the
-   sessions that showed it. After an xhigh change an independent reviewer of
-   another model reads the diff before it lands: on 2026-12-11 such a review found two real holes in a change that
-   passed all its tests. The Neon chats only find; tell each one which of its findings goes ahead and that it can
-   end. Then `fleet.py finish RUN --yes` ends the chats and what they left running in the background (every
-   process of a chat carries its mark), deletes their agy conversations so `/resume` in agy lists Alexander's own
-   again, and moves the run folder to the Trash. When a process stays, it names it, exits 1 and keeps the
-   conversations and the run folder; end what it names (a tmux server a chat started leaves the chat's other
-   processes in doubt), then run `finish` again.
-   Check the `<N> agy conversations deleted` line it prints (or `agy conversations list`) to confirm none of the
-   run's chats remain; how `finish` matches and cleans them is in [references/fleet.md](references/fleet.md).
+   `trustedWorkspaces`). `@ADDRESS` is the agent-mail address the session-start hook gave you; each chat's report
+   comes back to it.
+2. Check `tmux ls` and `tmux -L tgc ls`, so only one fleet runs at a time, and `agy usage` (`start` also prints it
+   before opening windows).
+3. `python3 -B fleet.py start RUN` opens one tmux window per prompt. Running `start` again restarts a chat that ended
+   without a report, told that it is a restart and what its `work/` folder holds, and leaves the others alone.
+4. `python3 -B fleet.py peek RUN --brief` confirms that no chat stopped at an agy trust prompt.
+
+Details, watch commands and dated fleet measurements live in [references/fleet.md](references/fleet.md).
+
+### 3. Clear the caches
+
+Do it while the chats run, by [references/caches.md](references/caches.md) (owner commands, what stays, NuGet only
+when named, idle scratch folders, Rider closed, free space before and after), then the build output with the `clean-build-artifacts` helper.
+
+### 4. Judge each report as it arrives
+
+Don't wait for all, and don't answer a report; step 5 tells each chat what goes ahead. Each chat writes its whole report to
+`~/.local/state/tgc/RUN/NAME/work/report.md` and mails a short notice: `tgc NAME: N findings` (or `nothing found`),
+one line per finding and the file's path. That keeps reports out of agent-mail's `LIMIT` in `mail.py` and the
+orchestrator's mail hook; what each chat looks for and the dated report-size measurement are in
+[references/fleet.md](references/fleet.md).
+
+- `python3 -B fleet.py reports RUN` lists every report's `## Finding N:` lines and who is still out;
+  `reports RUN NAME` prints one whole.
+- `python3 -B fleet.py peek RUN --brief` shows one line per chat; open a whole screen with `peek RUN NAME` only when a
+  report is overdue or a chat asked for help.
+
+Check each finding before it goes on:
+
+- Its quote stands at its `[L<n>]` line of the JSONL.
+- Its example runs again in the report's `work/` folder.
+- What it says exists today is true of the repository.
+
+Forward to Alexander only findings that survive, each with its example. A finding survives when it holds, whatever its
+worth; one marked `Worth: low` goes forward marked, because Alexander decides what is worth keeping.
+
+A rule-friction finding (an agent worked around a rule, edited it back and forth, hit the same hook twice, asked the
+same question twice, or a rule fired where it was never needed) is checked the same way against the rule's owner file
+as it reads today. When several reports name friction with one rule, forward it once with the sessions and their
+counts.
+
+### 5. On Alexander's word
+
+**Delete.** "löschen" for a transcript is `python3 -B fleet.py trash RUN NAME ... --yes` (without names, all of the
+run). It takes the session's own folder (`subagents/`, `tool-results/`), its `file-history` (the
+`/rewind` backups) and its `session-env` along.
+
+**Build.** A finding they call useful gets built in its owner once all reports are in, by Claude rather than by the
+chat that found it: one Claude Opus subagent per finding, briefed with the chat's `report.md` and its `work/` folder,
+which hold the evidence and the example.
+
+| Effort | For |
+| --- | --- |
+| medium | a small, confirmed change: a config line, docs, a skill text, a contained fix with its example |
+| xhigh | shared infrastructure such as agent-mail or the relay, transactions or concurrency, security or privacy, a package's public API, several repositories, or a finding the orchestrator could not confirm |
+
+- After an xhigh change an independent reviewer of another model reads the diff before it lands: on 2026-12-11 such a
+  review found two real holes in a change that passed all its tests.
+- A rule-friction finding is built in the rule's owner with the `editing-instructions` skill: the case the rule
+  missed, an exception or the rule's removal, dated by the sessions that showed it.
+- The Neon chats only find. Tell each one which of its findings goes ahead and that it can end.
+
+**Finish.** `python3 -B fleet.py finish RUN --yes` ends the chats and what they left running in the background (every
+process of a chat carries its mark), deletes their agy conversations so `/resume` in agy lists Alexander's own again,
+and moves the run folder to the Trash.
+
+- When a process stays, it names it, exits 1 and keeps the conversations and the run folder. End what it names (a tmux
+  server a chat started leaves the chat's other processes in doubt), then run `finish` again.
+- Check the `<N> agy conversations deleted` line to confirm none of the run's chats remain. It is missing when no
+  conversation matched; then look at `agy conversations list`. How `finish` matches and cleans them, and
+  which shared processes stay, is in [references/fleet.md](references/fleet.md).
