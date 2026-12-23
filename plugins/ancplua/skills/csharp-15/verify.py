@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build and run every C# example in SKILL.md next to this file.
+"""Build and run every C# example in SKILL.md and references/ next to this file.
 
 An example is a ```csharp block whose first line is `// file: <name>.cs`.
 It ends in one of two tails:
@@ -53,9 +53,10 @@ def check_example(name, body, root):
     return ok
 
 
-skill = pathlib.Path(__file__).with_name("SKILL.md")
+here = pathlib.Path(__file__).resolve().parent
+text = "\n".join(page.read_text() for page in [here / "SKILL.md", *sorted((here / "references").glob("*.md"))])
 fence = "`" * 3
-blocks = re.findall(fence + r"csharp\n// file: (\S+)\n(.*?)" + fence, skill.read_text(), re.S)
+blocks = re.findall(fence + r"csharp\n// file: (\S+)\n(.*?)" + fence, text, re.S)
 only = set(sys.argv[1:])
 if only:
     unknown = only.difference(name for name, _ in blocks)
