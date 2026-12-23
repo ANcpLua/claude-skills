@@ -9,7 +9,7 @@ loaded tgc in 2 of 8 runs; with it off, in 4 of 4 (2026-12-14, Claude Code 2.1.3
 One run per case is a sample of a model judgment, not proof: rerun a failing case before
 rewriting a description. The judgment also differs between models: on 2026-12-14 the two tgc memory
 cases and the editing-instructions cases loaded in 3 of 3 runs on Fable 5.2 while Opus 5.5 missed the
-latter, so run it with TRIGGER_MODEL=opus and TRIGGER_MODEL=fable, the models skills are tried on since 2026-12-23.
+latter, so run it with TRIGGER_MODEL=opus or TRIGGER_MODEL=fable ("Trying a change" in the editing-instructions skill).
 
 `python3 scripts/trigger_test.py [skill ...]` runs only the cases of the named skills and every request that
 should load no skill.

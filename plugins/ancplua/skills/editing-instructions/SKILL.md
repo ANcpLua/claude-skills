@@ -30,7 +30,7 @@ Try a change to how agents behave before it goes live, whether it is a rule, a h
 3. **For a skill: does it load by itself?** Start with the easiest request it was made for. When that one doesn't load it, look at the description before you try a harder one.
 4. **With the change**, from the same starting state, and compare what the two did. One run on each side is a start. Go on while another run could still change the decision.
 
-Run it on Opus or Fable at medium effort, and a skill also on Neon and Helium, because `agy` reads the same skill files. Haiku and Sonnet aren't needed. Alexander may name others (since 2026-12-23). For money, public posts and deletions that git can't restore use a stand-in, and keep such a rule even when the agent knew it and every run without it went well. An example, with all its cases and the one in which the change did little, is the message of the dotfiles commit "docs: what the refusal lines did in 50 runs" (2026-12-23).
+Run it on Opus or Fable at medium effort, and what `agy` loads, such as a shared skill, also on Neon and Helium. Haiku and Sonnet aren't needed. Alexander may name others (since 2026-12-23). For money, public posts and deletions that git can't restore use a stand-in, and keep such a rule even when the agent knew it and every run without it went well. An example, with all its cases and the one in which the change did little, is the message of the dotfiles commit "docs: what the refusal lines did in 50 runs" (2026-12-23).
 
 ## Names and surfaces
 
