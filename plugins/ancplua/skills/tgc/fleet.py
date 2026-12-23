@@ -67,6 +67,9 @@ FINISH_GRACE = 3.0
 RUN_AGY = 'dir=$1 prompt=$2; shift 2; cd -- "$dir" || exit 111; exec "$@" -i "$(<$prompt)"'
 NAME = re.compile(r"[A-Za-z0-9_-]+")
 SESSION_ID = re.compile(r"[0-9A-Fa-f-]{8,64}")  # hex and dashes only, so an id can't walk out of a folder
+# Where Claude Code gives each session a scratch folder. A restart of macOS empties it; until then nothing does.
+SCRATCH = Path(os.environ.get("TGC_SCRATCH", f"/private/tmp/claude-{os.getuid()}/s"))
+SCRATCH_IDLE = 2 * 86_400  # seconds without a write after which a scratch folder counts as left behind
 RECENT = 3600  # a session touched within the last hour may still be running; prepare leaves it out
 
 # Known caches: label, path (glob allowed), the owner's command, the tool that must be installed for it.
@@ -631,8 +634,31 @@ def fetch_all() -> list[str]:
         return [e for e in pool.map(one, repos) if e]
 
 
+def last_write(path: Path) -> float:
+    newest = path.lstat().st_mtime
+    for root, folders, files in os.walk(path):
+        for name in (*folders, *files):
+            try:
+                newest = max(newest, os.lstat(os.path.join(root, name)).st_mtime)
+            except OSError:
+                pass
+    return newest
+
+
+def scratch_rows(base: Path, now: float) -> list[dict]:
+    """The sessions' scratch folders in two sums, since only those nobody writes to any more may go."""
+    groups: dict[bool, list[Path]] = {True: [], False: []}
+    for folder in sorted(base.glob("*")) if base.is_dir() else []:
+        if folder.is_dir() and not folder.is_symlink():
+            groups[now - last_write(folder) > SCRATCH_IDLE].append(folder)
+    return [{"cache": f"{'Idle' if idle else 'Live'} scratch folders ({len(folders)})", "path": str(base),
+             "bytes": sum(map(tree_size, folders)), "folders": [f.name for f in folders] if idle else [],
+             "clear": "Trash, the folders --json names" if idle else "stays: written to in the last 2 days"}
+            for idle, folders in groups.items() if folders]
+
+
 def cmd_caches(args: argparse.Namespace) -> None:
-    rows = []
+    rows = scratch_rows(SCRATCH, time.time())
     for label, pattern, command, tool in CACHES:
         for path in sorted(HOME.glob(pattern)) or []:
             size = tree_size(path)

@@ -19,3 +19,8 @@ Step 3 of the tgc run ([SKILL.md](../SKILL.md)) clears caches by these rules; re
   `Container Free Space` read 31.2 GB while `diskutil apfs list` said 13.9 GB "Not Allocated", and clearing 5.2 GB of
   download caches freed 3.4 GB on APFS because installed packages share blocks with their cache. `~/.Trash` frees
   nothing until it is emptied, which stays with Alexander.
+- Claude Code keeps a scratch folder per session under `/private/tmp/claude-<uid>/s`, and only a restart of macOS
+  empties it: 4.2 GB in 66 folders after 42 hours on 2026-12-23, 3.5 GB of it in two sessions that were still at work.
+  `caches` counts folders written to in the last 2 days apart, and those stay. The idle ones go to the Trash, by the
+  names `caches --json` lists. Memory dumps (`*.dmp`, `*.gcdump`) are the usual heavy files there, 350 to 580 MB each
+  that day, and hold the secrets of the process they came from: delete your own as soon as they are read.
