@@ -36,6 +36,11 @@ python3 -B SKILL_FOLDER/run.py --repo REPO --via key                # on the API
 Every commit starts two reviewers, so name the commits on a busy day: nami had 42 on 2026-12-22, which would have
 been 84 reviewers.
 
+Give them a big change whole: one commit that holds all of it, with only its test data left out. On 2026-12-23 a
+patch of 389 KB went through in 52 and 73 seconds. The same change cut into three commits by region of one file
+brought 17 claims of unused names, undefined names and changed signatures; every one described the half-updated file
+of such a commit and none the branch.
+
 - **Two routes:** `--via sign-in`, the default, runs the reviewers on agy's sign-in in the real `HOME`. `--via key`
   runs them on the Gemini API (`modelProvider: "gemini"`) with the key Vitals holds as `neon-review`, each in its own
   temporary `HOME`; use it when the Ultra allowance is spent (`agy usage`). The key's project answered HTTP 429,
@@ -55,14 +60,16 @@ been 84 reviewers.
 - **Output:** every review, one after the other; `--out DIR` also writes one file per review. The exit code is 1
   when a reviewer failed, answered as another model than `gemini-4-neon` or named none, or left a conversation the script
   could not delete.
-- **Time:** 23 to 52 seconds per review for patches of 2 to 226 KB (sign-in route, 2026-12-11 to 2026-12-22).
+- **Time:** 23 to 73 seconds per review for patches of 2 to 389 KB (sign-in route, 2026-12-11 to 2026-12-23).
+  Eight reviews of 79 to 389 KB took about 1 % of the week's allowance (`agy usage`: 14 % before, 13 % after,
+  2026-12-23).
 
 ## What you do with the reviews
 
 1. Check each finding against the code before you act on it or pass it on. Of the findings on code none was wrong on
-   2026-12-04 and 1 of 13 on 2026-12-22, which both reviewers had made: their agreement is no check. Of those on
-   instruction edits, 4 of 42 were wrong or irrelevant (2026-12-14). The reviewers are rewarded for the number of
-   findings, and on plans the same competition sentence produced wrong claims.
+   2026-12-04, 1 of 13 on 2026-12-22, which both reviewers had made, and 2 of 43 on 2026-12-23: their agreement is no
+   check. Of those on instruction edits, 4 of 42 were wrong or irrelevant (2026-12-14). The reviewers are rewarded for
+   the number of findings, and on plans the same competition sentence produced wrong claims.
 2. Merge what both reviewers found. Report cleanups and behaviour bugs separately, and say which findings you checked.
 3. For bugs, run a plain bug review as well, for example `/code-review`. This prompt aims at cleanups; the bugs it
    finds are a by-product and uneven from run to run.
