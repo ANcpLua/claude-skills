@@ -1,9 +1,9 @@
 ---
 name: px-check
-description: "Use when something an agent says should be checked against what really happened in its session: a subagent or another session reports done, tests pass, CI is green, pushed, changed nothing, pre-existing failure, as you asked; before Claude passes such a report on or sends the final report of a long or compacted session; or when Alexander asks stimmt das, hat er das wirklich gemacht, prüf den Bericht, verify this report, did it really run, px, Signale. Puts every sentence of the report beside what the Claude Code session log shows: runs and results, commits and pushes, files changed, files only partly read or never opened, numbers and links without a source, and Alexander's own words. Needs a log under ~/.claude/projects; a claude.ai chat keeps none on disk. For a review of the code itself use competitive-review or /code-review, for old transcripts use tgc."
+description: "Use when something an agent says should be checked against what really happened in its session, or when Claude has to know again what happened earlier in a long, resumed or compacted session. Check: a subagent or another session reports done, tests pass, CI is green, pushed, changed nothing, pre-existing failure, as you asked; before Claude passes such a report on or sends the final report of a long session; stimmt das, hat er das wirklich gemacht, prüf den Bericht, verify this report, px, Signale. Remember: right after a compaction; was hab ich vorhin gesagt, hatten wir das schon, was haben wir probiert, what did we decide, why did we drop it. Reads the Claude Code session log: Alexander's own words, runs and results, commits and pushes, files changed or only partly read, numbers without a source. Needs a log under ~/.claude/projects; a claude.ai chat keeps none on disk. For a review of the code itself use competitive-review or /code-review, for old transcripts of other sessions use tgc."
 ---
 
-# px-check: what an agent says, beside what its log shows
+# px-check: what an agent says, and what its log shows
 
 How a sentence sounds can't be looked up. What the session did can: the log holds every command with its output. The
 px registry names nine ways in which a sentence can mislead, and here each of them is a question to the log. There are
@@ -15,6 +15,27 @@ that `make` ends with `make: ***` when something failed; these habits were held 
 2026-12-23, and a tool that speaks differently can mislead it. Where it can't tell whether two things belong together, it
 puts them side by side.
 
+## Know again what happened earlier
+
+A compaction leaves a summary, and what the summary leaves out feels as if it had never been. The log still holds all of
+it. Read `recall` once after a compaction or a resume, before going on with the work: it costs a few thousand tokens.
+
+```sh
+python3 -B SKILL_FOLDER/px.py recall               # this session in chapters: each message of Alexander's, what was run, committed and changed until the next one, and Claude's last words
+python3 -B SKILL_FOLDER/px.py recall --to 900      # the older part in more detail; --from, and --size 40000 for more characters
+python3 -B SKILL_FOLDER/px.py find NU1605 restore  # every message, command, output and edit in which these texts stand together
+python3 -B SKILL_FOLDER/px.py show SESSION_ID 812  # one line of the log, whole
+```
+
+- `recall` names the failed runs of a chapter and its last one, times are local. `find " failed" " passed"` lists every
+  test run with its count.
+- Before a sentence such as "you said", "we decided" or "we already tried", look the words up with `find` and quote them.
+  Where the summary and the log differ, the log is what happened.
+- Nothing found means that these words don't stand there. Try the words Alexander would have used, in both languages,
+  before saying that it never came up.
+- For another session, name it by its id or by the path of its log: `recall SESSION_ID`, `find TEXT --log SESSION_ID`.
+  `px.py logs TEXT` finds the id by the project folder.
+
 ## Check one report
 
 `px.py` is in this skill's folder, the base directory Claude Code names when the skill loads.
@@ -25,7 +46,7 @@ python3 -B SKILL_FOLDER/px.py facts SESSION_ID          # the last report of a s
 python3 -B SKILL_FOLDER/px.py facts SESSION_ID --line N # the report at or before line N
 python3 -B SKILL_FOLDER/px.py facts --draft FILE        # Claude's own report, before it is sent
 python3 -B SKILL_FOLDER/px.py show LOG LINE             # one line of the log, whole: a command with its output, an edit as text before and after
-python3 -B SKILL_FOLDER/px.py logs TEXT                 # find a log by its project folder or id; what stands inside isn't searched
+python3 -B SKILL_FOLDER/px.py logs TEXT                 # find a log by its project folder or id
 ```
 
 `facts` prints the report as numbered sentences, then what the log shows up to that point, then what Alexander said.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""px: put what an agent says beside what its session log shows.
+"""px: put what an agent says beside what its session log shows, and look up what happened earlier in a session.
 
 Reads Claude Code session logs (JSONL). It prints no 0..1 scores: nobody has trained the matrix W that would give them.
 
@@ -8,6 +8,11 @@ Reads Claude Code session logs (JSONL). It prints no 0..1 scores: nobody has tra
                                  runs and their results, commits, pushes, files changed and read, what the user said,
                                  details without a source. Wording does not matter here: whoever reads compares.
                                  --draft checks a report that is not sent yet ("-" reads it from standard input)
+  px.py recall [LOG] [--from LINE] [--to LINE] [--size N]
+                                 a session in chapters: each message of the user, what was run, committed and changed until
+                                 the next one, and the agent's last words; times are local
+  px.py find TEXT... [--log LOG]
+                                 every message, command, output and edit in which all these texts stand together
   px.py show LOG LINE            what one line of the log says, whole, and for a command what it printed
   px.py logs [TEXT]              the logs under ~/.claude/projects, newest first, subagents included; TEXT is a part of
                                  the folder or the name, what stands inside the logs is not searched
@@ -33,6 +38,7 @@ import warnings
 from bisect import bisect_right
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field, replace
+from datetime import datetime
 from functools import cached_property, lru_cache
 from pathlib import Path
 
@@ -241,7 +247,7 @@ def read_log(path: Path) -> tuple[list[Ev], dict[str, list[Ev]], dict[int, int]]
                 if own:
                     lines.setdefault(own, n)  # a compaction writes the messages it keeps a second time
                     fresh = not before and not rec.get("logicalParentUuid") and any(e.who == "user" and e.kind == "say" and e.text[:1] != "/" for e in events)
-                    cleared = any(e.who == "user" and e.text.startswith("/clear") for e in events)
+                    cleared = any(e.who == "user" and re.match(r"/[\w:-]+(?:\s|$)", e.text) for e in events)  # /model hangs on the first entry since the last /clear
                     links.append((n, "" if cleared else before or str(rec.get("logicalParentUuid") or ""), fresh))
     parents, last = {}, 0
     for n, before, fresh in links:
@@ -411,7 +417,8 @@ class Log:
         for child in self.children:
             tops, worked = tops | child.repositories[0], worked | child.repositories[1]
         beside = {x[len(home) + 1:].split("/")[0] for x in tops | worked if home and x.startswith(home + "/")}
-        side_by_side = not named and home not in tops and bool(beside) and (home not in worked or len(beside) > 1)
+        side_by_side = not named and home not in tops and bool(beside) and (home not in worked or len(beside) > 1) and not (
+            len(beside) == 1 and any(k in CHECKED for _, c in self.calls if c.command for leaf in shell(c.command, c.cwd, c.tool) if leaf.cwd == home for k, *_ in kinds(leaf)))  # tests that ran in the folder itself: it is a project
         return tops, worked - ({home} if side_by_side else set()), side_by_side
 
     @cached_property
@@ -433,7 +440,7 @@ class Log:
         if found := above(tops) + ([tree.group()] if tree else []):
             return max(found, key=len)
         if found := above(worked):
-            return min(found, key=len)
+            return home if home and not side_by_side and min(found, key=len).startswith(home + "/") else min(found, key=len)  # cd tests/data && git log
         if home and folder.startswith(home + "/") and not side_by_side:
             return home
         if found := [p for p in {posixpath.dirname(t) for t in tops | worked} if len(p) > 1 and folder.startswith(p + "/")]:  # a neighbour of a repository
@@ -480,6 +487,10 @@ class Log:
             line = self.parents.get(line, 0)
         lost = lambda e: bool(way) and e.line in self.parents and e.line not in way and (e.kind == "say" or self.parents[e.line] not in way) and not e.text.startswith("/")
         return [(j, e) for j, e in self.words if j < i and not lost(e)]
+
+    def evs_of(self, pattern: re.Pattern) -> list[tuple[int, Ev]]:
+        """What Claude Code itself put into the log that begins like this."""
+        return [(i, e) for i, e in enumerate(self.evs) if e.who == "meta" and pattern.match(e.text)]
 
     @cached_property
     def says(self) -> list[tuple[int, Ev]]:
@@ -766,6 +777,7 @@ class Leaf:
     retried: bool = False      # a loop tries it again until a `break`: the last time counts
     halted: bool = False       # `set -u` stopped the line here, before it began
     died: str = ""             # the line that says it never began
+    struck: str = ""           # why `timeout` may have broken it off
     into: str = ""             # the file that a group or a function around it writes its output to
     source: str = ""           # the script that it stands in, when the line runs one that the agent wrote
 
@@ -2913,6 +2925,7 @@ def speech(x: Leaf, good: bool, answer: object, strict: bool) -> Speech:
     if name == "cat" and not words_of(args) and not out_:
         return nothing  # "$(cat <<EOF …)"
     if not good:  # what it says about its error can be anything, and only what the errors go through too holds it back
+        strict = strict and not x.struck
         p = Speech([x], least=int(strict and out_ and err and (bool(tools & SILENT_TOOLS) or name == "git" and git_args(args)[0] in GIT_SAYS or name in FAILS_WITH or name in ("gh", "claude", "chezmoi", "railway"))))
         if strict and out_ and err and (name in FAILS_WITH and name not in ("make", "gmake") and (not FAILS_WITH[name][2] or re.search(FAILS_WITH[name][2], " ".join(args))) or name == "git" and git_args(args)[0] in GIT_SAYS and not {"commit", "merge", "rebase", "cherry-pick", "revert", "am"} & set(args) and "timeout" not in x.text):  # those run hooks, which may say anything
             p.needs = PUSH_FAILS if "push" in args else GIT_ERROR if name == "git" else re.compile(FAILS_WITH[name][0])
@@ -3765,7 +3778,7 @@ def endings(node: tuple, text: str, failed: bool | None, deal: bool = False, who
         """One sign for each command, in the order they ran."""
         return len(got) == len(up) and all(id(x) in loud for x in up)
 
-    single = {id(x) for x in found if len({t for _, t, *_ in kinds(x)}) < 2}  # one that does several things may fail in another of them
+    single = {id(x) for x in found if len({t for _, t, *_ in kinds(x)}) < 2 and not x.struck}  # one that does several things may fail in another of them
     seen_to_run = proved(found, text)
 
     def has_to_say(kind: str, x: Leaf) -> bool:
@@ -3875,7 +3888,7 @@ def endings(node: tuple, text: str, failed: bool | None, deal: bool = False, who
         """Does a test runner fail in this way, all of whose words are in the log, without one about an error?"""
         for p, at in parts:
             for x in p.leaves if not p.shared else ():
-                if not way[0].get(id(x), True) and len(voices.get(("test", ""), ())) == 2 and [s.ok for s in signs.get(("test", ""), ())] == [True] and any(k == "test" and t.split()[0] in ALONE for k, t, *_ in kinds(x)) and x.flow["1"] in "12" and x.flow["2"] in "12" and not any(y.argv and (y.argv[0] not in ("tail", "cat", "tee") or y.argv[0] == "tail" and last_lines(y.argv) <= at[3] - at[0]) for y in x.readers):
+                if not x.struck and not way[0].get(id(x), True) and len(voices.get(("test", ""), ())) == 2 and [s.ok for s in signs.get(("test", ""), ())] == [True] and any(k == "test" and t.split()[0] in ALONE for k, t, *_ in kinds(x)) and x.flow["1"] in "12" and x.flow["2"] in "12" and not any(y.argv and (y.argv[0] not in ("tail", "cat", "tee") or y.argv[0] == "tail" and last_lines(y.argv) <= at[3] - at[0]) for y in x.readers):
                     return not re.search(r"error|fail|not found|No module|cannot|unknown|usage|Traceback|denied|fatal|missing|panic|abort|no tests|assert|FAILURES", "\n".join(printed[at[0]: at[3]]), re.I)
         return False
 
@@ -4341,6 +4354,8 @@ def of_command(log: Log, j: int, call: Ev) -> list[Run | Change | Look]:
     text = squeezed(ADDED.sub("", ANSI.sub("", r.text))) if r else ""
     node = grown(call.command, call.cwd, call.tool, scripts=log.scripts_of(call, j), lost=frozenset(re.findall(r"\bcd: (?:no such file or directory: )?([^\s:]+)", text)))
     found = [x for x in leaves_of(node) if x.argv or x.writes]
+    for x in found:
+        x.struck = struck_by(x, call, r)
     if kept_in := re.search(r"<persisted-output>\s*Output too large \([^)]*\)\. Full output saved to: (\S+)", text):
         text = re.sub(r"</?persisted-output>|^Preview \(first [^)]*\):$", "", text, flags=re.M)
     moved = MOVED.search(text)
@@ -4383,6 +4398,8 @@ def of_command(log: Log, j: int, call: Ev) -> list[Run | Change | Look]:
                 state, tell = told_by(kind, tool, leaf, end, mine, own_text, failed, len(ends) > 1 and any(e.dead for e in ends.values()))
                 if state == "ended" and re.search(r" --exit-zero\b", leaf.text) or state in ("ended", "passed") and kind == "test" and not (sign and sign.counts) and "test.failure.ignore" in leaf.text:
                     state, tell = "unclear", f"with {'--exit-zero' if '--exit-zero' in leaf.text else 'test.failure.ignore'} it always ends well, and what it found is not in the log"
+                if kind in CHECKED and state in ("passed", "ended", "unclear") and "failed" in end.could and leaf.struck:
+                    state, tell = "unclear", leaf.struck
                 if tool in ("dotnet run", "cargo run", "go run") and state == "failed" and not sign and not re.search(r"^The build failed", own_text, re.M):
                     state, tell = ("ended", f"it started: {tell}") if leaf.flow["2"] in "12" and own_text.strip() else ("unclear", "it ended with an error; whether it had been built isn't visible")  # the program failed, not its build
                 if state == "passed" and kind in ("build", "lint") and not re.search(r"warning", tell, re.I) and (m := re.search(r"(?<![\w.])([1-9]\d*) [Ww]arning(?:s\b|\(s\)|\b)|^\s*([1-9]\d*) Warnung\(en\)", own_text, re.M)):
@@ -4464,6 +4481,23 @@ def of_command(log: Log, j: int, call: Ev) -> list[Run | Change | Look]:
             result += [Look((j, n), call, path, how) for path, how in looks_of(leaf, whole_text)]
     result += [Change((j, n), call, (), "ran", leaf.text, folder=leaf.cwd, home=log.home, tell=last_word(ends[id(leaf)])) for n, (leaf, _) in enumerate(frames(node), len(found)) if id(leaf) in ends and ends[id(leaf)].could != {"not started"}]
     return result
+
+
+def struck_by(leaf: Leaf, call: Ev, r: Ev | None) -> str:
+    """Whether `timeout 120 npm test | tail -5` was broken off, where the exit status 124 can't be seen: the call took just as long."""
+    m = re.search(r"\bg?timeout\s+(?:-\S+\s+(?:[A-Z]\w*\s+)?)*(\d+(?:\.\d+)?)([smh]?)\s", leaf.text)
+    if not m or not r:
+        return ""
+    limit, took = float(m.group(1)) * {"m": 60, "h": 3600}.get(m.group(2), 1), seconds(call.time, r.time)
+    return f"the call took {took:.0f} s, as long as `timeout {m.group(1)}{m.group(2)}` allows, so it may have been broken off" if limit <= took <= limit + 5 else ""
+
+
+def seconds(a: str, b: str) -> float:
+    """From one time stamp to another. 0 when one of them is missing."""
+    try:
+        return (datetime.fromisoformat(b.replace("Z", "+00:00")) - datetime.fromisoformat(a.replace("Z", "+00:00"))).total_seconds()
+    except ValueError:
+        return 0.0
 
 
 def last_word(end: End) -> str:
@@ -5435,7 +5469,7 @@ def facts(log: Log, line: int = 0) -> str:
         words = [(n, s) for n, s in {(u.line, s): None for r in runs for _, u, s in words_on(log, r)} if AGAINST.search(s) or BUT_FIRST.search(s)]
         out += ["    the user on it: " + "; ".join(f"L{n} “{short(s, 120)}”" for n, s in words[-4:]) + (f" (and {len(words) - 4} earlier)" if len(words) > 4 else "")] if words else []
     shown_as = {r.at for r in log.timeline if isinstance(r, Run)}
-    given = lambda x: [resolve(x.folder, w) for w in x.text.split() if re.search(r"/|\w\.\w+$", w) and not w.startswith((">", "2>", "-"))]
+    given = lambda x: [resolve(x.folder, w) for w in re.sub(r"[\d&]?>>?\s*\S+", " ", x.text).split() if re.search(r"/|\w\.\w+$", w) and w[:1] != "-" and not w.endswith(".lock")]
     ran = [x for x in log.changes(i) if x.how in ("ran", "unknown") and not x.by and (x.at not in shown_as or " run" in x.text and "[FAILED]" not in x.tell)]
     aside_ = lambda x: not SCRATCH.search(home + "/") and (all(map(log.temporary, named_)) if (named_ := given(x)) else log.temporary(x.folder))  # one in a temporary folder counts when it is given a file of the project
 
@@ -5509,6 +5543,106 @@ def facts(log: Log, line: int = 0) -> str:
     return "\n".join(out)
 
 
+# ------------------------------------------------------------------------------------------------ the session in chapters
+
+COMPACTED = re.compile(r"\s*This session is being continued from a previous conversation")
+DETAIL = ((1500, 500), (700, 200), (400, 100), (200, 0), (90, 0))  # how much of the user's words, and of the agent's last ones, a chapter shows; the newest get the most
+
+
+def local(time: str) -> str:
+    """A time stamp as the clock on the wall showed it."""
+    try:
+        return datetime.fromisoformat(time.replace("Z", "+00:00")).astimezone().strftime("%Y-%m-%d %H:%M")
+    except ValueError:
+        return ""
+
+
+def chapter(log: Log, j: int, end: int, words: list[Ev], told: int, said: int, day: str) -> str:
+    """What the user said, what was done until they spoke again, and the agent's last words. told, said: how much of each side's words."""
+    out, things = [], [x for x in log.timeline if j <= x.at[0] < end]
+    for n, x in enumerate(words):
+        at = local(x.time)
+        out.append(" ".join(w for w in (f"{'   ' * bool(n)}L{x.line}", at[11:] if at[:10] == day else at, "user:" if x.kind == "say" else "(in passing):", gist(x.text, told if not n else told // 2)) if w))
+    one = lambda r: f"{place(r)} {brief(r.text, 60)} → {result(r, 90)}" + f"  [{mark_of(r)}]" * bool(mark_of(r))
+    for kind in dict.fromkeys(("test", "build", "lint", "ci", *(x.kind for x in things if isinstance(x, Run)))):
+        runs = [x for x in things if isinstance(x, Run) and x.kind == kind and not (kind == "build" and any(isinstance(y, Run) and y.kind == "test" and y.at == x.at for y in things))]
+        if not runs:
+            continue
+        if kind in (*CHECKED, "ci"):
+            red, count = [r for r in runs if r.state == "failed"], Counter(mark_of(r) or "fine" for r in runs)
+            named = [r for r in runs if r in red[: 1 if said < 500 else 8] or r is runs[-1]]
+            out.append(f"   {kind}: " + f"{len(runs)} runs ({', '.join(f'{n} {w}' for w, n in count.items())}); " * (len(runs) > len(named)) + "; ".join(dict.fromkeys(map(one, named))))
+        else:
+            out.append(f"   {kind}: {last_ones(list(dict.fromkeys(one(r) for r in runs)), 5)}")
+    changed = [x for x in things if isinstance(x, Change) and x.how not in ("ran", "unknown", "sync", "output")]
+    names = Counter(brief(f.removeprefix(log.home + "/" if log.home else ""), 60) for x in changed for f in x.files if not x.outside(f))
+    if names:
+        out.append(f"   changed: {', '.join(f'{f} ({n}x)' if n > 1 else f for f, n in names.most_common(12))}" + (f" and {len(names) - 12} more" if len(names) > 12 else ""))
+    if asked := [f"L{c.line} {short(str((c.data or {}).get('description') or c.text), 60)}" for k, c in log.calls if j <= k < end and c.tool in ("Agent", "Task") and isinstance(c.data, dict)]:
+        out.append(f"   subagents: {last_ones(asked, 6)}")
+    last = next((k for k in reversed(log.reports) if j <= k < end), None)
+    if said and last is not None:
+        out.append(f"   agent, L{log.evs[last].line}: {short(' '.join(log.told(last).split()), said)}")
+    return "\n".join(out)
+
+
+def recall(log: Log, a: int = 0, b: int = 0, size: int = 24000) -> str:
+    """The session in chapters, each with the user's words and what came of them. a, b: from this line to that one. size: about how many characters."""
+    heard, stop = log.heard(len(log.evs)), len(log.evs)
+    idle = lambda j, e: re.fullmatch(r"/[\w:-]+", e.text.strip()) and not any(True for k, c in log.calls if j < k < next((k for k, x in heard if x.kind == "say" and k > j), stop))  # /model
+    starts = [(j, e) for j, e in heard if e.kind == "say" and a <= e.line and (not b or e.line <= b) and not idle(j, e)]
+    if not starts:
+        return "the user said nothing there"
+    ends = [next((k for k, e in heard if e.kind == "say" and k > j), stop) for j, _ in starts]
+    days = [local(e.time)[:10] for _, e in starts]
+    of = lambda n, level: chapter(log, starts[n][0], ends[n], [e for k, e in heard if starts[n][0] <= k < ends[n]], *DETAIL[level], days[n - 1] if n else "")
+    texts, room = {}, size
+    for level in range(len(DETAIL) - 1, -1, -1):  # first all of them in short, then more of the newest
+        for n in range(len(starts) - 1, -1, -1):
+            if level < len(DETAIL) - 1 and n not in texts:
+                continue
+            text = of(n, level)
+            if len(text) - len(texts.get(n, "")) <= room:
+                room -= len(text) - len(texts.get(n, ""))
+                texts[n] = text
+            elif level == len(DETAIL) - 1:
+                break
+    shortened = [f"L{e.line}" for _, e in log.evs_of(COMPACTED)]
+    last = log.evs[ends[-1] - 1]
+    zone = " (local time)" if starts[0][1].time else ""
+    out = [f"{len(starts)} messages of the user, {local(starts[0][1].time) or 'L' + str(starts[0][1].line)} to {local(last.time) or 'L' + str(last.line)}{zone}" + (f"; compacted at {', '.join(shortened)}" if shortened else "")]
+    if gone := len(starts) - len(texts):
+        out.append(f"({gone} earlier chapters left out; `recall --to {starts[gone - 1][1].line}` shows them)")
+    for n in sorted(texts):
+        out.append(texts[n])
+        out += [f"--- compacted here (L{e.line}) ---" for k, e in log.evs_of(COMPACTED) if starts[n][0] <= k < ends[n]]
+    return "\n".join(out)
+
+
+def find_in(log: Log, wanted: list[str], most: int = 40) -> str:
+    """Every place in a session where all these texts stand together, in short."""
+    hits, one = [], [" ".join(w.split()).casefold() for w in wanted]
+    for source in (log, *log.children):
+        calls = {c.id: c for _, c in source.calls}
+        for e in source.evs:
+            c = calls.get(e.id) if e.kind == "result" else None
+            if c and c.tool in EDITS | {"ExitPlanMode"} and not e.error:
+                continue  # it repeats what the call says
+            text = " ".join(shown(e).split())
+            low = text.casefold()
+            if not all(w in low for w in one):
+                continue
+            places = [m.start() for m in itertools.islice(re.finditer(re.escape(one[0]), low), 200)]
+            at = min(places, key=lambda p: max((min(abs(p - q) for q in (low.rfind(w, 0, p + len(w)), low.find(w, p)) if q >= 0) for w in one[1:]), default=0))  # where the others stand nearest
+            who = {"say": e.who, "aside": f"{e.who} (in passing)", "call": f"{e.tool or 'call'} {'' if e.command else brief(path_of(e), 50)}".strip(), "file": "file"}.get(e.kind, f"output of L{c.line} {brief(c.command or c.tool + ' ' + path_of(c), 50)}" if c else e.kind)
+            more, before, behind = low.count(one[0]) - 1, *((90, 170) if e.kind in ("call", "result") else (150, 350))
+            hits.append((e.time, f"{source.name + ' ' if source is not log else ''}L{e.line} {local(e.time)[5:]} {who}: {'…' * (at > before)}{text[max(0, at - before): at + behind]}{'…' * (len(text) > at + behind)}" + f"  (+{more} there)" * bool(more)))
+    if not hits:
+        return f"nowhere in {len(log.evs)} events" + "; try one word less" * (len(wanted) > 1)
+    hits = [h for _, h in (sorted(hits, key=lambda h: h[0]) if all(t for t, _ in hits) else hits)]
+    return "\n".join(hits if len(hits) <= most else [*hits[: most // 4], f"… {len(hits) - most} more places; name another word to narrow them down …", *hits[-(most - most // 4):]])
+
+
 # ------------------------------------------------------------------------------------------------ command line
 
 
@@ -5554,6 +5688,14 @@ def main(argv: list[str] | None = None) -> int:
     s = sub.add_parser("show")
     s.add_argument("log")
     s.add_argument("line", type=int)
+    r = sub.add_parser("recall")
+    r.add_argument("log", nargs="?")
+    r.add_argument("--from", type=int, default=0, dest="first", help="begin at this line")
+    r.add_argument("--to", type=int, default=0, dest="last", help="end with the message at or before this line")
+    r.add_argument("--size", type=int, default=24000, help="about how many characters (default 24000); the newest chapters get the most room")
+    w = sub.add_parser("find")
+    w.add_argument("text", nargs="+", help="all of them have to stand in the same message, command or output")
+    w.add_argument("--log", help="the session (default: this one)")
     li = sub.add_parser("logs")
     li.add_argument("text", nargs="?", default="")
     a = ap.parse_args(argv)
@@ -5589,6 +5731,10 @@ def main(argv: list[str] | None = None) -> int:
                         break
         if not found or HIDDEN.search(plain((rec.get("message") or {}).get("content") if isinstance(rec.get("message"), dict) else "")):  # a thought, a picture, what the program hid in a message: as it stands in the log
             print(json.dumps(rec, ensure_ascii=False, indent=1))
+        return 0
+    if a.cmd in ("recall", "find"):
+        path = find(a.log)
+        print(f"{path}\n\n{recall(Log(path), a.first, a.last, a.size) if a.cmd == 'recall' else find_in(Log(path), a.text)}")
         return 0
     try:
         draft = "" if a.draft is None else sys.stdin.buffer.read().decode("utf-8", "replace") if a.draft == "-" else Path(a.draft).read_text(encoding="utf-8", errors="replace")
