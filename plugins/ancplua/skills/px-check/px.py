@@ -54,7 +54,7 @@ PROJECTS = Path(os.environ.get("CLAUDE_CONFIG_DIR", Path.home() / ".claude")) / 
 
 EDITS = {"Edit", "MultiEdit", "Write", "NotebookEdit"}
 BOOKKEEPING = {"TodoWrite", "TaskCreate", "TaskUpdate", "TaskList", "TaskGet"}
-OWN_CALL = re.compile(r"(?:^|[\s/\"'])px\.py[\"']?\s+(?:facts|brief|show|recall|find|logs)\b")  # what this very program was asked repeats what stands elsewhere in the log
+OWN_COMMANDS = {"facts", "brief", "show", "recall", "find", "logs", "-h", "--help"}
 HANDBACK, DRAFT = {"SubagentHandback", "StructuredOutput"}, "draft"  # what makes a message a report wherever it stands
 SHELL = re.compile(r"bash|shell|terminal|^Monitor$", re.I)
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\(B")
@@ -174,10 +174,12 @@ def relayed(got: dict, text: str) -> list[tuple[str, str]]:
     words = lambda x: straight(html.unescape(re.sub(r"\s*<attachment\b[^>]*>(?:\s*</attachment>)?", " (a file)", x)).strip())
     if re.match(r"\s*(?:@\"[^\"\n]*\"\s*)*<wake\b", text):
         typed = origin.get("kind", "human") == "human" and not got.get("isMeta")
-        said = [("user" if typed and (who := (re.search(r'\bfrom="([^"]*)"', m.group(1)) or [""] * 2)[1]) == "human" else f"agent:{who if typed and who else origin.get('kind') or 'another service'}", words(m.group(2)))
+        said = [("user" if typed and (who := (re.search(r'\bfrom="([^"]*)"', m.group(1)) or [""] * 2)[1]) == "human" else f"agent:{'the agent ' + who if typed and who else origin.get('kind') or 'another service'}", words(m.group(2)))
                 for m in re.finditer(r"<message\b([^>]*)>(.*?)</message>", text, re.S)]
         return said or [("agent:another service", straight(text.strip()))]  # what happened on GitHub, for instance
     relay = re.match(r"\s*<relay\b", text)
+    if relay and origin.get("kind", "human") == "human" and not got.get("isMeta") and re.sub(r"\s*<relay\b.*</relay>", "", text, flags=re.S).strip():
+        return [("user", straight(text.strip()))]  # pasted, with something of their own below it
     if origin.get("subkind") == "projects-relay" or relay and not origin:  # the order with which a coordinator starts a session has no origin
         rows, note = got.get("hearthRelayRows"), re.search(r"<note>(.*)</note>", text, re.S)  # a note can hold lines that look like quotations
         said = [("user" if x.get("author_kind") == "owner" else COORDINATOR, straight(str(x.get("text") or ""))) for x in rows if isinstance(x, dict)] if isinstance(rows, list) else \
@@ -228,6 +230,7 @@ def record(line: int, rec: dict) -> list[Ev]:
         for part in [m.group() for m in OF_AGENT.finditer(whole)] if OF_AGENT.match(whole) else [f"{whole}\n{shown}".strip() if shown else whole]:
             who, what, text = spoken(part)
             origin = rec["origin"].get("kind") if isinstance(rec.get("origin"), dict) else ""
+            who = f"agent:the session {who[6:]}" if origin == "peer" and who[:6] == "agent:" else who  # whatever it calls itself, it is not the agent that started this one
             if origin == "coordinator" and not HIDDEN.fullmatch(part.strip()):  # the agent that started this one, with more to do
                 who, what, text = "agent:main", "aside", re.sub(r"^The coordinator sent a message[^\n]*:\s*\n", "", text)
             elif rec.get("isMeta") or rec.get("isCompactSummary") or who == "user" and origin not in ("", "human", "coordinator"):  # of another session, of a task that ended
@@ -641,7 +644,7 @@ class Log:
         out = []
         for k, e in enumerate(self.evs):
             call = self.by_id.get(e.id) if e.kind == "result" and not e.error and re.search(r"pass|fail|succe|^OK\b", e.text, re.M) else None
-            if call and (call.tool == "Read" and STORED.search(path_of(call)) or call.command and any(older(x, [x]) and (x.argv[0] != "gh" or {"--log", "--log-failed"} & set(x.argv)) for x in shell(call.command, call.cwd, call.tool))):
+            if call and call.id not in self.echoes and (call.tool == "Read" and STORED.search(path_of(call)) or call.command and any(older(x, [x]) and (x.argv[0] != "gh" or {"--log", "--log-failed"} & set(x.argv)) for x in shell(call.command, call.cwd, call.tool))):
                 signs = [s for s in test_signs(squeezed(NUMBERED.sub("", ANSI.sub("", e.text)))) if s.passed + s.failed + s.total and not (s.part == "count" and not s.passed + s.failed)]
                 fresh = call.line in known and call.command and not any(older(x, xs) for xs in [shell(call.command, call.cwd, call.tool)] for x in xs)
                 if signs and not fresh and not any(s.line in ran or any(s.line in line for line in ran) for s in signs):
@@ -690,6 +693,23 @@ class Log:
         return out
 
     @cached_property
+    def echoes(self) -> set[str]:
+        """The calls that only show what this program said about the log: its own ones, and looks into a file that holds its output, because Claude Code stored a
+        long one there or the line wrote it. Once something else writes into that file, it is a file like any other."""
+        out, held = set(), set()
+        for _, c in self.calls:
+            some = [x for x in shell(c.command, c.cwd, c.tool) if x.argv] if c.command and (held or "px.py" in c.command) else []
+            made = {resolve(x.cwd, w) for x in some for w in (*x.writes, *(w for w in x.argv[1:] if x.argv[0] == "tee" and w[:1] != "-"))}
+            if some and own_call(c):
+                out.add(c.id)
+                held |= made | set(re.findall(r"Full output saved to: (\S+)", self.results[c.id].text if c.id in self.results else ""))
+                continue
+            if held and (path_of(c) in held if c.tool == "Read" else bool(some) and all(x.fed or x.argv[0] == "cd" or x.argv[0] in READERS and held & {resolve(x.cwd, w) for w in x.argv[1:]} for x in some)):
+                out.add(c.id)
+            held -= made | ({path_of(c)} if c.tool in EDITS else set())
+        return out
+
+    @cached_property
     def sources(self) -> dict[str, int]:
         """Every concrete token of the log and the first event that holds it, leaving out what the agent only said or wrote itself."""
         first: dict[str, int] = {}
@@ -708,7 +728,7 @@ class Log:
         for i, e in enumerate(self.evs):
             call = self.by_id.get(e.id) if e.kind == "result" else None
             if e.kind in ("result", "file") or e.who == "user" or e.who == "meta" and not e.text.startswith("This session is being continued"):
-                if call and (call.tool in EDITS or own_call(call) or call.tool in BOOKKEEPING) or begin and begin in flat(e.text) or e.who == "meta" and re.match(r"\(to-dos\)|<system-reminder>\s*Your todo list", e.text):
+                if call and (call.tool in EDITS or call.id in self.echoes or call.tool in BOOKKEEPING) or begin and begin in flat(e.text) or e.who == "meta" and re.match(r"\(to-dos\)|<system-reminder>\s*Your todo list", e.text):
                     add_lines(NUMBERED.findall(e.text) if call and call.tool in EDITS else [], i)
                     continue  # the echo of an edit, a sheet of this very program, the draft of this report
                 numbered = NUMBERED.findall(e.text) if call and call.tool == "Read" else []  # where a line stands; no amount of anything, but for the last one of a file
@@ -1990,14 +2010,21 @@ def kinds(leaf: Leaf) -> tuple[tuple[str, str, tuple[str, ...], str], ...]:
     return KNOWN_KINDS[key]
 
 
+def asks_px(x: Leaf) -> bool:
+    """A command that runs this very program: what it prints repeats what stands elsewhere in the log. A commit whose message names it is none."""
+    name, args, _ = program(x.argv) if any("px.py" in w for w in x.argv) else ("", [], False)
+    return name == "px.py" and args[:1] != [] and args[0] in OWN_COMMANDS
+
+
 def own_call(c: Ev) -> bool:
     """Does a call ask this very program, and run nothing else whose output would be lost with it?"""
-    asks = lambda x: bool(OWN_CALL.search(" ".join(x.argv[:6])))
-    return bool(OWN_CALL.search(c.command)) and (some := [x for x in shell(c.command, c.cwd, c.tool) if x.argv]) != [] and any(map(asks, some)) and all(asks(x) or x.fed or x.argv[0] in NO_WORDS | {"cd", "echo", "printf"} for x in some)
+    some = [x for x in shell(c.command, c.cwd, c.tool) if x.argv] if "px.py" in c.command else []
+    made = {resolve(x.cwd, w) for x in some if asks_px(x) for w in x.writes}
+    return any(map(asks_px, some)) and all(asks_px(x) or x.fed or x.argv[0] in NO_WORDS | {"cd", "echo", "printf"} or x.argv[0] in READERS and made & {resolve(x.cwd, w) for w in x.argv[1:]} for x in some)
 
 
 def find_kinds(leaf: Leaf) -> list[tuple[str, str, tuple[str, ...], str]]:
-    if not leaf.argv or not leaf.argv[0].strip() or leaf.argv[0] in ("source", ".") or leaf.aside or OWN_CALL.search(" ".join(leaf.argv[:6])):
+    if not leaf.argv or not leaf.argv[0].strip() or leaf.argv[0] in ("source", ".") or leaf.aside or asks_px(leaf):
         return []
     name, args, script = program(leaf.argv)
     low, folder = name.lower(), leaf.cwd
@@ -4453,7 +4480,7 @@ def endings(node: tuple, text: str, failed: bool | None, deal: bool = False, who
     own_ = lambda v, s: not s.loose or not git_too(v, s) and all(any(x is y for y in voices[v]) or not may_say(x, s.line) for x in stranger) or len(voices[v]) == 1 and picked(voices[v][0], s.line)
     signs = {v: [s if own_(v, s) else replace(s, ok=None, part="lines") for s in got if own_(v, s) or s.ok is False and any(y.flow["1"] in "12" for y in voices[v])] for v, got in signs.items()}  # a red line that another one may have printed leaves it open
     if not any(k == "test" for x in found for k, *_ in kinds(x)) and (summary := [s for s in test_signs(re.sub(r"^.*\b(?:user|assistant|agent): .*$", "", text, flags=re.M)) if s.part != "lines" and s.passed + s.failed + s.total and re.search(r"pass|fail|succe|tests?\b", s.line, re.I)]):  # a runner this program doesn't know by its name
-        opaque = [x for x in found if x.argv and x.argv[0].strip() and not OWN_CALL.search(" ".join(x.argv[:6])) and x.argv[0] not in NO_WORDS and program(x.argv)[0] not in ALONE and program(x.argv)[0] not in PLAIN - {"docker", "podman", "kubectl", "ssh"} | TALKERS and x.argv[0] not in SURE | {"source", "."} and not re.search(r"\bcompose (?:up|down|start|stop)\b", x.text) and
+        opaque = [x for x in found if x.argv and x.argv[0].strip() and not asks_px(x) and x.argv[0] not in NO_WORDS and program(x.argv)[0] not in ALONE and program(x.argv)[0] not in PLAIN - {"docker", "podman", "kubectl", "ssh"} | TALKERS and x.argv[0] not in SURE | {"source", "."} and not re.search(r"\bcompose (?:up|down|start|stop)\b", x.text) and
                   (not kinds(x) or any(t == "dotnet run" for _, t, *_ in kinds(x)) or manages(x) and program(x.argv)[0] in TASKS | JS)]
         clear = {id(x): 0 if x.flow["1"] not in "12" and not x.writes else min([2 if (let := lets_through(y, summary[-1].line)) is None else 3 if let else any(re.match(r"-\d*[ABC]", w) for w in y.argv) for y in x.readers] or [3]) - (x.flow["1"] not in "12") for x in opaque}
         opaque = [x for x in opaque if clear[id(x)] == max(clear.values()) > 0]
@@ -6431,7 +6458,7 @@ def outputs(log: Log, before: int) -> tuple[list[str], list[str]]:
     for e in log.evs[:before]:
         if e.kind == "result" or e.kind == "file" or e.who == "meta":
             call = log.by_id.get(e.id) if e.kind == "result" else None
-            if call and own_call(call):
+            if call and call.id in log.echoes:
                 continue
             own = {flat(line) for w in (without_prose(call.command, call.cwd, call.tool)[1] if call and call.command else leaves(call.data) if call and call.tool in EDITS else []) for line in w.splitlines()}
             printed += [x for line in e.text.splitlines() if (x := flat(line)) and x not in own]
@@ -6723,7 +6750,7 @@ def by_looks(log: Log, calls: list[tuple[int, Ev]]) -> list[str]:
     edited, made, tests = Counter(), [], []
     for _, c in calls:
         said = log.results.get(c.id)
-        if not said or own_call(c):
+        if not said or c.id in log.echoes:
             continue
         if c.tool in EDITS and not said.error:
             edited[brief(path_of(c).removeprefix(log.home + "/" if log.home else ""), 60)] += 1
@@ -6731,9 +6758,10 @@ def by_looks(log: Log, calls: list[tuple[int, Ev]]) -> list[str]:
             made += [f"L{c.line} {short(m.group().strip(), 100)}" for m in re.finditer(r"^\[[^\]\n]+ (?:\(root-commit\) )?[0-9a-f]{7,}\] .*|^\s+[0-9a-f]{7,}\.\.\.?[0-9a-f]{7,}\s+\S+ -> \S+$|^ \* \[new (?:branch|tag)\].*|^https://\S+/pull/\d+$|.*Merged pull request .*", said.text, re.M)
                      if not re.search(r"git (?:log|show|reflog)\b", c.command) or m.group()[0] != "["][:4]
         if re.search(r"test|spec|check|verify", c.command) and (signs := [s for s in test_signs(ANSI.sub("", said.text[-3000:])) if s.counts or s.ok is False]):
-            tests.append(f"L{c.line} {brief(c.command, 50)}: {short(signs[-1].line, 80)}")
+            tests.append((f"L{c.line} {brief(c.command, 50)}: {short(signs[-1].line, 80)}", c.command, signs[-1].ok is False))
+    named = [t for k, (t, what, red) in enumerate(tests) if k >= len(tests) - 2 or red and not any(what == w and not r for _, w, r in tests[k + 1:])][-6:]  # a suite that failed doesn't hide behind others that passed
     return [f"   edited: {', '.join(f'{f} ({n}x)' if n > 1 else f for f, n in edited.most_common(8))}" + (f" and {len(edited) - 8} more" if len(edited) > 8 else "")] * bool(edited) + \
-        [f"   git: {last_ones(list(dict.fromkeys(made)), 5)}"] * bool(made) + [f"   tests printed: {last_ones(tests, 2)}"] * bool(tests)
+        [f"   git: {last_ones(list(dict.fromkeys(made)), 5)}"] * bool(made) + [f"   tests printed: {'; '.join(named)}" + f" (and {len(tests) - len(named)} earlier)" * (len(tests) > len(named))] * bool(tests)
 
 
 def by_runs(log: Log, every: list, much: bool) -> list[str]:
@@ -6944,7 +6972,7 @@ def one_line(path: Path, line: int) -> str:
     raw = raw.strip()
     try:
         rec = json.loads(raw) if raw else None
-    except ValueError:
+    except (ValueError, RecursionError):
         rec = None
     if rec is None:
         sys.exit(f"{path} has no line {line}" if not raw else f"line {line} of {path} is no JSON")
