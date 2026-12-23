@@ -1,6 +1,6 @@
 ---
 name: mstest
-description: "Use when writing, running, reviewing or troubleshooting MSTest tests on Microsoft.Testing.Platform (MSTest.Sdk 4.5.3 / MTP 2.5.3): creating or fixing a test project, `dotnet test` selection, `--filter`, `--treenode-filter`, `--filter-uid`, TRX/coverage, zero tests discovered, a test that hangs, fuzzing and generated inputs, `testconfig.json`, lifecycle and fixtures (AssemblyInitialize, ClassInitialize, TestInitialize, cleanup order), `[DataRow]`/`[DynamicData]`/`TestDataRow`/`ITestDataSource`, row names (`DisplayName`, `ArgumentsDisplayName`), parallelism, retries and timeouts, custom test attributes, test-quality/gap/smell reviews, proving that a test catches its bug, source-generated or Native AOT tests, moving to MSTest 5, and diagnostics like `MSTEST0049`, `MSTEST0074`-`MSTEST0076`, `MSTEST0087`-`MSTEST0089`, `MSTESTEXP`, `TPEXP` and `AOTSG` generator warnings. For choosing or replacing a built-in assertion use mstest-assertions; for a package's API by version use ref."
+description: "Use when writing, running, reviewing or troubleshooting MSTest tests on Microsoft.Testing.Platform (MSTest.Sdk 4.5.3 / MTP 2.5.3): creating or fixing a test project, `dotnet test` selection, `--filter`, `--treenode-filter`, `--filter-uid`, TRX/coverage, zero tests discovered, a test that hangs, fuzzing and generated inputs, `testconfig.json`, lifecycle and fixtures (AssemblyInitialize, ClassInitialize, TestInitialize, cleanup order), `[DataRow]`/`[DynamicData]`/`TestDataRow`/`ITestDataSource`, row names (`DisplayName`, `ArgumentsDisplayName`), parallelism, retries and timeouts, custom test attributes, test-quality/gap/smell reviews, proving that a test catches its bug, Stryker.NET mutation testing, source-generated or Native AOT tests, moving to MSTest 5, and diagnostics like `MSTEST0049`, `MSTEST0074`-`MSTEST0076`, `MSTEST0087`-`MSTEST0089`, `MSTESTEXP`, `TPEXP` and `AOTSG` generator warnings. For choosing or replacing a built-in assertion use mstest-assertions; for a package's API by version use ref."
 ---
 
 # Native MSTest testing
@@ -19,6 +19,16 @@ Without a shell or without `scripts/` and `assets/` (Gemini Web gets neither), n
 Answer from the dated statements in these pages or from testfx's `PublicAPI.*.txt` at the release tag, say what is
 unchecked, and give the person the command that would settle it.
 
+## What a test is for
+
+A test is worth the bug it catches. Before writing one, name the wrong behavior that
+would turn it red, and test that. A test that no such bug turns red is worthless, also
+when it is green and adds coverage: change it until it catches one, or leave it out.
+In a review, name such a test and the bug it lets through.
+
+Green says little by itself: on 2026-12-23 one green test ran 17 of the 18 places where
+Stryker.NET had put a bug into a small limit class, and noticed 6 of them.
+
 ## Select the requested workflow
 
 1. Identify the requested outcome and its boundary. Read the consumer's project
@@ -27,7 +37,8 @@ unchecked, and give the person the command that would settle it.
    and [the inspector](scripts/inspect_mstest.py) when its API evidence is unclear.
 2. Read the matching workflow or topic reference below and only what the task
    needs. A command-only answer does not authorize execution; a review does not
-   authorize edits, mutation trials or a suite-wide audit.
+   authorize edits or a suite-wide audit. A mutation run in a copy leaves the checkout
+   as it is, so a review of a few tests can use one.
 3. For changes, verify the observable outcome through the normal repository
    entrypoint. Preserve required failures, cleanup and data-row identity.
    Report static findings, executed results and unresolved limits separately.
@@ -53,10 +64,40 @@ come back), put the bug the test is for into the code once and see that test tur
 red. If it stays green, it proves nothing about that bug: change the test.
 
 Do this in a worktree or copy outside the checkout, because other sessions build from
-the checkout, and remove it afterwards with its build output. The code as it is
-passes there first. Then read which test failed: with `dotnet test` on MTP 2.5.3 a red
-run can also be exit 1, the changed code doesn't compile, or exit 8, the filter
-matched no test (run 2026-12-23).
+the checkout, and remove it afterwards with its build output. On macOS enter a copy under
+`/tmp` or from `mktemp -d` with `cd "$(pwd -P)"`: both are links, and started from there the
+.NET 11.0.100 and 11.0.101 SDKs build two spellings of the path, so every test is red with
+`Could not load file or assembly`, exit 2, for code that is right (dotnet/msbuild issue 15801,
+open on 2026-12-23). The code as it is passes there first. Then read which test failed: with
+`dotnet test` on MTP 2.5.3 a red run can also be exit 1, the changed code doesn't compile,
+or exit 8, the filter matched no test (run 2026-12-23).
+
+For a whole class, Stryker.NET does this with every small change it knows. Run it in the
+copy too, on a solution of two projects, the one with the class and its unit tests, as the
+MSTest team does for its own repository. Given the whole solution it mutates every project
+and first runs every test, integration tests included:
+
+```sh
+dotnet new sln -n one
+dotnet sln one.slnx add --include-references false src/Shop/Shop.csproj tests/Shop.UnitTests/Shop.UnitTests.csproj
+dnx --yes dotnet-stryker --solution one.slnx --test-runner mtp --mutate '**/MonthlyLimit.cs' \
+  --test-case-filter 'FullyQualifiedName~MonthlyLimitTests' -c 1 -r json -O stryker
+jq -r '.files | to_entries[] | .key as $file | .value.mutants[] | select(.status == "Survived" or .status == "NoCoverage")
+  | "\(.status) \($file):\(.location.start.line) \(.replacement)"' stryker/reports/mutation-report.json
+```
+
+Each line it prints is a bug these tests let through. Mutation testing has no end of its own,
+so give it one: this class, and for each line the question whom the bug would hurt. If
+somebody, add the case that catches it; if nobody, or if the change makes no difference
+(`x * 1` to `x / 1`), say so and leave it. Run it once more, and that is it. The score is no goal.
+
+Stryker 5.2.0 calls its MTP runner a preview (checked 2026-12-23, MSTest 4.5.3):
+
+- Without `--test-runner mtp` it looks for VSTest and finds no test host.
+- With more than one worker it can report caught bugs as survivors, differently on each run
+  (stryker-net issue 3832, open), hence `-c 1`.
+- With `"hangdump": true` in `testconfig.json` it waits for the list of tests without end. Take
+  all `hangdump` entries out of the copy; `hangdump-timeout` alone keeps the tests from starting.
 
 ## Evidence and API boundaries
 
