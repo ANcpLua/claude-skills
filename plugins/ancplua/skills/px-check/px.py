@@ -406,6 +406,11 @@ class Log:
                             out[p].append(((j, n), None))
         return out
 
+    @cached_property
+    def heavy_tells(self) -> int:
+        """The line from which on `heavy` is known to say how a command under it failed, so that its silence says that it went well."""
+        return next((e.line for e in self.evs if e.kind == "result" and "heavy: e" in e.text and any(HEAVY_ENDED.fullmatch(x) for x in e.text.splitlines())), 0)
+
     def shown_later(self, path: str, j: int) -> list[tuple[int, str, list[Leaf]]]:
         """What later calls showed of a file that a run at an event wrote, until something writes it anew: (event of the result, its text, the commands that showed it)."""
         out, name = [], base(path)
@@ -854,6 +859,7 @@ class Leaf:
     halted: bool = False       # `set -u` stopped the line here, before it began
     died: str = ""             # the line that says it never began
     struck: str = ""           # why `timeout` may have broken it off
+    signs_off: bool = False    # run by `heavy`, which says at the end how it failed; earlier versions said nothing
     aside: bool = False        # a script in a temporary folder, whatever it is called
     into: str = ""             # the file that a group or a function around it writes its output to
     source: str = ""           # the script that it stands in, when the line runs one that the agent wrote
@@ -3274,7 +3280,23 @@ def git_tells(args: list[str]) -> bool:
     return git_args(args)[0] in GIT_SAYS or git_args(args)[0] == "diff" and not {"--exit-code", "--quiet", "--check", "--no-index"} & set(args)
 
 
+BY_HEAVY = re.compile(r"\s*(?:\w+=\S* +)*heavy\b")  # Alexander's wrapper that lets one build at a time run
+HEAVY_ENDED = re.compile(r"\s*heavy: (?:exit [1-9]\d*|ended by signal \d+) after [\d.]+ s\s*")  # its last line when the command failed, also behind `| tail -20`, since 2026-12-23
+
+
 def speech(x: Leaf, good: bool, answer: object, strict: bool) -> Speech:
+    """What a command with what reads its output may print."""
+    p = printed_by(x, good, answer, strict)
+    if BY_HEAVY.match(x.text) and good and p.most:
+        p.checks = (*p.checks, lambda s: not HEAVY_ENDED.fullmatch(s))
+    elif BY_HEAVY.match(x.text) and not good:
+        p.needs, p.last = p.needs or (p.last[-1] if p.last else None), ()  # make: *** stands before heavy's own line
+        if x.signs_off and x.flow["2"] in "12" and all(y.argv[:1] == ["tail"] for y in x.readers) and (x.flow["2"] == "1" or not x.readers):
+            p.last, p.least, p.most = (HEAVY_ENDED,), 0, p.most or ENDLESS
+    return p
+
+
+def printed_by(x: Leaf, good: bool, answer: object, strict: bool) -> Speech:
     """What a command with what reads its output may print. strict: one that is silent when it goes well prints nothing then; without it only what can't be otherwise counts."""
     name, args, nothing = base(x.argv[0]) if x.argv else "", x.argv[1:], Speech([x], most=0)
     out_, err = x.flow["1"] in "12", x.flow["2"] in "12"
@@ -4172,12 +4194,15 @@ def manages(x: Leaf) -> bool:
 def weighed(voices: dict, signs: dict, found: list[Leaf], text: str) -> None:
     """Corrects the signs of a run that starts others: what it says about all of them counts more than the summary of one, and what was cut off may have been red."""
     runners = [x for x in found if x.argv and manages(x)]
+    under, ended = [x for x in found if BY_HEAVY.match(x.text)], [m.group().strip() for m in re.finditer(rf"(?m)^{HEAVY_ENDED.pattern}$", text)]
     for v, ls in voices.items():
         if v[0] in CHECKED and len(ls) == 1 and [id(x) for x in runners] == [id(ls[0])] and len({t for _, t, *_ in kinds(ls[0])}) < 2:
             if (m := WHOLE_FAILED.search(text)) and not any(s.ok is False for s in signs[v]):
                 signs[v] = [Sign(False, m.group().strip())]
             elif not signs[v] and (m := WHOLE_PASSED.search(text)):
                 signs[v] = [Sign(True, m.group().strip())]
+        if v[0] in CHECKED and len(ls) == 1 and ended and len(ended) == len(under) and any(ls[0] is x for x in under) and (v[0] == "test" or len(kinds(ls[0])) == 1) and not any(s.ok is False for s in signs[v]):
+            signs[v] = [Sign(False, ended[next(n for n, x in enumerate(under) if x is ls[0])])]
         if len(ls) == 1 and v[0] in CHECKED and signs[v] and all(s.ok for s in signs[v]) and (n := cut_off(ls[0], signs[v], text, found)):
             signs[v] = [replace(signs[v][-1], ok=None, line=f"{signs[v][-1].said}{PARTLY} {n})", part="lines")]
         elif v[1] == "ruff format" and len(ls) == 1 and signs[v] and all(s.ok for s in signs[v]) and any(y.argv[:1] == ["tail"] and len(text.splitlines()) >= last_lines(y.argv) for y in ls[0].readers):
@@ -5228,6 +5253,7 @@ def of_command(log: Log, j: int, call: Ev) -> list[Run | Change | Look]:
     found = [x for x in leaves_of(node) if x.argv or x.writes]
     for x in found:
         x.struck = struck_by(x, call, r)
+        x.signs_off = bool(r and log.heavy_tells and r.line >= log.heavy_tells)
     if kept_in := re.search(r"<persisted-output>\s*Output too large \([^)]*\)\. Full output saved to: (\S+)", text):
         text = re.sub(r"</?persisted-output>|^Preview \(first [^)]*\):$", "", text, flags=re.M)
     moved = MOVED.search(text)
