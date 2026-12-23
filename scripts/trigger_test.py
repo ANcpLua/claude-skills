@@ -25,7 +25,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from eval_sessions import run_error, session_ids, trash_sessions
+from eval_sessions import EFFORT, run_error, session_ids, trash_sessions
 from repo_plugins import ROOT, skills
 
 PLUGINS = ROOT / "plugins"
@@ -74,7 +74,7 @@ def first_skill(prompt: str, cwd: str, sessions: list[str]) -> tuple[str | None,
     """The first skill the run loads, and why the run did no work (empty text when it did). --max-turns 1 ends it
     right after a skill call (subtype error_max_turns); that ending is the expected one."""
     command = ["claude", "-p", "--setting-sources", "project", "--settings", '{"disableAllHooks":true,"autoMemoryEnabled":false}',
-               "--plugin-dir", str(PLUGINS), "--effort", "medium", "--max-turns", "1", "--output-format", "stream-json", "--verbose", prompt]
+               "--plugin-dir", str(PLUGINS), "--effort", EFFORT, "--max-turns", "1", "--output-format", "stream-json", "--verbose", prompt]
     if os.environ.get("TRIGGER_MODEL"):  # for example haiku, to spend less usage
         command[1:1] = ["--model", os.environ["TRIGGER_MODEL"]]
     output = subprocess.run(command, capture_output=True, text=True, timeout=300, cwd=cwd).stdout

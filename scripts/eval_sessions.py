@@ -9,12 +9,17 @@ after each run; nothing is deleted outright.
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import time
 import uuid
 from pathlib import Path
 from typing import Iterable
+
+# The effort of every agent an eval tries ("Trying a change" in the editing-instructions skill); EVAL_EFFORT=xhigh overrides it.
+# The blind judge of tgc_eval.py is no such agent and keeps its model's own effort.
+EFFORT = os.environ.get("EVAL_EFFORT", "medium")
 
 SESSION = re.compile(r"[0-9a-f-]{36}")
 
