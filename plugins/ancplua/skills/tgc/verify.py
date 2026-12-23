@@ -432,6 +432,17 @@ def integration(fleet, home: Path) -> None:
                                    capture_output=True).returncode == 0
     check(not has("run1") and has("dirty"), "finish ends the run's tmux session and no other")
     check(isinstance(json.loads(tgc("caches", "--json").stdout), list), "caches answers in an empty home")
+    scratch, old = home / "scratch", time.time() - 3 * 86_400
+    for name, written in (("111", old), ("222", old), ("333", time.time())):
+        (scratch / name / "scratchpad").mkdir(parents=True)
+        (scratch / name / "scratchpad" / "a.dmp").write_bytes(b"x" * 1000)
+        for path in (scratch / name / "scratchpad" / "a.dmp", scratch / name / "scratchpad", scratch / name):
+            os.utime(path, (written, written))
+    os.utime(scratch / "222", None)  # An old file in a folder that was touched today: somebody is there.
+    rows = {r["cache"]: r for r in fleet.scratch_rows(scratch, time.time())}
+    check(set(rows) == {"Idle scratch folders (1)", "Live scratch folders (2)"}
+          and rows["Idle scratch folders (1)"]["folders"] == ["111"] and rows["Idle scratch folders (1)"]["bytes"] == 1000
+          and fleet.scratch_rows(home / "nowhere", 0) == [], "caches tells scratch folders in use from those left behind")
     fresh_server(tgc, home, calls, beta_t)
 
 
