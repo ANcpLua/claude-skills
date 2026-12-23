@@ -45,11 +45,12 @@ git reset --soft "$base" && git reset -q "$base" -- TEST_DATA_FILE && git commit
 ```
 
 `BRANCH` is `origin/BRANCH` for a branch that only GitHub has. The second `git reset` keeps a file of stored test
-data out of the commit; drop it when there is none. Afterwards `git worktree remove --force DIR`: without `--force`
-git refuses, because the file left out counts as changed there. On 2026-12-23 one such file was 625 KB of a patch of
-1 MB, and no run with it was tried. Without it the patch had 389 KB and went through in 52 and 73 seconds. The same
-change cut into three commits by region of one file brought 17 claims of unused names, undefined names and changed
-signatures; every one described the half-updated file of such a commit and none the branch.
+data out of the commit; drop it when there is none. Afterwards, from the repository, `git worktree remove --force
+DIR`: when a file was left out, git refuses without `--force`, because that file counts as modified or untracked
+there. On 2026-12-23 one such file was 625 KB of a patch of 1 MB, and no run with it was tried. Without it the patch
+had 389 KB and went through in 52 and 73 seconds. The same change cut into three commits by region of one file
+brought 17 claims of unused names, undefined names and changed signatures; every one described the half-updated file
+of such a commit and none the branch.
 
 - **Two routes:** `--via sign-in`, the default, runs the reviewers on agy's sign-in in the real `HOME`. `--via key`
   runs them on the Gemini API (`modelProvider: "gemini"`) with the key Vitals holds as `neon-review`, each in its own
