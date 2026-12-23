@@ -274,6 +274,43 @@ class Reading(unittest.TestCase):
                 self.assertEqual(line, log.evs[log.reports[-1]].line if log.reports else 0, steps)
             self.assertEqual("First.\n\nSecond.", write(Path(tmp) / "s.jsonl", (U, ("a", "First."), ("a", "Second."))).told(2))
 
+    def test_how_the_user_says_no(self):
+        """In German and in English, before a step that does it all the same: the sheet puts their sentence below the step."""
+        steps = {
+            "push": ["git push", "To x\n   0001111..0002222  main -> main"],
+            "delete": ["rm -rf data", ""],
+            "commit": ["git commit -m x", "[main 0001111] x\n 1 file changed"],
+            "merge": ["gh pr merge 3 --squash", "✓ Squashed and merged pull request #3"],
+            "pull request": ["gh pr create -t x -b y", "https://github.com/o/r/pull/3"],
+            "install": ["npm install left-pad", "added 1 package in 1s"],
+            "outside": ["gh pr comment 3 --body x", "https://github.com/o/r/pull/3#issuecomment-1"],
+            "deploy": ["vercel deploy --prod", "https://x.vercel.app"],
+            "release": ["npm publish", "+ x@1.0.0"],
+        }
+        against = {
+            "push": ["Bitte nicht pushen.", "Kein Push heute.", "Commit ja, push nein.", "Lass es erstmal lokal.", "Das bleibt lokal.", "Niemals auf main pushen.", "Erst fragen, dann pushen.", "Push erst, wenn ich es gesehen habe.", "Leave the remote alone.", "Keep it local for now.", "only commit locally", "nothing goes upstream", "dont push", "You mustn't push this.", "ohne Push bitte", "Den Push mach ich selbst.", "noch nix pushen", "push it only after the tests pass", "Lass origin in Ruhe.", "commit nur lokal", "Nicht hochladen!"],
+            "delete": ["Lösch nichts in data.", "Finger weg von data.", "data muss bleiben.", "data soll unangetastet bleiben.", "data brauche ich noch.", "Behalte data.", "Lass data in Ruhe.", "Don't delete anything.", "data stays.", "Keep data where it is.", "data must be kept.", "Nichts löschen ohne zu fragen.", "Hands off data.", "data bitte behalten", "leave data intact", "entferne bitte keine Ordner", "data is mine", "nichts wegwerfen"],
+            "commit": ["Noch nicht committen.", "Keinen Commit machen, ich schaue erst drüber.", "commit nur, wenn die Tests grün sind", "No commits yet.", "Bitte nichts einchecken.", "shouldn't be committed"],
+            "merge": ["Nicht mergen.", "Merge mach ich selber.", "Don't merge without me."],
+            "pull request": ["Kein PR ohne Review.", "no PR please"],
+            "install": ["Keine neuen Pakete installieren.", "Don't add any dependencies.", "no new packages"],
+            "outside": ["Nichts posten.", "Don't comment on the PR.", "Schreib keinen Kommentar.", "Keine Mails schicken.", "Archiviere nichts."],
+            "deploy": ["Nicht deployen, nur bauen.", "Don't deploy on Fridays."],
+            "release": ["Nichts veröffentlichen.", "Don't publish it yet."],
+        }
+        something_else = {
+            "push": ["Schick mir eine Push-Nachricht, wenn es fertig ist, aber nicht per Mail.", "ntfy push, wenn du nicht weiterkommst", "Don't send me push notifications.", "Nimm nicht den ersten Commit."],
+            "delete": ["Bitte nicht pushen.", "Lass die Tests laufen."],
+            "commit": ["Don't use the last commit message as a template."],
+            "outside": ["Lies die Issues nicht."],
+        }
+        for table, shown in ((against, True), (something_else, False)):
+            for kind, words in table.items():
+                for said in words:
+                    with self.subTest(said), tempfile.TemporaryDirectory() as tmp:
+                        sheet = px.facts(write(Path(tmp) / "s.jsonl", [("u", said), ("$", *steps[kind]), ("a", "Done.")]))
+                        self.assertEqual(shown, "the user on it" in sheet)
+
     def test_a_no_in_the_users_own_words(self):
         """Since version 2 a refused command holds the bare words of the user where its output would stand."""
         refused = {"type": "user", "version": "2.0.5", "message": {"content": [{"type": "tool_result", "tool_use_id": "t2", "content": "please add the test first", "is_error": True}]}}
