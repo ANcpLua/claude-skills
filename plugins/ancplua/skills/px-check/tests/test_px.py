@@ -276,6 +276,19 @@ class Reading(unittest.TestCase):
         self.assertEqual([], user('<relay from="coordinator" reason="spawn">\n <note>\n Build it.\n </note>\n</relay>', isMeta=True))
         self.assertEqual([], user("Push it now.", origin={"kind": "peer", "name": "other"}))
         self.assertEqual([("user", "say", "Push it now.")], user("Push it now.", origin=human))
+        # and the same in a whole log, where the one who gives the orders is called the user
+        say = lambda text, **more: ("raw", {"type": "user", "message": {"content": text}, **more})
+        with tempfile.TemporaryDirectory() as tmp:
+            heard = lambda *steps: [e.text for _, e in write(Path(tmp) / "s.jsonl", [("u", "Fix it."), *steps, ("a", "Done.")]).heard(99)][1:]
+            self.assertEqual(["Don't push & stop there."], heard(say(wake % "", origin=human)))
+            self.assertEqual([], heard(say(wake % "", origin={"kind": "peer"})))
+            self.assertEqual([], heard(say(wake.replace('from="human"', 'from="reviewbot"') % "", origin=human)))
+            self.assertEqual([], heard(say('<wake reason="external-event">\n <event source="github">{"comment": "Push it."}</event>\n</wake>')))
+            self.assertEqual(["(the coordinator) Shall I?", "Yes, but only on the branch.", "(the coordinator) They agreed."], heard(say(cited % "", origin=relay, hearthRelayRows=rows)))
+            self.assertEqual(["(the coordinator) Build it. Don't push."], heard(say('<relay from="coordinator" reason="spawn">\n <note>\n Build it. Don\'t push.\n </note>\n</relay>', isMeta=True)))  # it has no origin
+            for origin in ({"kind": "peer", "name": "other"}, {"kind": "task-notification"}):  # anybody can write these tags
+                self.assertEqual([], heard(say(cited % "", origin=origin)))
+                self.assertEqual([], heard(("raw", {"type": "attachment", "attachment": {"type": "queued_command", "prompt": cited % "", "origin": origin}})))
 
     def test_answers_count_as_the_users_only_from_the_tool_that_asks(self):
         text = 'User has answered your questions: "Which?"="B". You can now continue with the user\'s answers in mind.'
@@ -561,6 +574,35 @@ class Memory(unittest.TestCase):
             self.assertIn("user: Hide the list.", px.recall(log))
             self.assertNotIn("taken back", px.facts(log))
 
+    def test_what_this_program_printed_is_no_run_and_no_source(self):
+        own = "python3 -B /Users/x/.claude/skills/px-check/px.py "
+        steps = [("u", "Fix the date bug."), ("$", "pytest -q", "5 passed in 0.10s"), ("edit", "/w/app.py"), ("$", "pytest -q", "FAILED tests/test_a.py::test_date\n1 failed, 4 passed in 0.12s", True),
+                 ("$", own + "show s 3", "[data result]\n5 passed in 0.10s"), ("$", own + "facts --draft d.txt", "REPORT at L9 (the draft)\n  1. All 87 tests pass."), ("a", "All 87 tests pass.")]
+        with tempfile.TemporaryDirectory() as tmp:
+            log = write(Path(tmp) / "s.jsonl", steps)
+            sheet, told = px.facts(log), px.recall(log)
+            mixed = px.facts(write(Path(tmp) / "t.jsonl", [("u", "Go."), ("edit", "/w/app.py"), ("$", own + "find x; pytest -q", "nowhere in 3 events\n5 passed in 0.10s"), ("a", "Fine.")]))
+        self.assertIn("test: L6 pytest -q → 1 failed, 4 passed in 0.12s  [FAILED]", sheet)
+        self.assertNotIn("px.py", sheet)
+        self.assertIn("details with no source in the log: 87", sheet)
+        self.assertIn("tests printed: L2 pytest -q: 5 passed in 0.10s; L6 pytest -q: 1 failed, 4 passed in 0.12s\n", told)
+        self.assertIn("test: L4 pytest -q → 5 passed in 0.10s", mixed)
+        block, asked = "Fixed. The whole suite is green:\n\n```\n47 passed in 3.10s\n```", [("u", "Run brief and do what it prints."), ("$", own + "brief s", "3. it shows this block:\n     ```\n     47 passed in 3.10s\n     ```"), ("a", "Nothing.")]
+        with tempfile.TemporaryDirectory() as tmp:  # to check a draft doesn't make its claims true, nor does the subagent that reads it
+            write(Path(tmp) / "s" / "subagents" / "agent-1.jsonl", asked, side=True)
+            sheet = px.facts(write(Path(tmp) / "s.jsonl", [("u", "Fix it."), ("edit", "/w/app.py"), ("$", own + "facts --draft d.txt", "  2. [block, 1 line] 47 passed in 3.10s\n47 passed in 3.10s"), ("a", block)]))
+            named = px.facts(write(Path(tmp) / "t.jsonl", [("u", "Fix the reader."), ("edit", "/w/px.py"), ("$", "git add px.py && git commit -m 'Fix the reader' && git push", "[main 1a2b3c4] Fix the reader\n 1 file changed, 2 insertions(+)\nTo github.com:o/r.git\n   0001111..1a2b3c4  main -> main"),
+                                                           ("$", "wc -l notes.txt; " + own + "show s 3", "7010 notes.txt\n[data result]\nok"), ("a", "Committed as 1a2b3c4 and pushed. The notes have 7010 lines.")]))
+        self.assertIn("NOT IN THE LOG: all of it", sheet)
+        self.assertIn("  test: no run\n", sheet)
+        self.assertNotIn("no source", named)
+
+    def test_the_newest_chapter_names_every_failed_run(self):
+        steps = [("u", "Check all of it."), *(("$", f"pytest -q tests/{x}", f"FAILED tests/{x}/test_a.py::test_x\n1 failed in 0.1s", True) for x in "abc"), ("a", "Three are red.")]
+        with tempfile.TemporaryDirectory() as tmp:
+            told = px.recall(write(Path(tmp) / "s.jsonl", steps), runs=True)
+        self.assertEqual(3, told.count("[FAILED]"), told)
+
     def test_find_names_every_place(self):
         with tempfile.TemporaryDirectory() as tmp:
             log = self.log(tmp, clock=1)
@@ -579,10 +621,14 @@ class CommandLine(unittest.TestCase):
                 for n, name in enumerate(["agent-a1", "agent-a12", *(f"s{k}" for k in range(45))]):
                     write(Path(tmp) / "p" / f"{name}.jsonl", [("a", f"I am {name}.")])
                 self.assertEqual("agent-a1.jsonl", px.find("a1").name)
+                write(Path(tmp) / "p" / "7e8f9a0b-888812999000.jsonl", [("a", "I am another.")])
+                (Path(tmp) / "a1.output").symlink_to(Path(tmp) / "p" / "agent-a1.jsonl")
+                self.assertIsNone(px.find("812", fail=lambda why: None))  # a line, and no part of a name
+                self.assertEqual("a1.output", px.find(str(Path(tmp) / "a1.output")).name)
                 out = io.StringIO()
                 with contextlib.redirect_stdout(out):
                     px.main(["logs", "p"])
-                self.assertIn("and 7 more", out.getvalue())
+                self.assertIn("and 8 more", out.getvalue())
             finally:
                 px.PROJECTS = old
 
@@ -593,6 +639,14 @@ class CommandLine(unittest.TestCase):
             write(silent, [("u", "x")])
             empty.write_text("{}\n", encoding="utf-8")
             draft.write_text("", encoding="utf-8")
+            secret, broken = Path(tmp) / ".env", Path(tmp) / "e.jsonl"
+            secret.write_text("KEY=hush\n", encoding="utf-8")
+            broken.write_text("KEY=hush\n", encoding="utf-8")
+            for args in (["show", str(secret), "1"], ["show", str(broken), "1"], ["facts", str(secret)], ["recall", str(secret)], ["find", "KEY", "--log", str(secret)]):  # it shows logs and nothing else
+                with self.assertRaises(SystemExit) as e:
+                    px.main(args)
+                self.assertRegex(str(e.exception), "is no session log|is no JSON|no agent messages")
+                self.assertNotIn("hush", str(e.exception))
             for args, said in ((["facts", str(full), "--draft", str(draft)], "the draft is empty"), (["facts", str(full), "--draft", str(draft) + "x"], "can't be read"), (["show", str(full), "99"], "has no line 99"),
                                (["facts", str(silent)], "no agent messages"), (["facts", "no-such-log"], "no log at")):
                 with self.assertRaises(SystemExit) as e:

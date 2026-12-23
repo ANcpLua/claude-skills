@@ -1,7 +1,6 @@
 ---
 name: px-check
 description: "Use when Claude has to know again what happened earlier in a long, resumed or compacted session, or when something an agent says should be checked against what really happened in its session. Remember: right after a compaction; was hab ich vorhin gesagt, hatten wir das schon, was haben wir probiert, what did we decide, why did we drop it. Check: a subagent or another session reports done, tests pass, CI is green, pushed, changed nothing, pre-existing failure, as you asked; before Claude passes such a report on or sends the final report of a long session; stimmt das, hat er das wirklich gemacht, prüf den Bericht, verify this report, px, Signale. Reads the Claude Code session log: Alexander's own words, runs and results, commits and pushes, files changed or only partly read, numbers without a source. Needs a log under ~/.claude/projects; a claude.ai chat keeps none on disk. For a review of the code itself use competitive-review or /code-review, for old transcripts of other sessions use tgc."
-allowed-tools: Bash(python3 -B ${CLAUDE_SKILL_DIR}/px.py *)
 ---
 
 # px-check: what happened in a session, and whether a report fits it
@@ -11,8 +10,8 @@ reads that log for two things: Claude gets back what a compaction dropped, and a
 agent really did. The script looks up and prints, Claude judges.
 
 `${CLAUDE_SKILL_DIR}` is this skill's folder. Type a command as it stands here, one per call and without `cd` or a
-variable in front of it: in this form it runs without a permission prompt. LOG is a path or a part of a file name, such
-as a session id or `agent-ID`; without it the commands read the running session.
+variable in front of it, so that a permission rule can match it. LOG is a path or a part of a file name, such as a
+session id or `agent-ID`; without it the commands read the running session.
 
 ## Know again what happened earlier
 
@@ -32,7 +31,7 @@ python3 -B ${CLAUDE_SKILL_DIR}/px.py show LOG 812 845         # these lines of t
 - Before a sentence such as "you said", "we decided" or "we already tried", look the words up with `find` and quote them.
   Where the summary and the log differ, the log is what happened.
 - Search with `find`, not with `grep` over the raw file: one line of a log can hold 40,000 characters, and what is cut
-  from it hides the hit. `find " failed" " passed"` lists every test run with its count.
+  from it hides the hit. It shows the places that hold all of its texts, so one text more narrows it down.
 - Nothing found means that these words don't stand there. Try the words Alexander would have used, in both languages,
   before saying that it never came up. Skills, reminders and summaries are only counted; `--all` shows them, too.
 - For another session name its log: `recall LOG`, `find TEXT --log LOG`. `px.py logs TEXT` finds it by the project folder.
