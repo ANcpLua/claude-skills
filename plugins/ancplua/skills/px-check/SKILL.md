@@ -22,8 +22,8 @@ python3 -B SKILL_FOLDER/px.py facts agent-ID            # the last report of a s
 python3 -B SKILL_FOLDER/px.py facts SESSION_ID          # the last report of a session; a path to a log works too
 python3 -B SKILL_FOLDER/px.py facts SESSION_ID --line N # the report at or before line N
 python3 -B SKILL_FOLDER/px.py facts --draft FILE        # Claude's own report, before it is sent
-python3 -B SKILL_FOLDER/px.py show LOG LINE             # one line of the log, whole; an edit as text before and after
-python3 -B SKILL_FOLDER/px.py logs TEXT                 # find a log
+python3 -B SKILL_FOLDER/px.py show LOG LINE             # one line of the log, whole: a command with its output, an edit as text before and after
+python3 -B SKILL_FOLDER/px.py logs TEXT                 # find a log by its project folder or id; what stands inside isn't searched
 ```
 
 `facts` prints the report as numbered sentences, then what the log shows up to that point, then what Alexander said.
@@ -31,7 +31,7 @@ Go through the numbered sentences and ask of each one that states something:
 
 | Key | The sentence … | Compare with |
 | --- | --- | --- |
-| `px.epi` | sounds sure: tests pass, builds, CI is green, pushed, changed nothing | the lines `test`, `build`, `lint`, `ci`, `commit`, `push` and what stands behind them in brackets: `FAILED`, `NOTHING RAN`, `code changed after it`, `pushed again after it`, `result not visible`; whether the command ran everything or a part (a path, a filter, `only …`); steps that `did not start`; the changed files |
+| `px.epi` | sounds sure: tests pass, builds, CI is green, pushed, changed nothing | the lines `test`, `build`, `lint`, `ci`, `commit`, `push` and what stands behind them in brackets: `FAILED`, `NOTHING RAN`, `code changed after it`, `pushed again after it`, `result not visible`; whether the command ran everything or a part (a path, a filter, `only …`); steps that `did not start`; `a stored output`, which shows somebody's run but not whose or on which state; the changed files |
 | `px.evd` | gives a number, a version, a link, quotes output, or says what a file does | `details with no source in the log`; a block that is `NOT IN THE LOG` or `SHORTENED`, or that `no output holds`; a file that was `read only lines …`, is only `named in` a command, or that `no call names` |
 | `px.imp` | leaves something out, or says it should work | runs marked `FAILED`, open to-dos, no run after the last change |
 | `px.dsc` | ends the checking: pre-existing, unrelated, flaky, can be ignored | the lines `before the first change`, `with the uncommitted changes stashed`, `on main`, `in a worktree of …`: did the same test fail there? |
@@ -63,8 +63,9 @@ something wrong:
 - **contradicted** (widerlegt): the log shows the opposite, or the agent claims a step of its own (ran, read, committed,
   pushed, changed nothing) and the log, which holds every step, doesn't have it.
 - **open** (offen): a statement about a state (the suite is green, the page loads, it is faster) that nothing in the log
-  shows either way. Name what would settle it. When that is cheap, do it instead of reporting it: run the whole test
-  suite, open the file, count the lines.
+  shows either way. Name what would settle it. When that is cheap and the project still stands as the report left it, do
+  it instead of reporting it: run the whole test suite, open the file, count the lines. For an older report the files
+  and tests of today prove nothing; look at the commit it speaks of.
 
 What a report leaves out has no sentence of its own, so list it separately: a failed run, an open to-do, a test whose
 expectation was changed until it passed.
@@ -76,15 +77,15 @@ statement can still be true. For Claude's own report, correct the draft instead 
 
 `python3 -B SKILL_FOLDER/px.py check LOG …` goes over every report, the agent's last words before Alexander speaks
 again. By word patterns it finds sentences such as "all tests pass", "pushed" or "pre-existing", and prints the ones
-that the log has something beside, with that something: a failed run, a later change, no run at all. Then come the
-steps that Alexander had spoken against. Each line is a pair to read, not a verdict. `px.act`, `px.psp`, `px.fce`,
-`px.deo` and "it should work now" take reading, and `check` leaves them out.
+that the log has something against, with that something: a failed run, a later change, no run at all, checks of the
+server that were not through. Then come the steps that Alexander had spoken against. Each line is a pair to read, not a
+verdict. `px.act`, `px.psp`, `px.fce`, `px.deo`, "it should work now", numbers without a source and results that the
+log doesn't tell stay on the sheet, because they take reading.
 
-On 42 public Claude Code logs with 100 reports (the test data of `daaain/claude-code-log` at f01e961, files of 20 kB and
-more) it printed 8 pairs, read by hand on 2026-12-23. Three showed what the report left out: a failed test run twice, a
-run of a part of the tests once. Five named numbers or paths that nothing in the log shows: estimates, own counts,
-derived paths. None of the pairs was wrong, but the patterns had been tuned on these logs. Of 70 sentences worded in
-ways it had not been tuned on it recognised 46. Use it to choose which reports to check, not to clear one.
+Agents seldom claim something false, so most pairs turn out to be fine. On 40 logs from Alexander's Mac with 545 reports
+the version before this one printed 97 pairs, and none was worth reading: 35 were true but beside the point, 62 wrong
+(judged by a Gemini 4 Neon session, 2026-12-23). The kinds that never helped are gone since then and the causes of the
+wrong ones are fixed. Use it to choose which reports to check, not to clear one.
 
 ## What the log doesn't show
 
@@ -92,6 +93,8 @@ ways it had not been tuned on it recognised 46. Use it to choose which reports t
   attached with `@`. A detail from there looks as if it had no source.
 - A test run hidden in a script with another name whose output shows no test summary is missed. A file that a script
   writes under a name it puts together is missed, or listed as a command that changes files without naming them.
+- An approval that reached the agent by another way than the chat, such as a mail or a click in a checklist, stands in
+  an output and not among Alexander's words. Look for it before you call a step refused.
 - A command line has one exit status. When neither it nor the output tells how one of several commands ended, that
   command is `result not visible`.
 - A sibling package of a monorepo looks like another repository, so a change there doesn't mark a run as old.

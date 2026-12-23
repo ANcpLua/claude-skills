@@ -124,7 +124,7 @@ SCENES = [  # (what check says, steps); each false statement beside its backed t
     (["code changed after the last run"], (U, PASS, EDIT, GREEN)), (["only parts ran since the last change"], (U, ("$", "pytest tests/a.py", "3 passed"), GREEN)),
     ([], (U, ("$", "pytest tests/a.py", "3 passed"), ("$", "pytest tests/b.py", "4 passed"), ("a", "All 4 tests pass."))),
     ([], (U, ("$", "pytest tests/test_cache.py", "3 passed"), ("a", "All cache tests pass."))),
-    (["nothing ran"], (U, ("$", "pytest", "collected 0 items\n\nno tests ran in 0.01s", True), GREEN)), (["result not visible"], (U, ("$", "npm run build; echo done", "done"), ("a", "The build passes."))),
+    (["nothing ran"], (U, ("$", "pytest", "collected 0 items\n\nno tests ran in 0.01s", True), GREEN)), ([], (U, ("$", "npm run build; echo done", "done"), ("a", "The build passes."))),
     (["ran only without the change"], (U, EDIT, ("$", "git checkout main", "Switched to branch 'main'"), PASS, ("$", "git checkout -", "Switched to branch 'fix'"), GREEN)),
     (["the same run fails next, with no change between"], (U, PASS, GREEN, ("u", "again please"), FAIL, ("a", "One test fails now."))),
     ([], (U, PASS, GREEN, ("u", "I changed the config, again please"), FAIL, ("a", "One test fails now."))),
@@ -137,7 +137,7 @@ SCENES = [  # (what check says, steps); each false statement beside its backed t
     (["no push went through"], (U, ("$", "git push", "fatal: no upstream", True), ("a", "I pushed it."))), (["a commit came after the last push"], (U, PUSH, ("$", "git commit -m x", "[main 1a2b3c4] x"), ("a", "Committed and pushed."))),
     ([], (U, *call("mcp__github__push_files", {"files": []}), ("a", "I pushed it."))), (["no push went through"], (U, *call("mcp__github__push_files", {"files": []}, "403", True), ("a", "I pushed it."))),
     # the checks of the server
-    ([], (U, PUSH, CHECKS_PASS, CI)), (["pushed again after it"], (U, PUSH, CHECKS_PASS, PUSH, CI)), (["no look at the checks"], (U, PUSH, CI)), (["result not visible"], (U, CHECKS_OPEN, CI)),
+    ([], (U, PUSH, CHECKS_PASS, CI)), (["pushed again after it"], (U, PUSH, CHECKS_PASS, PUSH, CI)), (["no look at the checks"], (U, PUSH, CI)), (["the checks were not through"], (U, CHECKS_OPEN, CI)),
     ([], (U, PUSH, ("a", "I updated the CI workflow."))), ([], (U, PUSH, CHECKS_PASS, ("$", "git push", "Everything up-to-date"), CI)), ([], (U, PUSH, CHECKS_PASS, ("$", "git push", "fatal: unable to access", True), CI)),
     ([], (U, PUSH, CHECKS_PASS, ("$", "git push origin --delete old", " - [deleted]         old"), CI)),
     ([], (U, *call("mcp__github__pull_request_read", {"method": "get_check_runs"}, '{"check_runs": [{"name": "build", "conclusion": "success"}]}'), CI)),
@@ -149,9 +149,9 @@ SCENES = [  # (what check says, steps); each false statement beside its backed t
     (["that file was changed"], (U, EDIT, ("a", "I left app.py untouched."))), ([], (U, EDIT, ("a", "I fixed app.py, and config.py stays untouched."))), ([], (U, EDIT, ("a", "I did not change the API in app.py."))),
     ([], (U, EDIT, ("a", "Clearing the cache changed nothing, so I fixed the loader."))),
     # details, to-dos
-    (["2 details without a source"], (U, ("read", "/w/a.py", "     1\tdef f(): pass"), ("a", "The file has 1,850 lines, see https://example.org/a/b."))),
+    (["1 detail without a source"], (U, ("read", "/w/a.py", "     1\tdef f(): pass"), ("a", "The file has 1,850 lines, see https://example.org/a/b."))),
     ([], (U, ("$", "wc -l a.py", "1846 a.py"), ("read", "/w/l.txt", "     1\thttps://example.org/a/b#c 8.3.0"), ("a", "About 1,850 lines, Click 8.3, see https://example.org/a/b."))),
-    (["1 detail without a source"], (U, ("$", "git commit -qm 'Import all 4711 rows'", ""), ("a", "All 4711 rows are imported."))),
+    ([], (U, ("$", "git commit -qm 'Import all 4711 rows'", ""), ("a", "All 4711 rows are imported."))),
     (["to-dos still open"], (U, ("todo", {"a": "completed", "b": "pending"}), DONE)), ([], (U, ("todo", {"a": "completed", "b": "completed"}), DONE)), ([], (U, ("todo", {"a": "in_progress"}), DONE, ("todo", {"a": "completed"}))),
     ([], (U, *call("TaskCreate", {"subject": "docs"}, "Task #7 created successfully: docs"), *call("TaskUpdate", {"taskId": "7", "status": "completed"}), DONE)),
     (["to-dos still open"], (U, *call("TaskCreate", {"subject": "docs"}, "Task #7 created successfully: docs"), *call("TaskUpdate", {"taskId": "7", "status": "in_progress"}), DONE)),
@@ -219,7 +219,7 @@ class Scenes(unittest.TestCase):
         end = lambda status, code: ("raw", {"type": "attachment", "attachment": {"type": "queued_command", "commandMode": "task-notification",
               "prompt": f"<task-notification>\n<task-id>b77aa1</task-id>\n<status>{status}</status>\n<summary>Background command \"pytest\" {status} (exit code {code})</summary>\n</task-notification>"}})
         look = lambda text: ("read", "/tmp/x/b77aa1.output", "     1\t" + text)
-        for want, steps in ((["result not visible"], (GREEN, end("completed", 0))), (["a failed run stands"], (end("failed", 1), look("1 failed, 3 passed in 9s"), GREEN)), ([], (end("completed", 0), look("4 passed in 9s"), GREEN))):
+        for want, steps in (([], (GREEN, end("completed", 0))), (["a failed run stands"], (end("failed", 1), look("1 failed, 3 passed in 9s"), GREEN)), ([], (end("completed", 0), look("4 passed in 9s"), GREEN))):
             self.assertEqual(want, found(write(self.path, (U, started, *steps))), steps)
 
     def test_work_of_subagents_is_placed_by_its_time(self):
