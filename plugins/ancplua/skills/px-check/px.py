@@ -11,10 +11,11 @@ Reads Claude Code session logs (JSONL). It prints no 0..1 scores: nobody has tra
   px.py brief [LOG] [--line N | --draft FILE]
                                  the same report with the question what it leaves out, as an order for a fresh subagent
                                  that reads the whole raw log. Have the subagent run this command and do what it prints
-  px.py recall [LOG] [--from LINE] [--to LINE] [--size N] [--runs]
+  px.py recall [LOG] [--from LINE] [--to LINE] [--size N] [--runs | --hook]
                                  a session in chapters: each message of the user, files edited and commits until the next
                                  one, what the agent decided or left open on the way, and its last words; times are local.
-                                 --runs adds how every test, build and push ended, which is slow in a big log
+                                 --runs adds how every test, build and push ended, which is slow in a big log;
+                                 --hook is for a SessionStart hook behind a compaction
   px.py find TEXT... [--log LOG] [--all]
                                  the places where all these texts stand together: the user's words first, then the agent's,
                                  then commands, edits and output; --all also skills, reminders and summaries
@@ -6937,6 +6938,9 @@ def find_in(log: Log, wanted: list[str], every: bool = False) -> str:
 # ------------------------------------------------------------------------------------------------ command line
 
 
+HOOK_SIZE = 9000  # Claude Code takes 10,000 characters from a hook into the context (code.claude.com/docs/en/hooks, read 2026-12-23)
+
+
 def logs() -> list[Path]:
     def age(p: Path) -> float:
         try:
@@ -6993,6 +6997,22 @@ def one_line(path: Path, line: int) -> str:
     return "\n".join(out)
 
 
+def after_compaction() -> int:
+    """What a SessionStart hook puts into the context that a compaction left: the user's own words and what came of them, from the log. It takes the hook's JSON from
+    standard input and says nothing when something is missing, because a hook must not stand in the way of a session."""
+    try:
+        told = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))
+        path = Path(str(told["transcript_path"])).expanduser()
+        if told.get("source") == "compact" and path.is_file():
+            text, me = recall(Log(path), size=HOOK_SIZE - 1100), f"python3 -B {Path(__file__).resolve()}"
+            print(f"An extract from the log of this session, from before the compaction (px-check): the user's own words and what came of them. Where the summary differs, the log is what happened. "
+                  f"Much is left out here, so look it up before saying that something was never asked for, said or tried: {me} find TEXT --log {path.stem}\n"
+                  f"More of it: {me} recall {path.stem} --to LINE, and whole lines: {me} show {path.stem} LINE\n\n{text}"[:HOOK_SIZE])
+    except Exception:  # noqa: BLE001 - whatever it was, the session goes on without it
+        pass
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
@@ -7013,6 +7033,7 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--to", type=int, default=0, dest="last", help="end with the message at or before this line")
     r.add_argument("--size", type=int, default=24000, help="about how many characters (default 24000); the newest chapters get the most room")
     r.add_argument("--runs", action="store_true", help="also how every test, build and push ended, as facts works it out; slow in a big log")
+    r.add_argument("--hook", action="store_true", help="for a SessionStart hook behind a compaction: takes its JSON from standard input")
     w = sub.add_parser("find")
     w.add_argument("text", nargs="+", help="all of them have to stand in the same message, command or output")
     w.add_argument("--log", help="the session (default: this one)")
@@ -7038,6 +7059,8 @@ def main(argv: list[str] | None = None) -> int:
         for n in (int(x.strip("L,")) for x in lines):
             print(f"--- L{n}\n" * (len(lines) > 1) + one_line(path, n))
         return 0
+    if a.cmd == "recall" and a.hook:
+        return after_compaction()
     if a.cmd in ("recall", "find"):
         path = find(a.log)
         print(f"{path}\n\n{recall(Log(path), a.first, a.last, a.size, a.runs) if a.cmd == 'recall' else find_in(Log(path), a.text, a.all)}")

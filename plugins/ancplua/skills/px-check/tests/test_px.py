@@ -14,6 +14,7 @@ import itertools
 import json
 import random
 import re
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -617,6 +618,21 @@ class Memory(unittest.TestCase):
 
 
 class CommandLine(unittest.TestCase):
+    def test_the_hook_behind_a_compaction(self):
+        """It says what stood in the log, keeps to its size, and never gets in the way."""
+        steps = [x for n in range(80) for x in (("u", f"Message {n}: never push to main. " + "word " * 60), ("a", "Done. " + "text " * 80))]
+        ask = lambda told: subprocess.run([sys.executable, "-B", str(Path(px.__file__)), "recall", "--hook"], input=told, capture_output=True, text=True, encoding="utf-8")
+        with tempfile.TemporaryDirectory() as tmp:
+            write(Path(tmp) / "s.jsonl", steps)
+            told = {"session_id": "s", "transcript_path": str(Path(tmp) / "s.jsonl"), "hook_event_name": "SessionStart", "source": "compact"}
+            said = ask(json.dumps(told))
+            self.assertEqual((0, ""), (said.returncode, said.stderr))
+            self.assertIn("Message 79:", said.stdout)
+            self.assertLess(len(said.stdout), 9002)
+            for other in (json.dumps({**told, "source": "startup"}), json.dumps({**told, "transcript_path": str(Path(tmp) / "none.jsonl")}), "", "[]", "not json"):
+                again = ask(other)
+                self.assertEqual((0, "", ""), (again.returncode, again.stdout, again.stderr))
+
     def test_the_right_log_is_found(self):
         with tempfile.TemporaryDirectory() as tmp:
             old, px.PROJECTS = px.PROJECTS, Path(tmp)

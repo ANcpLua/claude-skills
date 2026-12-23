@@ -1,0 +1,17 @@
+{
+  "description": "After a compaction: what the log of the session holds from before it, in short, so that Claude does not go on with the summary alone (skill px-check).",
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "compact",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -B \"${CLAUDE_PLUGIN_ROOT}/skills/px-check/px.py\" recall --hook",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  }
+}
