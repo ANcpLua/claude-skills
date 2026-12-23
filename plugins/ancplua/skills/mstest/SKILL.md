@@ -65,27 +65,39 @@ red. If it stays green, it proves nothing about that bug: change the test.
 
 Do this in a worktree or copy outside the checkout, because other sessions build from
 the checkout, and remove it afterwards with its build output. On macOS enter a copy under
-`/tmp` or from `mktemp -d` with `cd "$(pwd -P)"`: both are links, and built from there every
-test is red with `Could not load file or assembly`, exit 2, for code that is right (SDK
-11.0.101). The code as it is passes there first. Then read which test failed: with
+`/tmp` or from `mktemp -d` with `cd "$(pwd -P)"`: both are links, and started from there the
+.NET 11.0.100 and 11.0.101 SDKs build two spellings of the path, so every test is red with
+`Could not load file or assembly`, exit 2, for code that is right (dotnet/msbuild issue 15801,
+open on 2026-12-23). The code as it is passes there first. Then read which test failed: with
 `dotnet test` on MTP 2.5.3 a red run can also be exit 1, the changed code doesn't compile,
 or exit 8, the filter matched no test (run 2026-12-23).
 
-For a whole class, Stryker.NET does this with every small change it knows, and lists the
-ones no test noticed. Run it in the copy too, because the changed assembly lies in the test
-project's `bin` while it runs:
+For a whole class, Stryker.NET does this with every small change it knows. Run it in the
+copy too, on a solution of two projects, the one with the class and its unit tests, as the
+MSTest team does for its own repository. Given the whole solution it mutates every project
+and first runs every test, integration tests included:
 
 ```sh
-dnx --yes dotnet-stryker --solution Shop.slnx --test-runner mtp --mutate '**/MonthlyLimit.cs' -r cleartexttree
+dotnet new sln -n one
+dotnet sln one.slnx add --include-references false src/Shop/Shop.csproj tests/Shop.UnitTests/Shop.UnitTests.csproj
+dnx --yes dotnet-stryker --solution one.slnx --test-runner mtp --mutate '**/MonthlyLimit.cs' \
+  --test-case-filter 'FullyQualifiedName~MonthlyLimitTests' -c 1 -r json -O stryker
+jq -r '.files | to_entries[] | .key as $file | .value.mutants[] | select(.status == "Survived" or .status == "NoCoverage")
+  | "\(.status) \($file):\(.location.start.line) \(.replacement)"' stryker/reports/mutation-report.json
 ```
 
-Each `[Survived]` or `[NoCoverage]` entry is a bug the tests let through. Mutation testing has
-no end of its own, so give it one: the class the task is about, and for each entry the question
-whom this bug would hurt. If somebody, add the case that catches it; if nobody, say so and
-leave it. The score is no goal.
+Each line it prints is a bug these tests let through. Mutation testing has no end of its own,
+so give it one: this class, and for each line the question whom the bug would hurt. If
+somebody, add the case that catches it; if nobody, or if the change makes no difference
+(`x * 1` to `x / 1`), say so and leave it. Run it once more, and that is it. The score is no goal.
 
-Without `--test-runner mtp`, Stryker 5.2.0 looks for VSTest and finds no test host in an
-MSTest.Sdk project; it calls its MTP runner a preview (run 2026-12-23 with MSTest 4.5.3).
+Stryker 5.2.0 calls its MTP runner a preview (checked 2026-12-23, MSTest 4.5.3):
+
+- Without `--test-runner mtp` it looks for VSTest and finds no test host.
+- With more than one worker it can report caught bugs as survivors, differently on each run
+  (stryker-net issue 3832, open), hence `-c 1`.
+- With `"hangdump": true` in `testconfig.json` it waits for the list of tests without end. Take
+  all `hangdump` entries out of the copy; `hangdump-timeout` alone keeps the tests from starting.
 
 ## Evidence and API boundaries
 
