@@ -19,9 +19,18 @@ its reason, without "(Alexander, date)" or "Alexander decided".
 
 A rule that makes an agent stop and ask spends Alexander's attention every time it fires. Name the stops that are wanted and what each one protects: an approval only Alexander can give, a wall only they can pass, damage no tool can undo. Leave every other call to the agent and say how it reports one, for example "name the call and its reason with the action". A stop written by kind of decision ("pause at intent forks", "check before important changes") also fires on calls the agent can make and take back. On 2026-12-09 such a rule had a session ask whether to keep or delete a component that git could restore; the answer was that a useless thing needs no replacement before it goes. Anthropic's post "Unhobbling agent harnesses" (claude.dev/blog, 2026-12-08, read 2026-12-09) comes at the same goal from the other side: it names the kinds of stops to avoid and keeps the required approvals.
 
-Try a change to how agents behave before it goes live, whether it is a rule, a hook, a skill or a line that a tool adds. Trying it means that a fresh agent does the real job the change is there for, once with it and once without, and that you look at what the agent did: was the goal reached, and did it still go on where going on was right? Tests written for the code show that the code runs, not that. An example, with all its cases and the one in which the change did little, is the message of the dotfiles commit "docs: what the refusal lines did in 50 runs" (2026-12-23).
-
 Write coordination between agents as reasons, not as ranks. "Commit your files by name, because other sessions share this working tree" lets any agent decide well; "only the orchestrator commits" or "subagents must not push" gives it a rank it can't check. A role written into a document ("Judge", "Verifier") or a count of agents that agree carries no weight of its own. Settle a disagreement with concrete evidence: test output, compiler diagnostics, compiled API metadata, dated sources. When a genuine choice is still open, the agent working directly with Alexander makes it on their behalf and keeps the work moving. The same goes for sources: instead of "this file wins" or "binding", give the evidence and its date, so a reader can weigh two statements against each other.
+
+## Trying a change
+
+Try a change to how agents behave before it goes live, whether it is a rule, a hook, a skill or a line that a tool adds. Tests written for the code show that the code runs, not that agents reach the goal.
+
+1. Take a job that is due anyway and keep what turns out well: a change to `mstest` is tried on tests in nami that need work. For money, public posts and deletions that git can't restore use a stand-in.
+2. Let a fresh agent do it without the change. When Opus and Fable both do the job right, a new line isn't needed. What earns its place is what a model can't know: what came out after its training, and what holds only here. A rule about the three things above stays even when every run without it went well.
+3. Let another do it with the change, from the same starting state, and compare what the two did.
+4. One run on each side is a start. Go on while another run could still change the decision.
+
+Use Opus and Fable at medium effort, unless Alexander names others (since 2026-12-23). An example, with all its cases and the one in which the change did little, is the message of the dotfiles commit "docs: what the refusal lines did in 50 runs" (2026-12-23).
 
 ## Names and surfaces
 

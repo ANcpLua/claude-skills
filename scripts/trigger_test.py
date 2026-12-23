@@ -9,7 +9,7 @@ loaded tgc in 2 of 8 runs; with it off, in 4 of 4 (2026-12-14, Claude Code 2.1.3
 One run per case is a sample of a model judgment, not proof: rerun a failing case before
 rewriting a description. The judgment also differs between models: on 2026-12-14 the two tgc memory
 cases and the editing-instructions cases loaded in 3 of 3 runs on Fable 5.2 while Opus 5.5 missed the
-latter, so run it with TRIGGER_MODEL set to each model in use.
+latter, so run it with TRIGGER_MODEL=opus and TRIGGER_MODEL=fable, the models skills are tried on since 2026-12-23.
 Haiku misses triggers that larger models catch: it missed three skills on
 2026-11-28 and two on 2026-11-30. When this Mac's default model is Haiku (`model` in
 ~/.claude/settings.json), run with TRIGGER_MODEL=sonnet or larger.
@@ -25,7 +25,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from eval_sessions import run_error, session_ids, trash_sessions
+from eval_sessions import EFFORT, run_error, session_ids, trash_sessions
 from repo_plugins import ROOT, skills
 
 PLUGINS = ROOT / "plugins"
@@ -74,7 +74,7 @@ def first_skill(prompt: str, cwd: str, sessions: list[str]) -> tuple[str | None,
     """The first skill the run loads, and why the run did no work (empty text when it did). --max-turns 1 ends it
     right after a skill call (subtype error_max_turns); that ending is the expected one."""
     command = ["claude", "-p", "--setting-sources", "project", "--settings", '{"disableAllHooks":true,"autoMemoryEnabled":false}',
-               "--plugin-dir", str(PLUGINS), "--max-turns", "1", "--output-format", "stream-json", "--verbose", prompt]
+               "--plugin-dir", str(PLUGINS), "--effort", EFFORT, "--max-turns", "1", "--output-format", "stream-json", "--verbose", prompt]
     if os.environ.get("TRIGGER_MODEL"):  # for example haiku, to spend less usage
         command[1:1] = ["--model", os.environ["TRIGGER_MODEL"]]
     output = subprocess.run(command, capture_output=True, text=True, timeout=300, cwd=cwd).stdout
@@ -105,7 +105,7 @@ def main(names: list[str] = ()) -> int:
         print(f"no cases for {', '.join(unknown)}")
         return 1
     with tempfile.TemporaryDirectory(prefix="ancplua-trigger-") as cwd:
-        with concurrent.futures.ThreadPoolExecutor(len(cases)) as pool:
+        with concurrent.futures.ThreadPoolExecutor(min(4, len(cases))) as pool:  # four at a time, so the Mac stays usable
             results = list(pool.map(lambda case: (case, first_skill(case[1], cwd, sessions)), cases))
         trash_sessions(cwd, sessions, "trigger-test")
     failures = errors = 0

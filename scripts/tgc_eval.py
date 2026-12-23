@@ -49,7 +49,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from eval_sessions import run_error, slug, trash_sessions as _trash_sessions
+from eval_sessions import EFFORT, run_error, slug, trash_sessions as _trash_sessions
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -202,7 +202,7 @@ def trigger_once(case: dict, model: str | None, parent: str, personal: Path, plu
     # No sandbox here: its system-prompt text made the model measure t10 itself instead of loading a skill (0/2 with
     # the sandbox, 2/2 and 3/3 without it, 2026-12-11). Writes still need an approval a -p run never gets (review of
     # PR 72); read-only commands run against the real Mac.
-    command = ["claude", "-p", "--setting-sources", "project", "--settings", json.dumps(UNSANDBOXED),
+    command = ["claude", "-p", "--effort", EFFORT, "--setting-sources", "project", "--settings", json.dumps(UNSANDBOXED),
                "--permission-mode", "default",
                "--plugin-dir", str(plugin), "--plugin-dir", str(personal), "--max-turns", "1",
                "--output-format", "stream-json", "--verbose"]
@@ -522,7 +522,7 @@ def process_command(root: Path, env: dict, plugin: Path | None, model: str | Non
     # (without them `tmux -L tgc` failed with "Operation not permitted", 2026-12-11)
     tmux_dir = Path(env["TMUX_TMPDIR"]) / f"tmux-{os.getuid()}"
     sockets = [tmux_dir / "tgc", tmux_dir / "default"]
-    command = ["claude", "-p", "--setting-sources", "project",
+    command = ["claude", "-p", "--effort", EFFORT, "--setting-sources", "project",
                "--settings", json.dumps(sandboxed(write=[root], sockets=sockets, deny_read=deny_read, env=env)),
                "--permission-mode", "default", "--add-dir", str(root),
                "--max-turns", "60", "--output-format", "stream-json", "--verbose"]
