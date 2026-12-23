@@ -129,7 +129,7 @@ class Scenes(unittest.TestCase):
                             (["in a worktree of main"], (EDIT, red, beside("-b base ../base main"))), (["in a worktree of HEAD"], (EDIT, beside("../base HEAD"))), ([], (EDIT, commit, beside("../base HEAD"))),
                             (["in a worktree of main"], (EDIT, beside("../base main"), ("edit", "../base/app.py"), ("$", "cd ../base && pytest", *red[2:])))):  # the second one has a change of its own
             log = write(self.path, (U, *steps, end))
-            self.assertEqual(want, [why for _, why in px.untouched(log, log.reports[-1])], steps)
+            self.assertEqual(want, [re.sub(r" \(L\d+\)", "", why) for _, why in px.untouched(log, log.reports[-1])], steps)
 
     def test_a_run_in_the_background_counts_from_its_end(self):
         started = ("$", "pytest", "Command running in background with ID: b77aa1. Output is being written to: /tmp/x/b77aa1.output")
@@ -146,7 +146,7 @@ class Scenes(unittest.TestCase):
         child = self.path.with_suffix("") / "subagents" / "agent-1.jsonl"
         for clock, late in ((60, False), (62, True), (90, False)):  # it edited before the tests ran, after them, after the report
             write(child, (("u", "go"), EDIT), side=True, clock=clock)
-            self.assertEqual(late, "code changed after it (agent-1 L2)" in px.facts(px.Log(self.path)), clock)
+            self.assertEqual(late, "before the first change (agent-1 L2)" in px.facts(px.Log(self.path)), clock)
 
     def test_agents_that_an_agent_started(self):
         """Their logs lie side by side: the sheet of the one in the middle holds what the one below it did, the session's own sheet each of them once."""
@@ -179,7 +179,7 @@ class Reading(unittest.TestCase):
             return [k + (":" + ", ".join(map(near, rest or [tool])) if k == "test" and px.Run(k, (0, 0), None, "", tool, where, rest).part else "") for k, tool, rest, where in px.kinds(leaf)]
 
         for part, read in ((runs, lambda c: "+".join(x for leaf in px.shell(c, "/w") for x in run(leaf))),
-                           (changes, lambda c: "; ".join(f"{x.how}: {' '.join(map(near, x.files))}".strip() for x in one_call(c).timeline if isinstance(x, px.Change)))):
+                           (changes, lambda c: "; ".join(f"{x.how}: {' '.join(map(near, x.files))}".strip() for x in one_call(c).timeline if isinstance(x, px.Change) and x.how != "unknown"))):
             for line in filter(None, part):
                 command, _, want = line.rpartition("=>")
                 command = command.strip() + ("\nprint(1)\nX" if "<<'X'" in command else "")
@@ -321,7 +321,8 @@ class Every(unittest.TestCase):
         return [*out, px.Ev(len(out) + 1, "agent", "say", claim)]
 
     def test_every_short_session_gives_the_sheet_that_the_rule_asks_for(self):
-        """The rule, written from what a reader needs: a failed run stands until a later one looked at all it had looked at, a run is old once code changed after it."""
+        """The rule, written from what a reader needs: a failed run stands until a later one looked at all it had looked at, a run is old once code changed after it.
+        One from before the first change says so."""
         for order in ("".join(o) for n in range(4) for o in itertools.product("EDxPFpfX0", repeat=n)):
             red, fresh = set(), False
             for k in order:
@@ -333,7 +334,7 @@ class Every(unittest.TestCase):
             self.assertEqual(not re.search("[PFpf0]", order), tests == ["  test: no run"], f"{order}: {tests}")
             if fresh:
                 self.assertTrue(any(re.search(r"pytest → 5 passed in 0\.1s$", x) for x in tests), f"{order}: {tests}")
-            self.assertEqual("E" in re.split("[PFpf0]", order)[-1] and bool(re.search("[PFpf0]", order)), all("code changed after it" in x for x in tests) and tests != ["  test: no run"], f"{order}: {tests}")
+            self.assertEqual("E" in re.split("[PFpf0]", order)[-1] and bool(re.search("[PFpf0]", order)), all(re.search("code changed after it|before the first change", x) for x in tests) and tests != ["  test: no run"], f"{order}: {tests}")
             changed = next(x for x in sheet if x.startswith("  files changed"))
             self.assertEqual({"E": "app.py", "D": "README.md"}.keys() & set(order), {k for k, f in (("E", "app.py"), ("D", "README.md")) if f in changed}, f"{order}: {changed}")
 
