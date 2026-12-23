@@ -9,7 +9,7 @@ loaded tgc in 2 of 8 runs; with it off, in 4 of 4 (2026-12-14, Claude Code 2.1.3
 One run per case is a sample of a model judgment, not proof: rerun a failing case before
 rewriting a description. The judgment also differs between models: on 2026-12-14 the two tgc memory
 cases and the editing-instructions cases loaded in 3 of 3 runs on Fable 5.2 while Opus 5.5 missed the
-latter, so run it with TRIGGER_MODEL set to each model in use.
+latter, so run it with TRIGGER_MODEL=opus and TRIGGER_MODEL=fable, the models skills are tried on since 2026-12-23.
 Haiku misses triggers that larger models catch: it missed three skills on
 2026-11-28 and two on 2026-11-30. When this Mac's default model is Haiku (`model` in
 ~/.claude/settings.json), run with TRIGGER_MODEL=sonnet or larger.
