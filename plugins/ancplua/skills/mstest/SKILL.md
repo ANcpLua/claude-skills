@@ -96,8 +96,11 @@ Stryker 5.2.0 calls its MTP runner a preview (checked 2026-12-23, MSTest 4.5.3):
 - Without `--test-runner mtp` it looks for VSTest and finds no test host.
 - With more than one worker it can report caught bugs as survivors, differently on each run
   (stryker-net issue 3832, open), hence `-c 1`.
-- With `"hangdump": true` in `testconfig.json` it waits for the list of tests without end. Take
-  all `hangdump` entries out of the copy; `hangdump-timeout` alone keeps the tests from starting.
+- With `hangdump`, `crashdump`, `coverage` or `report-trx` under `commandLineOptions` in `testconfig.json`
+  it waits for the list of tests without end: such an extension runs the tests in a child process, and
+  Stryker talks to the parent. Take all entries of that extension out of the copy, because
+  `hangdump-timeout` alone keeps the tests from starting. Set in the project file as
+  `TestingPlatformCommandLineArguments` they work with `dotnet test` and don't reach Stryker.
 
 ## Evidence and API boundaries
 
