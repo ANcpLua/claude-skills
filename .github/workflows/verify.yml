@@ -96,7 +96,7 @@ jobs:
       - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6
         with:
           dotnet-version: 11.0.101
-      - name: Build and run every example in SKILL.md
+      - name: Build and run every example
         run: python3 verify.py
 
   csharp-union-types:

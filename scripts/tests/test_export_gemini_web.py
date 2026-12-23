@@ -20,7 +20,7 @@ import export_gemini_web as exporter  # noqa: E402
 class ExportGeminiWebTests(unittest.TestCase):
     def test_default_export_matches_2026_12_04_counts_and_hashes(self) -> None:
         expected_counts = {
-            "csharp-15": (1, 2),
+            "csharp-15": (5, 6),
             "mstest-assertions": (5, 9),
             "mstest": (20, 32),
             "csharp-union-types": (7, 56),
@@ -99,7 +99,10 @@ class ExportGeminiWebTests(unittest.TestCase):
             archive = out / "csharp-15.zip"
             self.assertTrue(archive.is_file())
             with zipfile.ZipFile(archive) as zf:
-                self.assertEqual(zf.namelist(), ["csharp-15/SKILL.md"])
+                self.assertEqual(
+                    zf.namelist(),
+                    ["csharp-15/SKILL.md", *(f"csharp-15/references/{page}.md" for page in ("extended-layout", "memory-safety", "roslyn", "runtime-async"))],
+                )
 
     def test_a_link_whose_text_is_code_is_a_link_and_code_that_looks_like_one_is_not(self) -> None:
         text = "See [`A.cs`](A.cs), `[b](B.cs)`, ``[`c`](C.cs)`` and [d `x`](D.cs#y).\n```\n[e](E.cs)\n```\n"
