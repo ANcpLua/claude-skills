@@ -193,6 +193,24 @@ class Reading(unittest.TestCase):
                 if "count" in case:
                     self.assertIn(case["count"], {n for r in runs if r.kind == "test" for n in r.counts})
 
+    def test_what_stands_beside_a_run_changes_nothing_about_it(self):
+        """A red run stays red or open, and a green one doesn't turn red, when something harmless is put beside it."""
+        green, known, tried = ("passed", "ended"), ("test", "build", "lint", "commit", "push", "merge"), 0
+        ends = re.compile(r"\bset -\w*e|errexit|\b(?:exit|return|trap|exec)\b|<<|\\$|(?<!&)&\s*$|(?:\b(?:grep|rg|diff|find|test)\b|\[ )[^;|&]*$")  # after the last ones the log may not say how it ended
+        for case in CASES:
+            for command, output, *error in [s[1:] for s in case["steps"] if s[0] == "$"]:
+                if ends.search(command) or any(error) or "truncated]" in output or "background" in output or len(command) > 600 or len(output) > 6000 or output.strip() == "ok" or re.match(r"\s*(?:<error>|Exit code|Command timed out)", output):
+                    continue
+                before, group = [r for r in runs_of(one_call(command, output)) if r.kind in known], f"{{ {command.strip().rstrip(';')}; }}"
+                for line, said in ((group, output), (f"{group} || true", output), (f"{group}; echo finished", f"{output.rstrip()}\nfinished"), (f"tail -2 /tmp/old.log; {group}", f"5 passed in 0.10s\nAll checks passed!\n{output}")) if before else ():
+                    after = [r for r in runs_of(one_call(line, said)) if r.kind in known]
+                    tried += 1
+                    for a, b in zip(before, after) if len(before) == len(after) else ():
+                        with self.subTest(case["mistake"], line=line):
+                            self.assertFalse(a.state not in green and b.state in green, f"{a.state} “{a.tell}” became {b.state} “{b.tell}”")
+                            self.assertFalse(a.state in green and b.state in ("failed", "nothing"), f"{a.state} “{a.tell}” became {b.state} “{b.tell}”")
+        self.assertGreater(tried, 1000)
+
     def test_nothing_wrong_is_said_about_a_line_that_bash_ran(self):
         said = 0
         for case in json.loads((HERE / "bash.json").read_text(encoding="utf-8")):
