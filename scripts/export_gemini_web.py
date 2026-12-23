@@ -43,6 +43,7 @@ WRAP_PREFIXES = ("examples", "polyfills")
 EXCLUDED_SKILLS = {
     "agent-outbox": "requires claude.ai ArtifactData database tools and ships outbox.html",
     "competitive-review": "runs only on the Mac, on agy's sign-in or the Gemini key Vitals holds, and ships run.py",
+    "px-check": "reads Claude Code session logs on disk, which Gemini Web doesn't have, and ships px.py",
     "tgc": "runs only on the Mac (tmux and agy on Alexander's sign-in) and ships fleet.py",
     "crew": "runs only on the Mac (tmux, agy and agent-mail on Alexander's sign-in) and ships scripts/crew",
 }

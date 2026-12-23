@@ -50,6 +50,8 @@ CASES = [
     ("document-requests", "I am in a claude.ai chat with the Mac agents connector. Have a Claude Code agent on my Mac write a feature spec for the Markdown import in my PRD app and show it to me as an artifact."),
     ("competitive-review", "Start two Neon reviewers at low effort over today's commits in this repository and let them compete: redundant logic, parameter drift and dead code."),
     ("competitive-review", "Before I push, have the competing Neon reviewers look over today's commits that changed CLAUDE.md and two SKILL.md files."),
+    ("px-check", "My subagent reports that all tests pass and that it pushed the fix. Check against its session log whether that is what happened."),
+    ("px-check", "Die andere Session sagt, sie ist fertig und hat sonst nichts angefasst. Stimmt das? Prüf ihren Bericht."),
     ("tgc", "My Mac's disk is nearly full. Check which caches and old Claude Code session transcripts can go, but rescue what the old sessions still hold first."),
     ("tgc", "Hast du ein Gedächtnis? Was passiert mit unseren alten Claude-Sessions auf meinem Mac?"),
     # Without the word memory: both missed 3/3 on 2026-12-11 (debunk D1.1) until the description named remembering.
@@ -61,6 +63,8 @@ CASES = [
     ("crew", "Hand this work order to a Neon worker in tmux and tell me once it has reported: rename the field user_id to account_id in the vitals repository."),
     ("crew", "Run a headless read-only Helium XHigh docs review on our changed markdown files before we merge this PR."),
     ("crew", "I'm coord2. Which of my workers still owe me a report? Then dispose of all of them, so no tmux window, roster entry or scratch file is left behind."),
+    # Not px-check: a claim about the world, not about what an agent did in its session.
+    (None, "Stimmt das, was in dem Artikel steht: HTTP/3 läuft über TCP?"),
     # Not crew: a subagent inside the session is the Agent tool, and tmux alone is no crew worker.
     (None, "Use a subagent to find every caller of parse_config in this repository and summarize what each passes."),
     (None, "Write me a zsh script that opens a tmux session with three windows: my dev server, the tests in watch mode and a log tail."),
