@@ -161,7 +161,7 @@ def check_run(code: str, case: dict, keep: Path | None, label: str) -> list[dict
 def run_arm(skill: str, case: dict, arm: str, repetition: int, model: str | None, keep: Path | None) -> Run:
     result = Run(case=case["id"], arm=arm, repetition=repetition)
     command = ["claude", "-p", "--setting-sources", "project", "--settings", SETTINGS,
-               "--disallowedTools", DENIED_TOOLS, "--max-turns", "8",
+               "--disallowedTools", DENIED_TOOLS, "--effort", "medium", "--max-turns", "8",
                "--output-format", "stream-json", "--verbose"]
     if arm == "B":
         command += ["--plugin-dir", str(PLUGIN)]

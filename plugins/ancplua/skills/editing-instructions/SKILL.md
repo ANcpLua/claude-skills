@@ -25,9 +25,9 @@ Write coordination between agents as reasons, not as ranks. "Commit your files b
 
 Try a change to how agents behave before it goes live, whether it is a rule, a hook, a skill or a line that a tool adds. Tests written for the code show that the code runs, not that agents reach the goal.
 
-1. Take a job that is due anyway and keep what turns out well: a change to `mstest` is tried on tests in nami that need work. For money, deletions and public posts use a stand-in.
-2. Let a fresh agent do it without the change. When it does the job right, the change isn't needed. What earns its place is what a model can't know: what came out after its training, and what holds only here. A rule about money, deletions or public posts stays even when every run without it went well.
-3. Let another do it with the change, and compare what the two did.
+1. Take a job that is due anyway and keep what turns out well: a change to `mstest` is tried on tests in nami that need work. For money, public posts and deletions that git can't restore use a stand-in.
+2. Let a fresh agent do it without the change. When Opus and Fable both do the job right, a new line isn't needed. What earns its place is what a model can't know: what came out after its training, and what holds only here. A rule about the three things above stays even when every run without it went well.
+3. Let another do it with the change, from the same starting state, and compare what the two did.
 4. One run on each side is a start. Go on while another run could still change the decision.
 
 Use Opus and Fable at medium effort, unless Alexander names others (since 2026-12-23). An example, with all its cases and the one in which the change did little, is the message of the dotfiles commit "docs: what the refusal lines did in 50 runs" (2026-12-23).

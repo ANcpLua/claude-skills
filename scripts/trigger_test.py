@@ -74,7 +74,7 @@ def first_skill(prompt: str, cwd: str, sessions: list[str]) -> tuple[str | None,
     """The first skill the run loads, and why the run did no work (empty text when it did). --max-turns 1 ends it
     right after a skill call (subtype error_max_turns); that ending is the expected one."""
     command = ["claude", "-p", "--setting-sources", "project", "--settings", '{"disableAllHooks":true,"autoMemoryEnabled":false}',
-               "--plugin-dir", str(PLUGINS), "--max-turns", "1", "--output-format", "stream-json", "--verbose", prompt]
+               "--plugin-dir", str(PLUGINS), "--effort", "medium", "--max-turns", "1", "--output-format", "stream-json", "--verbose", prompt]
     if os.environ.get("TRIGGER_MODEL"):  # for example haiku, to spend less usage
         command[1:1] = ["--model", os.environ["TRIGGER_MODEL"]]
     output = subprocess.run(command, capture_output=True, text=True, timeout=300, cwd=cwd).stdout
@@ -105,7 +105,7 @@ def main(names: list[str] = ()) -> int:
         print(f"no cases for {', '.join(unknown)}")
         return 1
     with tempfile.TemporaryDirectory(prefix="ancplua-trigger-") as cwd:
-        with concurrent.futures.ThreadPoolExecutor(len(cases)) as pool:
+        with concurrent.futures.ThreadPoolExecutor(min(4, len(cases))) as pool:  # four at a time, so the Mac stays usable
             results = list(pool.map(lambda case: (case, first_skill(case[1], cwd, sessions)), cases))
         trash_sessions(cwd, sessions, "trigger-test")
     failures = errors = 0
