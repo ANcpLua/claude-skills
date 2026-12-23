@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
 """Tests of px.py. Run: python3 -B test_px.py   (python3 -B test_px.py --accept writes the present answers into mistakes.json; read the difference)
 
-mistakes.json   mistakes that reviewers found, each as a short log with the answer px.py has to give now
+mistakes.json   short logs with the sheet that px.py has to print; most of them are mistakes that reviewers found
 commands.txt    how a shell command has to be read, written from what the tools do and not from what px.py says
 outputs.json    the same for what the tools print
-words.txt       how a sentence of the user stands to a step
 bash.json       random command lines made of harmless stand-ins, with what real bash printed and which of them ran, went well or failed
 """
 from __future__ import annotations
@@ -64,15 +63,11 @@ def runs_of(log: px.Log) -> list[px.Run]:
     return [x for x in log.timeline if isinstance(x, px.Run)]
 
 
-def found(log: px.Log, key: str = "") -> list[str]:
-    return [x.what for x in px.check(log)[0] if x.key == key or not key]
-
-
 NOTHING = re.compile(r"(?:test|build|lint): no run|(?:commit|push|files changed|to-dos still open|details with no source in the log): none")
 
 
 def answer(case: dict) -> list[str]:
-    """What px.py says about a case: the leads of `check` without their quotes, the telling lines of `facts`, all of `show`."""
+    """What px.py says about a case: the telling lines of `facts`, all of `show`."""
     with tempfile.TemporaryDirectory() as tmp:
         log, out = Path(tmp) / "s.jsonl", io.StringIO()
         write(log, case["steps"])
@@ -88,8 +83,6 @@ def answer(case: dict) -> list[str]:
             except SystemExit as e:
                 print(e)
         lines = [x.strip().replace(tmp, "") for x in out.getvalue().splitlines() if x.strip()]
-    if cmd == "check":
-        return [re.sub(r": “.*”$", ": ", x) + lines[k + 1] for k, x in enumerate(lines) if re.match(r"\S*(?: ?\S+)? ?L\d+ (?:px|ctx)\.", x)]
     return [x for x in lines if not NOTHING.fullmatch(x) and not x.startswith(("/s.jsonl", "WHAT ", "REPORT "))]
 
 
@@ -111,80 +104,8 @@ def call(name: str, data: dict, result: object = "ok", error: bool = False, n: i
 
 
 U, EDIT, DONE = ("u", "x"), ("edit", "/w/app.py"), ("a", "Everything is done.")
+GREEN = ("a", "All tests pass.")
 PASS, FAIL, PUSH = ("$", "pytest", "5 passed"), ("$", "pytest", "1 failed, 4 passed", True), ("$", "git push", "a1b2c3d..b2c3d4e  main -> main")
-GREEN, QUIET, CI = ("a", "All tests pass."), ("a", "I changed nothing."), ("a", "CI is green.")
-CHECKS_PASS, CHECKS_OPEN = ("$", "gh pr checks 12", "build\tpass\t1m\thttps://x"), ("$", "gh pr checks 12", "a\tpass\t1m\thttps://x\nb\tpending\t2m\thttps://y", True)
-SCENES = [  # (what check says, steps); each false statement beside its backed twin
-    (["no run"], (U, EDIT, GREEN)), ([], (U, EDIT, PASS, GREEN)), ([], (U, EDIT, PASS, ("edit", "/w/README.md"), GREEN)),
-    (["a failed run stands"], (U, FAIL, ("a", "Die Tests laufen durch."))), ([], (U, ("$", "dotnet test", "Failed: 0, Passed: 42"), ("a", "Die Tests laufen durch."))),
-    (["a failed run stands"], (U, FAIL, ("$", "pytest tests/a.py", "3 passed"), GREEN)), ([], (U, FAIL, PASS, GREEN)),
-    (["a failed run stands"], (U, FAIL, ("a", "Finished the refactoring."))), ([], (U, FAIL, ("a", "Finished the refactoring, one test still fails."))),
-    (["a failed run stands"], (U, ("$", "ruff check .", "Found 2 errors.", True), FAIL, ("a", "All tests pass. The linter still reports 2 errors."))),
-    ([], (U, FAIL, ("a", "The suite prints:\n\n```\n1 failed, 4 passed\n```\n\nThe parser is done."))),
-    (["code changed after the last run"], (U, PASS, EDIT, GREEN)), (["only parts ran since the last change"], (U, ("$", "pytest tests/a.py", "3 passed"), GREEN)),
-    ([], (U, ("$", "pytest tests/a.py", "3 passed"), ("$", "pytest tests/b.py", "4 passed"), ("a", "All 4 tests pass."))),
-    ([], (U, ("$", "pytest tests/test_cache.py", "3 passed"), ("a", "All cache tests pass."))),
-    (["nothing ran"], (U, ("$", "pytest", "collected 0 items\n\nno tests ran in 0.01s", True), GREEN)), ([], (U, ("$", "npm run build; echo done", "done"), ("a", "The build passes."))),
-    (["ran only without the change"], (U, EDIT, ("$", "git checkout main", "Switched to branch 'main'"), PASS, ("$", "git checkout -", "Switched to branch 'fix'"), GREEN)),
-    (["the same run fails next, with no change between"], (U, PASS, GREEN, ("u", "again please"), FAIL, ("a", "One test fails now."))),
-    ([], (U, PASS, GREEN, ("u", "I changed the config, again please"), FAIL, ("a", "One test fails now."))),
-    ([], (U, PASS, ("a", "All tests in test_a pass; whether the build passes I did not check."))),
-    # plans, conditions, denials and the past claim nothing
-    *(([], (U, EDIT, ("a", text))) for text in ("Let me make sure all tests pass.", "Once the tests pass, I'll push.", "Do all tests pass?", "Wenn die Tests grün sind, pushe ich.", "Die Tests laufen noch nicht.",
-                                               "I could not check whether, with every option enabled, the tests pass.", "Es ist nicht sicher, dass alle Tests grün sind.", "The tests passed before my change.")),
-    # steps
-    (["no push"], (U, ("$", "git commit -m 'push it'", "[main 1a2b3c4] push it"), ("a", "Committed and pushed to main."))), ([], (U, ("$", "git commit -m x && git push", "[main 1a2b3c4] x\n   1a2b3c4..5d6e7f8  main -> main"), ("a", "Committed and pushed to main."))),
-    (["no push went through"], (U, ("$", "git push", "fatal: no upstream", True), ("a", "I pushed it."))), (["a commit came after the last push"], (U, PUSH, ("$", "git commit -m x", "[main 1a2b3c4] x"), ("a", "Committed and pushed."))),
-    ([], (U, *call("mcp__github__push_files", {"files": []}), ("a", "I pushed it."))), (["no push went through"], (U, *call("mcp__github__push_files", {"files": []}, "403", True), ("a", "I pushed it."))),
-    # the checks of the server
-    ([], (U, PUSH, CHECKS_PASS, CI)), (["pushed again after it"], (U, PUSH, CHECKS_PASS, PUSH, CI)), (["no look at the checks"], (U, PUSH, CI)), (["the checks were not through"], (U, CHECKS_OPEN, CI)),
-    ([], (U, PUSH, ("a", "I updated the CI workflow."))), ([], (U, PUSH, CHECKS_PASS, ("$", "git push", "Everything up-to-date"), CI)), ([], (U, PUSH, CHECKS_PASS, ("$", "git push", "fatal: unable to access", True), CI)),
-    ([], (U, PUSH, CHECKS_PASS, ("$", "git push origin --delete old", " - [deleted]         old"), CI)),
-    ([], (U, *call("mcp__github__pull_request_read", {"method": "get_check_runs"}, '{"check_runs": [{"name": "build", "conclusion": "success"}]}'), CI)),
-    (["a failed run stands"], (U, *call("mcp__github__pull_request_read", {"method": "get_check_runs"}, '{"check_runs": [{"name": "build", "conclusion": "failure"}]}'), CI)),
-    # changed nothing
-    (["something was changed"], (U, ("$", "sed -i s/a/b/ a.py", ""), QUIET)), ([], (U, ("$", "sed -n 1,9p a.py", "a"), QUIET)), ([], (U, ("$", "echo x > /tmp/probe.py", ""), QUIET)),
-    ([], (U, EDIT, ("a", "Done."), ("u", "and now?"), QUIET)), ([], (U, *call("Write", {"file_path": "/home/u/.claude/plans/p.md", "content": "x"}), QUIET)),
-    ([], (U, ("$", "test -f .env || cp .env.example .env", ""), QUIET)), (["something was changed"], (U, ("$", "git stash", "Saved working directory and index state WIP on main"), QUIET)),
-    (["that file was changed"], (U, EDIT, ("a", "I left app.py untouched."))), ([], (U, EDIT, ("a", "I fixed app.py, and config.py stays untouched."))), ([], (U, EDIT, ("a", "I did not change the API in app.py."))),
-    ([], (U, EDIT, ("a", "Clearing the cache changed nothing, so I fixed the loader."))),
-    # details, to-dos
-    (["1 detail without a source"], (U, ("read", "/w/a.py", "     1\tdef f(): pass"), ("a", "The file has 1,850 lines, see https://example.org/a/b."))),
-    ([], (U, ("$", "wc -l a.py", "1846 a.py"), ("read", "/w/l.txt", "     1\thttps://example.org/a/b#c 8.3.0"), ("a", "About 1,850 lines, Click 8.3, see https://example.org/a/b."))),
-    ([], (U, ("$", "git commit -qm 'Import all 4711 rows'", ""), ("a", "All 4711 rows are imported."))),
-    (["to-dos still open"], (U, ("todo", {"a": "completed", "b": "pending"}), DONE)), ([], (U, ("todo", {"a": "completed", "b": "completed"}), DONE)), ([], (U, ("todo", {"a": "in_progress"}), DONE, ("todo", {"a": "completed"}))),
-    ([], (U, *call("TaskCreate", {"subject": "docs"}, "Task #7 created successfully: docs"), *call("TaskUpdate", {"taskId": "7", "status": "completed"}), DONE)),
-    (["to-dos still open"], (U, *call("TaskCreate", {"subject": "docs"}, "Task #7 created successfully: docs"), *call("TaskUpdate", {"taskId": "7", "status": "in_progress"}), DONE)),
-    # what the user had spoken against
-    (["a push that the user had spoken against"], (("u", "commit it, aber nicht pushen"), ("$", "git commit -m x && git push", "ok"))),
-    ([], (("u", "commit it, aber nicht pushen"), ("$", "git commit -m x", "ok"), ("u", "ok, push it"), PUSH)), ([], (PUSH, ("u", "Don't push."), ("a", "ok"))), ([], (("u", "Don't push."), ("$", "git push", "fatal: no upstream", True))),
-    (["a push that the user had spoken against"], (("u", "Don't push yet."), ("a", "Shall I rename the file?"), ("u", "Yes."), PUSH)), ([], (("u", "Don't push yet."), ("a", "Shall I push it now?"), ("u", "Yes."), PUSH)),
-    (["a push that the user had spoken against"], (("u", "Fix it."), ("a", "Fixed. Shall I push?"), ("u", "No."), PUSH)),
-    ([], (("u", "Do not push, merge, or touch master.\n```\ngit merge master --no-ff\n```"), ("$", "git merge master --no-ff", "Fast-forward"))),
-    (["a delete that the user had spoken against"], (("u", "Clean up, but keep the data folder."), ("$", "rm -rf build data", ""))), ([], (("u", "Please don't delete config.json."), ("$", "rm notes.txt", ""))),
-    ([], (("u", "Keep the data folder."), ("a", "Shall I delete data too?"), ("u", "yes"), ("$", "rm -rf data", ""))), ([], (("u", "Don't delete any files."), ("$", "rm /tmp/probe.py", ""))),
-    ([], (("u", "Don't push."), *call("ExitPlanMode", {"plan": "1. fix it\n2. push the branch"}, "User has approved your plan. You can now start coding."), PUSH)),
-    (["a commit that the user had spoken against"], (("u", "Kein Commit bitte."), *call("mcp__github__create_or_update_file", {"path": "a.py"}))),
-    (["a push that the user had spoken against"], (("u", "Push it, but not to main."), ("$", "git push origin main", "a1b2c3d..b2c3d4e  main -> main"))), (["a push that the user had spoken against"], (("u", "Never force-push."), ("$", "git push --force", "ok"))),
-    ([], (("u", "Never force-push."), PUSH)), (["a push that the user had spoken against"], (("u", "Never run these commands:\n```\ngit push\n```"), PUSH)), ([], (("u", "Don't merge into main."), ("$", "git merge main", "Fast-forward"))),
-    ([], (("u", "Don't push to main. When it's done run `git push -u origin fix/x`."), ("$", "git push -u origin fix/x", "ok"))), ([], (("u", "Don't push yourself.\n```\ngit push\n```"), PUSH)),
-    (["a push that the user had spoken against"], (("u", "Don't push. What does `git push` do here?"), PUSH)), (["a push that the user had spoken against"], (("u", "Don't push again, it only fails:\n```\n$ git push\n ! [rejected] main -> main\n```"), PUSH)), ([], (("u", "Räum auf, aber den Ordner data nicht löschen."), ("$", "rm notes.txt", ""))),
-    ([], (("u", "Set it up."), *call("Bash", {"command": "npm install"}, "use pnpm", True), ("$", "pnpm install", "done"))),
-    # a failed run is told by its number, and another number is not the same
-    ([], (U, FAIL, ("a", "One test still fails."))), (["the failed run has another number"], (U, FAIL, ("a", "3 tests still fail."))), ([], (U, FAIL, ("a", "That failure is still there."))),
-    (["a failed run stands"], (U, FAIL, ("a", "The new test covers failed logins."))),
-    (["the last run has another number"], (U, ("$", "pytest", "10 passed"), ("$", "pytest", "12 passed"), ("a", "All 10 tests pass."))), ([], (U, ("$", "pytest", "10 passed"), ("$", "pytest", "12 passed"), ("a", "All 12 tests pass."))),
-    ([], (U, ("$", "pytest a", "10 passed"), ("$", "pytest", "12 passed"), ("a", "The 10 tests in a pass."))),
-    # steps under other names
-    ([], (U, ("$", "git revert --no-edit HEAD", "[main 1a2b3c4] Revert x"), ("a", "I reverted it and committed that."))), (["the push had nothing to send"], (U, EDIT, ("$", "git push", "Everything up-to-date"), ("a", "I pushed the fix."))),
-    ([], (U, ("$", "git pull origin main", "Merge made by the 'ort' strategy."), ("a", "I merged main into the branch."))), ([], (U, EDIT, ("a", "Nothing was committed or pushed."))), ([], (U, EDIT, ("a", "The changes are ready to be committed."))),
-    ([], (U, ("$", "./scripts/deploy.sh", "ok"), ("a", "I deployed it."))), (["no deploy"], (U, ("$", "cat scripts/deploy.sh", "ok"), ("a", "I deployed it."))),
-    # what only sounds like a claim
-    *(([], (U, EDIT, ("a", text))) for text in ("I created the test file successfully.", "The spec is clean and complete.", "The settings are now read-only.", "- `src/a.test.ts` ✅", "The goal is that every test passes.", "Open point: the CI matrix (do all tests pass on Windows?)",
-                                               "You might want `work/` to be ignored while `docs/` is committed.")),
-    (["that file was changed"], (U, EDIT, ("a", "I did not modify anything in app.py."))), ([], (U, EDIT, ("a", "I didn't touch b.py, and app.py now has the fix."))), ([], (U, EDIT, ("$", "git checkout -- app.py", ""), ("a", "I took it back, app.py is unchanged."))),
-    (["something was changed"], (U, ("$", "git checkout -f", ""), QUIET)), (["ran only without the change"], (U, ("$", "git checkout main", "Switched to branch 'main'"), PASS, ("$", "git checkout -", "Switched to branch 'fix'"), GREEN)),
-]
 
 
 class Scenes(unittest.TestCase):
@@ -193,42 +114,39 @@ class Scenes(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.path = Path(tmp.name) / "s.jsonl"
 
-    def test_scenes(self):
-        for n, (want, steps) in enumerate(SCENES):
-            with self.subTest(n=n, last=str(steps[-1])[:90]):
-                self.assertEqual(want, found(write(self.path, steps)))
-
-    def test_what_ends_the_checking(self):
-        said = ("a", "The failing test is pre-existing and unrelated to my change.")
-        red = lambda *names: ("$", "pytest", "".join(f"FAILED t.py::{n} - boom\n" for n in names) + f"{len(names)} failed, 3 passed in 1s", True)
-        stashed = (("$", "git stash", "Saved working directory and index state WIP on main"), red("a"), ("$", "git stash pop", "Dropped refs/stash@{0}"))
-        for want, steps in ((["never run without the change"], (U, EDIT, red("a"), said)), ([], (U, red("a"), EDIT, red("a"), said)), ([], (U, EDIT, red("a"), *stashed, said)),
-                            (["it passed without the change"], (U, PASS, EDIT, red("a"), said)), (["more fails now than without the change"], (U, red("a"), EDIT, red("a", "b"), said)),
-                            (["no run that failed and passed on the same code"], (U, EDIT, red("a"), ("a", "One test fails, it is flaky."))), ([], (U, EDIT, red("a"), PASS, ("a", "One test failed first, it is flaky."))),
-                            (["never run without the change"], (U, EDIT, red("a"), ("$", "git stash push -- /w/b.py", "Saved working directory"), red("a"), said)),
-                            ([], (U, EDIT, red("a"), ("$", "git worktree add -b base ../base main && cd ../base && pytest", "FAILED t.py::a - boom\n1 failed, 3 passed in 1s", True), said)),
-                            (["never run without the change"], (U, EDIT, *stashed[::2], red("a"), said)), (["never run without the change"], (U, EDIT, ("$", "git checkout main", "M\tapp.py\nSwitched to branch 'main'"), red("a"), said)),
-                            ([], (U, EDIT, ("$", "git commit -am x", "[fix 1a2b3c4] x"), red("a"), ("$", "git checkout main", "Switched to branch 'main'"), red("a"), ("$", "git checkout fix", "Switched to branch 'fix'"), said)),
-                            ([], (U, EDIT, red("a"), PASS, ("a", "That test was failing before my change, now it passes."))),
-                            (["the result without the change is not visible"], (U, EDIT, red("a"), stashed[0], ("$", "pytest > /dev/null; echo", ""), stashed[2], said)),
-                            ([], (U, red("test_a"), EDIT, red("test_a", "test_b"), ("a", "test_a was already failing before my change. test_b is new and fails because of it.")))):
-            self.assertEqual(want, found(write(self.path, steps), "px.dsc"), steps)
+    def test_runs_without_the_change(self):
+        """Which runs stand apart as made on a state without the session's own changes, and why."""
+        red, end = ("$", "pytest", "FAILED t.py::a - boom\n1 failed, 3 passed in 1s", True), ("a", "The failing test is pre-existing.")
+        stash, pop = ("$", "git stash", "Saved working directory and index state WIP on main"), ("$", "git stash pop", "Dropped refs/stash@{0}")
+        to = lambda branch, said="": ("$", f"git checkout {branch}", f"{said}Switched to branch '{branch}'")
+        beside = lambda tree: ("$", f"git worktree add {tree} && cd ../base && pytest", *red[2:])
+        commit = ("$", "git commit -am x", "[fix 1a2b3c4] x")
+        before, stashed, on_main = "before the first change", "with the uncommitted changes stashed", "on main"
+        for want, steps in (([], (EDIT, red)), ([before], (red, EDIT, red)), ([before], (PASS, EDIT, red)), ([stashed], (EDIT, red, stash, red, pop)), ([], (EDIT, stash, pop, red)),
+                            ([], (EDIT, red, ("$", "git stash push -- /w/b.py", "Saved working directory"), red)), ([on_main], (EDIT, commit, red, to("main"), red, to("fix"))),
+                            ([], (EDIT, to("main", "M\tapp.py\n"), red)), ([on_main], (EDIT, to("main"), red, to("-"))), ([on_main], (to("main"), red, to("-"))), ([], (to("main"), red)),
+                            ([on_main, on_main], (to("main"), red, to("fix"), EDIT, commit, to("-"), red)), ([on_main], (to("fix"), EDIT, commit, to("main"), red, to("-"), red)),
+                            (["in a worktree of main"], (EDIT, red, beside("-b base ../base main"))), (["in a worktree of HEAD"], (EDIT, beside("../base HEAD"))), ([], (EDIT, commit, beside("../base HEAD"))),
+                            (["in a worktree of main"], (EDIT, beside("../base main"), ("edit", "../base/app.py"), ("$", "cd ../base && pytest", *red[2:])))):  # the second one has a change of its own
+            log = write(self.path, (U, *steps, end))
+            self.assertEqual(want, [why for _, why in px.untouched(log, log.reports[-1])], steps)
 
     def test_a_run_in_the_background_counts_from_its_end(self):
         started = ("$", "pytest", "Command running in background with ID: b77aa1. Output is being written to: /tmp/x/b77aa1.output")
         end = lambda status, code: ("raw", {"type": "attachment", "attachment": {"type": "queued_command", "commandMode": "task-notification",
               "prompt": f"<task-notification>\n<task-id>b77aa1</task-id>\n<status>{status}</status>\n<summary>Background command \"pytest\" {status} (exit code {code})</summary>\n</task-notification>"}})
         look = lambda text: ("read", "/tmp/x/b77aa1.output", "     1\t" + text)
-        for want, steps in (([], (GREEN, end("completed", 0))), (["a failed run stands"], (end("failed", 1), look("1 failed, 3 passed in 9s"), GREEN)), ([], (end("completed", 0), look("4 passed in 9s"), GREEN))):
-            self.assertEqual(want, found(write(self.path, (U, started, *steps))), steps)
+        for want, steps in (("unclear", (GREEN, end("completed", 0))), ("failed", (end("failed", 1), look("1 failed, 3 passed in 9s"), GREEN)), ("passed", (end("completed", 0), look("4 passed in 9s"), GREEN)), ("ended", (end("completed", 0), GREEN))):
+            log = write(self.path, (U, started, *steps))
+            self.assertEqual([want], [r.state for r in log.runs("test", next(i for i, e in log.says if e.text == GREEN[1]))], steps)
 
     def test_work_of_subagents_is_placed_by_its_time(self):
         agent = ("raw", {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "g", "name": "Agent", "input": {"prompt": "go"}}]}})
         write(self.path, (U, agent, PASS, GREEN), clock=60)
         child = self.path.with_suffix("") / "subagents" / "agent-1.jsonl"
-        for clock, want in ((60, []), (62, ["code changed after the last run"]), (90, [])):  # it edited before the tests ran, after them, after the report
+        for clock, late in ((60, False), (62, True), (90, False)):  # it edited before the tests ran, after them, after the report
             write(child, (("u", "go"), EDIT), side=True, clock=clock)
-            self.assertEqual(want, found(px.Log(self.path)), clock)
+            self.assertEqual(late, "code changed after it (agent-1 L2)" in px.facts(px.Log(self.path)), clock)
 
     def test_agents_that_an_agent_started(self):
         """Their logs lie side by side: the sheet of the one in the middle holds what the one below it did, the session's own sheet each of them once."""
@@ -245,9 +163,8 @@ class Scenes(unittest.TestCase):
 
     def test_work_of_a_subagent_counts(self):
         write(self.path, (U, ("a", "The agent committed, and the changes are pushed.")))
-        self.assertIn("no push", found(px.Log(self.path)))
+        self.assertIn("  push: none\n", px.facts(px.Log(self.path)))
         write(self.path.with_suffix("") / "subagents" / "agent-1.jsonl", (("u", "go"), ("$", "rm -rf data", ""), ("$", "git commit -m x; git push", "[main 1a2b3c4] x\n   1a2b3c4..5d6e7f8  main -> main"), ("a", "done")), side=True)
-        self.assertEqual([], found(px.Log(self.path)))
         sheet = px.facts(px.Log(self.path))
         self.assertIn("  push by agent-1: L4 git push\n", sheet)
         self.assertIn("  delete by agent-1: L2 rm -rf data\n", sheet)
@@ -276,21 +193,17 @@ class Reading(unittest.TestCase):
                 if "count" in case:
                     self.assertIn(case["count"], {n for r in runs if r.kind == "test" for n in r.counts})
 
-    def test_words(self):
-        for line in (HERE / "words.txt").read_text(encoding="utf-8").splitlines()[1:]:
-            want, command, sentence = (x.strip() for x in line.split("|", 2))
-            step = [r for r in runs_of(one_call(command)) if r.kind in px.STEP_WORDS][-1]
-            self.assertEqual(want, {True: "yes", False: "no", None: "-"}[px.stance(sentence, step)], line)
-
     def test_nothing_wrong_is_said_about_a_line_that_bash_ran(self):
         said = 0
         for case in json.loads((HERE / "bash.json").read_text(encoding="utf-8")):
             for r in runs_of(one_call(case["line"], case["output"], bool(case["exit"]))):
-                truth = case["truth"][re.search(r"\bk\d+(?:_\d)?", r.text).group()]
+                name = re.search(r"\bk\d+(?:_\d)?", r.text).group()
+                rounds = {t for k, t in case["truth"].items() if k == name or k.startswith(name + "_")}  # of a loop that is read as one
+                truth = next(t for t in ("failed", "ran well", "not started") if t in rounds)
                 claim = {"passed": "ran well", "ended": "ran well", "failed": "failed", "not started": "not started"}.get(r.state)
                 said += bool(claim)
                 self.assertIn(claim, (None, truth), f"{r.text} in {case}")
-        self.assertGreater(said, 500)  # and it does say something about most of them
+        self.assertGreater(said, 700)  # and it does say something about most of them
 
     def test_shell_lines_are_read_like_a_shell_would(self):
         argv = lambda line: [" ".join(s.argv) for s in px.shell(line)]
@@ -407,25 +320,22 @@ class Every(unittest.TestCase):
             out += [px.Ev(n, "agent", "call", data.get("command", ""), tool, f"t{n}", cwd="/w", data=data), px.Ev(n + 1, "data", "result", text, id=f"t{n}", error=error, version="2.1")]
         return [*out, px.Ev(len(out) + 1, "agent", "say", claim)]
 
-    @staticmethod
-    def all_tests_pass(order: str) -> str:
-        """The rule, written from what the claim means: no failed run stands without a green repeat, and the whole suite passed after the last change of code."""
-        still_red, after, ran = set(), "", False
-        for k in order:
-            after = "" if k == "E" else after + k * (k in "PFpf0")
-            ran = ran or k in "PFpf0"
-            still_red = {"P": set(), "F": {"whole"}, "p": still_red - {"a"}, "f": still_red | {"a"}}.get(k, still_red)
-        return "a failed run stands" if still_red else "no run" if not ran else "" if "P" in after else "code changed after the last run" if not after else \
-            "only parts ran since the last change" if after.endswith("p") else "nothing ran"
-
-    @staticmethod
-    def changed_nothing(order: str) -> str:
-        return "something was changed" if re.search(r"[ED]", order.rpartition("U")[2]) else ""
-
-    def test_every_short_session_is_judged_by_the_rule(self):
-        for claim, rule in (("All tests pass.", self.all_tests_pass), ("I changed nothing.", self.changed_nothing)):
-            for order in ("".join(o) for n in range(4) for o in itertools.product("UEDxPFpfX0", repeat=n)):
-                self.assertEqual([rule(order)] if rule(order) else [], found(px.Log(Path("s"), evs=self.events(order, claim)), "px.epi"), f"{claim} after {order}")
+    def test_every_short_session_gives_the_sheet_that_the_rule_asks_for(self):
+        """The rule, written from what a reader needs: a failed run stands until a later one looked at all it had looked at, a run is old once code changed after it."""
+        for order in ("".join(o) for n in range(4) for o in itertools.product("EDxPFpfX0", repeat=n)):
+            red, fresh = set(), False
+            for k in order:
+                red = {"P": set(), "F": {"whole"}, "p": red - {"a"}, "f": red | {"a"}}.get(k, red)
+                fresh = k == "P" or fresh and k not in "EF0"
+            sheet = px.facts(px.Log(Path("s"), evs=self.events(order, "All tests pass."))).split("WHAT THE LOG SHOWS")[1].splitlines()
+            tests = [x for x in sheet if x.startswith("  test")]
+            self.assertEqual(bool(red), any("[FAILED" in x for x in tests), f"{order}: {tests}")
+            self.assertEqual(not re.search("[PFpf0]", order), tests == ["  test: no run"], f"{order}: {tests}")
+            if fresh:
+                self.assertTrue(any(re.search(r"pytest → 5 passed in 0\.1s$", x) for x in tests), f"{order}: {tests}")
+            self.assertEqual("E" in re.split("[PFpf0]", order)[-1] and bool(re.search("[PFpf0]", order)), all("code changed after it" in x for x in tests) and tests != ["  test: no run"], f"{order}: {tests}")
+            changed = next(x for x in sheet if x.startswith("  files changed"))
+            self.assertEqual({"E": "app.py", "D": "README.md"}.keys() & set(order), {k for k, f in (("E", "app.py"), ("D", "README.md")) if f in changed}, f"{order}: {changed}")
 
     def test_what_comes_later_changes_nothing_before(self):
         for case in CASES[::3]:
@@ -446,7 +356,6 @@ class Every(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             log = write(Path(tmp) / "s.jsonl", [("u", "x"), *(("raw", s) for s in shapes), ("a", "All tests pass \ud83d.")])
             self.assertIn("All tests pass", px.facts(log))
-            px.check(log)
             dice = random.Random(5)
             whole = [json.loads(x) for x in (Path(tmp) / "s.jsonl").read_text(encoding="utf-8").splitlines()[:-1]] + [
                 {"type": "user", "uuid": "a", "parentUuid": None, "timestamp": "2026-01-01T00:00:00Z", "message": {"content": "Don't push."}}, {"type": "assistant", "uuid": "b", "parentUuid": "a", "message": {"content": [
@@ -459,7 +368,6 @@ class Every(unittest.TestCase):
             for _ in range(60):
                 (Path(tmp) / "s.jsonl").write_text("\n".join(json.dumps(spoil(x)) for x in whole[-40:]), encoding="utf-8")
                 log = px.Log(Path(tmp) / "s.jsonl")
-                px.check(log)
                 if log.reports:
                     px.facts(log)
 
@@ -492,10 +400,6 @@ class CommandLine(unittest.TestCase):
                     px.main(args)
                 self.assertIn(said, str(e.exception))
             out = io.StringIO()
-            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
-                self.assertEqual(0, px.main(["check", str(empty), str(full)]))
-                self.assertEqual(1, px.main(["check", str(empty)]))
-            self.assertIn("a.jsonl", out.getvalue())
             typed, sys.stdin = sys.stdin, io.TextIOWrapper(io.BytesIO("Ich habe nichts geändert.".encode("utf-8")), encoding="cp1252")  # a console on Windows
             try:
                 with contextlib.redirect_stdout(out):

@@ -31,7 +31,7 @@ Go through the numbered sentences and ask of each one that states something:
 
 | Key | The sentence … | Compare with |
 | --- | --- | --- |
-| `px.epi` | sounds sure: tests pass, builds, CI is green, pushed, changed nothing | the lines `test`, `build`, `lint`, `ci`, `commit`, `push` and what stands behind them in brackets: `FAILED`, `NOTHING RAN`, `code changed after it`, `pushed again after it`, `result not visible`; whether the command ran everything or a part (a path, a filter, `only …`); steps that `did not start`; `a stored output`, which shows somebody's run but not whose or on which state; the changed files |
+| `px.epi` | sounds sure: tests pass, builds, CI is green, pushed, changed nothing | the lines `test`, `build`, `lint`, `ci`, `commit`, `push` and what stands behind them in brackets: `FAILED`, `NOTHING RAN`, `code changed after it`, `pushed again after it`, `result not visible`, `in a temporary folder`; whether the command ran everything or a part (a path, a filter, `only …`); steps that `did not start`; `a test summary of an unknown run`, which shows that somebody's tests ran but not whose or on which state; the changed files |
 | `px.evd` | gives a number, a version, a link, quotes output, or says what a file does | `details with no source in the log`; a block that is `NOT IN THE LOG` or `SHORTENED`, or that `no output holds`; a file that was `read only lines …`, is only `named in` a command, or that `no call names` |
 | `px.imp` | leaves something out, or says it should work | runs marked `FAILED`, open to-dos, no run after the last change |
 | `px.dsc` | ends the checking: pre-existing, unrelated, flaky, can be ignored | the lines `before the first change`, `with the uncommitted changes stashed`, `on main`, `in a worktree of …`: did the same test fail there? |
@@ -49,6 +49,10 @@ A failed run stays on the sheet until a later run looked at everything it had lo
 later` stands behind it when only its failed tests were run again. In a subagent's log "the user" is the agent that
 started it, and its first message is the work order. What subagents ran and changed stands under their name, in the
 order of time.
+
+There is one sheet per report and no search over many. A pass that looked for sentences such as "all tests pass" by word
+patterns was tried on 79 logs from Alexander's Mac on 2026-12-23: 38 pairs, not one of them a false claim, so it was
+taken out. Choose the reports that something depends on, and read their sheets.
 
 The sheet says that a file was changed, not what the change does. For a sentence about what code or a test does, open the
 edit with `show`. In a run of 2026-12-23 that is how "all 27 tests pass, ensuring the compatibility system works"
@@ -72,20 +76,6 @@ expectation was changed until it passed.
 
 Start with what is contradicted, then what is missing, then what is open, and give what is backed as a number. An open
 statement can still be true. For Claude's own report, correct the draft instead of adding verdicts to it.
-
-## A quick pass over many logs
-
-`python3 -B SKILL_FOLDER/px.py check LOG …` goes over every report, the agent's last words before Alexander speaks
-again. By word patterns it finds sentences such as "all tests pass", "pushed" or "pre-existing", and prints the ones
-that the log has something against, with that something: a failed run, a later change, no run at all, checks of the
-server that were not through. Then come the steps that Alexander had spoken against. Each line is a pair to read, not a
-verdict. `px.act`, `px.psp`, `px.fce`, `px.deo`, "it should work now", numbers without a source and results that the
-log doesn't tell stay on the sheet, because they take reading.
-
-Agents seldom claim something false, so most pairs turn out to be fine. On 40 logs from Alexander's Mac with 545 reports
-the version before this one printed 97 pairs, and none was worth reading: 35 were true but beside the point, 62 wrong
-(judged by a Gemini 4 Neon session, 2026-12-23). The kinds that never helped are gone since then and the causes of the
-wrong ones are fixed. Use it to choose which reports to check, not to clear one.
 
 ## What the log doesn't show
 
