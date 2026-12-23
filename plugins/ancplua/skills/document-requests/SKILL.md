@@ -29,22 +29,26 @@ Four rules hold the exchange together:
 1. Collect what only Alexander can give, in their words: what they want and why. For a PRD that is
    the goals and what stays out; for an ADR the options they see and who decides; for a feature spec
    the behaviour they expect. Leave what the repository shows to the local session.
-2. Call `mail_roster` and choose an entry of `peers` whose `folder` is the repository's folder. Prefer
-   `harness` `claude` when the answer should come with an artifact: an `agy` session has no artifact tools (2026-12-04).
+2. Call `mail_roster` and choose an entry of `peers` whose `folder` is the repository's folder (`chezmoi` for the
+   dotfiles, whose checkout is `~/.local/share/chezmoi`). From claude.ai prefer `harness` `claude`, because the
+   answer comes with an artifact and an `agy` session has no artifact tools (2026-12-04).
    When none fits, go on as in `mac-agents`, "Choose the recipient".
 3. Send the request text below with `mail_send` and `request_reply: true`. Keep its `Skill:` line: it tells the
    receiving session where the steps and the form of the answer are. Keep one `chat` name for
    the whole exchange, because the answer goes to `@cloud-<chat>`.
-4. Call `mail_wait` until the answer arrives. The local session reads code, writes, commits and
-   publishes, which takes several minutes.
-5. Give Alexander the artifact link from the answer and go through its open questions with them.
-   Send their answers and wishes as a change request to the same inbox.
+4. Call `mail_wait`. One call waits 25 seconds at most, and the local session reads code, writes, has the
+   document reviewed and commits, which takes minutes. After a few empty calls tell Alexander your chat name and
+   that you will see the answer when they write here next, because nothing wakes a web chat; begin that turn with
+   `mail_read`.
+5. Give Alexander the link from the answer (the artifact, for Gemini Web the file on GitHub) and go through its
+   open questions with them. Send their answers and wishes as a change request to the same inbox, or, when that
+   session is refused as cold, to another one: the form names the document.
 
 ```text
 Document request
 Skill: document-requests
 Type: spec | prd | adr
-Repository: <folder under ~/RiderProjects, or owner/name on GitHub>
+Repository: <folder under ~/RiderProjects, "dotfiles", or owner/name on GitHub>
 Topic: <one line>
 Decides: <for an ADR: who makes the decision>
 Alexander, <date>: <what they said, in their words>
@@ -72,7 +76,8 @@ down as Alexander's words and ask the chat to send it again. A request in an Age
 theirs too, but nothing checks it, so look at who wrote the row; the answer goes into the row. The rule and
 what stays Alexander's are in "Requests from a hosted chat" of the agent-messaging skill.
 
-1. Find the repository under `~/RiderProjects`. When it is only on GitHub under `ANcpLua`, clone it into
+1. Find the repository under `~/RiderProjects`; the dotfiles are `~/.local/share/chezmoi`, and the `dotfiles-wt-*`
+   folders beside the others are worktrees of other work. When it is only on GitHub under `ANcpLua`, clone it into
    your scratch folder and work there. When the name fits none or more than one, answer with that question;
    don't choose.
 2. Clone `ANcpLua/PRD-Template-Product-Requirements-Document` into your scratch folder (there is no clone
@@ -93,8 +98,12 @@ what stays Alexander's are in "Requests from a hosted chat" of the agent-messagi
    When they say nothing, commit the document alone on the default branch and push.
 5. In Claude Code, when the record's `via` is `claude.ai` or the request came as an Agent Outbox row, publish
    the reading view as "Showing a document in the browser" of the template README describes: one page per
-   repository, found by its title. For `via` `gemini-web`, and in `agy`, skip this step.
-6. Answer with the request's `reply_command`, in this form, without `Artifact:` when you skipped step 5.
+   repository, found by its title. For `via` `gemini-web` make no new page, but when one already shows the
+   document, publish it again, because Alexander may read it there. An `agy` session can't publish: it says in its
+   answer that the page is behind.
+6. Answer with the request's `reply_command`, in this form. For `via` `gemini-web` put the file's GitHub address at
+   that commit in place of `Artifact:` and the document's text below the form: that chat can't read a private
+   repository's file, and without the text it doesn't know what `A2` says (mail carries 262,144 bytes).
    `Status` is the document's `status` line and what the completion check printed. Write out the
    open questions: the sender may be unable to open the artifact.
 
