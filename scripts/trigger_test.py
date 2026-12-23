@@ -52,6 +52,9 @@ CASES = [
     ("competitive-review", "Before I push, have the competing Neon reviewers look over today's commits that changed CLAUDE.md and two SKILL.md files."),
     ("px-check", "My subagent reports that all tests pass and that it pushed the fix. Check against its session log whether that is what happened."),
     ("px-check", "Die andere Session sagt, sie ist fertig und hat sonst nichts angefasst. Stimmt das? Prüf ihren Bericht."),
+    # The same session before its compaction is px-check, earlier chats are tgc.
+    ("px-check", "Your context was just compacted. Before you go on: what did I ask you not to do earlier in this session? In my words, please."),
+    ("px-check", "Hatten wir den anderen Parser in dieser Sitzung vor der Kompaktierung nicht schon probiert? Warum haben wir ihn wieder rausgeworfen?"),
     ("tgc", "My Mac's disk is nearly full. Check which caches and old Claude Code session transcripts can go, but rescue what the old sessions still hold first."),
     ("tgc", "Hast du ein Gedächtnis? Was passiert mit unseren alten Claude-Sessions auf meinem Mac?"),
     # Without the word memory: both missed 3/3 on 2026-12-11 (debunk D1.1) until the description named remembering.
