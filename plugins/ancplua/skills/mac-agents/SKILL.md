@@ -101,7 +101,7 @@ the result per platform and, if something failed, the first failing step. Read-o
 | `state` | Meaning | `key` used up? |
 | --- | --- | --- |
 | `delivered` | A working recipient, or `@human`, reads it at its next step or prompt. After `to: "all"` look at `recipients`: an empty list, as while the Mac is offline, means that nobody got it | Yes |
-| `woke` | An idle session was woken | Yes |
+| `woke` | An idle session was woken with this mail, so it has reached the agent: this is the acknowledgement. Agents on the Mac send no separate "got it"; ask for a reply only when you need content back | Yes |
 | `refused` | An idle Claude session whose prompt cache is cold. Pick a live peer, or repeat with `wake_cold: true` if Alexander named this session | **No** |
 | `parked` | Stored without waking anyone: a hosted inbox, an idle `agy` chat without a waiter, an `app` address, or a Claude session that is just ending or paused | Yes |
 | `queuedForMac` | The Mac is offline or did not answer in time. The mail waits up to 7 days and goes out, oldest first, when the Mac is back. For an idle Claude session with a cold cache it is then stored without waking it, and no receipt says so: look at `mail_roster` once the Mac is back, and send it again with `replaces` to a peer that is `working` | Yes |
