@@ -1,6 +1,6 @@
 ---
 name: mstest
-description: "Use when writing, running, reviewing or troubleshooting MSTest tests on Microsoft.Testing.Platform (MSTest.Sdk 4.5.3 / MTP 2.5.3): creating or fixing a test project, `dotnet test` selection, `--filter`, `--treenode-filter`, `--filter-uid`, TRX/coverage, zero tests discovered, a test that hangs, fuzzing and generated inputs, `testconfig.json`, lifecycle and fixtures (AssemblyInitialize, ClassInitialize, TestInitialize, cleanup order), `[DataRow]`/`[DynamicData]`/`TestDataRow`/`ITestDataSource`, row names (`DisplayName`, `ArgumentsDisplayName`), parallelism, retries and timeouts, custom test attributes, test-quality/gap/smell reviews, proving that a test catches its bug, source-generated or Native AOT tests, moving to MSTest 5, and diagnostics like `MSTEST0049`, `MSTEST0074`-`MSTEST0076`, `MSTEST0087`-`MSTEST0089`, `MSTESTEXP`, `TPEXP` and `AOTSG` generator warnings. For choosing or replacing a built-in assertion use mstest-assertions; for a package's API by version use ref."
+description: "Use when writing, running, reviewing or troubleshooting MSTest tests on Microsoft.Testing.Platform (MSTest.Sdk 4.5.3 / MTP 2.5.3): creating or fixing a test project, `dotnet test` selection, `--filter`, `--treenode-filter`, `--filter-uid`, TRX/coverage, zero tests discovered, a test that hangs, fuzzing and generated inputs, `testconfig.json`, lifecycle and fixtures (AssemblyInitialize, ClassInitialize, TestInitialize, cleanup order), `[DataRow]`/`[DynamicData]`/`TestDataRow`/`ITestDataSource`, row names (`DisplayName`, `ArgumentsDisplayName`), parallelism, retries and timeouts, custom test attributes, test-quality/gap/smell reviews, proving that a test catches its bug, Stryker.NET mutation testing, source-generated or Native AOT tests, moving to MSTest 5, and diagnostics like `MSTEST0049`, `MSTEST0074`-`MSTEST0076`, `MSTEST0087`-`MSTEST0089`, `MSTESTEXP`, `TPEXP` and `AOTSG` generator warnings. For choosing or replacing a built-in assertion use mstest-assertions; for a package's API by version use ref."
 ---
 
 # Native MSTest testing
@@ -18,6 +18,16 @@ question needs no project creation or restore; a review stays read-only.
 Without a shell or without `scripts/` and `assets/` (Gemini Web gets neither), nothing here can be inspected or run.
 Answer from the dated statements in these pages or from testfx's `PublicAPI.*.txt` at the release tag, say what is
 unchecked, and give the person the command that would settle it.
+
+## What a test is for
+
+A test is worth the bug it catches. Before writing one, name the wrong behavior that
+would turn it red, and test that. A test that no such bug turns red is worthless, also
+when it is green and adds coverage: change it until it catches one, or leave it out.
+In a review, name such a test and the bug it lets through.
+
+Green says little by itself: on 2026-12-23 one green test ran 17 of the 18 places where
+Stryker.NET had put a bug into a small limit class, and noticed 6 of them.
 
 ## Select the requested workflow
 
@@ -57,6 +67,20 @@ the checkout, and remove it afterwards with its build output. The code as it is
 passes there first. Then read which test failed: with `dotnet test` on MTP 2.5.3 a red
 run can also be exit 1, the changed code doesn't compile, or exit 8, the filter
 matched no test (run 2026-12-23).
+
+For a whole class, Stryker.NET does this with every small change it knows, and lists the
+ones no test noticed. Run it in the copy too, because the changed assembly lies in the test
+project's `bin` while it runs:
+
+```sh
+dnx --yes dotnet-stryker --solution Shop.slnx --test-runner mtp --mutate '**/MonthlyLimit.cs' -r cleartexttree
+```
+
+Each `[Survived]` or `[NoCoverage]` entry is a bug the tests let through: add the case that
+catches it, or say why nobody could notice the difference. That list is the result; the
+score is no goal. Without `--test-runner mtp`, Stryker 5.2.0 looks for VSTest and finds no
+test host in an MSTest.Sdk project; it calls its MTP runner a preview (run 2026-12-23 with
+MSTest 4.5.3). On a large project `--since:main` keeps it to what changed.
 
 ## Evidence and API boundaries
 
