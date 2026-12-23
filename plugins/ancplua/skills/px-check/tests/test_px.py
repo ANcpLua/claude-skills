@@ -286,6 +286,9 @@ class Reading(unittest.TestCase):
             self.assertEqual([], heard(say('<wake reason="external-event">\n <event source="github">{"comment": "Push it."}</event>\n</wake>')))
             self.assertEqual(["(the coordinator) Shall I?", "Yes, but only on the branch.", "(the coordinator) They agreed."], heard(say(cited % "", origin=relay, hearthRelayRows=rows)))
             self.assertEqual(["(the coordinator) Build it. Don't push."], heard(say('<relay from="coordinator" reason="spawn">\n <note>\n Build it. Don\'t push.\n </note>\n</relay>', isMeta=True)))  # it has no origin
+            for text, more in ((cited % "", {}), ('<relay from="coordinator">\n\n</relay>', {"hearthRelayRows": rows})):  # the order that starts a session is the coordinator's, whoever it quotes
+                self.assertIn("(the coordinator) Yes, but only on the branch.", heard(say(text, isMeta=True, **more)))
+                self.assertNotIn("Yes, but only on the branch.", heard(say(text, isMeta=True, **more)))
             for origin in ({"kind": "peer", "name": "other"}, {"kind": "task-notification"}):  # anybody can write these tags
                 self.assertEqual([], heard(say(cited % "", origin=origin)))
                 self.assertEqual([], heard(("raw", {"type": "attachment", "attachment": {"type": "queued_command", "prompt": cited % "", "origin": origin}})))

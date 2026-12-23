@@ -182,7 +182,7 @@ def relayed(got: dict, text: str) -> list[tuple[str, str]]:
         return [("user", straight(text.strip()))]  # pasted, with something of their own below it
     if origin.get("subkind") == "projects-relay" or relay and not origin:  # the order with which a coordinator starts a session has no origin
         rows, note = got.get("hearthRelayRows"), re.search(r"<note>(.*)</note>", text, re.S)  # a note can hold lines that look like quotations
-        said = [("user" if x.get("author_kind") == "owner" else COORDINATOR, straight(str(x.get("text") or ""))) for x in rows if isinstance(x, dict)] if isinstance(rows, list) else \
+        said = [("user" if x.get("author_kind") == "owner" and not got.get("isMeta") else COORDINATOR, straight(str(x.get("text") or ""))) for x in rows if isinstance(x, dict)] if isinstance(rows, list) else \
             [("user" if re.search(r'\bauthor="user"', m.group(1)) and not got.get("isMeta") else COORDINATOR, words(m.group(2))) for m in re.finditer(r"<cited\b([^>]*)>(.*?)</cited>", text[: note.start()] + text[note.end():] if note else text, re.S)]
         return said + ([(COORDINATOR, words(note.group(1)))] if note else [])
     if relay and origin.get("kind") != "human":
@@ -698,7 +698,7 @@ class Log:
         long one there or the line wrote it. Once something else writes into that file, it is a file like any other."""
         out, held = set(), set()
         for _, c in self.calls:
-            some = [x for x in shell(c.command, c.cwd, c.tool) if x.argv] if c.command and (held or "px.py" in c.command) else []
+            some = [x for x in shell(c.command, c.cwd, c.tool) if x.argv] if "px.py" in c.command or any(base(p) in c.command for p in held) else []
             made = {resolve(x.cwd, w) for x in some for w in (*x.writes, *(w for w in x.argv[1:] if x.argv[0] == "tee" and w[:1] != "-"))}
             if some and own_call(c):
                 out.add(c.id)
