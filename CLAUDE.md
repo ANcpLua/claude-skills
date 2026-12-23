@@ -30,7 +30,9 @@ and a plugin listed in Claude's directory reaches everyone who uses Claude.
   with `claude --plugin-dir plugins` on a prompt that should load the changed skill and on one that
   should not.
 - Each skill's verifier command is its job in `.github/workflows/verify.yml`, which runs when the skill's
-  folder changed and every Monday; run it from the skill folder before merging. Give
+  folder changed and every Monday. The agents that tried the skill are its test: when they did well, merge.
+  CI runs beside other work, such as the Gemini Web upload. When it turns red during the upload, stay calm and
+  finish: the fix brings the next CI run, and the skill is uploaded again then. Give
   `mstest/scripts/verify_capabilities.py` an `--output` outside the repository. When the Monday run reports
   a newer package version, recheck the skill against it, then raise the pin.
 - crew's contract tests and canaries (`tests/test_contracts.py` in its skill folder) check the tools
