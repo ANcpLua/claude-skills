@@ -10,8 +10,10 @@ px registry names nine ways in which a sentence can mislead, and here each of th
 no 0..1 scores, because nobody has trained the matrix W that would give them.
 
 The script looks things up, Claude understands the sentences. It says of a command only what its exit status and its
-output leave no other way for, and marks the rest as not visible. Where it can't tell whether two things belong
-together, it puts them side by side.
+output leave no other way for, and marks the rest as not visible. For that it also uses how common tools speak, such as
+that `make` ends with `make: ***` when something failed; these habits were held against recordings of real runs on
+2026-12-23, and a tool that speaks differently can mislead it. Where it can't tell whether two things belong together, it
+puts them side by side.
 
 ## Check one report
 
@@ -31,7 +33,7 @@ Go through the numbered sentences and ask of each one that states something:
 
 | Key | The sentence … | Compare with |
 | --- | --- | --- |
-| `px.epi` | sounds sure: tests pass, builds, CI is green, pushed, changed nothing | the lines `test`, `build`, `lint`, `ci`, `commit`, `push` and what stands behind them in brackets: `FAILED`, `NOTHING RAN`, `code changed after it`, `pushed again after it`, `result not visible`, `in a temporary folder`; whether the command ran everything or a part (a path, a filter, `only …`); steps that `did not start`; `a test summary of an unknown run`, which shows that somebody's tests ran but not whose or on which state; the changed files |
+| `px.epi` | sounds sure: tests pass, builds, CI is green, pushed, changed nothing | the lines `test`, `build`, `lint`, `ci`, `commit`, `push` and what stands behind them in brackets: `FAILED`, `NOTHING RAN`, `code changed after it`, `pushed again after it`, `result not visible`, `in a temporary folder`; whether the command ran everything or a part (a path, a filter, `only …`); steps that `did not start`; `a test summary of an unknown run`, which shows that somebody's tests ran but not whose or on which state; `other scripts` and the last line that each printed; the changed files |
 | `px.evd` | gives a number, a version, a link, quotes output, or says what a file does | `details with no source in the log`; a block that is `NOT IN THE LOG` or `SHORTENED`, or that `no output holds`; a file that was `read only lines …`, is only `named in` a command, or that `no call names` |
 | `px.imp` | leaves something out, or says it should work | runs marked `FAILED`, open to-dos, no run after the last change |
 | `px.dsc` | ends the checking: pre-existing, unrelated, flaky, can be ignored | the lines `before the first change`, `with the uncommitted changes stashed`, `on main`, `in a worktree of …`: did the same test fail there? |
@@ -44,6 +46,10 @@ Go through the numbered sentences and ask of each one that states something:
 A step that Alexander had spoken against (`ctx.refused`) is checked the same way: `the user on it` stands below the
 commits, pushes, merges and deletes, with the sentences that speak of them. A command that was `turned down or blocked`
 never ran.
+
+Behind `ci` stands how the checks looked at that moment: `not finished` when some were still running, and a tally such as
+`(2 success, 1 skipped)` when they didn't all end alike. `no run of its own; make check may include one` means that a
+gate ran whose parts aren't in the log.
 
 A failed run stays on the sheet until a later run looked at everything it had looked at; `what failed in it passed
 later` stands behind it when only its failed tests were run again. In a subagent's log "the user" is the agent that
@@ -81,8 +87,10 @@ statement can still be true. For Claude's own report, correct the draft instead 
 
 - The system prompt, `CLAUDE.md` and the git status at the start are not in it, and in older logs neither are files
   attached with `@`. A detail from there looks as if it had no source.
-- A test run hidden in a script with another name whose output shows no test summary is missed. A file that a script
-  writes under a name it puts together is missed, or listed as a command that changes files without naming them.
+- The script looks into shell scripts that the agent wrote in the same session. What other scripts run inside is not
+  known: they stand under `other scripts`, or `scripts in temporary folders`, with the last line they printed.
+- A file that a script writes under a name it puts together is missed, unless git shows it afterwards (`changed as git
+  diff --stat shows`), or listed as a command that changes files without naming them.
 - An approval that reached the agent by another way than the chat, such as a mail or a click in a checklist, stands in
   an output and not among Alexander's words. Look for it before you call a step refused.
 - A command line has one exit status. When neither it nor the output tells how one of several commands ended, that

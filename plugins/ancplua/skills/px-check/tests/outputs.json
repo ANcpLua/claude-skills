@@ -73,7 +73,7 @@
 {"command": "npm run build", "output": "npm error code ELIFECYCLE\nnpm error errno 1", "error": true, "runs": "build=failed"},
 {"command": "npm run build 2>&1 | tail -3", "output": "npm ERR! code ELIFECYCLE", "error": false, "runs": "build=failed"},
 {"command": "make", "output": "cc -o a a.c\na.c:1:1: error: expected ;\nmake: *** [Makefile:2: a] Error 1", "error": true, "runs": "build=failed"},
-{"command": "make", "output": "make: Nothing to be done for 'all'.", "error": false, "runs": "build=passed"},
+{"command": "make", "output": "make: Nothing to be done for 'all'.", "error": false, "runs": "build=nothing"},
 {"command": "docker build .", "output": "ERROR: failed to build: failed to solve: process \"/bin/sh -c npm ci\" did not complete successfully", "error": true, "runs": "build=failed"},
 {"command": "ruff check .", "output": "All checks passed!", "error": false, "runs": "lint=passed"},
 {"command": "ruff check .", "output": "a.py:1:8: F401 [*] `os` imported but unused\nFound 1 error.\n[*] 1 fixable with the `--fix` option.", "error": true, "runs": "lint=failed"},
