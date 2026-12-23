@@ -101,6 +101,13 @@ class ExportGeminiWebTests(unittest.TestCase):
             with zipfile.ZipFile(archive) as zf:
                 self.assertEqual(zf.namelist(), ["csharp-15/SKILL.md"])
 
+    def test_a_link_whose_text_is_code_is_a_link_and_code_that_looks_like_one_is_not(self) -> None:
+        text = "See [`A.cs`](A.cs), `[b](B.cs)`, ``[`c`](C.cs)`` and [d `x`](D.cs#y).\n```\n[e](E.cs)\n```\n"
+        seen: list[str] = []
+        out = exporter.rewrite_markdown_links(text, lambda m: seen.append(m.group(2)) or f"{m.group(1)}!{m.group(3)}")
+        self.assertEqual(seen, ["A.cs", "D.cs#y"])
+        self.assertEqual(out, text.replace("(A.cs)", "(!)").replace("(D.cs#y)", "(!)"))
+
     def test_wrap_examples_handles_backtick_fences_and_skips_code_spans(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

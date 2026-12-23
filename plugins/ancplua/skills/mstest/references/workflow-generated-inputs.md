@@ -2,8 +2,9 @@
 
 Rows check the inputs you thought of. For code that reads what others write (a parser, a serializer, a protocol
 endpoint, a Roslyn analyzer), add one test that generates inputs and checks what must hold for each of them. The idea
-is fuzzing; it runs in the ordinary suite and needs no other tool. How it paid off: SharpFuzz and libFuzzer opened
-about 160 issues in one author's libraries in three weeks
+is fuzzing; it runs in the ordinary suite and needs no other tool. How it paid off: one author's
+libraries got 161 issues in three weeks from SharpFuzz and libFuzzer and, for 25 of them, from seeded tests in the
+suite like the one here
 ([meziantou.net, 2026-12-07](https://www.meziantou.net/fuzzing-dotnet-libraries-with-sharpfuzz.htm)), and the test below
 found two security rules in ANcpLua/Ward blind to a pair of parentheses in its first 90 seconds (2026-12-23).
 
@@ -32,7 +33,9 @@ that found something:
 - In the suite, run a fixed seed for a few seconds, so a red run is about the change. Read a seed, a duration and an
   output folder from environment variables for a longer round, and run one with a new seed after changing the code.
 - Write each input to the output folder before it runs: a stack overflow ends the process, and the file stays. For
-  text, write `Encoding.UTF8.GetBytes(input)`: `File.WriteAllText` throws on half a surrogate pair.
+  text, write its UTF-16 as it is, `File.WriteAllBytes(path, MemoryMarshal.AsBytes(input.AsSpan()).ToArray())`: on half
+  a surrogate pair `File.WriteAllText` throws, and `Encoding.UTF8.GetBytes` puts U+FFFD in its place, so the file would
+  no longer hold the input that failed.
 - Give each case a deadline and report one finding per signature (kind, rule, top frame) with its input.
 - Run a dependency's part on its own first where it can fail too, such as the compiler before the analyzer.
 
@@ -48,6 +51,6 @@ before you keep it: one of Ward's six rows passed either way, because it was sho
 ## SharpFuzz
 
 Coverage guidance goes deeper into a large format. SharpFuzz instruments your assemblies (not the framework or
-Roslyn), and `libfuzzer-dotnet` drives them through System V shared memory, so it fuzzes on Linux or WSL and only
-replays an input elsewhere (same article). It is worth its workflow for a format with many branches, once the test in
+Roslyn), and `libfuzzer-dotnet` drives them. Its releases hold drivers for Linux and Windows (v2025.05.02, read
+2026-12-23) and none for macOS, where a saved input can only be replayed. It is worth its workflow for a format with many branches, once the test in
 the suite stops finding anything.

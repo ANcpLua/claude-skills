@@ -1,6 +1,6 @@
 # Local verification
 
-All required probe source is included in this repository. An ordinary source-directory copy or ZIP works: no Git checkout, submodule initialization, remote repository or documentation fetch is required.
+All required probe source is included in this repository; the export for Gemini Web leaves it out. An ordinary source-directory copy or ZIP works: no Git checkout, submodule initialization, remote repository or documentation fetch is required.
 
 ## Use versus maintenance
 
@@ -16,7 +16,7 @@ python3 scripts/verify.py --jobs 1       # one check at a time; the default buil
 
 `--native-aot` needs the platform's [NativeAOT prerequisites](https://learn.microsoft.com/dotnet/core/deploying/native-aot/#prerequisites); CI installs them and uses the flag. Without it, no NativeAOT claim is checked.
 
-The runner copies the supplied local source to a temporary directory and builds sequentially with at most two workers. It checks exact expected error-code sets and runtime results. An unexpected diagnostic, missing result, failed process, or timeout fails the run. No console-green or empty run is counted as proof.
+The runner copies the supplied local source to a temporary directory and builds up to four projects side by side, each with at most two workers. It checks exact expected error-code sets and runtime results. An unexpected diagnostic, missing result, failed process, or timeout fails the run. No console-green or empty run is counted as proof.
 
 ## Included coverage
 

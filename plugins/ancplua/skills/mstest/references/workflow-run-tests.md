@@ -62,14 +62,15 @@ before changing test code. Before `--`, `--minimum-expected-tests` sets a whole-
 minimum that counts skipped tests; after `--` it applies per module and excludes
 them. Either fails with exit code 9. Do not invent a count or suppress
 zero-test failures. Report the actual command, executed/passed/failed/skipped
-counts and requested artifact paths. Leave test corrections and published AOT
-verification to their focused skills.
+counts and requested artifact paths. Correcting a test is
+[test implementation](workflow-writing-tests.md), and a published AOT run is
+[native verification](workflow-native-aot.md).
 
 ## A test that hangs
 
 Set `<EnableMicrosoftTestingExtensionsHangDump>true</EnableMicrosoftTestingExtensionsHangDump>` in the test project
 and run it with a limit above its slowest honest test. The run then names the tests that were still running, writes a
-dump and ends with exit code 137. Read the dump on the operating system that wrote it:
+dump and ends with exit code 7; the 137 it prints is the code of the test process it killed. Read the dump on the operating system that wrote it:
 
 ```sh
 dotnet test --project Tests.csproj --hangdump --hangdump-timeout 2m --hangdump-type Heap --results-directory out

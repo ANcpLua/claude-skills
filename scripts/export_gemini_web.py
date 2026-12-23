@@ -114,13 +114,13 @@ def wrap_cs_as_markdown(rel: Path, source_text: str) -> str:
 
 
 FENCE_OPEN_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
-INLINE_CODE_RE = re.compile(r"(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)", re.DOTALL)
+LINK_OR_CODE_RE = re.compile(MD_LINK_RE.pattern + r"|(?<!`)(?P<ticks>`+)(?!`).+?(?<!`)(?P=ticks)(?!`)", re.DOTALL)
 
 
 def rewrite_markdown_links(
     text: str, replace_link: Callable[[re.Match[str]], str]
 ) -> str:
-    """Apply MD_LINK_RE outside fenced code blocks and inline code spans."""
+    """Apply MD_LINK_RE outside fenced code blocks and code spans that aren't a link's own text."""
     out: list[str] = []
     prose_buf: list[str] = []
     fence_char: str | None = None
@@ -131,14 +131,15 @@ def rewrite_markdown_links(
             return
         chunk = "".join(prose_buf)
         prose_buf.clear()
+        # Whichever starts first counts: a link may have a code span as its text, [`IUnion.cs`](IUnion.cs), and a
+        # code span may hold what looks like a link. Until 2026-12-23 the first kind was passed over without a word.
         pos = 0
-        for code_match in INLINE_CODE_RE.finditer(chunk):
-            if code_match.start() > pos:
-                out.append(MD_LINK_RE.sub(replace_link, chunk[pos : code_match.start()]))
-            out.append(code_match.group(0))
-            pos = code_match.end()
-        if pos < len(chunk):
-            out.append(MD_LINK_RE.sub(replace_link, chunk[pos:]))
+        for match in LINK_OR_CODE_RE.finditer(chunk):
+            out.append(chunk[pos : match.start()])
+            link = MD_LINK_RE.fullmatch(match.group(0))
+            out.append(replace_link(link) if link else match.group(0))
+            pos = match.end()
+        out.append(chunk[pos:])
 
     for line in text.splitlines(keepends=True):
         stripped = line.rstrip("\r\n")

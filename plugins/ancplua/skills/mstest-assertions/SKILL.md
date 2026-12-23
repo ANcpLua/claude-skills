@@ -23,6 +23,9 @@ when comparing releases, checking AOT annotations, or updating this skill.
 
 The skill, examples and verifier are self-contained. They do not depend on an
 application repository, global skill installation, or other skills in the plugin.
+Without a shell (Gemini Web, whose copy also has no `scripts/`), read signatures from the release
+sources linked in version evidence, give the person the command that would settle a doubt, and say
+that nothing was run.
 
 ## Selection priority
 
@@ -113,8 +116,9 @@ var matching = Assert.ContainsSingle(item => item.IsPending, collection);
   their own contracts; inspect the overload actually selected.
 - Floating-point results need the `delta` overload: `AreEqual(0.3, 0.1 * 3)` fails
   with actual `0.30000000000000004`, while `AreEqual(0.3, 0.1 * 3, 1e-9)` passes.
-  With a delta, NaN equals NaN and an infinity equals the same infinity. A
-  negative or NaN delta throws `ArgumentOutOfRangeException`, not an assertion
+  With a delta, NaN equals NaN and `AreEqual` takes an infinity as equal to the
+  same infinity; `AreNotEqual` does not, so with a delta it passes for two equal infinities
+  (run on 4.5.3, 2026-12-23). A negative or NaN delta throws `ArgumentOutOfRangeException`, not an assertion
   failure.
 - `decimal` and `long` have the `delta` overload too. `AreEqual` refuses a negative
   delta there as well, but `AreNotEqual` does not check it: with a negative one it
@@ -153,9 +157,14 @@ var matching = Assert.ContainsSingle(item => item.IsPending, collection);
   single failure as it is, several as one `AssertFailedException` around an
   `AggregateException` that holds each of them. It is experimental in 4.5.1 to 4.5.3; acknowledge `MSTESTEXP` where it is used, with
   a `#pragma warning disable` and `restore` around it, rather than for the whole project.
+- Inside a scope `Assert.Fail` is not collected: it ends the block at once, and when an
+  assertion before it was collected, the scope throws that one and the `Fail` message is lost.
+  An assertion that was collected lets the block go on with what it returns, `null` from a
+  failed `ContainsSingle`; an exception that causes later in the block is replaced by the
+  collected failure (both run on 4.5.3, 2026-12-23).
 - Code that inspects a failed assertion reads `ExpectedText` and `ActualText` of
-  `AssertFailedException`, not the wording of `Message`. Both are null where an assertion has
-  no such value, as with `Assert.Fail`, and on the exception around several failures of a scope.
+  `AssertFailedException`, not the wording of `Message`. Either is null where an assertion has
+  no such value (`DoesNotContainAll` sets only `ActualText`), both as with `Assert.Fail`, and on the exception around several failures of a scope.
 
 ## Graph comparison and NativeAOT
 

@@ -46,8 +46,6 @@ When `bun run compile` fails on the new version, or its output changes:
 6. Bring nami's own guide along: `docs/typespec.md` records what each release changed for nami and
    the status of the experimental flags.
 
-nami also pins `@typespec/versioning`, which has its own version line; this skill has no probe for it.
-
 ## In this skill
 
 The daily job (`scripts/typespec_watch.py` in `ANcpLua/claude-skills`) compares the version this

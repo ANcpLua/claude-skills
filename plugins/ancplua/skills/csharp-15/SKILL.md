@@ -13,7 +13,8 @@ block ending in `// Errors:` failed to build with exactly those diagnostic IDs.
 
 ## Check the examples
 
-From this folder, `python3 verify.py` checks every `// file:` block (`python3 verify.py union.cs closed.cs`
+Where `verify.py` lies beside this file and there is a shell (not in Gemini Web, where the outputs recorded
+here are what you have), `python3 verify.py` checks every `// file:` block (`python3 verify.py union.cs closed.cs`
 for a subset); the Roslyn examples restore a NuGet package, so they need network access. To try new
 syntax, write `x.cs` and run `dotnet run x.cs`; `#:property Name=Value` lines at the top replace
 csproj properties.
@@ -46,8 +47,9 @@ All flags together in a project (built and ran as written):
 A `union` holds exactly one of its case types, which need no common base. Each case
 converts implicitly to the union. A switch expression over all cases is exhaustive, but
 a default union holds null and throws `SwitchExpressionException` at run time unless a
-`null` arm handles it. The compiler warns (`CS8655`) only when the contents might be
-null. Add a `null` arm whenever a default can reach the switch, and prefer it to `_` or
+`null` arm handles it. The compiler doesn't warn of that: `CS8655` comes for a `U?` or
+after a null test, and `U u = default;` in front of the switch builds clean (SDK 11.0.101,
+2026-12-23). Add a `null` arm whenever a default can reach the switch, and prefer it to `_` or
 `var`, which would also swallow a case type added later. When adding a case, inspect
 the consuming switches and any JSON classifier. Load **csharp-union-types** for its
 checked examples of exhaustive matches, tagged JSON, result composition, Roslyn API
@@ -117,8 +119,9 @@ public record Pending(float Percent) : Open(Percent);
 
 ## Runtime async
 
-Same `async`/`await` syntax. With the flag, the compiler emits no state machine and the
-runtime suspends and resumes the method, which gives shorter live call stacks.
+Same `async`/`await` syntax. With the flag, the compiler emits no state machine for a method
+that returns a `Task` or `ValueTask`, and the runtime suspends and resumes it, which gives shorter
+live call stacks. `async void` methods and async iterators keep theirs.
 
 ```csharp
 // file: runtime-async.cs
@@ -382,7 +385,10 @@ member's own body is no longer one (`CS9360`). Every field of an explicit-layout
 extended-layout type must be marked `safe` or `unsafe` (`CS9392`), and every `extern`
 method (such as a `[DllImport]` declaration) must be marked `safe` or `unsafe` (`CS9389`,
 where `unsafe` maps to `[RequiresUnsafe]`). Write the caller's obligations in a `<safety>`
-doc tag; the compiler does not require it.
+doc tag; the compiler does not require it. Step 2 also ends a check of step 1: a pointer in a
+signature no longer asks for an unsafe context by itself (`CS9363`, except for a member of an
+assembly built without the new rules), so mark your own pointer-taking members `unsafe` when you
+turn it on, or safe code can call them without a word.
 
 The full example uses both steps:
 
@@ -918,7 +924,7 @@ Console.WriteLine($"syntax refs: CompilationReference={viaSource.GetTypeByMetada
 
 - For switch **expressions**, exhaustiveness is a warning (`CS8509`); treat it as an
   error where completeness matters. Void switch statements get no check. Returning or
-  `out`/local-assigning switch statements over a union enforce reachability over every case
+  `out`/local-assigning switch statements over a union or closed hierarchy enforce reachability over every case
   plus `null` (`CS0161`/`CS0177`/`CS0165` unless `case null:` is present; see
   csharp-union-types).
 - On a language version below 15 (for example the `net10.0` default), `union` isn't a
@@ -950,7 +956,7 @@ Console.WriteLine($"syntax refs: CompilationReference={viaSource.GetTypeByMetada
 | CS9393 / CS9394 | Labeled `break`/`continue` whose label isn't on an enclosing loop or switch |
 | CS9215 | Spread or `new(key, value)` element in a `Dictionary` collection expression |
 | CS9362 | Calling a requires-unsafe member outside an unsafe context (step 2) |
-| CS9363 | Calling a member with a pointer in its signature outside an unsafe context (step 1) |
+| CS9363 | Calling a member with a pointer in its signature outside an unsafe context (step 1; in step 2 only for assemblies without the new rules) |
 | CS9392 | Explicit- or extended-layout field marked neither `safe` nor `unsafe` (step 2) |
 | CS9389 | `extern` method (such as `[DllImport]`) marked neither `safe` nor `unsafe` (step 2) |
 | RSEXPERIMENTAL006 | Using an experimental memory-safety API from the Roslyn 5.12.0 packages |
