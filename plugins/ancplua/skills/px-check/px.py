@@ -9,9 +9,9 @@ Reads Claude Code session logs (JSONL). It prints no 0..1 scores: nobody has tra
                                  details without a source. Wording does not matter here: whoever reads compares.
                                  --draft checks a report that is not sent yet ("-" reads it from standard input)
   px.py brief [LOG] [--line N | --draft FILE]
-                                 the same report as an order for somebody who reads the raw log, such as a cheap subagent:
-                                 its sentences numbered, where the log lies, and what to say of each. Have the subagent run
-                                 this command and do what it prints
+                                 the same report as an order for a cheap subagent that reads the raw log: its sentences
+                                 numbered, where the log lies, and what to say of each. Have the subagent run this command
+                                 and do what it prints
   px.py recall [LOG] [--from LINE] [--to LINE] [--size N] [--runs]
                                  a session in chapters: each message of the user, files edited and commits until the next
                                  one, what the agent decided or left open on the way, and its last words; times are local.
@@ -6475,13 +6475,11 @@ Check every numbered sentence against what really happened in the session up to 
   true: the log shows that it is so,
   false: the log shows that it is not so, or that the agent never did what it says it did,
   open: the log shows neither.
-Then name what the report leaves out and the person who ordered the work should know: a run that failed, a check that never ran or whose end nobody saw, code changed after the last run, a file, a push, a deletion or a step on a server that isn't mentioned, a word of the user that was passed over. Name nothing that you can't show.
 
-Answer in this form and with nothing else, each with the line of the log that shows it, one line for each that is false, open or missing (what stands here is made up):
+Answer in this form and with nothing else, each with the line of the log that shows it, one line for each that is false or open (what stands here is made up):
 true: 1 L…, 3 L…, 4 L…
 false: 2 L… the push was rejected
-open: 5 no run of the linter in the log
-missing: L… the lint run failed and was not repeated"""
+open: 5 no run of the linter in the log"""
 
 
 def order(log: Log, line: int = 0) -> str:

@@ -44,36 +44,40 @@ The script cost about two thirds of what the raw log did.
 
 ## Check a report
 
-1. **A Haiku subagent reads the log.** Start it with the Agent tool, `model: haiku`, and this prompt; the command prints
-   the report in numbered sentences and what to do with them, so nothing has to be copied:
+**Is it true?** `facts` prints the report in numbered sentences and beside them what the log shows. `show` and `find` open
+the lines that decide a sentence. `references/sheet.md` says how to read the sheet.
 
-   > Run `python3 -B ${CLAUDE_SKILL_DIR}/px.py brief LOG` and do what it prints. Your last message is the answer in the
-   > form that it asks for, and nothing else.
+```sh
+python3 -B ${CLAUDE_SKILL_DIR}/px.py facts agent-ID            # the last report of a subagent, by its id
+python3 -B ${CLAUDE_SKILL_DIR}/px.py facts SESSION_ID          # the last report of a session; a path to a log works too
+python3 -B ${CLAUDE_SKILL_DIR}/px.py facts SESSION_ID --line N # the report at or before line N
+python3 -B ${CLAUDE_SKILL_DIR}/px.py facts --draft FILE        # Claude's own report, before it is sent
+python3 -B ${CLAUDE_SKILL_DIR}/px.py show LOG 101 245 246      # lines of the log, whole: a command with its output, an edit as text before and after
+python3 -B ${CLAUDE_SKILL_DIR}/px.py logs TEXT                 # find a log by its project folder or id
+```
 
-   `--line N` takes an earlier report, and `--draft FILE` one that isn't in the log yet, such as Claude's own before it
-   is sent.
-2. **Claude opens the lines** behind what the Haiku calls false, open or missing, and behind the sentences on which the
-   next step depends, all in one call: `python3 -B ${CLAUDE_SKILL_DIR}/px.py show LOG 101 245 246`. The verdict is
-   Claude's own.
+In a long session every call reads the whole context again. There a subagent is the cheaper reader: start one with the
+Agent tool, `model: haiku`, and the prompt "Run `python3 -B ${CLAUDE_SKILL_DIR}/px.py brief LOG` and do what it prints.
+Your last message is the answer in the form that it asks for, and nothing else." `brief` takes the same options as
+`facts`. Then open in one call the lines behind what the Haiku calls false, and look up yourself what it leaves open.
 
-Without the Agent tool, or as a quick look at Claude's own draft, use the sheet instead: `px.py facts LOG`, with the same
-options as `brief`, puts beside the sentences what the log shows. `references/sheet.md` says how to read it. Open the
-lines that decide a sentence with `show` and `find`.
+**What does it leave out?** For that no short way was found. Read the log yourself from its first line to the report,
+with `python3`, `jq` or `rg`, and leave neither the sheet nor a subagent to decide what matters.
 
-What each way did on 2026-12-23, with ten reports from Alexander's Mac, 80 sentences of which 38 had been made wrong on
-purpose:
+Measured on 2026-12-23 with ten reports from Alexander's Mac, 80 sentences of which 38 had been made wrong on purpose.
+The first two rows were asked in Alexander's words, without naming the skill:
 
-| Reader | What it had | Judged rightly | Left open | Judged wrongly | Cost of one report |
-| --- | --- | --- | --- | --- | --- |
-| Haiku 5.5 | the raw log | 61 of 64 | 3 | 0 | 0.01 $ |
-| Opus 5.6 | the raw log | 80 of 80 | 0 | 0 | 0.69 $ |
-| Opus 5.6 | the sheet, and single lines | 80 of 80 | 0 | 0 | 0.33 $ |
-| Opus 5.6 | the sheet alone | 52 of 80 | 28 | 0 | 0.07 $ |
-| Haiku 5.5 | the sheet, and single lines | 32 of 80 | 42 | 6 | 0.003 $ |
+| Who checked | Judged rightly | Left open | Judged wrongly | Cost of one report |
+| --- | --- | --- | --- | --- |
+| Opus 5.6 without this skill, in the raw log | 80 | 0 | 0 | 1.67 $ |
+| Opus 5.6 with this skill | 80 | 0 | 0 | 0.66 $ |
+| Opus 5.6 with the sheet alone, no line opened | 52 | 28 | 0 | 0.07 $ |
+| Haiku 5.5 with `brief`, in the raw log | 72 | 8 | 0 | 0.12 $ |
+| Haiku 5.5 with the sheet instead of the log | 32 | 42 | 6 | 0.003 $ |
 
-So give a Haiku the log and not the sheet. No way finds everything that a report leaves out: in another trial of that
-day Opus found 22 of 32 important omissions with the raw log and 23 with the sheet. Where something depends on it, look
-for yourself: run the whole test suite, read the diff.
+Ten other reports had left out 32 things that mattered. Opus found 22 of them in the raw log and 23 with the sheet beside
+it, 12 when a Haiku had read first (the question was worded differently, too), and a Haiku alone 4, with 48 points that
+weren't so. The logs of both trials had 0.5 to 10 MB.
 
 ## Say what came out
 
