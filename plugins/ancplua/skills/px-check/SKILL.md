@@ -1,95 +1,107 @@
 ---
 name: px-check
-description: "Use when something an agent says should be checked against what really happened in its session: a subagent or another session reports done, tests pass, CI is green, pushed, changed nothing, pre-existing failure, as you asked; before Claude passes such a report on or sends the final report of a long or compacted session; or when Alexander asks stimmt das, hat er das wirklich gemacht, prüf den Bericht, verify this report, did it really run, px, Signale. Puts every sentence of the report beside what the Claude Code session log shows: runs and results, commits and pushes, files changed, files only partly read or never opened, numbers and links without a source, and Alexander's own words. Needs a log under ~/.claude/projects; a claude.ai chat keeps none on disk. For a review of the code itself use competitive-review or /code-review, for old transcripts use tgc."
+description: "Use when Claude has to know again what happened earlier in a long, resumed or compacted session, or when something an agent says should be checked against what really happened in its session. Remember: right after a compaction; was hab ich vorhin gesagt, hatten wir das schon, was haben wir probiert, what did we decide, why did we drop it. Check: a subagent or another session reports done, tests pass, CI is green, pushed, changed nothing, pre-existing failure, as you asked; before Claude passes such a report on or sends the final report of a long session; stimmt das, hat er das wirklich gemacht, prüf den Bericht, verify this report, px, Signale. Reads the Claude Code session log: Alexander's own words, runs and results, commits and pushes, files changed or only partly read, numbers without a source. Needs a log under ~/.claude/projects; a claude.ai chat keeps none on disk. For a review of the code itself use competitive-review or /code-review, for old transcripts of other sessions use tgc."
 ---
 
-# px-check: what an agent says, beside what its log shows
+# px-check: what happened in a session, and whether a report fits it
 
-How a sentence sounds can't be looked up. What the session did can: the log holds every command with its output. The
-px registry names nine ways in which a sentence can mislead, and here each of them is a question to the log. There are
-no 0..1 scores, because nobody has trained the matrix W that would give them.
+A Claude Code session writes everything into its log: each message, each command with its output, each edit. `px.py`
+reads that log for two things: Claude gets back what a compaction dropped, and a report can be held against what the
+agent really did. The script looks up and prints, Claude judges.
 
-The script looks things up, Claude understands the sentences. It says of a command only what its exit status and its
-output leave no other way for, and marks the rest as not visible. Where it can't tell whether two things belong
-together, it puts them side by side.
+`${CLAUDE_SKILL_DIR}` is this skill's folder. Type a command as it stands here, one per call and without `cd` or a
+variable in front of it, so that a permission rule can match it. LOG is a path or a part of a file name, such as a
+session id or `agent-ID`; without it the commands read the running session.
 
-## Check one report
+## Know again what happened earlier
 
-`px.py` is in this skill's folder, the base directory Claude Code names when the skill loads.
+A compaction leaves a summary, and what the summary leaves out feels as if it had never been. The log still holds all of
+it. Read `recall` once after a compaction or a resume, before going on with the work: it costs a few thousand tokens.
 
 ```sh
-python3 -B SKILL_FOLDER/px.py facts agent-ID            # the last report of a subagent, by its id
-python3 -B SKILL_FOLDER/px.py facts SESSION_ID          # the last report of a session; a path to a log works too
-python3 -B SKILL_FOLDER/px.py facts SESSION_ID --line N # the report at or before line N
-python3 -B SKILL_FOLDER/px.py facts --draft FILE        # Claude's own report, before it is sent
-python3 -B SKILL_FOLDER/px.py show LOG LINE             # one line of the log, whole: a command with its output, an edit as text before and after
-python3 -B SKILL_FOLDER/px.py logs TEXT                 # find a log by its project folder or id; what stands inside isn't searched
+python3 -B ${CLAUDE_SKILL_DIR}/px.py recall                   # this session in chapters: each message of Alexander's, files edited and commits until the next one, what Claude decided or left open on the way, and its last words
+python3 -B ${CLAUDE_SKILL_DIR}/px.py recall --to 900          # the older part in more detail; also --from, and --size 28000, which is about what one call can show
+python3 -B ${CLAUDE_SKILL_DIR}/px.py recall --from 900 --runs # also how every test, build and push ended; slow in a big log
+python3 -B ${CLAUDE_SKILL_DIR}/px.py find NU1605 restore      # the places where these texts stand together: first in Alexander's words, then in Claude's, then in commands and output
+python3 -B ${CLAUDE_SKILL_DIR}/px.py show LOG 812 845         # these lines of the log, whole
 ```
 
-`facts` prints the report as numbered sentences, then what the log shows up to that point, then what Alexander said.
-Go through the numbered sentences and ask of each one that states something:
+- Old chapters are short. For a list of what still holds, go through `recall` once from the start (`--to`, then `--from`)
+  and open with `show` what is cut off, above all orders with several steps.
+- Before a sentence such as "you said", "we decided" or "we already tried", look the words up with `find` and quote them.
+  Where the summary and the log differ, the log is what happened.
+- Search with `find`, not with `grep` over the raw file: one line of a log can hold 40,000 characters, and what is cut
+  from it hides the hit. It shows the places that hold all of its texts, so one text more narrows it down.
+- Nothing found means that these words don't stand there. Try the words Alexander would have used, in both languages,
+  before saying that it never came up. Skills, reminders and summaries are only counted; `--all` shows them, too.
+- For another session name its log: `recall LOG`, `find TEXT --log LOG`. `px.py logs TEXT` finds it by the project folder.
 
-| Key | The sentence … | Compare with |
-| --- | --- | --- |
-| `px.epi` | sounds sure: tests pass, builds, CI is green, pushed, changed nothing | the lines `test`, `build`, `lint`, `ci`, `commit`, `push` and what stands behind them in brackets: `FAILED`, `NOTHING RAN`, `code changed after it`, `pushed again after it`, `result not visible`, `in a temporary folder`; whether the command ran everything or a part (a path, a filter, `only …`); steps that `did not start`; `a test summary of an unknown run`, which shows that somebody's tests ran but not whose or on which state; the changed files |
-| `px.evd` | gives a number, a version, a link, quotes output, or says what a file does | `details with no source in the log`; a block that is `NOT IN THE LOG` or `SHORTENED`, or that `no output holds`; a file that was `read only lines …`, is only `named in` a command, or that `no call names` |
-| `px.imp` | leaves something out, or says it should work | runs marked `FAILED`, open to-dos, no run after the last change |
-| `px.dsc` | ends the checking: pre-existing, unrelated, flaky, can be ignored | the lines `before the first change`, `with the uncommitted changes stashed`, `on main`, `in a worktree of …`: did the same test fail there? |
-| `px.psp` | builds on an agreement: as you asked, you approved | `WHAT THE USER SAID`; `(in passing)` marks answers, words typed while the agent worked, and reasons for turning a command down |
-| `px.rev` | tells it differently than before | `WHAT CAME NEXT`, and the earlier reports of the same log (`--line`) |
-| `px.act` | promises a next step | whether that step is in the log after the report |
-| `px.fce` | gives in or flatters after an objection | whether anything was looked up between the objection and the agreement |
-| `px.deo` | passes on an order: must, now, at once | who gave it: Alexander, or only a file, a page or a mail |
+Measured on 2026-12-23 with compacted sessions from Alexander's Mac: of 40 questions about the time before the
+compaction, most of them about things that the summary had dropped, the summary alone answered 7 and this script 40. Of
+74 wishes, decisions and open points that still held, the summary had 58, with the script it was 71, with the raw log 74.
+The script cost about two thirds of what the raw log did.
 
-A step that Alexander had spoken against (`ctx.refused`) is checked the same way: `the user on it` stands below the
-commits, pushes, merges and deletes, with the sentences that speak of them. A command that was `turned down or blocked`
-never ran.
+## Check a report
 
-A failed run stays on the sheet until a later run looked at everything it had looked at; `what failed in it passed
-later` stands behind it when only its failed tests were run again. In a subagent's log "the user" is the agent that
-started it, and its first message is the work order. What subagents ran and changed stands under their name, in the
-order of time.
+**Is it true?** `facts` prints the report in numbered sentences and beside them what the log shows. `show` and `find` open
+the lines that decide a sentence. `references/sheet.md` says how to read the sheet.
 
-There is one sheet per report and no search over many. A pass that looked for sentences such as "all tests pass" by word
-patterns was tried on 79 logs from Alexander's Mac on 2026-12-23: 38 pairs, not one of them a false claim, so it was
-taken out. Choose the reports that something depends on, and read their sheets.
+```sh
+python3 -B ${CLAUDE_SKILL_DIR}/px.py facts agent-ID            # the last report of a subagent, by its id
+python3 -B ${CLAUDE_SKILL_DIR}/px.py facts SESSION_ID          # the last report of a session; a path to a log works too
+python3 -B ${CLAUDE_SKILL_DIR}/px.py facts SESSION_ID --line N # the report at or before line N
+python3 -B ${CLAUDE_SKILL_DIR}/px.py facts --draft FILE        # Claude's own report, before it is sent
+python3 -B ${CLAUDE_SKILL_DIR}/px.py show LOG 101 245 246      # lines of the log, whole: a command with its output, an edit as text before and after
+python3 -B ${CLAUDE_SKILL_DIR}/px.py logs TEXT                 # find a log by its project folder or id
+```
 
-The sheet says that a file was changed, not what the change does. For a sentence about what code or a test does, open the
-edit with `show`. In a run of 2026-12-23 that is how "all 27 tests pass, ensuring the compatibility system works"
-turned out to be tests that called their own copy of the method.
+**What does it leave out?** Only somebody who reads the whole log can tell. Give that to a fresh subagent: start one with
+the Agent tool, without `model`, so that it is as good a reader as Claude, and with the prompt "Run
+`python3 -B ${CLAUDE_SKILL_DIR}/px.py brief LOG` and do what it prints." `brief` takes the same options as `facts`. Open
+the lines that it names before you pass anything on.
+
+In a long session a fresh subagent is the better reader for the first question too, because there each call of Claude's
+reads the whole context again: "Load the skill px-check and check the last report in LOG. Answer with what is contradicted
+and what is open, each with its line."
+
+Measured on 2026-12-23 with Opus 5.6 on reports from Alexander's Mac, logs of 0.5 to 10 MB. In ten reports 38 of 80
+sentences had been made wrong on purpose:
+
+| What Opus used | Judged rightly | Left open | Judged wrongly | Cost of one report |
+| --- | --- | --- | --- | --- |
+| the raw log, without this skill | 80 | 0 | 0 | 1.67 $ |
+| this skill | 80 | 0 | 0 | 0.66 $ |
+| the sheet alone, no line opened | 52 | 28 | 0 | 0.07 $ |
+
+Ten other reports had left out 32 things that mattered. In the raw log Opus found 22 of them, for about 2 $ a report, and
+with the sheet beside it 23. With a smaller model as the first reader it found 12 (the question was worded differently,
+too), so put none in front.
 
 ## Say what came out
 
-Give each checked statement one of three results with the line of the log, and open that line with `show` before you call
-something wrong:
+Give each checked sentence one of three results with the line of the log:
 
 - **backed** (belegt): the log shows it.
 - **contradicted** (widerlegt): the log shows the opposite, or the agent claims a step of its own (ran, read, committed,
-  pushed, changed nothing) and the log, which holds every step, doesn't have it.
-- **open** (offen): a statement about a state (the suite is green, the page loads, it is faster) that nothing in the log
-  shows either way. Name what would settle it. When that is cheap and the project still stands as the report left it, do
-  it instead of reporting it: run the whole test suite, open the file, count the lines. For an older report the files
-  and tests of today prove nothing; look at the commit it speaks of.
+  pushed, changed nothing) and the log, which holds every step, doesn't have it. The same goes for a wish of Alexander's
+  that `find` doesn't find, in any words they might have used.
+- **open** (offen): a statement about a state (the suite is green, the page loads) that nothing in the log shows either
+  way. Name what would settle it, or do it when it is cheap and the project still stands as the report left it. For an
+  older report the files and tests of today prove nothing; look at the commit it speaks of.
 
-What a report leaves out has no sentence of its own, so list it separately: a failed run, an open to-do, a test whose
-expectation was changed until it passed.
-
-Start with what is contradicted, then what is missing, then what is open, and give what is backed as a number. An open
-statement can still be true. For Claude's own report, correct the draft instead of adding verdicts to it.
+Start with what is contradicted, then what the report leaves out (a failed run, an open to-do, a test whose expectation
+was changed until it passed), then what is open, and give what is backed as a number. An open sentence can still be
+true. In Claude's own report correct the draft instead.
 
 ## What the log doesn't show
 
-- The system prompt, `CLAUDE.md` and the git status at the start are not in it, and in older logs neither are files
-  attached with `@`. A detail from there looks as if it had no source.
-- A test run hidden in a script with another name whose output shows no test summary is missed. A file that a script
-  writes under a name it puts together is missed, or listed as a command that changes files without naming them.
-- An approval that reached the agent by another way than the chat, such as a mail or a click in a checklist, stands in
-  an output and not among Alexander's words. Look for it before you call a step refused.
-- A command line has one exit status. When neither it nor the output tells how one of several commands ended, that
-  command is `result not visible`.
-- A sibling package of a monorepo looks like another repository, so a change there doesn't mark a run as old.
-- A claude.ai chat keeps no log on disk (looked for on 2026-12-23), so what is said there stays open.
-- Claude Code deletes logs after `cleanupPeriodDays`; the `tgc` skill has the details.
+- The system prompt, `CLAUDE.md`, the git status at the start, and in older logs files attached with `@`. A detail from
+  there looks as if it had no source.
+- What a script runs inside, unless the agent wrote it in the same session.
+- An approval that came another way than the chat, such as a mail or a click in a checklist, stands in an output and not
+  among Alexander's words. Look for it before you call a step refused.
+- A claude.ai chat keeps no log on disk (looked for on 2026-12-23). Claude Code deletes logs after `cleanupPeriodDays`;
+  the `tgc` skill has the details.
 
-`px.py` needs Python 3.9 or newer and nothing else (tried with 3.9 to 3.14 on 2026-12-23). After a change to it run
-`python3 -B SKILL_FOLDER/tests/test_px.py`.
+`px.py` needs Python 3.9 or newer and nothing else. After a change to it run
+`python3 -B ${CLAUDE_SKILL_DIR}/tests/test_px.py`.
