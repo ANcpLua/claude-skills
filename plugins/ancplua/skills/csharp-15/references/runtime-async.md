@@ -1,6 +1,7 @@
 # Runtime async
 
-Same `async`/`await` syntax. With the flag, the compiler emits no state machine for a method
+Same `async`/`await` syntax. With `runtime-async=on` in `Features` (`<UseRuntimeAsync>` has no effect, see
+"Gotchas" in [SKILL.md](../SKILL.md)), the compiler emits no state machine for a method
 that returns a `Task` or `ValueTask`, and the runtime suspends and resumes it, which gives shorter
 live call stacks. `async void` methods and async iterators keep theirs.
 

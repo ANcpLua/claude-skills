@@ -13,8 +13,8 @@ block ending in `// Errors:` failed to build with exactly those diagnostic IDs.
 
 ## Check the examples
 
-Where `verify.py` lies beside this file and there is a shell (not in Gemini Web, where the outputs recorded
-here are what you have), `python3 verify.py` checks every `// file:` block here and in `references/` (`python3 verify.py union.cs closed.cs`
+Where `verify.py` lies beside this file and there is a shell (not in Gemini Web, where the recorded outputs
+are what you have), `python3 verify.py` checks every `// file:` block here and in `references/` (`python3 verify.py union.cs closed.cs`
 for a subset); the Roslyn examples restore a NuGet package, so they need network access. To try new
 syntax, write `x.cs` and run `dotnet run x.cs`; `#:property Name=Value` lines at the top replace
 csproj properties.
