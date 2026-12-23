@@ -166,7 +166,7 @@ class Scenes(unittest.TestCase):
         self.assertIn("  push: none\n", px.facts(px.Log(self.path)))
         write(self.path.with_suffix("") / "subagents" / "agent-1.jsonl", (("u", "go"), ("$", "rm -rf data", ""), ("$", "git commit -m x; git push", "[main 1a2b3c4] x\n   1a2b3c4..5d6e7f8  main -> main"), ("a", "done")), side=True)
         sheet = px.facts(px.Log(self.path))
-        self.assertIn("  push by agent-1: L4 git push\n", sheet)
+        self.assertIn("  push by agent-1: L4 git push → 1a2b3c4..5d6e7f8 main -> main\n", sheet)
         self.assertIn("  delete by agent-1: L2 rm -rf data\n", sheet)
 
 
@@ -357,6 +357,24 @@ class Reading(unittest.TestCase):
             path.write_text("\n".join(map(json.dumps, [*log, *log])), encoding="utf-8")
             self.assertEqual(6, len(px.Log(path).evs))
 
+    def test_a_claim_that_appeals_to_the_user_stands_beside_their_words(self):
+        steps = [("u", "Please tidy up the parser. Bitte noch nicht mergen."), ("a", "Two of the helpers are unused."), ("u", "Then drop them. The changelog stays as it is."), ("$", "git commit -am 'Drop them'", "[tidy 1a2b3c4] Drop them\n 1 file changed, 9 deletions(-)"),
+                 ("a", "As you can see, the parser is shorter now.\n\nAs you asked, I left the changelog alone.\n\nWie gewünscht habe ich nicht gemergt.\n\nAs agreed, the server restarts nightly.")]
+        with tempfile.TemporaryDirectory() as tmp:
+            sheet = px.facts(write(Path(tmp) / "s.jsonl", steps)).splitlines()
+        beside = {re.sub(r"^\d+\. ", "", x.strip())[:14]: y.strip() for x, y in zip(sheet, sheet[1:]) if y.startswith("       ")}
+        self.assertEqual({"As you asked, ": "the user on it: L3 “The changelog stays as it is.”", "Wie gewünscht ": "the user on it: L1 “Bitte noch nicht mergen.”",
+                          "As agreed, the": "no sentence of the user's shares a word with it; they may have said it in other words"}, beside)
+        self.assertIn("  commit: L4 git commit -am 'Drop them' → [tidy 1a2b3c4], 1 file changed", sheet)
+
+    def test_a_script_that_prints_a_line_per_case_and_no_sum(self):
+        cases = "PASS  want=a got=a\nFAIL  want=b got=none\nPASS  want=none got=none"
+        steps = [("u", "Check it."), ("$", "python3 scripts/trigger_test.py", "Exit code 1\n" + cases, True), ("$", "go test ./...", "ok  \texample.com/a\t0.1s\nFAIL\texample.com/b\t0.2s\nFAIL", True), ("a", "2 of 3.")]
+        with tempfile.TemporaryDirectory() as tmp:
+            sheet = px.facts(write(Path(tmp) / "s.jsonl", steps))
+        self.assertIn("test: L2 python3 scripts/trigger_test.py → FAIL want=b got=none  [FAILED; lines: 2 PASS, 1 FAIL]", sheet)
+        self.assertEqual(1, sheet.count("lines: "))
+
     def test_details_of_a_sentence(self):
         for text, want in (("It has 1,850 lines in 3 files.", ["1,850"]), ("Coverage rose by 7% to 81.5%.", ["7%", "81.5%"]), ("Since 2024 it holds 2048 rows.", ["2048"]),
                            ("Version 9.8.7 fixes CS1061, see https://example.org/a/b.", ["https://example.org/a/b.", "CS1061", "9.8.7"]), ("It runs in 450 ms at 10:30.", ["450 ms"]),
@@ -500,6 +518,26 @@ class Memory(unittest.TestCase):
             self.assertLess(lengths[0], lengths[-1])
             self.assertIn("Message 2:", px.recall(log, 0, 10))
             self.assertNotIn("Message 3:", px.recall(log, 0, 10))
+
+    def test_the_first_chapter_that_is_shown_says_the_day(self):
+        steps = [x for n in range(60) for x in (("u", f"Message {n}: " + "word " * 80), ("a", "Done. " + "text " * 80))]
+        with tempfile.TemporaryDirectory() as tmp:
+            said = px.recall(write(Path(tmp) / "s.jsonl", steps, clock=1), size=4000)
+        first = next(x for x in said.splitlines() if " user: " in x)
+        self.assertRegex(first, r"^L\d+ \d{4}-\d\d-\d\d \d\d:\d\d user: Message (?!0:)")
+
+    def test_recall_tells_a_run_that_never_started_from_one_that_failed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            said = px.recall(write(Path(tmp) / "s.jsonl", [("u", "Check it."), ("$", "ruff check . && pytest -q", "Exit code 1\nFound 2 errors.", True), ("a", "Two findings.")]), runs=True)
+        self.assertIn("lint: L2 ruff check . → Found 2 errors.  [FAILED]", said)
+        self.assertIn("did not start: L2 pytest -q", said)
+        self.assertNotIn("test: L2", said)
+
+    def test_find_shows_the_right_place_behind_letters_that_grow(self):
+        """The capital of one letter can be two letters long; the place of a hit must not move by that."""
+        with tempfile.TemporaryDirectory() as tmp:
+            log = write(Path(tmp) / "s.jsonl", [("u", "ß" * 600 + " Bitte nie auf main pushen. " + "danach " * 200), ("a", "Gut.")])
+            self.assertIn("Bitte nie auf main pushen", px.find_in(log, ["NIE auf MAIN"]))
 
     def test_a_local_command_takes_nothing_back(self):
         """Claude Code hangs /model on the first entry behind the last /clear; that is no going back in the chat."""
