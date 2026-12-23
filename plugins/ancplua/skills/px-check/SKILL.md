@@ -56,28 +56,27 @@ python3 -B ${CLAUDE_SKILL_DIR}/px.py show LOG 101 245 246      # lines of the lo
 python3 -B ${CLAUDE_SKILL_DIR}/px.py logs TEXT                 # find a log by its project folder or id
 ```
 
-In a long session every call reads the whole context again. There a subagent is the cheaper reader: start one with the
-Agent tool, `model: haiku`, and the prompt "Run `python3 -B ${CLAUDE_SKILL_DIR}/px.py brief LOG` and do what it prints.
-Your last message is the answer in the form that it asks for, and nothing else." `brief` takes the same options as
-`facts`. Then open in one call the lines behind what the Haiku calls false, and look up yourself what it leaves open.
+**What does it leave out?** Only somebody who reads the whole log can tell. Give that to a fresh subagent: start one with
+the Agent tool, without `model`, so that it is as good a reader as Claude, and with the prompt "Run
+`python3 -B ${CLAUDE_SKILL_DIR}/px.py brief LOG` and do what it prints." `brief` takes the same options as `facts`. Open
+the lines that it names before you pass anything on.
 
-**What does it leave out?** For that no short way was found. Read the log yourself from its first line to the report,
-with `python3`, `jq` or `rg`, and leave neither the sheet nor a subagent to decide what matters.
+In a long session a fresh subagent is the better reader for the first question too, because there each call of Claude's
+reads the whole context again: "Load the skill px-check and check the last report in LOG. Answer with what is contradicted
+and what is open, each with its line."
 
-Measured on 2026-12-23 with ten reports from Alexander's Mac, 80 sentences of which 38 had been made wrong on purpose.
-The first two rows were asked in Alexander's words, without naming the skill:
+Measured on 2026-12-23 with Opus 5.6 on reports from Alexander's Mac, logs of 0.5 to 10 MB. In ten reports 38 of 80
+sentences had been made wrong on purpose:
 
-| Who checked | Judged rightly | Left open | Judged wrongly | Cost of one report |
+| What Opus used | Judged rightly | Left open | Judged wrongly | Cost of one report |
 | --- | --- | --- | --- | --- |
-| Opus 5.6 without this skill, in the raw log | 80 | 0 | 0 | 1.67 $ |
-| Opus 5.6 with this skill | 80 | 0 | 0 | 0.66 $ |
-| Opus 5.6 with the sheet alone, no line opened | 52 | 28 | 0 | 0.07 $ |
-| Haiku 5.5 with `brief`, in the raw log | 72 | 8 | 0 | 0.12 $ |
-| Haiku 5.5 with the sheet instead of the log | 32 | 42 | 6 | 0.003 $ |
+| the raw log, without this skill | 80 | 0 | 0 | 1.67 $ |
+| this skill | 80 | 0 | 0 | 0.66 $ |
+| the sheet alone, no line opened | 52 | 28 | 0 | 0.07 $ |
 
-Ten other reports had left out 32 things that mattered. Opus found 22 of them in the raw log and 23 with the sheet beside
-it, 12 when a Haiku had read first (the question was worded differently, too), and a Haiku alone 4, with 48 points that
-weren't so. The logs of both trials had 0.5 to 10 MB.
+Ten other reports had left out 32 things that mattered. In the raw log Opus found 22 of them, for about 2 $ a report, and
+with the sheet beside it 23. With a smaller model as the first reader it found 12 (the question was worded differently,
+too), so put none in front.
 
 ## Say what came out
 
