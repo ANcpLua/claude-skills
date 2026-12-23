@@ -10,9 +10,6 @@ One run per case is a sample of a model judgment, not proof: rerun a failing cas
 rewriting a description. The judgment also differs between models: on 2026-12-14 the two tgc memory
 cases and the editing-instructions cases loaded in 3 of 3 runs on Fable 5.2 while Opus 5.5 missed the
 latter, so run it with TRIGGER_MODEL=opus and TRIGGER_MODEL=fable, the models skills are tried on since 2026-12-23.
-Haiku misses triggers that larger models catch: it missed three skills on
-2026-11-28 and two on 2026-11-30. When this Mac's default model is Haiku (`model` in
-~/.claude/settings.json), run with TRIGGER_MODEL=sonnet or larger.
 
 `python3 scripts/trigger_test.py [skill ...]` runs only the cases of the named skills and every request that
 should load no skill.
@@ -75,7 +72,7 @@ def first_skill(prompt: str, cwd: str, sessions: list[str]) -> tuple[str | None,
     right after a skill call (subtype error_max_turns); that ending is the expected one."""
     command = ["claude", "-p", "--setting-sources", "project", "--settings", '{"disableAllHooks":true,"autoMemoryEnabled":false}',
                "--plugin-dir", str(PLUGINS), "--effort", EFFORT, "--max-turns", "1", "--output-format", "stream-json", "--verbose", prompt]
-    if os.environ.get("TRIGGER_MODEL"):  # for example haiku, to spend less usage
+    if os.environ.get("TRIGGER_MODEL"):  # opus or fable
         command[1:1] = ["--model", os.environ["TRIGGER_MODEL"]]
     output = subprocess.run(command, capture_output=True, text=True, timeout=300, cwd=cwd).stdout
     sessions.extend(session_ids(output))

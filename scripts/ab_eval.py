@@ -16,7 +16,7 @@ Every run spends usage (one probe turn cost about $0.003 with Haiku on 2026-12-0
 larger model costs more), so this runs on demand and not in CI. A single run is a sample of a model's
 behaviour; use --runs to see how stable a difference is.
 
-    python3 scripts/ab_eval.py csharp-union-types --runs 2 --model sonnet
+    python3 scripts/ab_eval.py csharp-union-types --runs 2 --model opus
 """
 
 from __future__ import annotations
@@ -188,7 +188,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("skill", help="a skill under plugins/ancplua/skills with cases in evals/<skill>.json")
     parser.add_argument("--runs", type=int, default=1, help="repetitions per case and arm (default 1)")
-    parser.add_argument("--model", help="model for both arms, for example sonnet or opus")
+    parser.add_argument("--model", help="model for both arms, for example opus or fable")
     parser.add_argument("--case", action="append", help="run only this case id (repeatable)")
     parser.add_argument("--output", type=Path, help="folder for report.json and each answer's code (default: a new temporary folder)")
     args = parser.parse_args(argv)

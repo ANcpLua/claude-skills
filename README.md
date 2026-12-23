@@ -122,7 +122,7 @@ in its C# code, then a Release build and run of that code inside the case's harn
 expected lines.
 
 ```sh
-python3 scripts/ab_eval.py csharp-union-types --model sonnet --runs 2
+python3 scripts/ab_eval.py csharp-union-types --model opus --runs 2
 ```
 
 Every run spends usage, so it runs on demand and not in CI. One run per arm is a sample; raise

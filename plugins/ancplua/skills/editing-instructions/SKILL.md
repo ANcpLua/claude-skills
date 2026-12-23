@@ -25,12 +25,12 @@ Write coordination between agents as reasons, not as ranks. "Commit your files b
 
 Try a change to how agents behave before it goes live, whether it is a rule, a hook, a skill or a line that a tool adds. The agents that do the job are the test; the code's own tests show that the code runs.
 
-1. **Ask first.** Put the question the change answers to a fresh agent, and ask where it knows the answer from. When the answer is right and the source holds, the change isn't needed, and neither is a run. What earns its place is what a model can't know: what came out after its training, and what holds only here.
+1. **Ask first**, when the change is about something to know. Put the question to a fresh agent, and ask where it knows the answer from. When the answer is right and the source holds, the change isn't needed, and neither is a run. When the change is about something to do, start with step 2: an agent can know a rule and still not act on it. What earns its place is what a model can't know: what came out after its training, and what holds only here.
 2. **Without the change.** Take a job that is due anyway and keep what turns out well: a change to `mstest` is tried on tests in nami that need work. When the job goes right, the change isn't needed.
-3. **Does the skill load by itself?** Start with the easiest request it was made for. When that one doesn't load it, look at the description before you try a harder one.
+3. **For a skill: does it load by itself?** Start with the easiest request it was made for. When that one doesn't load it, look at the description before you try a harder one.
 4. **With the change**, from the same starting state, and compare what the two did. One run on each side is a start. Go on while another run could still change the decision.
 
-Run it on Opus or Fable at medium effort, then on Neon and Helium, which read the same files; Haiku and Sonnet aren't needed, and Alexander may name others (since 2026-12-23). For money, public posts and deletions that git can't restore use a stand-in, and keep such a rule even when every run without it went well. An example, with all its cases and the one in which the change did little, is the message of the dotfiles commit "docs: what the refusal lines did in 50 runs" (2026-12-23).
+Run it on Opus or Fable at medium effort, and a skill also on Neon and Helium, because `agy` reads the same skill files. Haiku and Sonnet aren't needed. Alexander may name others (since 2026-12-23). For money, public posts and deletions that git can't restore use a stand-in, and keep such a rule even when the agent knew it and every run without it went well. An example, with all its cases and the one in which the change did little, is the message of the dotfiles commit "docs: what the refusal lines did in 50 runs" (2026-12-23).
 
 ## Names and surfaces
 
