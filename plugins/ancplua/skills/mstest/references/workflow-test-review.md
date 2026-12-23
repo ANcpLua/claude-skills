@@ -53,9 +53,10 @@ or injected clock.
 
 When failure sensitivity is uncertain and execution is in scope, introduce one
 buildable, relevant fault (restore the defect or substitute a plausible wrong
-output) with assertions intact, confirm the expected failing case and
-diagnostic, then restore the exact original files and reconfirm the pass. A
-compiler error, unrelated setup failure, or killed process does not prove
+output) with assertions intact and confirm the expected failing case and
+diagnostic. Do it in a worktree of its own, so the reviewed checkout stays as it is
+([a test that counts](../SKILL.md#a-test-that-counts-has-been-red)).
+A compiler error, unrelated setup failure, or killed process does not prove
 assertion sensitivity.
 
 Report confirmed findings by impact, with file/line evidence, the accepted wrong
