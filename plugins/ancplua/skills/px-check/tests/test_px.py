@@ -519,6 +519,17 @@ class Memory(unittest.TestCase):
             self.assertIn("Message 2:", px.recall(log, 0, 10))
             self.assertNotIn("Message 3:", px.recall(log, 0, 10))
 
+    def test_recall_never_loses_the_newest_to_its_size(self):
+        """The rules out of the chapters left out come on top; what is too long must not be cut where the newest stands. Of a long message the end says what is still open."""
+        steps = [x for n in range(60) for x in (("u", f"Message {n}: never touch the folder number {n}, " + "whatever happens there " * 6), ("a", "Done. " + "It went well. " * 90 + f"Still open: the notes for part {n}. Let me know if you need anything else."))]
+        with tempfile.TemporaryDirectory() as tmp:
+            log = write(Path(tmp) / "s.jsonl", steps)
+            for size in (3000, 8000, 20000):
+                said = px.recall(log, size=size)
+                self.assertLessEqual(len(said), size)
+                self.assertIn("Message 59: never touch the folder number 59", said)
+                self.assertTrue(said.endswith("Still open: the notes for part 59."), said[-200:])
+
     def test_the_first_chapter_that_is_shown_says_the_day(self):
         steps = [x for n in range(60) for x in (("u", f"Message {n}: " + "word " * 80), ("a", "Done. " + "text " * 80))]
         with tempfile.TemporaryDirectory() as tmp:

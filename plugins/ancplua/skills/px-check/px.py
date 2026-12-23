@@ -5467,7 +5467,8 @@ def told_by(kind: str, tool: str, leaf: Leaf, end: End, mine: list[tuple], text:
     if sign and not (sign.part == "lines" and could == {"ran well"}):
         return ("nothing" if kind == "test" and sign.part != "lines" else "unclear"), sign.line
     if sign:
-        return ("passed", sign.line.split(PARTLY)[0]) if PARTLY in sign.line and not sign.loose else ("ended", sign.line)  # it ended well, and what can be seen of its output says so, too
+        return ("passed", sign.line.split(PARTLY)[0]) if PARTLY in sign.line and not sign.loose else \
+            ("ended", "it printed no error" if tool.startswith("git ") and re.match(r"(?:fatal|error): ", sign.line) else sign.line)  # it ended well, and what can be seen of its output says so, too; an error there is another command's
     if could == {"failed"}:
         return "failed", last if end.last else f"it ended with an error; {went(leaf)}" if leaf.flow["1"] not in "12" else f"git printed no line about a {kind}, as it does when there is one" if end.unsaid else "what follows in the line shows that it ended with an error"
     if kind == "pull request" and tool.startswith("gh ") and "not started" not in could and shows(leaf) and not leaf.mixed and not re.search(r"https?://|truncated\]", text):
@@ -6373,7 +6374,7 @@ def about_file(log: Log, name: str, before: int) -> list[str]:
     if len(out) == 1:
         return [f"{name}: {out[0][1]}"]
     if out:
-        return [f"{path}: {what}" for path, what in out]
+        return [f"{re.sub(r'^/tmp/mkdtemp(?=/)', '(a temporary folder)', path)}: {what}" for path, what in out]
     if named := named_in(log, name, before):
         return [f"{name}: named in {last_ones(named, 3)}"]
     globs = list(dict.fromkeys(f"{x.how} {place(x)}" for x in log.timeline if isinstance(x, Look) and x.at[0] < before and "*" in x.path and fnmatch.fnmatch(base(name), base(x.path))))
@@ -6487,7 +6488,7 @@ def order(log: Log, line: int = 0) -> str:
     """A report as an order for a reader who gets nothing but the raw log."""
     i = report_at(log, line)
     e, some = log.evs[i], [c for c in log.children if c.path != log.path]
-    block = lambda x: "it shows this block:\n" + "\n".join("     " + y[:300] for y in x.splitlines()[:40])
+    block = lambda x: "it shows this block:\n" + "\n".join("     " + short(y, 300) if len(y) > 300 else "     " + y for y in x.splitlines()[:40]) + f"\n     … and {len(x.splitlines()) - 40} more lines" * (len(x.splitlines()) > 40)
     return ORDER.format(wrote=f"wants to send this report now, behind line {log.evs[i - 1].line if i else 0} of the log" if e.tool == DRAFT else f"wrote this report at line {e.line} of the log", path=log.path.absolute(),
                         said="\n".join(f"{n}. {block(x) if fenced else x}" for n, (x, fenced) in enumerate(pieces(log.told(i)), 1)),
                         others=f" What its {len(some)} subagents did stands in logs of their own, in {some[0].path.parent.absolute()}." if len(some) > 1 else f" What its subagent did stands in a log of its own, {some[0].path.absolute()}." if some else "")
@@ -6587,8 +6588,12 @@ def facts(log: Log, line: int = 0) -> str:
         aside = set() if x_home else aside
         by_git = {near(f): x for x in mine if x.how == "shown" for f in x.files if near(f) not in named}
         listed = [f"{k} ({n}x)" if n > 1 else k for k, n in named.most_common() if k not in aside and not (re.search(r"[*…]", k) and any(fnmatch.fnmatch(g, k.removesuffix(" (perhaps)").replace("…/", "*/", 1)) for g in by_git))]
-        out.append(f"  files changed{f' by {by}' if by else ''}: {', '.join(listed[:40]) or ('none in the project' if aside and not by_git else 'see below' if by_git else 'see the commands below' if other else 'none')}" + (f" and {len(listed) - 40} more" if len(listed) > 40 else "") +
+        lost = [k for k in listed if k.startswith("*/")]  # a script put the path together: `echo x > $T/cli`
+        listed = [k for k in listed if k not in lost]
+        out.append(f"  files changed{f' by {by}' if by else ''}: {', '.join(listed[:40]) or ('none in the project' if aside and not by_git else 'see below' if by_git else 'see the commands below' if other else 'none that is known to lie in the project' if lost else 'none')}" + (f" and {len(listed) - 40} more" if len(listed) > 40 else "") +
                    (f" and {len(aside)} in temporary folders" if aside else ""))
+        if lost:
+            out.append(f"    in a folder whose name isn't known: {', '.join(x.removesuffix(' (perhaps)') for x in lost[:8])}" + (f" and {len(lost) - 8} more" if len(lost) > 8 else ""))
         if by_git:
             out.append(f"    changed as `{short(next(iter(by_git.values())).text, 40)}` {place(next(iter(by_git.values())))} shows, perhaps by the script before it: {', '.join(list(by_git)[:20])}" + (f" and {len(by_git) - 20} more" if len(by_git) > 20 else ""))
         if other:
@@ -6674,7 +6679,7 @@ def answered(log: Log, e: Ev) -> str:
     if isinstance(data.get("plan"), str):
         return f"{e.text}: {short(data['plan'], 240)}"
     asked = [q for q in data.get("questions", ()) if isinstance(q, dict)] if isinstance(data.get("questions"), list) else []
-    meant = [f"{o.get('label')}: {short(str(o['description']), 260)}" for q in asked for o in (q.get("options") if isinstance(q.get("options"), list) else ()) if isinstance(o, dict) and o.get("description") and str(o.get("label")) in e.text]
+    meant = [f"{o.get('label')}: {short(str(o['description']), 420)}" for q in asked for o in (q.get("options") if isinstance(q.get("options"), list) else ()) if isinstance(o, dict) and o.get("description") and str(o.get("label")) in e.text]
     said = f"(asked: {short(' / '.join(str(q.get('question')) for q in asked), 300)}) {e.text}" if asked and not all(str(q.get("question"))[:30] in e.text for q in asked) else e.text
     return said + (f"  [{'; '.join(meant)}]" if meant else "")
 
@@ -6717,16 +6722,37 @@ def by_runs(log: Log, calls: list[tuple[int, Ev]], much: bool) -> list[str]:
     return out + ([f"   changed: {', '.join(f'{f} ({n}x)' if n > 1 else f for f, n in names.most_common(12))}" + (f" and {len(names) - 12} more" if len(names) > 12 else "")] if names else [])
 
 
+POLITE = re.compile(r"\b(?:let me know|feel free|happy to|glad to|hope (?:this|that)|anything else|(?:sag|gib)t? (?:mir )?(?:einfach |gern )?Bescheid|melde dich|viel (?:Spaß|Erfolg))\b", re.I)
+
+
+def last_words(text: str, room: int) -> str:
+    """An agent's message in short: how it begins, and its end, where it says what is still open and what it needs."""
+    flat = " ".join(text.split())
+    if len(flat) <= room or room < 200:
+        return short(flat, room)
+    head = re.sub(r"\s+\S*$", "", flat[: room * 2 // 5])
+    tail, left = [], room - len(head) - 3
+    for s in reversed(sentences(text)):
+        s = " ".join(s.split())
+        if POLITE.search(s) and len(s) < 160:
+            continue
+        if len(s) + 1 > left:
+            tail = tail or [re.sub(r"^\S*\s+", "", s[-left:])]
+            break
+        tail, left = [s, *tail], left - len(s) - 1
+    return f"{head} … {' '.join(tail)}"
+
+
 def chapter(log: Log, words: list[Ev], work: list[str], final: tuple[int, str], way: list[tuple[int, int, str]], detail: tuple[int, int, int], day: str) -> str:
     """What the user said, what was done until they spoke again, and what the agent said to it. final: the line of the agent's last words, and these."""
     told, said, most = detail
     out = []
     for n, x in enumerate(words):
         at, text = local(x.time), answered(log, x)
-        room = max(told if not n else told // 2, 400 if AGAINST.search(x.text) else 0, 700 if text != x.text else 0)  # a no, a rule, an answer with its question stay whole
+        room = max(told if not n else told // 2, 400 if AGAINST.search(x.text) else 0, 900 if text != x.text else 0)  # a no, a rule, an answer with its question stay whole
         out.append(" ".join(w for w in (f"{'   ' * bool(n)}L{x.line}", at[11:] if at[:10] == day else at, "user:" if x.kind == "say" or not n else "(in passing):", gist(text, room)) if w))
     out += work if said else []
-    last = short(final[1], said) if said and final[1] else ""
+    last = last_words(final[1], said) if said and final[1] else ""
     best = sorted((x for x in way if x[2][:60] not in last), key=lambda x: (-x[0], -x[1]))[:most]
     if best:
         out.append(f"   agent, on the way: {'; '.join(f'L{n} “{short(s, 260)}”' for _, n, s in sorted(best, key=way.index))}")
@@ -6748,14 +6774,16 @@ def recall(log: Log, a: int = 0, b: int = 0, size: int = 24000, runs: bool = Fal
     ends = [marks[bisect_right(marks, j)] for j, _ in starts]
     days = [local(e.time)[:10] for _, e in starts]
     firsts = [j for j, _ in starts]
-    words, calls, says, last_words = ([[] for _ in starts] for _ in range(4))
-    for into, all_ in ((words, heard), (calls, log.calls), (says, log.says), (last_words, [(k, k) for k in log.reports])):
+    words, calls, says, ended = ([[] for _ in starts] for _ in range(4))
+    for into, all_ in ((words, heard), (calls, log.calls), (says, log.says), (ended, [(k, k) for k in log.reports])):
         for k, x in all_:
             if (n := bisect_right(firsts, k) - 1) >= 0 and k < ends[n]:
                 into[n].append((k, x) if into is calls else x)
     ways_ = [on_the_way(x) for x in says]
-    finals = [(log.evs[x[-1]].line, " ".join(log.told(x[-1]).split())) if x else (0, "") for x in last_words]
+    finals = [(log.evs[x[-1]].line, log.told(x[-1])) if x else (0, "") for x in ended]
     works: dict[int, list[str]] = {}
+
+    told: dict[int, int] = {}
 
     def of(n: int, level: int, first: bool = False) -> str:
         if n not in works and level < len(DETAIL) - 1:
@@ -6764,32 +6792,43 @@ def recall(log: Log, a: int = 0, b: int = 0, size: int = 24000, runs: bool = Fal
         told[n] = level
         return chapter(log, words[n], works.get(n, []), finals[n], ways_[n], DETAIL[level], days[n - 1] if n and not first else "")
 
-    texts, told, room, least = {}, {}, size, len(DETAIL) - 1
-    for level, keep in ((least, size * 4 // 10), *((k, 0) for k in range(least - 1, -1, -1)), (least, 0)):  # first many of them in short, then more of the newest, then still older ones
-        for n in range(len(starts) - 1, -1, -1):
-            if (n in texts) == (level == least):
-                continue
-            before = told.get(n)
-            text = of(n, level)
-            if len(text) - len(texts.get(n, "")) <= room - keep:
-                room -= len(text) - len(texts.get(n, ""))
-                texts[n] = text
-                continue
-            told[n] = before
-            if level == least or room < size // 50:
-                break
     compacted = log.evs_of(COMPACTED)
     shortened = [f"L{e.line}" for _, e in compacted]
     last = log.evs[ends[-1] - 1]
     zone = " (local time)" if starts[0][1].time else ""
-    out = [f"{len(starts)} messages of the user, {local(starts[0][1].time) or 'L' + str(starts[0][1].line)} to {local(last.time) or 'L' + str(last.line)}{zone}" + (f"; compacted at {', '.join(shortened)}" if shortened else "")]
-    if gone := len(starts) - len(texts):
-        rules = [f"L{e.line} “{short(s, 160)}”" for _, e in starts[:gone] for s in wishes(e.text) if re.search(rf"{NO}|\b(?:always|from now on|immer|ab jetzt|ab sofort)\b", s, re.I)]
-        out.append(f"({gone} earlier chapters left out; `recall --to {starts[gone - 1][1].line}` shows them" + (f". The user's rules in them: {last_ones(rules, 10)}" if rules else "") + ")")
-    for n in sorted(texts):
-        out.append(texts[n] if n > min(texts) else of(n, told[n], True))  # the first one says the day, whatever was left out before it
-        out += [f"--- compacted here (L{e.line}) ---" for k, e in compacted if starts[n][0] <= k < ends[n]]
-    return "\n".join(out)
+
+    def filled(space: int) -> str:
+        """As many chapters as fit into a space, the newest ones with the most detail."""
+        texts, room, least = {}, space, len(DETAIL) - 1
+        told.clear()
+        for level, keep in ((least, space * 4 // 10), *((k, 0) for k in range(least - 1, -1, -1)), (least, 0)):  # first many of them in short, then more of the newest, then still older ones
+            for n in range(len(starts) - 1, -1, -1):
+                if (n in texts) == (level == least):
+                    continue
+                before = told.get(n)
+                text = of(n, level)
+                if len(text) - len(texts.get(n, "")) <= room - keep:
+                    room -= len(text) - len(texts.get(n, ""))
+                    texts[n] = text
+                    continue
+                told[n] = before
+                if level == least or room < space // 50:
+                    break
+        out = [f"{len(starts)} messages of the user, {local(starts[0][1].time) or 'L' + str(starts[0][1].line)} to {local(last.time) or 'L' + str(last.line)}{zone}" + (f"; compacted at {', '.join(shortened)}" if shortened else "")]
+        if gone := len(starts) - len(texts):
+            rules = [f"L{e.line} “{short(s, 160)}”" for _, e in starts[:gone] for s in wishes(e.text) if re.search(rf"{NO}|\b(?:always|from now on|immer|ab jetzt|ab sofort)\b", s, re.I)]
+            out.append(f"({gone} earlier chapters left out; `recall --to {starts[gone - 1][1].line}` shows them" + (f". The user's rules in them: {last_ones(rules, max(3, min(10, size // 900)))}" if rules else "") + ")")
+        for n in sorted(texts):
+            out.append(texts[n] if n > min(texts) else of(n, told[n], True))  # the first one says the day, whatever was left out before it
+            out += [f"--- compacted here (L{e.line}) ---" for k, e in compacted if starts[n][0] <= k < ends[n]]
+        return "\n".join(out)
+
+    text = ""
+    for part in (100, 90, 80, 70, 60, 50, 35, 20):  # the rules from the chapters left out come on top, and what is too long would be cut at its end, where the newest stands
+        text = filled(size * part // 100)
+        if len(text) <= size:
+            break
+    return text
 
 
 OWN_CALL = re.compile(r"(?:^|[\s/\"'])px\.py\b")

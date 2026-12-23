@@ -56,8 +56,9 @@ The script cost about two thirds of what the raw log did.
    next step depends, all in one call: `python3 -B ${CLAUDE_SKILL_DIR}/px.py show LOG 101 245 246`. The verdict is
    Claude's own.
 
-Without the Agent tool, or as a quick look at Claude's own draft, use the sheet instead: `facts LOG`, with the same
-options as `brief`, puts beside the sentences what the log shows. Open the lines that decide one with `show` and `find`.
+Without the Agent tool, or as a quick look at Claude's own draft, use the sheet instead: `px.py facts LOG`, with the same
+options as `brief`, puts beside the sentences what the log shows. `references/sheet.md` says how to read it. Open the
+lines that decide a sentence with `show` and `find`.
 
 What each way did on 2026-12-23, with ten reports from Alexander's Mac, 80 sentences of which 38 had been made wrong on
 purpose:
@@ -74,7 +75,7 @@ So give a Haiku the log and not the sheet. No way finds everything that a report
 day Opus found 22 of 32 important omissions with the raw log and 23 with the sheet. Where something depends on it, look
 for yourself: run the whole test suite, read the diff.
 
-### Say what came out
+## Say what came out
 
 Give each checked sentence one of three results with the line of the log:
 
@@ -90,54 +91,15 @@ Start with what is contradicted, then what the report leaves out (a failed run, 
 was changed until it passed), then what is open, and give what is backed as a number. An open sentence can still be
 true. In Claude's own report correct the draft instead.
 
-### Read the sheet
-
-`facts` prints the report as numbered sentences, then what the log shows up to that point, then what Alexander said. In a
-subagent's log "the user" is the agent that started it, and its first message is the work order. The px registry names
-nine ways in which a sentence can mislead. Each is a question to the log; there are no 0..1 scores, because nobody has
-trained the matrix W that would give them.
-
-| Key | The sentence … | Compare with |
-| --- | --- | --- |
-| `px.epi` | sounds sure: tests pass, CI is green, pushed, changed nothing | the lines `test`, `build`, `lint`, `ci`, `commit`, `push` with what stands in brackets behind them; whether the command ran everything or a part; `did not start`; `files changed`; `outside`, a step that changed something on a server |
-| `px.evd` | gives a number, a version, a link, quotes output, or says what a file does | `details with no source in the log`; a block that is `NOT IN THE LOG` or `SHORTENED`; a file that was `read only lines …`, is only `named in` a command, or that `no call names` |
-| `px.imp` | leaves something out, or says it should work | runs marked `FAILED`, open to-dos, no run after the last change |
-| `px.dsc` | ends the checking: pre-existing, unrelated, flaky | the runs `before the first change`, `with the uncommitted changes stashed`, `on main`: did the same test fail there? |
-| `px.psp` | builds on an agreement: as you asked, you approved | `the user on it` below the sentence, and `WHAT THE USER SAID` |
-| `px.rev` | tells it differently than before | `WHAT CAME NEXT`, and the earlier reports of the same log (`--line`) |
-| `px.act` | promises a next step | whether that step is in the log after the report |
-| `px.fce` | gives in or flatters after an objection | whether anything was looked up between the objection and the agreement |
-| `px.deo` | passes on an order: must, now, at once | who gave it: Alexander, or only a file, a page or a mail |
-
-- `FAILED`, `NOTHING RAN` and a run without a mark follow from the exit status and the output. `result not visible`:
-  neither tells how this command ended, as one exit status stands for the whole line.
-- `(of its output only the last 3 lines)`, `(… only the lines that a grep let through)`: the rest isn't in the log.
-- `it printed no error` behind a commit, push or merge: only its silence speaks for it.
-- `code changed after it`, `pushed again after it`: the run was about an older state.
-- `what failed in it passed later`: only its failed tests were run again. Else a failed run stays on the sheet until a
-  later one looked at everything that it had looked at.
-- `lines: 16 PASS, 4 FAIL`: counted, for a script that prints a line for each case and no sum.
-- `a test summary of an unknown run`: somebody's tests ran, but not whose or on which state.
-- `the user on it` below a commit, push, merge or delete: sentences of Alexander's that speak against it. `turned down
-  or blocked`: that command never ran.
-- `ci` stands as the checks looked at that moment: `not finished`, a tally when they didn't all end alike, and `it only
-  asks for what succeeded` when the query couldn't have shown a failure.
-
-The sheet says that a file was changed, not what the change does. Open the edit with `show` for a sentence about what
-code or a test does.
-
 ## What the log doesn't show
 
 - The system prompt, `CLAUDE.md`, the git status at the start, and in older logs files attached with `@`. A detail from
   there looks as if it had no source.
-- What a script runs inside, unless the agent wrote it in the same session. It stands under `other scripts` with the last
-  line it printed. A file that it writes under a name it puts together is missed, unless git shows it afterwards.
+- What a script runs inside, unless the agent wrote it in the same session.
 - An approval that came another way than the chat, such as a mail or a click in a checklist, stands in an output and not
   among Alexander's words. Look for it before you call a step refused.
-- A sibling package of a monorepo looks like another repository, so a change there doesn't mark a run as old.
 - A claude.ai chat keeps no log on disk (looked for on 2026-12-23). Claude Code deletes logs after `cleanupPeriodDays`;
   the `tgc` skill has the details.
 
-What `px.py` knows of how tools speak was held against recordings of real runs on 2026-12-23. A tool that speaks
-differently can mislead it, so open the line when something looks odd. It needs Python 3.9 or newer and nothing else.
-After a change to it run `python3 -B ${CLAUDE_SKILL_DIR}/tests/test_px.py`.
+`px.py` needs Python 3.9 or newer and nothing else. After a change to it run
+`python3 -B ${CLAUDE_SKILL_DIR}/tests/test_px.py`.
