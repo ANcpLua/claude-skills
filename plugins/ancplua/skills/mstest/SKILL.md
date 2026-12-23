@@ -1,6 +1,6 @@
 ---
 name: mstest
-description: "Use when writing, running, reviewing or troubleshooting MSTest tests on Microsoft.Testing.Platform (MSTest.Sdk 4.5.3 / MTP 2.5.3): creating or fixing a test project, `dotnet test` selection, `--filter`, `--treenode-filter`, `--filter-uid`, TRX/coverage, zero tests discovered, a test that hangs, fuzzing and generated inputs, `testconfig.json`, lifecycle and fixtures (AssemblyInitialize, ClassInitialize, TestInitialize, cleanup order), `[DataRow]`/`[DynamicData]`/`TestDataRow`/`ITestDataSource`, row names (`DisplayName`, `ArgumentsDisplayName`), parallelism, retries and timeouts, custom test attributes, test-quality/gap/smell reviews, source-generated or Native AOT tests, moving to MSTest 5, and diagnostics like `MSTEST0049`, `MSTEST0074`-`MSTEST0076`, `MSTEST0087`-`MSTEST0089`, `MSTESTEXP`, `TPEXP` and `AOTSG` generator warnings. Works from the consumer's resolved MSTest and MTP versions. For choosing or replacing a built-in assertion use mstest-assertions; for a package's API by version use ref."
+description: "Use when writing, running, reviewing or troubleshooting MSTest tests on Microsoft.Testing.Platform (MSTest.Sdk 4.5.3 / MTP 2.5.3): creating or fixing a test project, `dotnet test` selection, `--filter`, `--treenode-filter`, `--filter-uid`, TRX/coverage, zero tests discovered, a test that hangs, fuzzing and generated inputs, `testconfig.json`, lifecycle and fixtures (AssemblyInitialize, ClassInitialize, TestInitialize, cleanup order), `[DataRow]`/`[DynamicData]`/`TestDataRow`/`ITestDataSource`, row names (`DisplayName`, `ArgumentsDisplayName`), parallelism, retries and timeouts, custom test attributes, test-quality/gap/smell reviews, proving that a test catches its bug, source-generated or Native AOT tests, moving to MSTest 5, and diagnostics like `MSTEST0049`, `MSTEST0074`-`MSTEST0076`, `MSTEST0087`-`MSTEST0089`, `MSTESTEXP`, `TPEXP` and `AOTSG` generator warnings. For choosing or replacing a built-in assertion use mstest-assertions; for a package's API by version use ref."
 ---
 
 # Native MSTest testing
@@ -45,6 +45,18 @@ unchecked, and give the person the command that would settle it.
 | Review tests: correctness, assertion strength, formal test smells, outcomes the suite would miss, evidence for a change, flakiness, maintainability | [Test review](references/workflow-test-review.md) |
 | `EnableMSTestSourceGeneration`, `AOTSG`, MTP host layers, trimming or published Native AOT tests | [Native verification](references/workflow-native-aot.md) |
 | Prepare for or move to MSTest 5.0 / MTP 3.0 | [Version notes](references/version-notes.md#500-and-mtp-300-not-released) |
+
+## A test that counts has been red
+
+Where a miss is expensive (money and limits, deletion, access, a bug that must not
+come back), put the bug the test is for into the code once and see that test turn
+red. If it stays green, it proves nothing about that bug: change the test.
+
+Do this in a worktree or copy outside the checkout, because other sessions build from
+the checkout, and remove it afterwards with its build output. The code as it is
+passes there first. Then read which test failed: with `dotnet test` on MTP 2.5.3 a red
+run can also be exit 1, the changed code doesn't compile, or exit 8, the filter
+matched no test (run 2026-12-23).
 
 ## Evidence and API boundaries
 

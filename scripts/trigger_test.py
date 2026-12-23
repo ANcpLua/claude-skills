@@ -33,6 +33,7 @@ CASES = [
     ("mstest-assertions", "My MSTest tests use Assert.IsTrue(result.Count == 3) and Assert.AreEqual(0.3, total). Replace them with better assertions."),
     ("mstest", "My MSTest project on Microsoft.Testing.Platform reports zero tests when I run dotnet test with a filter, and ClassInitialize seems to run twice. How do I select the tests correctly and find out why?"),
     ("mstest", "Our test report only shows 'The ceiling' instead of the test's name for some [DataRow] cases. Fix the rows in our C# tests."),
+    ("mstest", "Unser C#-Test für das Monatslimit ist grün. Woher weiß ich, dass er einen Fehler im Limit wirklich merken würde?"),
     ("mstest", "Which commands prove that our C# tests really run as a published Native AOT binary, and that none is missing?"),
     ("mstest-assertions", "Which MSTest assertion checks that a collection contains exactly one element, and how do I get that element back?"),
     # On Opus 5.5 these two loaded in 4 of 9 and 1 of 9 runs until the description said to load the skill before
