@@ -202,7 +202,8 @@ class Reading(unittest.TestCase):
                 if ends.search(command) or any(error) or "truncated]" in output or "background" in output or len(command) > 600 or len(output) > 6000 or output.strip() == "ok" or re.match(r"\s*(?:<error>|Exit code|Command timed out)", output):
                     continue
                 before, group = [r for r in runs_of(one_call(command, output)) if r.kind in known], f"{{ {command.strip().rstrip(';')}; }}"
-                for line, said in ((group, output), (f"{group} || true", output), (f"{group}; echo finished", f"{output.rstrip()}\nfinished"), (f"tail -2 /tmp/old.log; {group}", f"5 passed in 0.10s\nAll checks passed!\n{output}")) if before else ():
+                for line, said in ((group, output), (f"{group} || true", output), (f"{group}; echo finished", f"{output.rstrip()}\nfinished"), (f"tail -2 /tmp/old.log; {group}", f"5 passed in 0.10s\nAll checks passed!\n{output}"),
+                                   (f"{group} > /tmp/whole.log 2>&1; cat /tmp/whole.log", output))[: 5 if ">" not in command else 4] if before else ():
                     after = [r for r in runs_of(one_call(line, said)) if r.kind in known]
                     tried += 1
                     for a, b in zip(before, after) if len(before) == len(after) else ():
