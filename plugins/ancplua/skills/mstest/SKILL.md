@@ -1,6 +1,6 @@
 ---
 name: mstest
-description: "Use when writing, running, reviewing or troubleshooting MSTest tests on Microsoft.Testing.Platform (MSTest.Sdk 4.5.3 / MTP 2.5.3): creating or fixing a test project, `dotnet test` selection, `--filter`, `--treenode-filter`, `--filter-uid`, TRX/coverage, zero tests discovered, `testconfig.json`, lifecycle and fixtures (AssemblyInitialize, ClassInitialize, TestInitialize, cleanup order), `[DataRow]`/`[DynamicData]`/`TestDataRow`/`ITestDataSource`, row names (`DisplayName`, `ArgumentsDisplayName`), parallelism, retries and timeouts, custom test attributes, test-quality/gap/smell reviews, source-generated or Native AOT tests, moving to MSTest 5, and diagnostics like `MSTEST0049`, `MSTEST0074`-`MSTEST0076`, `MSTEST0087`-`MSTEST0089`, `MSTESTEXP`, `TPEXP` and `AOTSG` generator warnings. Works from the consumer's resolved MSTest and MTP versions. For choosing or replacing a built-in assertion use mstest-assertions; for a package's API by version use ref."
+description: "Use when writing, running, reviewing or troubleshooting MSTest tests on Microsoft.Testing.Platform (MSTest.Sdk 4.5.3 / MTP 2.5.3): creating or fixing a test project, `dotnet test` selection, `--filter`, `--treenode-filter`, `--filter-uid`, TRX/coverage, zero tests discovered, a test that hangs, fuzzing and generated inputs, `testconfig.json`, lifecycle and fixtures (AssemblyInitialize, ClassInitialize, TestInitialize, cleanup order), `[DataRow]`/`[DynamicData]`/`TestDataRow`/`ITestDataSource`, row names (`DisplayName`, `ArgumentsDisplayName`), parallelism, retries and timeouts, custom test attributes, test-quality/gap/smell reviews, source-generated or Native AOT tests, moving to MSTest 5, and diagnostics like `MSTEST0049`, `MSTEST0074`-`MSTEST0076`, `MSTEST0087`-`MSTEST0089`, `MSTESTEXP`, `TPEXP` and `AOTSG` generator warnings. Works from the consumer's resolved MSTest and MTP versions. For choosing or replacing a built-in assertion use mstest-assertions; for a package's API by version use ref."
 ---
 
 # Native MSTest testing
@@ -32,6 +32,8 @@ question needs no project creation or restore; a review stays read-only.
 | --- | --- |
 | Version/SDK pins, declared APIs, `MSTESTEXP` / `TPEXP` or obsolete checks | [Version & API resolution](references/version-resolution.md) |
 | Write or fix tests, boundaries, scopes, or project/solution/CI inclusion | [Test implementation](references/workflow-writing-tests.md), [Project discovery](references/test-projects.md) |
+| Fuzzing, generated inputs, properties and round trips for a parser, serializer, endpoint or analyzer | [Generated inputs](references/workflow-generated-inputs.md) |
+| A test or test run that hangs | [Hang dumps](references/workflow-run-tests.md#a-test-that-hangs) |
 | Run or discover tests, `--filter` / `--treenode-filter` / `--filter-uid`, TRX/coverage, zero tests | [Native MTP execution](references/workflow-run-tests.md) |
 | `[DataRow]`, `[DynamicData]`, `ITestDataSource`, `TestDataRow<T>`, `ArgumentsDisplayName` | [Data providers](references/data.md) |
 | Lifecycle hooks, `TestContext`, `[ResourceLock]`, parallel state, optional hosting | [Lifecycle and cleanup](references/lifecycle.md) |
