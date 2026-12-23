@@ -18,21 +18,27 @@ puts them side by side.
 ## Know again what happened earlier
 
 A compaction leaves a summary, and what the summary leaves out feels as if it had never been. The log still holds all of
-it. Read `recall` once after a compaction or a resume, before going on with the work: it costs a few thousand tokens.
+it. Read `recall` once after a compaction or a resume, before going on with the work: it costs a few thousand tokens. In
+a trial on five compacted sessions (2026-12-23) the summary alone answered 7 of 40 questions, most of them about things
+it had dropped; with this script it was 40, for about two thirds of what reading the raw log cost.
 
 ```sh
-python3 -B SKILL_FOLDER/px.py recall               # this session in chapters: each message of Alexander's, what was run, committed and changed until the next one, and Claude's last words
-python3 -B SKILL_FOLDER/px.py recall --to 900      # the older part in more detail; --from, and --size 40000 for more characters
-python3 -B SKILL_FOLDER/px.py find NU1605 restore  # every message, command, output and edit in which these texts stand together
+python3 -B SKILL_FOLDER/px.py recall               # this session in chapters: each message of Alexander's, what was run, committed and changed until the next one, what Claude decided or left open on the way, and its last words
+python3 -B SKILL_FOLDER/px.py recall --to 900      # the older part in more detail; also --from, and --size 28000, which is about what one call can show
+python3 -B SKILL_FOLDER/px.py find NU1605 restore  # every place where these texts stand together: first in Alexander's words, then in Claude's, then in commands and output
 python3 -B SKILL_FOLDER/px.py show SESSION_ID 812  # one line of the log, whole
 ```
 
-- `recall` names the failed runs of a chapter and its last one, times are local. `find " failed" " passed"` lists every
-  test run with its count.
+- Type the command as it stands here, with the whole path and without `cd` or a variable in front of it, so that a
+  permission rule can match it.
+- Old chapters are short. For a list of what still holds, go through `recall` once from the start (`--to`, then `--from`)
+  and open with `show` what is cut off, above all orders with several steps.
 - Before a sentence such as "you said", "we decided" or "we already tried", look the words up with `find` and quote them.
   Where the summary and the log differ, the log is what happened.
+- Search with `find`, not with `grep` over the raw file: one line of a log can hold 40,000 characters, and what is cut
+  from it hides the hit. `find " failed" " passed"` lists every test run with its count.
 - Nothing found means that these words don't stand there. Try the words Alexander would have used, in both languages,
-  before saying that it never came up.
+  before saying that it never came up. Skills, reminders and summaries are only counted; `--all` shows them, too.
 - For another session, name it by its id or by the path of its log: `recall SESSION_ID`, `find TEXT --log SESSION_ID`.
   `px.py logs TEXT` finds the id by the project folder.
 
@@ -54,7 +60,7 @@ Go through the numbered sentences and ask of each one that states something:
 
 | Key | The sentence … | Compare with |
 | --- | --- | --- |
-| `px.epi` | sounds sure: tests pass, builds, CI is green, pushed, changed nothing | the lines `test`, `build`, `lint`, `ci`, `commit`, `push` and what stands behind them in brackets: `FAILED`, `NOTHING RAN`, `code changed after it`, `pushed again after it`, `result not visible`, `in a temporary folder`; whether the command ran everything or a part (a path, a filter, `only …`); steps that `did not start`; `a test summary of an unknown run`, which shows that somebody's tests ran but not whose or on which state; `other scripts` and the last line that each printed; the changed files |
+| `px.epi` | sounds sure: tests pass, builds, CI is green, pushed, changed nothing | the lines `test`, `build`, `lint`, `ci`, `commit`, `push` and what stands behind them in brackets: `FAILED`, `NOTHING RAN`, `code changed after it`, `pushed again after it`, `result not visible`, `in a temporary folder`; whether the command ran everything or a part (a path, a filter, `only …`); steps that `did not start`; `a test summary of an unknown run`, which shows that somebody's tests ran but not whose or on which state; `outside`, a step that changed something on a server (an archived repository, a comment, a request that writes); `other scripts` and the last line that each printed; the changed files |
 | `px.evd` | gives a number, a version, a link, quotes output, or says what a file does | `details with no source in the log`; a block that is `NOT IN THE LOG` or `SHORTENED`, or that `no output holds`; a file that was `read only lines …`, is only `named in` a command, or that `no call names` |
 | `px.imp` | leaves something out, or says it should work | runs marked `FAILED`, open to-dos, no run after the last change |
 | `px.dsc` | ends the checking: pre-existing, unrelated, flaky, can be ignored | the lines `before the first change`, `with the uncommitted changes stashed`, `on main`, `in a worktree of …`: did the same test fail there? |
@@ -68,8 +74,9 @@ A step that Alexander had spoken against (`ctx.refused`) is checked the same way
 commits, pushes, merges and deletes, with the sentences that speak of them. A command that was `turned down or blocked`
 never ran.
 
-Behind `ci` stands how the checks looked at that moment: `not finished` when some were still running, and a tally such as
-`(2 success, 1 skipped)` when they didn't all end alike. `no run of its own; make check may include one` means that a
+Behind `ci` stands how the checks looked at that moment: `not finished` when some were still running, a tally such as
+`(2 success, 1 skipped)` when they didn't all end alike, and `it only asks for what succeeded` when the query could not
+have shown a failure. `no run of its own; make check may include one` means that a
 gate ran whose parts aren't in the log.
 
 A failed run stays on the sheet until a later run looked at everything it had looked at; `what failed in it passed
@@ -92,7 +99,8 @@ something wrong:
 
 - **backed** (belegt): the log shows it.
 - **contradicted** (widerlegt): the log shows the opposite, or the agent claims a step of its own (ran, read, committed,
-  pushed, changed nothing) and the log, which holds every step, doesn't have it.
+  pushed, changed nothing) and the log, which holds every step, doesn't have it. The same goes for an order: a wish of
+  Alexander's that `find` doesn't find was not expressed there.
 - **open** (offen): a statement about a state (the suite is green, the page loads, it is faster) that nothing in the log
   shows either way. Name what would settle it. When that is cheap and the project still stands as the report left it, do
   it instead of reporting it: run the whole test suite, open the file, count the lines. For an older report the files

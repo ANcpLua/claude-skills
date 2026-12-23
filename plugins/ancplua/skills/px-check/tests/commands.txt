@@ -378,14 +378,14 @@ gh pr view 12 --json statusCheckRollup => ci
 gh run watch 123 => ci
 gh run view 123 --log-failed => ci
 gh run list --limit 3 => ci
-gh run rerun 123 =>
+gh run rerun 123 => outside
 gh release create v1 => release
 gh release list =>
 gh workflow run deploy.yml => deploy
-gh workflow run test.yml =>
+gh workflow run test.yml => outside
 gh repo delete x/y --yes => delete
 gh api repos/o/r/commits/abc/check-runs => ci
-gh issue create -t x -b y =>
+gh issue create -t x -b y => outside
 glab mr create => pull request
 rm -rf build => delete
 rm a.py => delete
@@ -424,7 +424,7 @@ eval "pytest" =>
 exec pytest => test
 watch pytest =>
 tmux new -d pytest =>
-ssh host pytest =>
+ssh host pytest => outside
 docker exec app pytest =>
 docker compose run --rm app pytest =>
 rspec => test
@@ -436,7 +436,7 @@ composer install => install
 bats test.bats => test:test.bats
 psql -c "delete from x" =>
 sqlite3 a.db "drop table x" =>
-curl -X DELETE https://x =>
+curl -X DELETE https://x => outside
 jest => test
 vitest run => test
 eslint --fix src => lint
@@ -449,6 +449,34 @@ tox -e lint => lint
 nox -s mypy => lint
 python -W error -m pytest => test
 node --import tsx --test => test
+gh repo archive o/r --yes => outside
+gh repo sync o/r --force => outside
+gh repo sync =>
+gh pr comment 3 --body x => outside
+gh pr view 3 =>
+gh workflow run deploy.yml => deploy
+gh api repos/o/r/issues/3/comments -f body=hi => outside
+gh api -X PATCH repos/o/r/git/refs/heads/main -F force=true => push
+gh api -X PUT repos/o/r/pulls/3/merge => merge
+gh api -X DELETE repos/o/r/git/refs/heads/x => delete
+gh api graphql -f query='query { x }' =>
+gh api graphql -f query='mutation { x }' => outside
+curl -s https://example.org =>
+curl -d a=b http://localhost:3000/x =>
+curl -d a=b https://example.org/x => outside
+docker push x => outside
+ssh host 'docker ps | head -3' =>
+ssh host 'systemctl restart app' => outside
+rsync -a dist/ host:/srv => outside
+rsync -a a/ b/ =>
+scp host:/srv/a . =>
+aws s3 cp s3://b/k . =>
+aws s3 rm s3://b/k => outside
+kubectl get pods =>
+kubectl delete pod x => outside
+kubectl apply -f a.yml => deploy
+railway variables --set A=b => outside
+terraform plan =>
 
 # What a command changes: files by name (shell), a formatter (format), many files at once (tree), another branch or a stash (switch).
 
