@@ -52,7 +52,7 @@ exact instance is itself promised, such as preserving a failure object through
 | Ordered element equality | `AreSequenceEqual(expected, actual)` |
 | Unordered equality including duplicate frequencies | `AreSequenceEqual(expected, actual, SequenceOrder.InAnyOrder)` |
 | A sequence that has to differ | `AreNotSequenceEqual(notExpected, actual)`, with `SequenceOrder.InAnyOrder` when a new order alone is no difference |
-| Element membership / subset | `Contains` / `DoesNotContain` / `ContainsAll`, only for membership/subset contracts. `DoesNotContainAll` passes as soon as one of the items is missing; for "none of them" call `DoesNotContain` for each |
+| Element membership / subset | `Contains` / `DoesNotContain` / `ContainsAll`, only for membership/subset contracts. Both `…All` forms count duplicates: `[1]` does not contain all of `[1, 1]`. `DoesNotContainAll` passes as soon as one of the items is missing; for "none of them" call `DoesNotContain` for each |
 | Unique elements / all non-null / all of a type | `AreAllDistinct` / `AreAllNotNull` / `AreAllOfType<T>` |
 | String prefix / suffix / substring / regex | `StartsWith` / `EndsWith` / `Contains` / `MatchesRegex`, with intended comparison options |
 | Numeric bound, range, sign | Exclusive bounds `IsGreaterThan` / `IsLessThan`; inclusive bounds `IsGreaterThanOrEqualTo` / `IsLessThanOrEqualTo`; `IsInRange`; `IsPositive` / `IsNegative`. Expected bounds first |
@@ -85,7 +85,7 @@ rules as warnings, which fail a build that treats warnings as errors:
 | MSTEST0037 | `IsTrue`/`IsFalse` wraps a comparison a dedicated assertion covers | Use the dedicated assertion, except where the overloaded operator itself is the contract; then suppress the rule on that line and say why |
 | MSTEST0046 | `StringAssert` | The string assertions on `Assert` |
 | MSTEST0051 | `Assert.Throws` wraps more than one statement | Arrange outside, keep only the throwing call inside |
-| MSTEST0058 | An assertion inside a `catch` block, which never runs when nothing is thrown | `Throws` or `ThrowsExactly`, then assert on the exception it returns |
+| MSTEST0058 | An assertion inside a `catch` block, which never runs when nothing is thrown | `Throws` or `ThrowsExactly`, or their `Async` forms, then assert on the exception they return |
 | MSTEST0065 | `AreEqual` on collections | `AreSequenceEqual` with the intended order |
 | MSTEST0068 | `CollectionAssert` | The collection assertions on `Assert` |
 
@@ -115,9 +115,10 @@ var matching = Assert.ContainsSingle(item => item.IsPending, collection);
   with actual `0.30000000000000004`, while `AreEqual(0.3, 0.1 * 3, 1e-9)` passes.
   With a delta, NaN equals NaN and an infinity equals the same infinity. A
   negative or NaN delta throws `ArgumentOutOfRangeException`, not an assertion
-  failure. The exception is `AreNotEqual` for `decimal` and `long`: it does not check
-  the delta, so with a negative one it passes for every pair, equal ones included
-  (4.5.3).
+  failure.
+- `decimal` and `long` have the `delta` overload too. `AreEqual` refuses a negative
+  delta there as well, but `AreNotEqual` does not check it: with a negative one it
+  passes for every pair, equal ones included (4.5.1 to 4.5.3).
 - A C# union is a wrapper, not an instance of its contained case. To assert the
   payload type, use `Assert.IsInstanceOfType<Failure>(result.Value)` and inspect
   the returned value. Applying that assertion to `result` boxes the wrapper and
@@ -148,11 +149,13 @@ var matching = Assert.ContainsSingle(item => item.IsPending, collection);
 
 ## Several failures at once, and reading a failure
 
-- `using (Assert.Scope())` collects the failures inside the block and reports them together
-  at its end. It is experimental in 4.5.3 (`MSTESTEXP`), so a project has to accept that
-  diagnostic first.
+- `using (Assert.Scope())` collects the failures inside the block and throws at its end: a
+  single failure as it is, several as one `AssertFailedException` around an
+  `AggregateException` that holds each of them. It is experimental in 4.5.1 to 4.5.3; acknowledge `MSTESTEXP` where it is used, with
+  `#pragma warning disable MSTESTEXP`, rather than for the whole project.
 - Code that inspects a failed assertion reads `ExpectedText` and `ActualText` of
-  `AssertFailedException`. The wording of `Message` changes between releases.
+  `AssertFailedException`, not the wording of `Message`. Both are null where an assertion has
+  no such value, as with `Assert.Fail`, and on the exception around several failures of a scope.
 
 ## Graph comparison and NativeAOT
 

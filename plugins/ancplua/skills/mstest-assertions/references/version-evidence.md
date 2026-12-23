@@ -35,14 +35,17 @@ identical source for the three `lib/net9.0` assemblies (compared 2026-12-22).
 `AreNotSequenceEqual`, `DoesNotContainAll`, `Scope()` marked `[experimental MSTESTEXP]`, and
 `AssertFailedException.ExpectedText` and `ActualText`. In the `lib/net9.0` assembly, decompiled with
 `ilspycmd`, `AreNotEqual` checks a negative or NaN delta for `double` and `float` and has no such check for
-`decimal` and `long`; `DoesNotContainAll` passes when at least one item is missing. In the package
+`decimal` and `long`; `DoesNotContainAll` passes when at least one item is
+missing or occurs fewer times than asked for. In the package
 `MSTest.Analyzers` 4.5.3, `mstest-recommended.globalconfig` sets MSTEST0058 to `warning` and
 `mstest-default.globalconfig` to `suggestion`.
 
-Run as ten tests on SDK 11.0.101 the same day, all green: `AreNotEqual(1m, 1m, -0.1m)` and
+Run as tests on SDK 11.0.101 the same day, all green: `AreNotEqual(1m, 1m, -0.1m)` and
 `AreNotEqual(1L, 1L, -1L)` pass, the same call with `double` or `float` and `AreEqual` with `decimal` or `long`
 throw `ArgumentOutOfRangeException`, `DoesNotContainAll` passes with one item missing, and `AreNotSequenceEqual`
-of two orders passes, but fails with `SequenceOrder.InAnyOrder`.
+of two orders passes, but fails with `SequenceOrder.InAnyOrder`; `ContainsAll([1, 1], [1])` fails and
+`DoesNotContainAll([1, 1], [1])` passes; a scope with one failure throws that failure, one with two throws an
+`AssertFailedException` whose inner exception is an `AggregateException` of two.
 
 ## 4.5.3 recheck
 
