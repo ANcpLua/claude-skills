@@ -29,6 +29,25 @@ identical source for the three `lib/net9.0` assemblies (compared 2026-12-22).
 - [4.3.0 assertion directory](https://github.com/microsoft/testfx/tree/v4.3.0/src/TestFramework/TestFramework/Assertions)
 - [4.4.0 assertion directory](https://github.com/microsoft/testfx/tree/v4.4.0/src/TestFramework/TestFramework/Assertions)
 
+## 4.5.3, read again on 2026-12-23
+
+`ref api MSTest.TestFramework 4.5.3` (RefTrace 0.25.0) lists `AreEqual(long, long, long delta)`,
+`AreNotSequenceEqual`, `DoesNotContainAll`, `Scope()` marked `[experimental MSTESTEXP]`, and
+`AssertFailedException.ExpectedText` and `ActualText`. In the `lib/net9.0` assembly, decompiled with
+`ilspycmd`, `AreNotEqual` checks a negative or NaN delta for `double` and `float` and has no such check for
+`decimal` and `long`; `DoesNotContainAll` passes when at least one item is
+missing or occurs fewer times than asked for. In the package
+`MSTest.Analyzers` 4.5.3, `globalconfigs/mstest-recommended.globalconfig` sets MSTEST0058 to `warning` and
+`mstest-default.globalconfig` to `suggestion`.
+
+Run as tests on SDK 11.0.101 the same day, all green: `AreNotEqual(1m, 1m, -0.1m)` and
+`AreNotEqual(1L, 1L, -1L)` pass, the same call with `double` or `float` and `AreEqual` with `decimal` or `long`
+throw `ArgumentOutOfRangeException`, `DoesNotContainAll` passes with one item missing, and `AreNotSequenceEqual`
+of two orders passes, but fails with `SequenceOrder.InAnyOrder`; `ContainsAll([1, 1], [1])` fails and
+`DoesNotContainAll([1, 1], [1])` passes; a scope with one failure throws that failure, one with two throws an
+`AssertFailedException` whose inner exception is an `AggregateException` of two and whose `ExpectedText` and
+`ActualText` are null, as they are for `Assert.Fail`.
+
 ## 4.5.3 recheck
 
 Checked 2026-11-28 with .NET SDK 11.0.100 (GA) against the restored packages:

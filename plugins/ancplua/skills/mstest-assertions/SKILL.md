@@ -41,7 +41,7 @@ exact instance is itself promised, such as preserving a failure object through
 | Required contract | Preferred assertion |
 | --- | --- |
 | Value equality | `AreEqual(expected, actual)`, with the intended comparer where needed |
-| Floating-point value within a tolerance | `AreEqual(expected, actual, delta)` for `double`, `float` or `decimal` |
+| Number within a tolerance | `AreEqual(expected, actual, delta)` for `double`, `float`, `decimal` or `long` |
 | Same reference instance | `AreSame(expected, actual)` |
 | Null / non-null result | `IsNull` / `IsNotNull`; add state/content checks when those are the contract |
 | Assignable to a required type, then access typed members | `var typed = IsInstanceOfType<T>(actual)` |
@@ -51,7 +51,8 @@ exact instance is itself promised, such as preserving a failure object through
 | Exactly one total item / one matching item | `ContainsSingle(collection)` / `ContainsSingle(predicate, collection)`; use the returned item |
 | Ordered element equality | `AreSequenceEqual(expected, actual)` |
 | Unordered equality including duplicate frequencies | `AreSequenceEqual(expected, actual, SequenceOrder.InAnyOrder)` |
-| Element membership / subset | `Contains` / `DoesNotContain` / `ContainsAll`, only for membership/subset contracts |
+| A sequence that has to differ | `AreNotSequenceEqual(notExpected, actual)`, with `SequenceOrder.InAnyOrder` when a new order alone is no difference |
+| Element membership / subset | `Contains` / `DoesNotContain` / `ContainsAll`, only for membership/subset contracts. Both `…All` forms count duplicates: `[1]` does not contain all of `[1, 1]`. `DoesNotContainAll(notExpected, collection)` passes as soon as one of the items is missing or too few; for "none of them" call `DoesNotContain` for each |
 | Unique elements / all non-null / all of a type | `AreAllDistinct` / `AreAllNotNull` / `AreAllOfType<T>` |
 | String prefix / suffix / substring / regex | `StartsWith` / `EndsWith` / `Contains` / `MatchesRegex`, with intended comparison options |
 | Numeric bound, range, sign | Exclusive bounds `IsGreaterThan` / `IsLessThan`; inclusive bounds `IsGreaterThanOrEqualTo` / `IsLessThanOrEqualTo`; `IsInRange`; `IsPositive` / `IsNegative`. Expected bounds first |
@@ -84,6 +85,7 @@ rules as warnings, which fail a build that treats warnings as errors:
 | MSTEST0037 | `IsTrue`/`IsFalse` wraps a comparison a dedicated assertion covers | Use the dedicated assertion, except where the overloaded operator itself is the contract; then suppress the rule on that line and say why |
 | MSTEST0046 | `StringAssert` | The string assertions on `Assert` |
 | MSTEST0051 | `Assert.Throws` wraps more than one statement | Arrange outside, keep only the throwing call inside |
+| MSTEST0058 | An assertion inside a `catch` block, which never runs when nothing is thrown | `Throws` or `ThrowsExactly`, or their `Async` forms, then assert on the exception they return |
 | MSTEST0065 | `AreEqual` on collections | `AreSequenceEqual` with the intended order |
 | MSTEST0068 | `CollectionAssert` | The collection assertions on `Assert` |
 
@@ -114,6 +116,9 @@ var matching = Assert.ContainsSingle(item => item.IsPending, collection);
   With a delta, NaN equals NaN and an infinity equals the same infinity. A
   negative or NaN delta throws `ArgumentOutOfRangeException`, not an assertion
   failure.
+- `decimal` and `long` have the `delta` overload too. `AreEqual` refuses a negative
+  delta there as well, but `AreNotEqual` does not check it: with a negative one it
+  passes for every pair, equal ones included (4.5.1 to 4.5.3).
 - A C# union is a wrapper, not an instance of its contained case. To assert the
   payload type, use `Assert.IsInstanceOfType<Failure>(result.Value)` and inspect
   the returned value. Applying that assertion to `result` boxes the wrapper and
@@ -141,6 +146,16 @@ var matching = Assert.ContainsSingle(item => item.IsPending, collection);
 - Replace `CollectionAssert.AreEquivalent` with the supported
   `AreSequenceEqual(..., SequenceOrder.InAnyOrder)` only when that is the same
   intended element/comparer contract. It is not the new `Assert.AreEquivalent`.
+
+## Several failures at once, and reading a failure
+
+- `using (Assert.Scope())` collects the failures inside the block and throws at its end: a
+  single failure as it is, several as one `AssertFailedException` around an
+  `AggregateException` that holds each of them. It is experimental in 4.5.1 to 4.5.3; acknowledge `MSTESTEXP` where it is used, with
+  a `#pragma warning disable` and `restore` around it, rather than for the whole project.
+- Code that inspects a failed assertion reads `ExpectedText` and `ActualText` of
+  `AssertFailedException`, not the wording of `Message`. Both are null where an assertion has
+  no such value, as with `Assert.Fail`, and on the exception around several failures of a scope.
 
 ## Graph comparison and NativeAOT
 
