@@ -37,7 +37,8 @@ Stryker.NET had put a bug into a small limit class, and noticed 6 of them.
    and [the inspector](scripts/inspect_mstest.py) when its API evidence is unclear.
 2. Read the matching workflow or topic reference below and only what the task
    needs. A command-only answer does not authorize execution; a review does not
-   authorize edits, mutation trials or a suite-wide audit.
+   authorize edits or a suite-wide audit. A mutation run in a copy leaves the checkout
+   as it is, so a review of a few tests can use one.
 3. For changes, verify the observable outcome through the normal repository
    entrypoint. Preserve required failures, cleanup and data-row identity.
    Report static findings, executed results and unresolved limits separately.
@@ -63,10 +64,12 @@ come back), put the bug the test is for into the code once and see that test tur
 red. If it stays green, it proves nothing about that bug: change the test.
 
 Do this in a worktree or copy outside the checkout, because other sessions build from
-the checkout, and remove it afterwards with its build output. The code as it is
-passes there first. Then read which test failed: with `dotnet test` on MTP 2.5.3 a red
-run can also be exit 1, the changed code doesn't compile, or exit 8, the filter
-matched no test (run 2026-12-23).
+the checkout, and remove it afterwards with its build output. On macOS enter a copy under
+`/tmp` or from `mktemp -d` with `cd "$(pwd -P)"`: both are links, and built from there every
+test is red with `Could not load file or assembly`, exit 2, for code that is right (SDK
+11.0.101). The code as it is passes there first. Then read which test failed: with
+`dotnet test` on MTP 2.5.3 a red run can also be exit 1, the changed code doesn't compile,
+or exit 8, the filter matched no test (run 2026-12-23).
 
 For a whole class, Stryker.NET does this with every small change it knows, and lists the
 ones no test noticed. Run it in the copy too, because the changed assembly lies in the test
@@ -76,11 +79,13 @@ project's `bin` while it runs:
 dnx --yes dotnet-stryker --solution Shop.slnx --test-runner mtp --mutate '**/MonthlyLimit.cs' -r cleartexttree
 ```
 
-Each `[Survived]` or `[NoCoverage]` entry is a bug the tests let through: add the case that
-catches it, or say why nobody could notice the difference. That list is the result; the
-score is no goal. Without `--test-runner mtp`, Stryker 5.2.0 looks for VSTest and finds no
-test host in an MSTest.Sdk project; it calls its MTP runner a preview (run 2026-12-23 with
-MSTest 4.5.3). On a large project `--since:main` keeps it to what changed.
+Each `[Survived]` or `[NoCoverage]` entry is a bug the tests let through. Mutation testing has
+no end of its own, so give it one: the class the task is about, and for each entry the question
+whom this bug would hurt. If somebody, add the case that catches it; if nobody, say so and
+leave it. The score is no goal.
+
+Without `--test-runner mtp`, Stryker 5.2.0 looks for VSTest and finds no test host in an
+MSTest.Sdk project; it calls its MTP runner a preview (run 2026-12-23 with MSTest 4.5.3).
 
 ## Evidence and API boundaries
 

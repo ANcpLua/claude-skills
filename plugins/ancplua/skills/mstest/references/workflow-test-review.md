@@ -15,7 +15,7 @@ controlling version-specific claims.
 | Is this test misleading, fragile or difficult to maintain? | Read executed assertions, helpers, fixture and relevant production behavior; report concrete effects. |
 | Which formal test smell applies? | Only when requested: the code that justifies the category. Native data rows, a declared integration fixture and one assertion without a message are not smells. |
 | Does this assertion distinguish correct output from a plausible wrong result? | Compare the oracle with the public contract and name an accepted wrong value. |
-| Would these tests miss a behavior change? | Map observable outcomes to reaching tests; separate source-proven gaps from unexecuted hypotheses. |
+| Would these tests miss a behavior change? | Stryker.NET over the class they cover ([command](../SKILL.md#a-test-that-counts-has-been-red)). Where it can't run, map observable outcomes to reaching tests and separate source-proven gaps from unexecuted hypotheses. |
 | Do these tests verify this fix or feature? | Bind focused passing and failing evidence to revisions or reproducible patches. |
 
 ## Oracle and assertion checks
@@ -63,5 +63,5 @@ Report confirmed findings by impact, with file/line evidence, the accepted wrong
 behavior or likely race, and a native replacement. Keep static findings,
 unverified fault hypotheses, detected faults, and corrected passes distinct;
 coverage percentages alone establish none of them. Clean code can receive a
-clean report. This workflow stays read-only unless edits or probes are
-requested.
+clean report. The reviewed checkout stays as it is unless edits are requested;
+a fault probe or a Stryker.NET run belongs in a copy.
