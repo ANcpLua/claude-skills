@@ -442,11 +442,30 @@ class Memory(unittest.TestCase):
 
     def test_recall_tells_the_session_in_chapters(self):
         with tempfile.TemporaryDirectory() as tmp:
-            said = px.recall(self.log(tmp))
-        for line in ("2 messages of the user", "compacted at L8", "L2 user: Please never push to main. Fix the date bug.", "   test: L5 pytest → 1 failed, 4 passed  [FAILED]", "   agent, L7: One test fails: test_date.",
-                     "--- compacted here (L8) ---", "L9 user: go on", "   test: L12 pytest → 5 passed", "   commit: L14 [fix 0001111] Fix dates", "   changed: /w/app.py", "   agent, L16: Fixed and committed."):
-            self.assertIn(line, said)
-        self.assertNotIn("/model", said)
+            log = self.log(tmp)
+            said, worked_out = px.recall(log), px.recall(log, runs=True)
+        both = ("2 messages of the user", "compacted at L8", "L2 user: Please never push to main. Fix the date bug.", "   agent, L7: One test fails: test_date.", "--- compacted here (L8) ---", "L9 user: go on", "   agent, L16: Fixed and committed.")
+        for text, lines in ((said, (*both, "   edited: /w/app.py", "   tests printed: L5 pytest: 1 failed, 4 passed", "   git: L14 [fix 0001111] Fix dates")),
+                            (worked_out, (*both, "   test: L5 pytest → 1 failed, 4 passed  [FAILED]", "   test: L12 pytest → 5 passed", "   commit: L14 [fix 0001111] Fix dates", "   changed: /w/app.py"))):
+            for line in lines:
+                self.assertIn(line, text)
+            self.assertNotIn("/model", text)
+
+    def test_recall_keeps_what_a_summary_loses(self):
+        """What the agent decided and why, what a plan and an answer meant, the first words also when they came in passing; not what will be over in a minute."""
+        call = lambda i, tool, data: ("raw", {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": i, "name": tool, "input": data}]}})
+        result = lambda i, text: ("raw", {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": i, "content": text}]}})
+        ask = {"questions": [{"question": "Who rates the findings?", "header": "Rating", "options": [{"label": "By hand", "description": "You mark each of the 5 findings yourself."}, {"label": "Skip", "description": "Nobody does."}]}]}
+        steps = [("raw", {"type": "attachment", "attachment": {"type": "queued_command", "prompt": "Pause for a moment.", "origin": {"kind": "human"}}}), ("a", "Paused."), ("u", "Go on with the timer."),
+                 ("a", "I looked at the two ways. It's written as a rule, not a new skill. It has the same cause, so a new one would likely be closed as a duplicate. CI is still running and I'll report when it finishes."), ("$", "ls", "a"),
+                 ("a", "Ich lasse die Automation weg. Sie bräuchte Schreibzugriff und müsste auf den Login warten."), call("q1", "AskUserQuestion", ask), result("q1", 'User has answered your questions: "Who rates the findings?"="By hand". You can now continue with the user\'s answers in mind.'),
+                 call("p1", "ExitPlanMode", {"plan": "# Move the timer into its own file"}), result("p1", "User has approved your plan. You can now start coding."), ("a", "Done.")]
+        with tempfile.TemporaryDirectory() as tmp:
+            said = px.recall(write(Path(tmp) / "s.jsonl", steps))
+        for part in ("Pause for a moment.", "not a new skill", "would likely be closed as a duplicate", "Ich lasse die Automation weg", "bräuchte Schreibzugriff", "You mark each of the 5 findings yourself", "Move the timer into its own file"):
+            self.assertIn(part, said)
+        for part in ("CI is still running", "Nobody does"):
+            self.assertNotIn(part, said)
 
     def test_recall_keeps_to_its_size_and_shortens_the_oldest_first(self):
         steps = [x for n in range(60) for x in (("u", f"Message {n}: " + "word " * 80), ("$", "pytest", f"{n + 1} passed"), ("a", "Done. " + "text " * 80))]
@@ -456,6 +475,7 @@ class Memory(unittest.TestCase):
                 said = px.recall(log, size=size)
                 self.assertLess(len(said), size + 300)
                 self.assertIn("60 passed", said)
+                self.assertIn("Message 59:", said)
             self.assertIn("earlier chapters left out", px.recall(log, size=3000))
             lengths = [len(x) for x in px.recall(log, size=12000).splitlines() if " user: " in x]
             self.assertLess(lengths[0], lengths[-1])

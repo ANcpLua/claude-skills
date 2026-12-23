@@ -23,10 +23,11 @@ a trial on five compacted sessions (2026-12-23) the summary alone answered 7 of 
 it had dropped; with this script it was 40, for about two thirds of what reading the raw log cost.
 
 ```sh
-python3 -B SKILL_FOLDER/px.py recall               # this session in chapters: each message of Alexander's, what was run, committed and changed until the next one, what Claude decided or left open on the way, and its last words
-python3 -B SKILL_FOLDER/px.py recall --to 900      # the older part in more detail; also --from, and --size 28000, which is about what one call can show
-python3 -B SKILL_FOLDER/px.py find NU1605 restore  # every place where these texts stand together: first in Alexander's words, then in Claude's, then in commands and output
-python3 -B SKILL_FOLDER/px.py show SESSION_ID 812  # one line of the log, whole
+python3 -B SKILL_FOLDER/px.py recall                   # this session in chapters: each message of Alexander's, files edited and commits until the next one, what Claude decided or left open on the way, and its last words
+python3 -B SKILL_FOLDER/px.py recall --to 900          # the older part in more detail; also --from, and --size 28000, which is about what one call can show
+python3 -B SKILL_FOLDER/px.py recall --from 900 --runs # also how every test, build and push ended; slow in a big log
+python3 -B SKILL_FOLDER/px.py find NU1605 restore      # the places where these texts stand together: first in Alexander's words, then in Claude's, then in commands and output
+python3 -B SKILL_FOLDER/px.py show SESSION_ID 812 845  # these lines of the log, whole
 ```
 
 - Type the command as it stands here, with the whole path and without `cd` or a variable in front of it, so that a
@@ -51,7 +52,7 @@ python3 -B SKILL_FOLDER/px.py facts agent-ID            # the last report of a s
 python3 -B SKILL_FOLDER/px.py facts SESSION_ID          # the last report of a session; a path to a log works too
 python3 -B SKILL_FOLDER/px.py facts SESSION_ID --line N # the report at or before line N
 python3 -B SKILL_FOLDER/px.py facts --draft FILE        # Claude's own report, before it is sent
-python3 -B SKILL_FOLDER/px.py show LOG LINE             # one line of the log, whole: a command with its output, an edit as text before and after
+python3 -B SKILL_FOLDER/px.py show LOG LINE LINE        # lines of the log, whole: a command with its output, an edit as text before and after
 python3 -B SKILL_FOLDER/px.py logs TEXT                 # find a log by its project folder or id
 ```
 
