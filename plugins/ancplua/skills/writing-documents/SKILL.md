@@ -44,10 +44,11 @@ is unclear, show them the title and the section headings before drafting.
 - Name the owner or source of each decision, so the reader knows whom to ask.
 
 Then have a fresh agent that hasn't seen this conversation answer two or three of the reader's questions from
-the draft, and fix what it misreads or has to guess. Where you can't start one, as in a web chat, mail the draft and
-the questions to a Mac session or have Alexander paste them into a new chat; answering them yourself is no test, so
-otherwise say that it wasn't done. That reader tests whether the text is clear, not whether it is true: a change to
-facts or commands also passes `crew docs-review` on the Mac before it is merged. Commit the file the way the repository's instructions say,
-and update or remove any older document it replaces, so readers don't find two versions. In Claude Code: if claude.ai has a page
-titled `<repository folder> documents` that shows the document, publish it again as "Showing a document in the
-browser" in the template README describes, because the page is a copy.
+the draft, and fix what it misreads or has to guess. Where you can't start one, as in a web chat, mail the draft
+and the questions to a Mac session or have Alexander paste them into a new chat; answering them yourself is no
+test, so otherwise say that it wasn't done. That reader tests whether the text is clear, not whether it is true:
+a change to facts or commands also passes `crew docs-review` on the Mac before it is merged. Commit the file the
+way the repository's instructions say, and update or remove any older document it replaces, so readers don't
+find two versions. In Claude Code: if claude.ai has a page titled `<repository folder> documents` that shows the
+document, publish it again as "Showing a document in the browser" in the template README describes, because the
+page is a copy.
