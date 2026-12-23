@@ -52,7 +52,7 @@ exact instance is itself promised, such as preserving a failure object through
 | Ordered element equality | `AreSequenceEqual(expected, actual)` |
 | Unordered equality including duplicate frequencies | `AreSequenceEqual(expected, actual, SequenceOrder.InAnyOrder)` |
 | A sequence that has to differ | `AreNotSequenceEqual(notExpected, actual)`, with `SequenceOrder.InAnyOrder` when a new order alone is no difference |
-| Element membership / subset | `Contains` / `DoesNotContain` / `ContainsAll`, only for membership/subset contracts. Both `…All` forms count duplicates: `[1]` does not contain all of `[1, 1]`. `DoesNotContainAll` passes as soon as one of the items is missing; for "none of them" call `DoesNotContain` for each |
+| Element membership / subset | `Contains` / `DoesNotContain` / `ContainsAll`, only for membership/subset contracts. Both `…All` forms count duplicates: `[1]` does not contain all of `[1, 1]`. `DoesNotContainAll(notExpected, collection)` passes as soon as one of the items is missing or too few; for "none of them" call `DoesNotContain` for each |
 | Unique elements / all non-null / all of a type | `AreAllDistinct` / `AreAllNotNull` / `AreAllOfType<T>` |
 | String prefix / suffix / substring / regex | `StartsWith` / `EndsWith` / `Contains` / `MatchesRegex`, with intended comparison options |
 | Numeric bound, range, sign | Exclusive bounds `IsGreaterThan` / `IsLessThan`; inclusive bounds `IsGreaterThanOrEqualTo` / `IsLessThanOrEqualTo`; `IsInRange`; `IsPositive` / `IsNegative`. Expected bounds first |
@@ -152,7 +152,7 @@ var matching = Assert.ContainsSingle(item => item.IsPending, collection);
 - `using (Assert.Scope())` collects the failures inside the block and throws at its end: a
   single failure as it is, several as one `AssertFailedException` around an
   `AggregateException` that holds each of them. It is experimental in 4.5.1 to 4.5.3; acknowledge `MSTESTEXP` where it is used, with
-  `#pragma warning disable MSTESTEXP`, rather than for the whole project.
+  a `#pragma warning disable` and `restore` around it, rather than for the whole project.
 - Code that inspects a failed assertion reads `ExpectedText` and `ActualText` of
   `AssertFailedException`, not the wording of `Message`. Both are null where an assertion has
   no such value, as with `Assert.Fail`, and on the exception around several failures of a scope.
