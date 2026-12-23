@@ -37,7 +37,7 @@ that an owner's command refills may be cleared once the inventory was shown.
 | Step | Changes anything? |
 | --- | --- |
 | 1. Inventory | no |
-| 2. Start the fleet | writes the run folder, opens chats |
+| 2. Start the fleet | writes the run folder, fetches in every checkout under `~/RiderProjects`, opens chats |
 | 3. Clear the caches | yes, once the inventory was shown |
 | 4. Judge the reports | no |
 | 5. Trash, build, finish | yes, transcripts only on "löschen" |
@@ -58,8 +58,8 @@ Show Alexander the transcripts grouped by project with their size; they pick whi
 
 The chats take the longest, and everything below runs while they work.
 
-1. `python3 -B fleet.py prepare RUN --report-to @ADDRESS --session ID ...` writes into
-   `~/.local/state/tgc/RUN/NAME/` one prompt per transcript and a readable rendering of it (`transcript.md`, one
+1. `python3 -B fleet.py prepare RUN --report-to @ADDRESS --session ID [--session ID ...]` (one `--session` per
+   transcript) writes into `~/.local/state/tgc/RUN/NAME/` one prompt per transcript and a readable rendering of it (`transcript.md`, one
    file per subagent under `subagents/`), and prints each chat's `starts in <workspace>` (exact match against
    `trustedWorkspaces`). `@ADDRESS` is the agent-mail address the session-start hook gave you; each chat's report
    comes back to it.
@@ -74,11 +74,11 @@ Details, watch commands and dated fleet measurements live in [references/fleet.m
 ### 3. Clear the caches
 
 Do it while the chats run, by [references/caches.md](references/caches.md) (owner commands, what stays, NuGet only
-when named, Rider closed, free space before and after), then the build output with the `clean-build-artifacts` helper.
+when named, idle scratch folders, Rider closed, free space before and after), then the build output with the `clean-build-artifacts` helper.
 
 ### 4. Judge each report as it arrives
 
-Don't wait for all, and don't answer the chats. Each chat writes its whole report to
+Don't wait for all, and don't answer a report; step 5 tells each chat what goes ahead. Each chat writes its whole report to
 `~/.local/state/tgc/RUN/NAME/work/report.md` and mails a short notice: `tgc NAME: N findings` (or `nothing found`),
 one line per finding and the file's path. That keeps reports out of agent-mail's `LIMIT` in `mail.py` and the
 orchestrator's mail hook; what each chat looks for and the dated report-size measurement are in
@@ -106,7 +106,8 @@ counts.
 ### 5. On Alexander's word
 
 **Delete.** "löschen" for a transcript is `python3 -B fleet.py trash RUN NAME ... --yes` (without names, all of the
-run). It takes the session's `file-history` (the `/rewind` backups) and `session-env` folders along.
+run). It takes the session's own folder (`subagents/`, `tool-results/`), its `file-history` (the
+`/rewind` backups) and its `session-env` along.
 
 **Build.** A finding they call useful gets built in its owner once all reports are in, by Claude rather than by the
 chat that found it: one Claude Opus subagent per finding, briefed with the chat's `report.md` and its `work/` folder,
@@ -129,5 +130,6 @@ and moves the run folder to the Trash.
 
 - When a process stays, it names it, exits 1 and keeps the conversations and the run folder. End what it names (a tmux
   server a chat started leaves the chat's other processes in doubt), then run `finish` again.
-- Check the `<N> agy conversations deleted` line it prints (or `agy conversations list`) to confirm none of the run's
-  chats remain; how `finish` matches and cleans them is in [references/fleet.md](references/fleet.md).
+- Check the `<N> agy conversations deleted` line to confirm none of the run's chats remain. It is missing when no
+  conversation matched; then look at `agy conversations list`. How `finish` matches and cleans them, and
+  which shared processes stay, is in [references/fleet.md](references/fleet.md).
