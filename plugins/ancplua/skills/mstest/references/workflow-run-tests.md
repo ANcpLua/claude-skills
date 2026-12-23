@@ -65,6 +65,34 @@ zero-test failures. Report the actual command, executed/passed/failed/skipped
 counts and requested artifact paths. Leave test corrections and published AOT
 verification to their focused skills.
 
+## A test that hangs
+
+Set `<EnableMicrosoftTestingExtensionsHangDump>true</EnableMicrosoftTestingExtensionsHangDump>` in the test project
+and run it with a limit above its slowest honest test. The run then names the tests that were still running, writes a
+dump and ends with exit code 137. Read the dump on the operating system that wrote it:
+
+```sh
+dotnet test --project Tests.csproj --hangdump --hangdump-timeout 2m --hangdump-type Heap --results-directory out
+dotnet tool exec dotnet-dump -y -- analyze out/<name>_hang.dmp -c threadpool -c parallelstacks -c exit
+```
+
+| `threadpool` and the stacks show | Cause | Fix |
+| --- | --- | --- |
+| One thread under `Task.InternalWaitCore`, idle workers | `.Result` or `.Wait()` where a `SynchronizationContext` has to run the continuation, or on a task nobody completes | `await` |
+| Many workers under `Task.InternalWaitCore`, `Workers Idle: 0`, no CPU | Thread pool starvation: each worker waits for work that needs a worker | `await` in the queued work; more threads or a longer timeout only hide it |
+| Threads in `Monitor.Enter` | A lock cycle; `syncblk` names the owners | One order for the locks |
+
+`dumpasync` lists what each pending async method waits for. On .NET 11 it warns that it misses methods compiled with
+runtime async, so an empty list there proves nothing. For memory that grows over a run, `dumpheap -stat` shows the
+types (the largest last) and `gcroot <address>` who holds one; `Byte[]` and `String` are the content, so ask for the
+type of yours with a similar count, and compare two dumps before calling it a leak. A count equal to that of
+`EventHandler` or `TimerQueueTimer` points at a subscription or timer nobody ended. A dump holds the process's memory,
+secrets included: keep it out of artifacts and delete it afterwards.
+
+Run on macOS arm64 with MSTest 4.5.3 and .NET 11 on 2026-12-23, except the lock cycle; the method follows
+[meziantou.net's series on dumps](https://www.meziantou.net/diagnosing-thread-pool-starvation-from-a-dotnet-dump-with-an-ai-agent.htm)
+(2026-11-18 to 2026-11-21).
+
 Sources: [native MTP CLI](https://learn.microsoft.com/en-us/dotnet/core/tools/dotnet-test-mtp)
 and [MSTest filters](https://learn.microsoft.com/en-us/dotnet/core/testing/selective-unit-tests?pivots=mstest),
 plus the selected application's version-specific help.

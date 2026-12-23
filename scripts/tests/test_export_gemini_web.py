@@ -22,7 +22,7 @@ class ExportGeminiWebTests(unittest.TestCase):
         expected_counts = {
             "csharp-15": (1, 2),
             "mstest-assertions": (5, 9),
-            "mstest": (19, 31),
+            "mstest": (20, 32),
             "csharp-union-types": (7, 56),
         }
         with tempfile.TemporaryDirectory() as tmp:
