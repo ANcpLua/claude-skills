@@ -45,7 +45,7 @@ identity rather than reflecting assembly configuration.
 dotnet publish Tests.csproj -c Release -r osx-arm64 -p:PublishAot=true -p:EmitCompilerGeneratedFiles=true -o out
 grep -E 'AOTSG|IL[23][0-9]{3}|MSTEST00(02|69|72|88)' publish.log   # publish output, saved before
 out/Tests --list-tests                                # names; `--list-tests json` adds the uid for --filter-uid
-out/Tests --minimum-expected-tests 14                 # 9: fewer ran; 8: none matched the filter
+out/Tests --minimum-expected-tests 14                 # 9: fewer than 14 ran, also when none did; 8 comes only without this option
 rg --no-ignore -n ' Name = "|AreAttributesComplete|DynamicDataSources =' obj/Release/net11.0/osx-arm64/generated -g '*Registry.g.cs'
 ```
 

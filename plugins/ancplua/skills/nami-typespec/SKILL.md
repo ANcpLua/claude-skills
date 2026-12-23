@@ -21,7 +21,8 @@ Words used below:
   and error, and the targets of `@@wireRoot`.
 - **projection**: a generated C# mapper from one model to another, declared by an augment, for
   example from an ingestion record to a storage row.
-- **read model**: the model a tool returns, under `contracts/otel/`.
+- **read model**: the model a tool returns: a span and its resource under `contracts/otel/`, everything else in
+  `contracts/models/tools.tsp` and `contracts/models/sessions.tsp`.
 
 ## Where a change goes
 
@@ -35,8 +36,10 @@ Words used below:
   [references/nami-contract.md](references/nami-contract.md); two of the ways to get it wrong
   compile cleanly.
 - **A storage column**: `@duckDbColumn(#{ order: N, ... })` with the next free `order`. Any change
-  to the sequence, names or types of a table's columns changes the storage schema hash, and nami
-  refuses a database that holds rows under another hash.
+  to the generated table definition (columns, their order, types, `NOT NULL` and defaults, keys, an
+  index, a sequence) changes the storage schema hash, and nami refuses a database that holds rows
+  under another hash. Tables marked `derived` or `hosted` have rules of their own (the reference
+  above, "What a change touches").
 - **An identity or a wire-name exception**: registered in
   `contracts/emitters/nami-lint/src/policy.ts`, not suppressed.
 - **An emitter, a decorator, a lint rule or a script that calls the compiler**: read
@@ -56,8 +59,9 @@ Run from `contracts/`; bun runs everything and Node is not needed. A fresh check
    files; it is the review of what the change means for C# and TypeScript.
 4. After touching a `tsconfig.json` or an import between the TypeScript projects, delete `dist/`
    and `*.tsbuildinfo` under `contracts/` and compile again, because CI starts without them.
-5. From the repository root, `mise run contracts:verify`, then the gate CI runs,
-   `./eng/build.sh Check --Configuration Release`.
+5. From the repository root, `mise run contracts:verify` and the tests the change can affect. Then
+   open the pull request: GitHub runs the whole gate in parallel jobs and merges it when it is green
+   (nami's `docs/testing.md`, "Landing a change").
 
 When a step fails, "Which stage failed" in
 [references/nami-contract.md](references/nami-contract.md) maps the message to its stage. An
@@ -79,6 +83,9 @@ the sentence after it says why.
 
 ## What to trust, and how far
 
+- **Without a shell** (Gemini Web, whose copy also has no `scripts/`): the statements and the results beside the
+  probes stand for the TypeSpec version named below. Call any `.tsp` you write uncompiled, and give the person the
+  commands of the loop above to run.
 - **TypeSpec.** The language gains and changes syntax in minor releases, and what a model remembers
   of it is older than the release nami pins. Statements here about the language, the compiler and
   the stock emitters therefore sit beside a probe: a code block that `scripts/verify.py` compiles.

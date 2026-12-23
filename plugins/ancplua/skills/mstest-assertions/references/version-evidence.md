@@ -8,9 +8,9 @@ identical source for the three `lib/net9.0` assemblies (compared 2026-12-22).
 
 | API or behavior | Direct source comparison |
 | --- | --- |
-| AreEqual, HasCount, IsEmpty, IsNotEmpty, expression That | Already present in checked 4.2.3; this is not a claim about their first-ever release |
-| AreSequenceEqual, SequenceOrder, ContainsSingle, deep AreEquivalent | Present in 4.3.0; absent from the checked 4.2.3 assertion surface |
-| AreNotEquivalent and extra Span/Memory graph/sequence overloads | Present in 4.4.0, not in the checked 4.3.0 surface |
+| AreEqual, HasCount, IsEmpty, IsNotEmpty, ContainsSingle, expression That | Already present in checked 4.2.3; this is not a claim about their first-ever release |
+| AreSequenceEqual, SequenceOrder, deep AreEquivalent, AreNotEquivalent | Present in 4.3.0; absent from the checked 4.2.3 assertion surface |
+| Span/Memory overloads of the graph and sequence assertions | Present in 4.4.0, not in the checked 4.3.0 surface |
 | RUC/RDC on every AreEquivalent/AreNotEquivalent overload | Present in 4.5.1; absent in checked 4.4.1 sources |
 | RDC on expression That | Present in checked 4.3.0, 4.4.1 and 4.5.1; absent in checked 4.2.3 source |
 

@@ -56,8 +56,8 @@ the `.tsp` or the emitter.
 | `contracts/main.tsp` | imports everything; the compile entry point |
 | `contracts/emit-config.tsp` | every build-only augment: C# namespaces and output files, tools, wire roots, projections. Wire definitions stay free of them. |
 | `contracts/common/` | shared scalars (identifiers, time, counts), `AttributeValue`, tool envelope and error |
-| `contracts/otel/` | the read models: spans, traces, logs, resource |
-| `contracts/models/` | tools and their `Projected*` results, the private engine protocol, metrics, ingestion records, storage rows, configuration |
+| `contracts/otel/` | the span with its resource and enums, which `traces_get` returns |
+| `contracts/models/` | tools and what they return (`tools.tsp`, `sessions.tsp`), the private engine protocol, metrics, ingestion records, storage rows, configuration |
 | `contracts/api/routes.tsp` | the HTTP surface, which is one health route |
 | `contracts/emitters/csharp/`, `contracts/emitters/ts-types/` | the two in-repo emitters; decorators and their option models are declared in each `lib/main.tsp` |
 | `contracts/emitters/nami-lint/` | the lint library; names and exceptions in `contracts/emitters/nami-lint/src/policy.ts` |
@@ -80,7 +80,7 @@ repository-wide lock; a second caller gets `VERIFICATION BUSY` and exit 2.
 | `bun run test:lint` in `contracts/` | the lint rules' tests |
 | `bun run lint:suppressions` in `contracts/` | lists every suppression with its state; `bun scripts/check-suppressions.mjs --fix` deletes the unused ones |
 | read `contracts/json-schema/<tool>.input.json` or `<tool>.result.json` | what the contract computed for a property: wire name, type, bounds and whether it is required |
-| `./eng/build.sh Check --Configuration Release` | the repository gate that CI runs: contracts, the .NET build, warnings, the native publish and the tests |
+| `./eng/build.sh Check --Configuration Release` | the whole gate on this machine: contracts, the .NET build, warnings, the native publish and the tests. GitHub runs the same steps in parallel jobs for a pull request, so it is needed here only for what macOS alone shows |
 
 `bun run format` puts every `.tsp` under `contracts/` into the layout `tsp format` gives it. Run it
 before `bun run lint`: lint and compile fail on a file the formatter would change.
@@ -129,9 +129,9 @@ Read the diff of the generated files after `bun run compile`; these are the effe
 | You change | Also moves |
 | --- | --- |
 | a wire type reachable from a `@@tool` or `@@wireRoot` | the published schemas, the OpenAPI document, the contract revision and the generated TypeScript for the MCP server; for a tool's schema also the fixture named above |
-| the columns of a storage table: one added, removed, retyped, renamed or moved in the sequence | the generated insert code and the storage schema hash. A database that holds rows under another hash is refused at start (`NamiSchemaMismatchException`, "Use a new database"); nami has no migration. Closing a gap in the `order` numbers without changing the sequence changes no generated C#; the code fix `nami-renumber-column-orders` does exactly that. |
-| `EngineCommand` or `contracts/models/engine.tsp` | hand-written switches in `src/nami/Hosting/EngineProtocol.cs` and `src/nami.mcp/src/engine.ts`, and the Lean proofs under `eng/proofs/`, which cite `engine.tsp` by text and line |
-| a tool's input or result model | `src/nami/Tools/ToolDispatcher.cs`, `src/nami/Tools/ReadTools.cs`, the MCP server, and the tool description, which is the input model's doc text |
+| the definition of a storage table: a column added, removed, retyped, renamed or moved in the sequence, a key, a default, an index | the generated insert code and the storage schema hash. A database that holds rows under another hash is refused at start (`NamiSchemaMismatchException`, "Use a new database"); nami has no migration. Closing a gap in the `order` numbers without changing the sequence changes no generated C#; the code fix `nami-renumber-column-orders` does exactly that. A `derived` table (`metric_points`, `metric_exemplars`) has a hash of its own and is dropped and built again instead; a `hosted` table is in neither hash and is refused on any difference, also when it is empty (read in the code on 2026-12-23). |
+| `EngineCommand` or `contracts/models/engine.tsp` | the hand-written switches in `src/nami/Hosting/EngineProtocol.cs` (project commands in `HostedTurn.cs` beside it) and the Lean proofs under `eng/proofs/`, which cite `engine.tsp` by name or text. The proofs also hash members of files they model, `src/nami.mcp/src/engine.ts` among them: after an edit there the `proofs` job fails until `eng/proofs/anchor/cited.json` is brought along |
+| a tool's input or result model | `src/nami/Tools/ToolDispatcher.cs`, `src/nami/Tools/ReadTools.cs`, the MCP server, and the tool description, which is the input model's doc text with one fixed sentence that `src/nami.mcp/src/server.ts` adds to each (so leave it out of the doc text). `ToolDescriptionTests` says what a description may not hold, such as another tool's name |
 | a parameter name of an `auto dec` | the key the emitter reads the stored record by (see [compiler-and-emitters.md](compiler-and-emitters.md)) |
 | a new decorator that makes a declaration an emitter root | `ROOT_DECORATORS` in `contracts/emitters/nami-lint/src/policy.ts`, or `unreachable-declaration` fires |
 | `Version.props` | `manifest.ts` carries the product version, so `contracts:verify` reports generation required |
@@ -231,8 +231,8 @@ model Odd { `content-type`: string; bare: int64; mixed: string | float64 | Other
   normalized schemas of every wire root, which are the `@@wireRoot` targets and each tool's input,
   result and error. Documentation, examples, titles and key order do not move it; names, defaults,
   bounds, patterns and required lists do.
-- **Storage schema hash**: computed from the generated table definitions, so from the sequence,
-  names and types of the columns, not from the `order` numbers themselves. See
+- **Storage schema hash**: computed from the generated table definitions with their indexes and
+  sequences, so from everything they say about a column, and not from the `order` numbers themselves. See
   [What a change touches](#what-a-change-touches).
 
 A `@pattern` on a wire scalar runs in JavaScript and in .NET, and some validators accept only

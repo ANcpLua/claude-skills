@@ -15,6 +15,10 @@ The checked [native stack](references/native-stack.md) is MSTest.Sdk/MSTest
 consumer's pins and runner unless a migration is requested. A conceptual
 question needs no project creation or restore; a review stays read-only.
 
+Without a shell or without `scripts/` and `assets/` (Gemini Web gets neither), nothing here can be inspected or run.
+Answer from the dated statements in these pages or from testfx's `PublicAPI.*.txt` at the release tag, say what is
+unchecked, and give the person the command that would settle it.
+
 ## Select the requested workflow
 
 1. Identify the requested outcome and its boundary. Read the consumer's project

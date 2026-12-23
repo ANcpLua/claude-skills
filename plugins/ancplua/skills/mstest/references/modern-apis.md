@@ -37,7 +37,7 @@ public sealed class PaymentGatewayTests(TestContext context)
 }
 ```
 
-`Assert.Scope()` collects every failure inside the block and reports them together at the end.
+`Assert.Scope()` collects the failures inside the block and reports them together at the end. `Assert.Fail` is the exception: it ends the block, and its message is lost when another failure was collected before it (run on 4.5.3, 2026-12-23).
 
 ## Services from a host (`MSTest.Extensions.Hosting`, prerelease, experimental)
 

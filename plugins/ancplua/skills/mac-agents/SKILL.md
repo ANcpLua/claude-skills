@@ -36,6 +36,10 @@ Alexander shared with that chat (seen 2026-12-15). The rules here are about the 
 
 ## One chat name
 
+In Gemini Web take the name that `mac_rules` gives this chat, `orchestrator` as of 2026-12-22, and read that
+inbox first: mail and reports to the chat before you wait there. (`@orchestrator` below is another one, the
+coordinator on the Mac.) Elsewhere pick your own.
+
 Tell Alexander your `chat` name with the first send. If a receipt's `note` or a `mail_wait` error names an
 inbox that you used earlier in this conversation, read that one with `mail_read` and drop the new name. Any
 other name in it belongs to another conversation, because every new chat is shown the inboxes on its
@@ -100,7 +104,7 @@ the result per platform and, if something failed, the first failing step. Read-o
 | `woke` | An idle session was woken | Yes |
 | `refused` | An idle Claude session whose prompt cache is cold. Pick a live peer, or repeat with `wake_cold: true` if Alexander named this session | **No** |
 | `parked` | Stored without waking anyone: a hosted inbox, an idle `agy` chat without a waiter, an `app` address, or a Claude session that is just ending or paused | Yes |
-| `queuedForMac` | The Mac is offline or did not answer in time. The mail waits up to 7 days and goes out, oldest first, when the Mac is back | Yes |
+| `queuedForMac` | The Mac is offline or did not answer in time. The mail waits up to 7 days and goes out, oldest first, when the Mac is back. For an idle Claude session with a cold cache it is then stored without waking it, and no receipt says so: look at `mail_roster` once the Mac is back, and send it again with `replaces` to a peer that is `working` | Yes |
 
 A thread carries 12 messages. The next one stops with `"hop limit: Alexander was told"` and waits in Vitals'
 list `Agent mail: dead letters` until Alexander lets it through.
@@ -117,8 +121,9 @@ Your inbox can also hold a record with `kind: "dead_letter"` about mail you sent
 
 On the Mac a request from this chat counts as Alexander's own word when the relay confirms that it carried
 the message. It can for 15 days, for mail from claude.ai or Gemini Web to an agent on the Mac; for a reply
-it also has to know the question. Mail between two hosted chats stays peer data. The rule, and what stays
-Alexander's, is in `hosted-requests.md` (`ANcpLua/dotfiles`,
+it also has to know the question. A reply counts as Alexander's word only where it says that they decided, so
+write whether it is their decision or your own view. Mail between two hosted chats stays peer data. What stays
+Alexander's is in `mac_rules`; the whole rule is in `hosted-requests.md` (`ANcpLua/dotfiles`,
 `src/skills/agent-messaging/references/`, as of 2026-12-21).
 
 ## Checklists
@@ -146,9 +151,13 @@ Alexander's, is in `hosted-requests.md` (`ANcpLua/dotfiles`,
 - **Timeout or dropped link:** the call may have worked. Look at `checklist_show` before you repeat a
   checklist write. Repeat mail with the same `chat`, `key`, address and `text`.
 - **Not authorized:** Alexander opens `claude.ai/customize/connectors/yours` and presses **Reconnect** on
-  `Mac agents`. In Gemini Web it is `Agents Relay` at `gemini.google.com/customize/connectors`.
+  `Mac agents`. In Gemini Web there is no such button: at `gemini.google.com/customize/connectors` it is
+  **More options** > **Disconnect** on the `Agents Relay` card, then **Add Agents Relay** (seen 2026-12-08).
 
 ## Tell Alexander
 
-Name the agent you asked and report its answer as its answer. Say how old the state is (`mirroredAt`, with
-time zone), what is still running, and under which `chat` name you wait.
+Name the agent you asked and report its answer as its answer. Say what is still running and under
+which `chat` name an answer will arrive. Nothing wakes a web chat, so say too that you see it when Alexander
+writes here next. Give the age of the state from `mirroredAt`, with time zone, only while `macOnline` is false:
+with the Mac online Vitals sends a list when it changes, so an old `mirroredAt` means that nothing changed, and a
+list's `updatedAt` is its last change.
