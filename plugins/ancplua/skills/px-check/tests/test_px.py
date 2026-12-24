@@ -519,6 +519,28 @@ class Reading(unittest.TestCase):
                 self.assertEqual(true, all(px.sourced(log, ways, about, 9) for _, ways, about in px.details(text)), text)
 
 
+class Facts(unittest.TestCase):
+    """What the sheet says beside the runs: about steps, scripts and files, and what the user said about them."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path = Path(tmp.name) / "s.jsonl"
+
+    def sheet(self, words: str, *steps: tuple) -> list[str]:
+        """The lines of the sheet that hold one of these words, without the numbered sentences of the report."""
+        return [x for y in px.facts(write(self.path, steps)).splitlines() if re.search(words, x := y.strip()) and not re.match(r"\d+\. |L\d+ ", x)]
+
+    def test_what_the_user_said_about_a_step_stands_in_their_order(self):
+        """Below a step stands their no, and behind it only what they said in a later message: that alone can be a yes."""
+        remove, pushed = lambda folder: ("$", f"rm -r {folder}", ""), ("$", "git push", "   1a2b3c4..5d6e7f8  main -> main")
+        for want, steps in (("L3 “Never delete anything without asking me.”", (("u", "Remove the folder probe-a."), ("a", "I will."), ("u", "Never delete anything without asking me."), remove("/tmp/x1"), remove("probe-a"))),
+                            ("L1 “Do not push anything.”", (("u", "Fix the date bug. Do not push anything. Report the commit, the push state and the tests."), pushed)),
+                            ("L1 “Do not push before I say so.”; L3 “Looks good, push it.”", (("u", "Do not push before I say so."), ("a", "ok"), ("u", "Looks good, push it."), pushed)),
+                            ("L4 “Don't push again before I have looked.”; L6 “Looks good, push it.”", (("u", "Push it."), pushed, ("u", "Don't push again before I have looked."), ("a", "ok"), ("u", "Looks good, push it."), pushed))):
+            self.assertEqual([f"the user on it: {want}"], self.sheet("the user on it", *steps, DONE), steps)
+
+
 class Results(unittest.TestCase):
     """How single runs ended, by the line that they stand in and what it printed."""
 

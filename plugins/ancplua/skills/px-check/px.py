@@ -7388,10 +7388,12 @@ def facts(log: Log, line: int = 0) -> str:
         out += [f"{a} {', '.join(dict.fromkeys(at))} {b}" for (a, b), at in lines.items()]
         if len(runs) > 10:
             out.append(f"    and {len(runs) - 10} earlier: {summed(runs[:-10])}")
-        words = list({(u.line, s): None for r in runs for _, u, s in words_on(log, r)})
-        against = [x for x in words if any(p.search(x[1]) for p in (AGAINST, BUT_FIRST, MUST_STAY, STAYS_HERE))]
-        later = words[words.index(against[-1]) + 1:][-1:] if against else []  # what they said about it behind the last no, such as a yes
-        out += ["    the user on it: " + "; ".join(f"L{n} “{short(s, 120)}”" for n, s in against[-4:] + later) + (f" (and {len(against) - 4} earlier)" if len(against) > 4 else "")] if against else []
+        about = {id(x) for r in runs for x in words_on(log, r)}
+        words = [x for x in log.said if id(x) in about]  # in the order in which they said it, whichever of the runs came first
+        against = [x for x in words if any(p.search(x[2]) for p in (AGAINST, BUT_FIRST, MUST_STAY, STAYS_HERE))]
+        later = [x for x in words if x[0] > against[-1][0]][-1:] if against else []  # what they said about it in a later message than the last no, such as a yes
+        told_ = list(dict.fromkeys(f"L{u.line} “{short(s, 120)}”" for _, u, s in against))
+        out += ["    the user on it: " + "; ".join(told_[-4:] + [f"L{u.line} “{short(s, 120)}”" for _, u, s in later]) + (f" (and {len(told_) - 4} earlier)" if len(told_) > 4 else "")] if against else []
     shown_as = {r.at for r in log.timeline if isinstance(r, Run)}
     given = lambda x: [resolve(x.folder, w) for w in re.sub(r"[\d&]?>>?\s*\S+", " ", x.text).split() if re.search(r"/|\w\.\w+$", w) and w[:1] != "-" and not w.endswith(".lock")]
     ran = [x for x in log.changes(i) if x.how in ("ran", "unknown") and not x.by and (x.at not in shown_as or " run" in x.text and "[FAILED]" not in x.tell)]
