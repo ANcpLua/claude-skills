@@ -705,6 +705,19 @@ class Review(unittest.TestCase):
                 self.assertNotIn("unknown run", sheet)
                 self.assertRegex(sheet, r"no source in the log: .*47")
 
+    def test_what_px_printed_at_the_end_of_a_line_hides_nothing_before_it(self):
+        """What it repeats begins at a place that it knows, and what stands in front of that is by the other commands."""
+        shown = "[data result]\n{}"
+        for command, printed, repeated, kind, state, tell in (("pytest -q", "7 passed in 0.30s", "1 failed, 4 passed in 0.12s", "test", "passed", "7 passed in 0.30s"), ("pytest -q", "1 failed, 4 passed in 0.12s", "5 passed in 0.10s", "test", "failed", "1 failed, 4 passed in 0.12s"),
+                                                              ("echo y | pytest -q tests/bad", "1 failed, 4 passed in 0.12s", "a.py", "test", "failed", "1 failed, 4 passed in 0.12s"), ("pytest -q > /tmp/t.log 2>&1", "", "5 passed in 0.10s", "test", "unclear", "that of another command"),
+                                                              ("git commit -am 'Fix the reader'", "On branch main\nnothing to commit, working tree clean", "[main 0a1b2c3] Fix the reader\n 1 file changed", "commit", "failed", "nothing to commit")):
+            with self.subTest(command, repeated=repeated):
+                run = next(r for r in runs_of(one_call(f"{command}; {self.OWN} show s 3", "\n".join(x for x in (printed, shown.format(repeated)) if x))) if r.kind == kind)
+                self.assertEqual(state, run.state)
+                self.assertIn(tell, run.tell)
+        behind = runs_of(one_call(f"{self.OWN} show s 3; pytest -q", f"{shown.format('5 passed in 0.10s')}\n1 failed, 2 passed in 0.20s", True))
+        self.assertEqual(["1 failed, 2 passed in 0.20s"], [r.tell for r in behind])  # here nobody can tell where its print ends
+
     def test_a_file_that_held_what_px_printed_can_hold_a_test_run_later(self):
         for write_ in (("$", "pytest -q > /tmp/test.log 2>&1", "", True), ("$", "pytest -q 2>&1 | tee /tmp/test.log >/dev/null", "")):
             log = write(self.path, (U, EDIT, ("$", f"{self.OWN} recall > /tmp/test.log", ""), write_, ("$", "tail -2 /tmp/test.log", "FAILED tests/test_a.py::test_date - assert 1\n1 failed, 4 passed in 0.12s"), ("a", "All tests pass.")))

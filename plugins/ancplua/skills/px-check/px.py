@@ -4311,7 +4311,7 @@ def older(x: Leaf, found: list[Leaf]) -> bool:
     if not x.argv or x.fed or any(not t.endswith(" log") for _, t, *_ in kinds(x)) or in_place(x):
         return False
     if asks_px(x):
-        return True
+        return x.flow["1"] != "gone"
     fresh = written_before(x, found)
     name, args = base(x.argv[0]), [w for w in x.argv[1:] if w[:1] != "-"]
     args = args[1:] if name in SEARCH | {"sed", "gsed", "awk", "jq"} and not {"-e", "-f", "--regexp", "--file", "--expression"} & {a.partition("=")[0] for a in x.argv[1:]} else args  # the first is what it looks for
@@ -5440,6 +5440,10 @@ def of_command(log: Log, j: int, call: Ev) -> list[Run | Change | Look]:
     text = re.sub(r"^([.FEsx]{1,3})(?=Ran \d+ tests? in )", r"\1\n", squeezed(ADDED.sub("", ANSI.sub("", r.text))), flags=re.M) if r else ""  # a log without an end of its last line stood before it
     node = tree_of(log, j, call, text)
     found = [x for x in leaves_of(node) if x.argv or x.writes]
+    if (asked := [x for x in found if asks_px(x)]) and (before := beside_px(call, text)) != text:  # what this program printed at the end of the line is no word of the commands before it
+        text = before
+        for x in asked:
+            x.flow["1"] = "gone"
     for x in found:
         x.struck = struck_by(x, call, r)
         x.signs_off = bool(r and log.heavy_tells and r.line >= log.heavy_tells)
