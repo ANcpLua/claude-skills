@@ -261,6 +261,17 @@ class Reading(unittest.TestCase):
             for line in ("", "a", "ab.", "b a", "xaab", ". ab", "aaxb b"):
                 self.assertEqual(bool(found.search(line)), px.fits(found, line), f"{found.pattern} on “{line}”")
 
+    def test_an_echo_with_many_gaps_is_told_from_the_lines_of_a_run(self):
+        """Stars and variables side by side: a regular expression with a gap for each never got done with a row of dots and blanks."""
+        dots = "tests/test_a.py ....." + " " * 52 + "[100%]\n"
+        for echo, said in (('"****** done ******"', "****** done ******"), ('"[$a] [$b] ok"', "[1] [2] ok"), ('"[$(date +%T)] [$name] tests done"', "[12:00:01] [x] tests done"), ('"$a $b $c $d rc=$?"', "1 2 3 4 rc=0"), ("done $a now", "done now")):
+            for sum_, error, state in (("5 passed in 0.12s", False, "passed"), ("1 failed, 4 passed in 0.12s", True, "failed")):
+                with self.subTest(echo, state=state):
+                    self.assertEqual([state], [r.state for r in runs_of(one_call(f"pytest; echo {echo}", f"{dots}{sum_}\n{said.replace('rc=0', f'rc={int(error)}')}"))])
+        fields = " ".join(f"\\(.{x})" for x in ("title", "author.login", "headRefName", "baseRefName", "url", "body", "state"))
+        rows = "\n".join(f"{'the parser keeps the last row of a table ' * 4}alice fix-{n} main MERGED" for n in range(3))
+        self.assertEqual(["passed"], [r.state for r in runs_of(one_call(f"gh pr list --json title,state --jq '.[] | \"{fields}\"'; npm test", f"{rows}\n5 passing (3ms)")) if r.kind == "test"])
+
     def test_how_much_of_a_file_was_read(self):
         lines = lambda a, b: "\n".join(f"{n:>6}\tx" for n in range(a, b + 1))
         with tempfile.TemporaryDirectory() as tmp:

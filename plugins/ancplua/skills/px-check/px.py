@@ -2762,6 +2762,12 @@ def group(field: str) -> str:
     return rf"(?i:({A_WORD}|null|-|))" if field in STATES else r"([0-9a-f]*)" if field in ("headSha", "head_sha") else r"(\d*)" if field in ("databaseId", "number") else r"(.*?)"
 
 
+def in_fields(source: str) -> re.Pattern:
+    """The pattern of a line that holds several fields. A free one ends where what separates it from the next free one comes first; with all other ways a long line takes minutes."""
+    source = re.sub(r"\(\.\*\?\)(?=\(\.\*\?\))", "()", source)
+    return re.compile(re.sub(r"\(\.\*\?\)(?=((?:\\.|[^()\\])+)\(\.\*\?\))", lambda m: f"((?:(?!{m.group(1)}).)*)", source))
+
+
 def jq_lines(program_: str) -> list[tuple[re.Pattern, list[str], bool]]:
     """How the lines look that a jq program prints, for the few ways in which agents write them: (pattern, the field each group is, is it a job of a run)."""
     out, k, s = [], 0, program_
@@ -2785,19 +2791,19 @@ def jq_lines(program_: str) -> list[tuple[re.Pattern, list[str], bool]]:
                 k += 1
         k += 1
         if names:
-            out.append((re.compile("".join(bits)), names, ".jobs" in s[s.rfind('"', 0, begin) + 1: begin]))
+            out.append((in_fields("".join(bits)), names, ".jobs" in s[s.rfind('"', 0, begin) + 1: begin]))
     if out:
         return out
     for m in re.finditer(r"\[((?:[^\[\]]|\[\d*:?\d*\])*)\]\s*\|\s*(@tsv|@csv|join\(\s*\"([^\"]*)\"\s*\))", s):  # [.name, .conclusion] | @tsv
         names = [f.group(1) if (f := re.fullmatch(FIELD, x.strip())) else "" for x in re.split(r",(?![^(]*\))", m.group(1))]
-        out.append((re.compile({"@tsv": r"\t", "@csv": ","}.get(m.group(2), re.escape(m.group(3) or "")).join(rf'"?{group(n)}"?' if m.group(2) == "@csv" else group(n) for n in names)), names, ".jobs" in s[: m.start()]))
+        out.append((in_fields({"@tsv": r"\t", "@csv": ","}.get(m.group(2), re.escape(m.group(3) or "")).join(rf'"?{group(n)}"?' if m.group(2) == "@csv" else group(n) for n in names)), names, ".jobs" in s[: m.start()]))
     if out:
         return out
     if m := re.fullmatch(r"(?:.*[|(]\s*|.*\[\d*\])?((?:\.(?:\w+|\[\d*\]|\w+\[\d*\]))+(?:\s*(?:\+|,)\s*(?:\"[^\"]*\"|(?:\.\w+)+))*)\s*\)?", s.strip()):  # .[0].conclusion; .status, .conclusion; .status + "/" + .conclusion
         fields = re.findall(r"\.(\w+)(?=\s*(?:[,+)]|$))", m.group(1))
         plus = "+" in m.group(1)
         glue = [re.escape(x) for x in re.findall(r"\"([^\"]*)\"", m.group(1))]
-        out = [(re.compile(group(fields[0]) + "".join(g + group(f) for g, f in zip(glue, fields[1:]))), fields, ".jobs" in s)] if plus and len(glue) == len(fields) - 1 else [(re.compile("(.*)"), [f], ".jobs" in s) for f in fields] if not plus else []
+        out = [(in_fields(group(fields[0]) + "".join(g + group(f) for g, f in zip(glue, fields[1:]))), fields, ".jobs" in s)] if plus and len(glue) == len(fields) - 1 else [(re.compile("(.*)"), [f], ".jobs" in s) for f in fields] if not plus else []
     return out
 
 
@@ -2806,7 +2812,7 @@ def jq_rows(leaf: Leaf, text: str) -> list[tuple[str, dict]]:
     ways, out = jq_lines(cut_by_jq(leaf)), []
     for line in text.splitlines() if any(set(names) & set(STATES) for _, names, _ in ways) else ():
         if len(line) > 400 or not re.search(A_WORD, line, re.I):
-            continue  # with several free fields a long line takes minutes
+            continue
         for pattern, names, job in ways:
             m = pattern.fullmatch(line.strip("\r")) or pattern.fullmatch(line.strip()) or pattern.fullmatch(line.strip() + " ")  # "publish in_progress " without its end
             row = {n: v for n, v in zip(names, m.groups()) if n} if m else {}
@@ -3405,20 +3411,22 @@ class Speech:
 
 
 class Gaps:
-    """What an `echo` prints, with gaps where its variables stand. In a long line the words between the gaps are looked for one after the other: a regular
-    expression with several gaps takes forever on a line of 30,000 characters that doesn't fit."""
+    """What an `echo` prints, with gaps (\\0) where its variables stand, and the exit status (\\1). The parts between the gaps are looked for one after the other, each at its
+    first place: one regular expression with several gaps tries every way to deal a line out, which takes forever for a row of dots and blanks that doesn't fit."""
 
-    def __init__(self, source: str, words: list[str]):
-        self.pattern, self.quick, self.words = source, re.compile(source), [" ".join(w.split()) for w in words if w.strip()]
+    def __init__(self, text: str, status: str):
+        parts = re.split(r"\0(?:[ \t]*\0)*", text)
+        patterns = [re.sub(r"(?:\\?[ \t])+", lambda _: r"\s+", re.escape(p.strip(" \t"))).replace("\1", status) for p in parts]
+        self.known = any(patterns)
+        # what a variable holds may be nothing, and the space beside it is gone then
+        self.parts = [re.compile(r"(?<!\S)" * (k > 0 and p[:1].isspace()) + q + (r"\s*\Z" if k == len(parts) - 1 else r"(?!\S)" * p[-1:].isspace())) for k, (p, q) in enumerate(zip(parts, patterns))]
 
-    def fullmatch(self, line: str) -> object:
-        if len(line) < 160:
-            return self.quick.fullmatch(line)
-        flat, at = " ".join(line.split()), 0
-        for w in self.words:
-            if (at := flat.find(w, at)) < 0:
-                return None
-            at += len(w)
+    def fullmatch(self, line: str) -> bool:
+        at = 0
+        for k, part in enumerate(self.parts):
+            if not (m := part.search(line, at) if k else part.match(line)):
+                return False
+            at = m.end()
         return True
 
 
@@ -3448,11 +3456,9 @@ def spelled(leaf: Leaf, answer: object) -> Speech:
         else:
             known, open_end = known + "\0", open_end or bit[0] in "$`"
     for x in re.sub(r"\\n|\\r", "\n", known.replace("\\t", "\t")).split("\n"):
-        out = re.sub(r"(?:\\?[ \t])+", lambda _: r"\s+", re.escape(x.strip(" \t").replace("\\", "\0"))).replace("\\\0", "\0").replace("\\\1", "\1").replace("\0", ".*").replace("\1", {True: "0", False: r"[1-9]\d*", "unset": ""}.get(answer, r"\d*"))
-        if x.strip():  # what $x holds may be nothing, and the space beside it is gone then
-            out = re.sub(r"\\s\+\.\*$", lambda _: r"(?:\s+.*)?", re.sub(r"^\.\*\\s\+", lambda _: r"(?:.*\s+)?", out))
-            patterns.append(Gaps(out + r"\s*", re.split("[\0\1]", x)))
-    if any(re.fullmatch(r"(?:\.\*|\\s[+*]|\(\?:|\)\?)*", p.pattern) for p in patterns):  # echo "$out"
+        if x.strip():
+            patterns.append(Gaps(x.strip(" \t").replace("\\", "\0"), {True: "0", False: r"[1-9]\d*", "unset": ""}.get(answer, r"\d*")))
+    if not all(p.known for p in patterns):  # echo "$out"
         return Speech([leaf])
     return Speech([leaf], tuple(patterns), most=ENDLESS if open_end or patterns and not ends_line else 0)
 
