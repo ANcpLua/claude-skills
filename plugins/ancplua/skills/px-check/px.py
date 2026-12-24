@@ -2729,11 +2729,11 @@ def test_signs(text: str, runner: str = "", split: bool = False, every: bool = F
     said = [s for s in out if s.ok is not None or every]
     said = said if every else [s for s in said if s.part != "count"] or said  # a program under test may print "3 errors"
     said = [s for s in said if s.part != "tap"] if any(s.part == "node" for s in said) else said
-    return said or out[:1] or ([Sign(True, quiet)] if quiet else []) or [Sign(False, re.sub(r"^---- (\S+) stdout ----$", r"test \1 ... FAILED", x.strip()), part="name") for x in text.splitlines() if NAMED.match(x)][:1]
+    return said or [s for s in out if s.part == "none" and not any(x.passed + x.failed + x.total for x in out)][:1] or out[:1] or ([Sign(True, quiet)] if quiet else []) or [Sign(False, re.sub(r"^---- (\S+) stdout ----$", r"test \1 ... FAILED", x.strip()), part="name") for x in text.splitlines() if NAMED.match(x)][:1]
 
 
 WRITTEN_BY = {k: re.compile(p) for k, p in {"unittest": r"Ran \d+ tests?: |FAILED \((?:failures|errors)=|NO TESTS RAN", "pytest": r".*\d+ (?:passed|failed|error|skipped|deselected).* in [\d.]+s|(?:FAILED|ERROR) \S+::|FAIL Required test coverage|INTERNALERROR|no tests ran", "cargo": r"test result: |.*\berror: test failed", "go": r"(?:ok|FAIL|---|\?)\s",
-                                         "dotnet": r"Test run summary|(?:Passed|Failed)!|(?:total|failed|succeeded|skipped): |.*Test Run Aborted|.*: error \w+\d+: |Zero tests ran", "claude": r"\d+ (?:pass|fail)$|\(fail\)", "bun": r"\d+ (?:pass|fail)$|\(fail\)", "vitest": r"Tests? +(?:Files )?|FAIL |Errors +\d", "jest": r"Tests: |Test Suites: |FAIL ",
+                                         "dotnet": r"Test run (?:summary|completed with )|(?:Passed|Failed)!|(?:total|failed|succeeded|skipped): |.*Test Run Aborted|.*: error \w+\d+: |Zero tests ran", "claude": r"\d+ (?:pass|fail)$|\(fail\)", "bun": r"\d+ (?:pass|fail)$|\(fail\)", "vitest": r"Tests? +(?:Files )?|FAIL |Errors +\d", "jest": r"Tests: |Test Suites: |FAIL ",
                                          "mocha": r"\d+ (?:passing|failing|pending)\b", "swift": r".*Executed \d+ tests?|.*Test run with \d+ tests?", "rspec": r"\d+ examples?,", "phpunit": r"OK \(|Tests: \d+, Assertions|FAILURES!|ERRORS!", "mvn": r".*Tests run: |.*BUILD "}.items()}  # how these runners write their summary
 
 
@@ -4746,9 +4746,9 @@ def weighed(voices: dict, signs: dict, found: list[Leaf], text: str) -> None:
             signs[v] = [replace(signs[v][-1], ok=None, line=f"{signs[v][-1].said}{PARTLY} {n})", part="lines")]
         elif v[1] == "ruff format" and len(ls) == 1 and signs[v] and all(s.ok for s in signs[v]) and any(y.argv[:1] == ["tail"] and len(text.splitlines()) >= last_lines(y.argv) for y in ls[0].readers):
             signs[v] = [replace(signs[v][-1], ok=None, line=f"{signs[v][-1].said} (an error would stand above that)", part="lines")]
-        elif len(ls) == 1 and signs[v] and signs[v][-1].ok is None and signs[v][-1].part in ("cargo", "go", "vstest", "none") and (y := next((y for y in shown_by(ls[0], found) if y.argv[:1] in (["tail"], ["head"]) or y.argv and base(y.argv[0]) in SEARCH), None)) and (
+        elif len(ls) == 1 and signs[v] and signs[v][-1].ok is None and signs[v][-1].part in ("cargo", "go", "vstest", "none") and not re.search(r"^\s*(?:total|succeeded): 0$", text, re.M) and (y := next((y for y in shown_by(ls[0], found) if y.argv[:1] in (["tail"], ["head"]) or y.argv and base(y.argv[0]) in SEARCH), None)) and (
                 base(y.argv[0]) in SEARCH or len(text.splitlines()) >= last_lines(y.argv) - 2) and (program(ls[0].argv)[0] in ("cargo", "go", "dotnet") or manages(ls[0])):
-            signs[v] = [replace(signs[v][-1], line=f"{signs[v][-1].said} (the last part; others may have run tests)", part="lines")]  # the doc tests of a crate, a package without tests
+            signs[v] = [replace(signs[v][-1], line=f"{signs[v][-1].said} (the last part; others may have run tests)", part="lines")]  # the doc tests of a crate, a package without tests; `succeeded: 0` counts those of all projects
 
 
 def shown_by(x: Leaf, found: list[Leaf]) -> list[Leaf]:

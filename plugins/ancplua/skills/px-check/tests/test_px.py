@@ -601,6 +601,14 @@ class Results(unittest.TestCase):
         self.assertEqual([f"lint failed: {red}"], told("npx tsc -p web --noEmit", red, True))
         self.assertEqual(["build ended: no output", "lint ended: no output"], told("npx tsc -p web"))  # this one writes files
 
+    def test_a_filter_that_hits_nothing_is_no_failed_run(self):
+        """`dotnet test` ends with 8 then. Its last line may speak of one project among several, `succeeded: 0` speaks of all of them."""
+        end, run = "Test run completed with non-success exit code: 8. No tests ran.", "dotnet test --filter Nope > a.log 2>&1; echo exit=$?; "
+        for want, command, output in ((f"nothing: {end}", run + "tail -3 a.log", f"exit=8\n  succeeded: 0\n  skipped: 0\n{end}"), ("nothing: total: 0, failed: 0", run + "grep -E 'total|failed|succeeded' a.log", "exit=8\n  total: 0\n  failed: 0\n  succeeded: 0"),
+                                      (f"failed: it ended with an error; {end} (the last part; others may have run tests)", run + "tail -2 a.log", f"exit=8\n  duration: 257ms\n{end}"),
+                                      ("failed: Test run completed with non-success exit code: 2. At least one test failed.", run + "tail -3 a.log", "exit=2\n  skipped: 0\n  duration: 280ms\nTest run completed with non-success exit code: 2. At least one test failed.")):
+            self.assertEqual(f"test {want}", told(command, output)[0], (command, output))
+
     def test_a_smoke_test_and_a_self_test_say_how_they_ended(self):
         for command, output, want in (("node smoke-test.js", "15 frames\nSMOKE TEST PASSED", "test passed: SMOKE TEST PASSED"), ("node smoke-test.js 2>&1 | tail -3", "15 frames\nSMOKE TEST FAILED", "test failed: SMOKE TEST FAILED"),
                                       ("python3 app.py --self-test 2>&1 | tail -1", "app self-test: ok", "test passed: app self-test: ok"), ("python3 app.py --self-test 2>&1 | tail -1", "app self-test: FAILED (2 of 9)", "test failed: app self-test: FAILED (2 of 9)")):
