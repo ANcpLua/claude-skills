@@ -791,6 +791,16 @@ class Odd(unittest.TestCase):
         self.path.write_text("\ufeff" + self.path.read_text(encoding="utf-8"), encoding="utf-8")
         self.assertEqual("Fix it.", px.Log(self.path).evs[0].text)
 
+    def test_an_id_that_comes_again_belongs_to_another_call(self):
+        """Not every service that Claude Code can be used with has a new id for each call. A copy of the history has the time of the original."""
+        green, red = self.ran("c1", "5 passed in 0.1s", at=10), self.ran("c1", "1 failed, 4 passed in 0.1s", at=20)
+        self.assertIn("  test: L4 pytest → 1 failed, 4 passed in 0.1s  [FAILED]\n    earlier, repeated since: L2 pytest → 5 passed", px.facts(self.log(self.USER, *green, *red, self.END)))
+        self.assertIn("test: L2 pytest → 1 failed", px.facts(self.log(self.USER, *green, red[1], self.END)))  # of two results for a call the bad one counts
+        cleared = self.ran("c1", "[Old tool result content cleared] failed", at=20)
+        for name, copy in (("other names", [{**r, "uuid": f"b{n}"} for n, r in enumerate(cleared)]), ("another time", [{**r, "uuid": f"a{n}"} for n, r in enumerate(self.ran("c1", "1 failed, 4 passed in 0.1s", at=40))])):
+            with self.subTest(name):
+                self.assertEqual(["1 failed, 4 passed in 0.1s"], [r.tell for r in runs_of(self.log(self.USER, *({**r, "uuid": f"a{n}"} for n, r in enumerate(red)), *copy, self.END))])
+
 
 if __name__ == "__main__":
     if "--accept" in sys.argv:

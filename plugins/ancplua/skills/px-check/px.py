@@ -324,19 +324,29 @@ def records(lines: Iterable[str], torn: list[int]) -> Iterator[tuple[int, dict]]
 
 def read_log(path: Path) -> tuple[list[Ev], dict[str, list[Ev]], dict[int, int], list[int]]:
     """The events of a log, those of subagents that an older version kept in the same file, for each line the line it answers, and the lines that can't be read or only in part."""
-    main, inner, seen, ids, chain, group, lines, torn = [], defaultdict(list), set(), set(), {}, "", {}, []
+    main, inner, seen, chain, group, lines, torn = [], defaultdict(list), set(), {}, "", {}, []
+    went: dict[tuple[str, str], bool] = {}  # every call and result by its kind and id: did it end with an error
+    named: dict[str, str] = {}  # what a call is called here whose id had stood there before
     links: list[tuple[int, str, bool]] = []
     firsts: list[str] = []  # the note in front of the last /clear, and that entry itself, or the first one of the log
     with path.open(encoding="utf-8-sig", errors="replace") as f:
         for n, rec in records(f, torn):
             own, before, stamp, agent = (rec[k] if isinstance(rec.get(k), str) else "" for k in ("uuid", "parentUuid", "timestamp", "agentId"))
-            events = [e for e in record(n, rec) if not (e.id and e.kind in ("call", "result") and e.id[0] != "!" and (e.kind, e.id) in ids)]
-            ids |= {(e.kind, e.id) for e in events if e.id}
-            copied = [stamp and (e.who, e.kind, e.id, stamp, e.text[-200:]) in seen for e in events]
-            seen |= {(e.who, e.kind, e.id, stamp, e.text[-200:]) for e in events}
-            events = [e for e, again in zip(events, copied) if not again]
-            if copied and not events:
+            found, events = record(n, rec), []
+            marks = [{(e.who, e.kind, k, e.id or e.text[-200:]) for k in (stamp, own) if k} for e in found]
+            copied = [bool(m & seen) for m in marks]
+            seen.update(*marks)
+            if copied and all(copied):
                 continue  # a resumed session copies its history into the file
+            for e in [e for e, again in zip(found, copied) if not again]:
+                name = named.get(e.id, e.id)
+                if e.kind in ("call", "result") and e.id and e.id[0] != "!":
+                    if e.kind == "call" and stamp and ("result", name) in went:
+                        name = named[e.id] = f"{e.id} #{len(went)}"  # it comes again at another time: not every service behind Claude Code has a new id for each call
+                    elif (e.kind, name) in went and (not e.error or went[e.kind, name]):
+                        continue  # a copy; of two results that differ the bad one counts
+                    went[e.kind, name] = e.error
+                events.append(replace(e, id=name) if name != e.id else e)
             if rec.get("isSidechain"):  # each subagent begins with the order it got
                 group = agent or chain.get(before) or (f"L{n}" if any(e.kind == "say" and e.who == "user" for e in events) or not group else group)
                 chain.update({own: group} if own else {})
