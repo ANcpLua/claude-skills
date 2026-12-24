@@ -210,6 +210,8 @@ jobs:
         run: /usr/bin/python3 --version && /usr/bin/python3 -B tests/test_px.py
       - name: Two recorded runs in one line, 30,000 times
         run: /usr/bin/python3 -B "$GITHUB_WORKSPACE/scripts/px-check/pairs.py" --most 2 --show 20  # lower it with each version that gets more of them right
+      - name: The same lines with their output in a file that the next call shows
+        run: /usr/bin/python3 -B "$GITHUB_WORKSPACE/scripts/px-check/pairs.py" --later cat --most 33 --show 20
       # The next three hold what they know to be wrong in KNOWN, and fail when there is more of it.
       - name: What has to hold for every log
         if: runner.os == 'Linux'

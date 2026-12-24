@@ -971,6 +971,24 @@ class Endings(OnALog):
             for look in ("bun run typecheck", "cd /w && bun run typecheck 2>&1 | tail -20"):
                 self.assertRegex(said(self.facts(U, ("$", look, before, True), line, DONE), "bun run test"), right, look)
 
+    def test_a_file_that_several_wrote_into_is_dealt_out_among_them(self):
+        """`(pytest a; pytest b) > log`, and only the next call shows the file. Its last line counted for both, so that a red run looked green."""
+        a, b, two = "pytest -q tests/a", "pytest -q tests/b", "1 failed, 2 passed in 0.10s\n5 passed in 0.10s"
+        both = f"({a}; {b}) > /tmp/a.log 2>&1", f"{a} > /tmp/a.log 2>&1; {b} >> /tmp/a.log 2>&1", f"{{ {a}; {b}; }} &> /tmp/a.log", f"{a} > /tmp/a.log 2>&1; {b} > /tmp/a.log 2>&1"
+        end, whole = ("$", "tail -1 /tmp/a.log", "5 passed in 0.10s"), ("$", "cat /tmp/a.log", two)
+        read, red_first = ("read", "/tmp/a.log", "     1\t1 failed, 2 passed in 0.10s\n     2\t5 passed in 0.10s"), {a: rf"1 failed, 2 passed.*{RED}", b: rf"5 passed.*{FINE}"}
+        rows = [(line, end, {a: OPEN, b: rf"{OPEN}|says no result"}) for line in both] + [(both[0], look, red_first) for look in (whole, read)]
+        rows += [("(npm test || make test) > /tmp/a.log 2>&1", ("$", "tail -1 /tmp/a.log", "7 passed in 0.02s"), {"npm test": OPEN, "make test": OPEN}),
+                 (f"(make lint; {a}; date) > /tmp/a.log 2>&1", whole[:2] + ("5 passed in 0.10s\nThu Dec 24 11:30:00 CET 2026",), {a: rf"5 passed.*{FINE}"}),  # one summary, and only one who can have written it
+                 (f"{a} > /tmp/a.log 2>&1; echo done", end, {a: rf"5 passed.*{FINE}"})]
+        for line, look, right in rows:
+            sheet = self.facts(U, ("$", line, "done" if "done" in line else ""), look, DONE)
+            for step, words in right.items():
+                with self.subTest(line, look=look[1], step=step):
+                    self.assertRegex(said(sheet, next(x for x in (f"{step} > /tmp/a.log", f"{step} >> /tmp/a.log", step) if f"L2 {x} " in sheet)), words, sheet)
+        built = self.facts(U, ("$", "(shellcheck run.sh && cargo test) > /tmp/a.log 2>&1", "", True), ("$", "cat /tmp/a.log", CARGO.format("FAILED", 1, 1, 0) + "\nerror: test failed, to rerun pass `--lib`"), DONE)
+        self.assertNotRegex(built, rf"  build: .*{RED}")  # its tests failed, so it was built
+
     def test_the_lines_of_one_summary_are_not_those_of_two_runs(self):
         """bun writes `2 pass` and below it `1 fail`, cargo a line for each crate. Counted as two runs they let the red one end well, and a make behind it that never began."""
         never, none = rf"{IDLE}|{OPEN}", CARGO.format("ok", 0, 0, 1)
