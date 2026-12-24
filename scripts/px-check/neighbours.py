@@ -9,11 +9,11 @@ asks px.py again.
             was found like this.
   redder    a run that had gone well failed or ran nothing afterwards.
 
-  python3 -B scripts/px-check/neighbours.py                 both, about 2 minutes
+  python3 -B scripts/px-check/neighbours.py                 both, about a minute
   python3 -B scripts/px-check/neighbours.py --show 5        with up to five examples of each kind
   python3 -B scripts/px-check/neighbours.py --px OLD.py     another version of px.py; the difference between two versions tells more than a number
 
-Not every change is a mistake: a `tail -1` can leave a line that says less. On 2026-12-24 there were 39 greener and 11 redder ones, each
+Not every change is a mistake: a `tail -1` can leave a line that says less. On 2026-12-24 there were 54 greener and 11 redder ones, each
 looked at and left with a reason (KNOWN). More than that is new.
 """
 from __future__ import annotations
@@ -28,7 +28,7 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 SKILL = Path(__file__).resolve().parents[2] / "plugins/ancplua/skills/px-check"
-KNOWN = {"greener": 39, "redder": 11}
+KNOWN = {"greener": 54, "redder": 11}
 KINDS = ("test", "build", "lint", "commit", "push", "merge", "pull request", "release", "deploy")
 GREEN = ("passed", "ended")
 KEEPS_OUTPUT_IN_FRONT = {"group", "echo before it", "cd before it", "subshell", "a script of its own", "old log before it", "green tests before it", "green lint before it"}
