@@ -841,6 +841,36 @@ class Speed(unittest.TestCase):
             self.assertIn("    the user on it: L1 “Clean up, but keep part7.js and the docs folder.”", sheet)
         self.assertLess(six, 10 * one)  # 19 times before
 
+    def test_long_lines_of_numbers_and_letters(self):
+        """A pattern that isn't bound to the beginning of a line or a word goes to its end from each letter of it."""
+        dice = random.Random(1)
+        rows = "\n".join(",".join(str(dice.randrange(100)) for _ in range(480)) for _ in range(100))
+        for command, output, line in (("pytest -q; cat data.csv", "3 passed in 0.10s\n" + rows, "  test: L2 pytest -q → 3 passed in 0.10s\n"), ("node - <<'EOF'\nconst x = \"" + "0f" * 12000 + "\";\nconsole.log(x.length)\nEOF", "24000", "  files changed: none\n")):
+            with self.subTest(command[:30]), tempfile.TemporaryDirectory() as tmp:
+                log, sheet = write(Path(tmp) / "s.jsonl", (U, ("$", command, output), GREEN)), []
+                self.assertLess(seconds(lambda log=log: sheet.append(px.facts(log))), 1.5)  # 4 s each before, where a new one takes less than 0.1 s
+                self.assertIn(line, sheet[0])
+
+    def test_what_no_pattern_has_to_walk_through(self):
+        """The same as with one pattern over the whole text, which takes the square of a word's length."""
+        dice, long = random.Random(4), 0
+        bits = ("x" * 1499, "x" * 1500, "x" * 2100, " " * 299, " \t" * 150, "\n" * 298, "\n" * 301, " \n" * 300, "a b " * 600, "[", "{", "word ", "a.py", "\n", "\n", " ", "\r")
+        for _ in range(3000):
+            text = "".join(dice.choices(bits, k=dice.randrange(9)))
+            want = re.sub(r"\S{1500,}|[ \t]{300,}|(?:[ \t]*\n){300,}", lambda m: "\n" if "\n" in m.group() else " ", text)
+            want = "\n".join(x if len(x) < 2000 or x.lstrip()[:1] in ("[", "{") else f"{x[:1200]} … {x[-300:]}" for x in want.split("\n"))
+            long += want != text
+            self.assertEqual(want, px.squeezed(text), repr(text)[:300])
+        self.assertGreater(long, 500)
+
+    def test_a_pattern_and_the_words_that_each_of_its_lines_holds(self):
+        """with_words() asks for the words first. A line that the pattern takes and that holds none of them would be lost without a word."""
+        for pattern, words, lines in ((px.NOT_STARTED, px.NOT_STARTED_WORDS, ("zsh: command not found: foo", "bash: line 1: foo: command not found", "sh: 1: foo: not found", "bash: ./x: No such file or directory", "zsh: ./x.sh: Permission denied", "zsh: no matches found: *.x", "error: Failed to spawn: `foo`",
+                                                                              "The term 'foo' is not recognized as the name of a cmdlet", "'foo' is not recognized as an internal or external command", "timeout: failed to run command 'foo': No such file")),):
+            for line in lines:
+                self.assertTrue(pattern.search(line), line)
+                self.assertEqual(line, px.with_words(f"first\n{line}\nlast", *words))
+
     def test_the_lines_are_dealt_out_as_if_every_way_was_tried(self):
         """Commands that print some lines for sure, some at the end, or a number of others that look like their own; the lines are single letters."""
         dice, some = random.Random(8), 0

@@ -941,8 +941,11 @@ def pieces(text: str) -> list[tuple[str, bool]]:
 
 def squeezed(text: str) -> str:
     """Without what no pattern has to walk through: a picture as text, a rule of dashes, thousands of spaces, the middle of a line of 2,000 characters that is no JSON."""
-    text = re.sub(r"\S{1500,}|[ \t]{300,}|(?:[ \t]*\n){300,}", lambda m: "\n" if "\n" in m.group() else " ", text)
-    return "\n".join(x if len(x) < 2000 or x.lstrip()[:1] in ("[", "{") else f"{x[:1200]} … {x[-300:]}" for x in text.split("\n")) if len(text) >= 2000 else text
+    lines = text.split("\n")
+    if len(lines) > 300 and sum(not x or x.isspace() for x in lines) > 298 or max(map(len, lines)) >= 300:  # else there is nothing of that kind
+        text = re.sub(r"(?<!\S)\S{1500,}|(?<![ \t])[ \t]{300,}|(?:[ \t]*\n){300,}", lambda m: "\n" if "\n" in m.group() else " ", text)
+        text = "\n".join(x if len(x) < 2000 or x.lstrip()[:1] in ("[", "{") else f"{x[:1200]} … {x[-300:]}" for x in text.split("\n"))
+    return text
 
 
 def short(text: str, limit: int = 170) -> str:
@@ -2671,6 +2674,7 @@ NEVER_BEGAN = re.compile(r"^.*(?:: No module named (?!')|npm (?:error|ERR!) (?:c
 # The shell, or a wrapper, about a program it could not start: its name is in the line.
 NOT_STARTED = re.compile(r"^.*?(?:command not found: (?P<a>\S+)|(?:^|[\s:])(?P<b>[^\s:]*[^\s:\d][^\s:]*): (?:command not found(?!: \S)|not found$|No such file or directory$|Permission denied$)|no matches found: (?P<c>\S+)|Failed to spawn: `(?P<d>[^`]+)`|The term '(?P<e>[^']+)' is not recognized|"
                          r"'?(?P<f>[\w.-]+)'? is not recognized as|failed to run command ['‘](?P<g>[^'’]+)).*$", re.M)
+NOT_STARTED_WORDS = "not found", "No such file or directory", "Permission denied", "no matches found", "Failed to spawn", "is not recognized", "failed to run command"  # each of its lines holds one
 
 
 RED = {"failure", "fail", "failed", "error", "timed_out", "cancelled", "cancel", "action_required", "startup_failure", "x"}
@@ -3333,7 +3337,7 @@ TIMED = re.compile(r"^(?:(?:real|user|sys)\s+\d*m?[\d.]+s?|.*\s[\d.]+s user [\d.
 A_SLOT = re.compile(r"%(?!%)[-+ #0]*[\d.*]*[a-zA-Z]")  # %s in a format of printf
 A_PULL, DELETED = re.compile(r"https?://\S+/pull/\d+"), re.compile(r"Deleted (?:remote-tracking )?branch .*")  # what `gh pr create` and `git branch -D` say last
 EXAMPLES |= {A_PULL: "https://github.com/acme/app/pull/12", DELETED: "Deleted branch fix (was 0001111)."}
-A_RESULT = re.compile(r"(?=.*\d).*\b(?:checked|problems?|errors?|warnings?|passed|failed|failures?|valid|ok)\b", re.I)
+A_RESULT = re.compile(r"(?=.*\d).*\b(?:checked|problems?|errors?|warnings?|passed|failed|failures?|valid|ok)\b", re.I)  # from the first letter of a line: searched for, it would go to its end from each of them
 UNKNOWN_BIT = re.compile(r"(\$\?|\$\{\?\}|\$\{?(?:PIPESTATUS|pipestatus)\[\d\]\}?|\$\{[^{}]*\}|\$\w+|\$\([^()]*(?:\([^()]*\)[^()]*)*\)|\$\(.*|`[^`]*`|[*?\[\]\\])")
 
 
@@ -3635,7 +3639,7 @@ def own_words(found: list[Leaf], lines: list[str], about: dict) -> dict[str, set
         if m := re.match(r"\S+ ([\w:.-]+): ", line):  # @acme/ext test: 3 pass, of bun run --filter
             mine = [x for x in found if x.argv[:1] == ["bun"] and any(t.split()[-1] == m.group(1) for _, t, *_ in kinds(x))]
             out.update({line: {heads.get(id(mine[0]), id(mine[0]))}} if len(mine) == 1 else {})
-        if A_RESULT.search(line) and line[:1] != "[" and line not in out and not stored:
+        if A_RESULT.match(line) and line[:1] != "[" and line not in out and not stored:
             mine = [x for x in found if x.argv and kinds(x) and names_itself(x, line)]  # 14 skills checked: check_skills.py
             out.update({line: {heads.get(id(mine[0]), id(mine[0]))}} if len(mine) == 1 else {})
     return out
@@ -4289,10 +4293,15 @@ SHELL_REFUSED = re.compile(r"\s*(?:(?:[\w.-]*/)*(?:bash|zsh|sh): (?:-c: |eval: )
 STRUCK_DOWN = re.compile(r"^(?:[\w/.-]*(?:zsh|bash|sh): (?:line \d+: +)?(?:\d+ )?)(?:abort(?:ed)?|segmentation fault|bus error|killed|terminated|illegal (?:hardware )?instruction|trace trap|floating point exception)(?: +\(core dumped\))? +(\S.*)$", re.M | re.I)
 
 
+def with_words(text: str, *words: str) -> str:
+    """The lines of a text with one of these words. A pattern of which each match holds one of them goes over nothing else then: over a long line it may take a thousand times as long as to look for a word."""
+    return "\n".join(x for x in text.split("\n") if any(w in x for w in words)) if any(w in text for w in words) else ""
+
+
 def blamed(found: list[Leaf], text: str) -> tuple[list[set[int]], dict[int, str], dict[str, set[int]]]:
     """(groups of commands of which at least one failed, as a line of the output says; for a command that never began the line that says so; by line: the commands that it is about)"""
     groups, dead, about, named = [], {}, {}, [x for x in found if x.argv and x.argv[0]]
-    for m in NOT_STARTED.finditer(text):
+    for m in NOT_STARTED.finditer(with_words(text, *NOT_STARTED_WORDS)):
         word, line = next(g for g in m.groups() if g).strip("'\"‘’`"), m.group().strip()
         typed = lambda x: (re.sub(r"^(?:\w+=\S*\s+)+", "", x.text).split() or [""])[0]
         starts = [x for x in named if word and (base(word) in (base(x.argv[0]), base(typed(x)), program(x.argv)[0]) or (m.group("c") or m.group("d")) and word in x.argv)]
@@ -5243,6 +5252,7 @@ def path_of(e: Ev) -> str:
 
 def written_by(code: str) -> list[str]:
     """The files that an inline script writes: by name where the name stands in it, else ""."""
+    code = re.sub(r"\w{1000,}", "…", code)  # a picture as text: the name of a variable could begin at each of its letters
     of = lambda m: next((g for g in m.groups() if g), "") if m else ""
     known = {m.group(1): next(g for g in m.groups()[1:] if g) for m in re.finditer(rf"(?:^|[;(]|\b(?:const|let|var)[ \t]+)[ \t]*(\w+)[ \t]*=[ \t]*(?:(?:pathlib\.)?Path\([ \t]*)?{LITERAL}\)?[ \t]*(?=$|[;,#)])", code, re.M)}
 
@@ -5453,7 +5463,7 @@ def in_doubt(said: Ev, found: list[Leaf], text: str) -> bool:
     own = re.search(r"(?:^|:)[1-9]\d*$", end) if "c" in flags else end and ("l" in flags or lets_through(x, end) or all(x is y or any(x is z for z in y.readers) for y in found) and lets_through(x, end) is None)
     others = [y for y in found if y.argv and y is not x and not any(x is z for z in y.readers) and (shows(y) or y.flow["2"] in "12")]
     numbered = "c" in flags or "n" in flags and re.match(r"(?:[^\s:]+:)?\d+[:-]", end)
-    return not own or not numbered and any(may_say(y, end) or kinds(y) and (A_RESULT.search(end) or COMPLAINING.search(end)) for y in others)  # a line of its own at the end says that it found something
+    return not own or not numbered and any(may_say(y, end) or kinds(y) and (A_RESULT.match(end) or COMPLAINING.search(end)) for y in others)  # a line of its own at the end says that it found something
 
 
 def tree_of(log: Log, j: int, call: Ev, text: str) -> tuple:
@@ -5817,7 +5827,7 @@ def told_by(kind: str, tool: str, leaf: Leaf, end: End, mine: list[tuple], text:
     if kind == "test" and not sign and shows(leaf) and (m := re.search(rf"^(?:ERROR: (?:usage: |file or directory not found).*|{re.escape(tool.split()[0])}: error: .*|error: unrecognized arguments.*)$", own_words_, re.M)) and sum(k == "test" for k, *_ in mine) == 1 and "not started" not in could:
         return "nothing", m.group().strip()
     its = end.part[1] if end.part else text
-    if kind in CHECKED and "ran well" not in could and "not started" not in could and not (sign and (sign.ok or sign.counts)) and not another and (m := NEVER_BEGAN.search(end.part[0] if end.part and (sign or end.part[0].strip()) else its) or kind == "test" and not sign and NOT_STARTED.search(its)) and not (
+    if kind in CHECKED and "ran well" not in could and "not started" not in could and not (sign and (sign.ok or sign.counts)) and not another and (m := NEVER_BEGAN.search(end.part[0] if end.part and (sign or end.part[0].strip()) else its) or kind == "test" and not sign and NOT_STARTED.search(with_words(its, *NOT_STARTED_WORDS))) and not (
             (named := re.match(r"\s*usage: ([\w.-]+)", m.group())) and named.group(1) in READERS | SURE | NOISY):
         return "nothing", m.group().strip()
     if kind == "build" and not test and could == {"failed"} and any(k == "test" and t == tool for k, t, *_ in mine):
