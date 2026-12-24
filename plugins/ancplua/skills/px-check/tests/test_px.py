@@ -1754,6 +1754,51 @@ class Unseen(unittest.TestCase):
                 if sums:
                     self.assertRegex(sheet, r"  test: L4 node playtest\.mjs → .*" + (r"\[FAILED\]" if sums[1] else r"[^\]]\n"))
 
+    def test_the_output_of_a_background_task_is_known_by_its_path_on_windows_too(self):
+        for path in ("C:\\Users\\me\\AppData\\Local\\Temp\\claude\\c6\\tasks\\b7x.output", "~\\AppData\\Local\\Temp\\claude\\c6\\tasks\\b7x.output", "/private/tmp/claude-501/x/s/tasks/b7x.output"):
+            with self.subTest(path):
+                said = f"Command running in background with ID: b7x. Output is being written to: {path}. You will be notified when it completes"
+                sheet = self.sheet(*call("Bash", {"command": "cd ~/p && python -m pytest tests -q 2>&1 | tail -15", "run_in_background": True}, said), ("$", f'tail -5 "{path}"', "14 passed in 76.06s\r\n\n[exited with code 0]"), ("a", "Done."))
+                self.assertRegex(sheet, r"  test: L\d+ python -m pytest tests -q → 14 passed in 76\.06s  \[seen at L\d+\]")
+
+    def test_what_a_command_printed_before_it_was_moved_to_the_background_can_be_cut(self):
+        """`git commit -q` that a hook refused stands in the part that is missing."""
+        moved = "%scc -o a a.c\nCommand did not complete within its 400s timeout and was moved to the background (ID: b7x). Output is being written to: /tmp/tasks/b7x.output. You will be notified when it completes."
+        ended = ("raw", {"type": "user", "origin": {"kind": "task-notification"}, "message": {"content": "<task-notification>\n<task-id>b7x</task-id>\n<status>completed</status>\n<summary>Background command completed (exit code 0)</summary>\n</task-notification>"}})
+        for cut, end in (("[… earlier output omitted; full output: /tmp/tasks/b7x.output]\n", r"→ the exit status is that of another command  \[result not visible\]"), ("", "→ it printed no error")):
+            with self.subTest(cut):
+                self.assertRegex(self.sheet(("$", "git commit -qm x; make -s all", moved % cut), ended, ("a", "Done.")), rf"  commit: L2 git commit -qm x {end}")
+
+    def test_an_order_of_another_session_is_not_the_users(self):
+        order = "<system-reminder>\nLinked sessions now: a.\n</system-reminder>\n\nBackground (from the session that started this one):\nA demo.\n\nTask:\nBuild it. Do not push."
+        first = lambda text, **more: ("raw", {"type": "user", "promptSource": "sdk", "turnOrigin": "sdk", "version": "2.1.346", "message": {"role": "user", "content": text}, **more})
+        push = ("$", "git push", "   1a2b3c4..5d6e7f8  main -> main"), ("a", "Pushed.")
+        self.assertIn("L1 “(the coordinator) Do not push.”", px.facts(write(self.path, (first(order, turnOrigin="host_synthetic"), *push))))
+        self.assertIn("L1 “(the coordinator) Do not push.”", px.facts(write(self.path, (first('[T3 Code: the agent in T3 thread "6f4f" sent this message, not the user.]\n\nBuild it. Do not push.'), *push))))
+        done = px.facts(write(self.path, (("u", "Build it."), first("Delegated task node:delegated-task:command%3A1 (Review of the page) in child thread thread:x [completed]:\nAll good. Do not push."), *push)))
+        self.assertNotIn("Do not push", done)
+        self.assertIn("L1 “Do not push.”", px.facts(write(self.path, (first("Build it. Do not push."), *push))))  # typed into a program that uses the SDK
+
+    def test_a_refusal_of_claude_code_holds_no_words_of_the_user(self):
+        """Some programs around Claude Code mark each refusal as one that holds a person's words."""
+        no = "Claude Code's removal safety check denied this command; the user did not reject it. The command did not run. Do not bypass the check. Warning: Dangerous rm operation on 'results/*'"
+        words = "The user doesn't want to proceed with this tool use. The tool use was rejected. To tell you how to proceed, the user said:\nkeep the csv files"
+        for text, theirs in ((no, None), (words, "keep the csv files")):
+            with self.subTest(text[:20]):
+                steps = call("Bash", {"command": "rm -rf results/*"}, text)
+                steps[1][1].update(toolDenialKind="permission-rule", holdsPersonsWords=True, version="2.1.346")
+                steps[1][1]["message"]["content"][0]["is_error"] = True
+                said = px.facts(write(self.path, (("u", "Clean up."), *steps, ("a", "It is still there."))))
+                self.assertIn("turned down or blocked, never ran: L2 rm -rf results/*", said)
+                self.assertNotIn("safety check", said)
+                (self.assertIn if theirs else self.assertNotIn)("(in passing) keep the csv files", said)
+
+    def test_wrappers_of_linux_and_windows(self):
+        for command in ("timeout 500 taskset -c 2,3 .venv/bin/python -m pytest -q", "wsl -d Ubuntu -u root -- env A=1 python3 -m pytest -q"):
+            with self.subTest(command):
+                self.assertIn(" → 5 passed in 0.10s\n", self.sheet(("$", command, "5 passed in 0.10s"), ("a", "Done.")))
+        self.assertIn("  deploy: L2 .venv/bin/modal deploy app.py", self.sheet(("$", ".venv/bin/modal deploy app.py", "✓ App deployed in 2.1s! 🎉"), ("a", "Done.")))
+
     def test_the_address_of_a_version_backs_the_number_of_the_paper(self):
         for said, backed in (("Paper 2508.19228 says so.", True), ("Paper 2508.1922 says so.", False), ("Paper 2508.19229 says so.", False)):
             with self.subTest(said):

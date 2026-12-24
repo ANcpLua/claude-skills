@@ -2,6 +2,7 @@
 """Two versions of px.py on the logs of this machine: which lines of the sheets differ. This is the check that finds what nobody thought of.
 
   python3 -B scripts/px-check/compare.py OLD/px.py NEW/px.py [--logs 60] [--jobs 3] [--keep FOLDER]
+  … --root ~/px-public     on the public sessions that public.py gets, where this machine has none of its own
 
 Prints numbers, crashes and times. The differences themselves go to FOLDER, one file for each log and command, because the logs are private
 sessions and this repository is public: read them on the machine, and turn what is wrong into a made-up case before it goes anywhere.
@@ -26,10 +27,10 @@ ASKED = {"facts": ("facts",), "recall": ("recall",), "runs": ("recall", "--runs"
 RUN = "import atexit, runpy, sys, time; atexit.register(lambda: sys.stderr.write(f'\\nCPU {time.process_time()}')); del sys.argv[0]; runpy.run_path(sys.argv[0], run_name='__main__')"
 
 
-def logs(n: int) -> list[Path]:
-    today = time.mktime((*time.localtime()[:3], 0, 0, 0, 0, 0, -1))
-    some = [p for p in ROOT.glob("**/*.jsonl") if 60_000 < p.stat().st_size < 12_000_000 and p.stat().st_mtime < today]
-    some.sort(key=lambda p: hashlib.sha1(str(p.relative_to(ROOT)).encode()).hexdigest())
+def logs(n: int, root: Path) -> list[Path]:
+    before = time.mktime((*time.localtime()[:3], 0, 0, 0, 0, 0, -1)) if root == ROOT else time.time()
+    some = [p for p in root.glob("**/*.jsonl") if 60_000 < p.stat().st_size < 12_000_000 and p.stat().st_mtime < before]
+    some.sort(key=lambda p: hashlib.sha1(str(p.relative_to(root)).encode()).hexdigest())
     helpers = [p for p in some if "subagents" in p.parts]
     return [p for p in some if p not in set(helpers)][: n - n // 3] + helpers[: n // 3]
 
@@ -50,12 +51,13 @@ def main() -> int:
     p.add_argument("--logs", type=int, default=60)
     p.add_argument("--jobs", type=int, default=3)
     p.add_argument("--keep", default="")
+    p.add_argument("--root", type=Path, default=ROOT)
     a = p.parse_args()
     keep = Path(a.keep) if a.keep else Path(tempfile.mkdtemp(prefix="px-compare-"))
     if any((x / ".git").exists() for x in (keep.resolve(), *keep.resolve().parents)):
         sys.exit(f"{keep} lies in a repository. What the logs say must not get into one.")
     keep.mkdir(parents=True, exist_ok=True)
-    some = logs(a.logs)
+    some = logs(a.logs, a.root.expanduser())
     with ThreadPoolExecutor(a.jobs) as pool:
         got = {(k, what, v): pool.submit(printed, px, log, asked) for k, log in enumerate(some) for what, asked in ASKED.items() for v, px in (("old", a.old), ("new", a.new))}
     crashed = 0

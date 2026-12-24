@@ -119,7 +119,7 @@ CUT_OFF = re.compile(r"\s*\[Tool call (?:did not complete|stopped while running|
 NOT_RUN = re.compile(r"\s*(?:<tool_use_error>\s*)?(?:Error:\s*)?(?:The user doesn't want to|Permission (?:to use|for this)\b|Claude requested permissions|"
                      r"This (?:Bash )?command (?:requires approval|contains multiple operations)|Cancelled: parallel tool call|No such tool available|This tool call was refused|This action hasn't run|\[(?:Tool|Agent) call |Auto mode is |"
                      r"Cannot write to [^\n]* while in plan mode|Claude Code did not run this command|Shell commands are unavailable|Working directory \"[^\n]*\" (?:no longer exists|or a directory above it)|"
-                     r"[^\n]*(?:\bhook (?:error|blocked|denied)\b|\bwas blocked\. For security))", re.I)
+                     r"[^\n]*(?:\bhook (?:error|blocked|denied)\b|\bwas blocked\. For security|\bthe user did not reject it\b|\bnot by the user\b)|The server-side auto mode classifier gave no verdict|\[REDACTED)", re.I)
 # Since version 2 the Bash tool puts "Exit code N" in front of a failure. An error without it is a no: the harness's, or the user's bare words.
 ENDED = re.compile(r"\s*(?:<error>)?\s*(?:Exit code \d|Command timed out)|.*Command was aborted before completion", re.S)
 NOT_WORDS = re.compile(r"\s*(?:<|E[A-Z]{4,}:|\[Request|Error:|InputValidation|Sandbox|Blocked (?:by|:)|Unknown (?:skill|tool|command|error|option)|Command (?:timed|was|failed|contains|substitution|aborted)|"
@@ -215,6 +215,10 @@ def relayed(got: dict, text: str) -> list[tuple[str, str]]:
     """A message that came through another service: (whose words, the words). The user's own stand in <wake><message from="human">, or a coordinator quotes them in
     <relay>. A message that came from elsewhere, as Claude Code says, can hold the same tags and is none of theirs. Nothing for a message of any other form."""
     origin, text = got["origin"] if isinstance(got.get("origin"), dict) else {}, HIDDEN.sub("", text).strip()
+    if got.get("turnOrigin") == "host_synthetic" and not origin and text:  # the agent of another session wrote it when it started this one
+        return [(COORDINATOR, straight(text))]
+    if not origin and (m := re.match(r"\[[^\]\n]*\bsent this message, not the user\b[^\]\n]*\]\s*|Delegated task node:(?=\S+ .*\[\w+\]:$)", text, re.M)):  # T3 Code says it in the text alone
+        return [(COORDINATOR if m.group()[0] == "[" else "agent:a task that it had delegated", straight(text[m.end():]))]
     typed = origin.get("kind", "human") == "human" and not got.get("isMeta")
     words = lambda x: straight(html.unescape(re.sub(r"\s*<attachment\b[^>]*>(?:\s*</attachment>)?", " (a file)", x)).strip())
     if typed and re.match(r"(?:@\"[^\"\n]*\"\s*)*<(?:wake|relay)\b", text) and re.sub(r"<(\w[\w-]*)\b[^>]*>.*?(?:</\1>|\Z)|@\"[^\"\n]*\"", "", text, flags=re.S).strip():
@@ -1741,14 +1745,14 @@ def like(name: str, pattern: str) -> bool:
 RUNNERS = {"uv": ("run",), "poetry": ("run",), "pipenv": ("run",), "pdm": ("run",), "hatch": ("run",), "rye": ("run",), "mise": ("exec", "x"), "pnpm": ("exec", "dlx"),
            "yarn": ("exec", "dlx"), "npm": ("exec", "x"), "bun": ("x",), "bundle": ("exec",), "composer": ("exec",), "docker": (), "op": ("run",), "doppler": ("run",),
            "conda": ("run",), "mamba": ("run",), "micromamba": ("run",), "direnv": ("exec",), "dotenvx": ("run",)}
-BARE = {"valgrind", "uvx", "npx", "bunx", "pnpx", "dnx", "heavy", "time", "nice", "ionice", "taskpolicy", "env", "sudo", "doas", "nohup", "command", "exec", "caffeinate", "stdbuf", "setsid",
+BARE = {"valgrind", "uvx", "npx", "bunx", "pnpx", "dnx", "heavy", "time", "nice", "ionice", "taskpolicy", "env", "sudo", "doas", "nohup", "command", "exec", "caffeinate", "stdbuf", "setsid", "taskset", "wsl",
         "timeout", "gtimeout", "xvfb-run", "xargs", "chronic", "strace", "flock", "lockf", "corepack", "cross-env", "nyc", "c8", "dotenv", "env-cmd"}
 CMDLETS = {"get-content": "cat", "gc": "cat", "select-string": "grep", "remove-item": "rm", "copy-item": "cp", "move-item": "mv", "new-item": "touch", "set-content": "touch", "add-content": "touch", "out-file": "touch"}
 JS_TOOLS = {"vitest", "jest", "mocha", "ava", "playwright", "cypress", "tsc", "eslint", "prettier", "biome", "oxlint", "stylelint", "next", "vite", "tsx", "turbo", "nx"}
 VALUED = {"uv": "--with --with-requirements --with-editable --python -p --group --no-group --only-group --extra --no-extra --project --directory --env-file --package --index --index-url --extra-index-url --default-index --from --cache-dir --config-file", "uvx": "--from --with --python -p --index",
           "sudo": "-u -g -C -p -h -T", "env": "-u -C -S", "nice": "-n", "timeout": "-k -s --signal --kill-after", "gtimeout": "-k -s --signal --kill-after", "xargs": "-n -P -I -L -d -s -a -E",
           "npx": "-p --package -w --workspace", "pnpm": "--filter -F -C --dir", "npm": "-w --workspace --prefix -p --package", "yarn": "--cwd", "bun": "--cwd", "poetry": "-C --directory -P --project",
-          "heavy": "-n --slots", "caffeinate": "-t -w", "time": "-f -o --format --output", "stdbuf": "-i -o -e", "xvfb-run": "-s -n", "ionice": "-c -n -p", "taskpolicy": "-c -d -g -l -p -t", "strace": "-e -o", "mise": "-C --cd", "op": "--env-file", "doppler": "-p -c",
+          "heavy": "-n --slots", "caffeinate": "-t -w", "time": "-f -o --format --output", "stdbuf": "-i -o -e", "xvfb-run": "-s -n", "ionice": "-c -n -p", "taskset": "-c --cpu-list", "wsl": "-d --distribution -u --user --cd", "taskpolicy": "-c -d -g -l -p -t", "strace": "-e -o", "mise": "-C --cd", "op": "--env-file", "doppler": "-p -c",
           **dict.fromkeys(("conda", "mamba", "micromamba"), "-n --name -p --prefix"), "flock": "-w --timeout -E", "lockf": "-t", "nyc": "--reporter -r --report-dir --temp-dir --include --exclude", "c8": "--reporter -r --include --exclude",
           "dotenv": "-e -f -p", "env-cmd": "-f"}
 FOLDER = {"--directory", "-C", "--cwd", "--dir", "--prefix", "--cd"}
@@ -1863,7 +1867,7 @@ def program(argv: list[str]) -> tuple[str, list[str], bool]:
 @lru_cache(16384)  # the same names in the same folders are asked for many times
 def resolve(cwd: str, path: str) -> str:
     """A path as the shell in that folder would find it. Windows paths get slashes."""
-    path = path.replace("\\", "/") if re.match(r"[A-Za-z]:|\.{0,2}\\|[\w.-]+\\", path) else path
+    path = path.replace("\\", "/") if re.match(r"[A-Za-z]:|[.~]{0,2}\\|[\w.-]+\\", path) else path
     cwd, path = (re.sub(r"^/private(?=/(?:tmp|var)(?:/|$))", "", x) for x in (cwd.replace("\\", "/"), path))
     if re.match(r"[A-Za-z]:", cwd) and (m := re.match(r"/([a-zA-Z])(/.*|$)", path)):
         path = f"{m.group(1).upper()}:{m.group(2) or '/'}"  # /c/dev in Git Bash
@@ -2051,7 +2055,7 @@ SUBCOMMANDS = {  # program, subcommand: what it is a run of
     **dict.fromkeys(("conda", "mamba", "micromamba"), {"install": "install"}), **dict.fromkeys(("terraform", "tofu"), {"apply": "deploy"}), "pulumi": {"up": "deploy"}, "helm": {"upgrade": "deploy", "install": "deploy"},
     "poetry": {"add": "install", "install": "install", "publish": "release", "build": "build"}, "brew": {"install": "install"}, "apt": {"install": "install"}, "apt-get": {"install": "install"},
     "gem": {"install": "install"}, "bundle": {"install": "install"}, "composer": {"install": "install", "require": "install"}, "twine": {"upload": "release"},
-    "fly": {"deploy": "deploy"}, "flyctl": {"deploy": "deploy"}, "railway": {"up": "deploy"}, "wrangler": {"deploy": "deploy"}, "kubectl": {"apply": "deploy"}, "netlify": {"deploy": "deploy"},
+    "fly": {"deploy": "deploy"}, "flyctl": {"deploy": "deploy"}, "railway": {"up": "deploy"}, "modal": {"deploy": "deploy"}, "wrangler": {"deploy": "deploy"}, "kubectl": {"apply": "deploy"}, "netlify": {"deploy": "deploy"},
     "firebase": {"deploy": "deploy"}, "serverless": {"deploy": "deploy"}, "tsp": {"compile": "build"}, "ruff": {"check": "lint", "format": "lint"}, "ty": {"check": "lint"}, "pyrefly": {"check": "lint"}, "coverage": {"report": ""},
     "golangci-lint": {"run": "lint", "fmt": "lint"}, "biome": {"check": "lint", "lint": "lint", "format": "lint", "ci": "lint"}, "jb": {"inspectcode": "lint", "cleanupcode": "lint"}, "pre-commit": {"run": "lint"},
     "ref": {k: "lint" for k in ("warnings", "check", "unused", "suppressions", "effects", "layers", "shapes", "reflection", "outdated")},
@@ -4926,9 +4930,12 @@ PARTLY = " (of its output only"
 STEP_HEAD = re.compile(r"(?:> \S|={2,} *\w|-{2,} *\w|#{1,3} \w|\[\d+/\d+\] |[Ss]tep \d|\+ \w)(?!.*(?: in [\d.]+s|session starts|summary|FAILURES|ERRORS|coverage|Captured))")  # how a script announces what it does next
 
 
+SHORTENED = re.compile(r"truncated\]|Output too large|^\[… earlier output omitted", re.M)  # an error can stand in what is missing
+
+
 def kept_of(text: str) -> str:
     """Which part of a long output Claude Code left in the log."""
-    return "the first 2 KB" if "Output too large (" in text else "its beginning and its end" if re.search(r"\[\d+ (?:lines|characters) truncated\]", text) else ""
+    return "the first 2 KB" if "Output too large (" in text else "its beginning and its end" if re.search(r"\[\d+ (?:lines|characters) truncated\]", text) else "its end" if SHORTENED.search(text) else ""
 
 
 def cut_off(x: Leaf, signs: list[Sign], text: str, found: list[Leaf]) -> str:
@@ -5058,7 +5065,7 @@ def endings(node: tuple, text: str, failed: bool | None, deal: bool = False, who
     found, scripts = leaves_of(node), [x for x, _ in frames(node)]
     if failed and SHELL_REFUSED.match(text):
         return {id(x): End({"not started"}) for x in (*found, *scripts)}
-    if (failed is not None or whole_) and not kept and len(unsure(node)) > 8 and not re.search(r"truncated\]|Output too large", text) and (pieces_ := stretches(node, text)):
+    if (failed is not None or whole_) and not kept and len(unsure(node)) > 8 and not SHORTENED.search(text) and (pieces_ := stretches(node, text)):
         ends = {}
         for k, (sub, said) in enumerate(pieces_):
             behind, beside = (any(t.strip() for n, (_, t) in enumerate(pieces_) if n > k or n < k and both) for both in (False, True))
@@ -5177,7 +5184,7 @@ def worked_out(node: tuple, text: str, failed: bool | None, deal: bool, whole_: 
             loud |= {id(its[-1])}
     strange = [n for n, x in enumerate(found) if x.argv and not x.fed and not kinds(x) and (x.argv[0] in READERS and not in_place(x) and not reads_fresh(x, found) or x.argv[0] == "gh" or x.argv[0] == "git" and git_args(x.argv[1:])[0] in ("show", "log", "diff"))]  # commands that may show the output of an earlier run
     scripts = [x for x in found if x.argv and program(x.argv)[0] in JS] if SCRIPT_FAILED.search(text) else []
-    whole = not unseen and not re.search(r"truncated\]|Output too large", text)
+    whole = not unseen and not SHORTENED.search(text)
     trimmed = lambda x: "\n".join(line.strip() for line in x.splitlines()).strip()
     echoes: dict[str, set[int]] = defaultdict(set)  # by what they say
     for x in found:
@@ -6012,7 +6019,7 @@ def later_news(log: Log, j: int, key: str) -> list[tuple[int, list[str], bool | 
             continue
         if call and call.command and BACKGROUND.match(e.text):
             continue
-        file = next((resolve(x.cwd, w) for x in shell(call.command, call.cwd, call.tool) for w in x.argv[1:] if re.search(rf"\b{re.escape(key)}\b", w) and "/" in w), "") if call and call.command else ""
+        file = next((resolve(x.cwd, w) for x in shell(call.command, call.cwd, call.tool) for w in x.argv[1:] if re.search(rf"\b{re.escape(key)}\b", w) and re.search(r"[/\\]", w)), "") if call and call.command else ""
         shown = shown_of(log, call, file) if file else e.text if not (call and call.command) else ""
         if call and call.command and not shown:
             continue
