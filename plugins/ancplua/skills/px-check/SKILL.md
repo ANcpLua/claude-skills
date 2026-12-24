@@ -83,6 +83,10 @@ Ten other reports had left out 32 things that mattered. In the raw log Opus foun
 with the sheet beside it 23. With a smaller model as the first reader it found 12 (the question was worded differently,
 too), so put none in front.
 
+Whoever reads the whole log anyway doesn't need the sheet. On 2026-12-24 three Opus with this skill and three without it
+checked nine reports from sessions that nobody had seen: both found 6 of the 7 false sentences, and 12 and 14 of the 15
+gaps that mattered. So take `facts` for the quick question and a reader with `brief` for the thorough one, not both.
+
 ## Say what came out
 
 Give each checked sentence one of three results with the line of the log:

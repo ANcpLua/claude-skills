@@ -114,15 +114,16 @@ def main() -> int:
             evs = [px.Ev(1, "user", "say", "x"), px.Ev(2, "agent", "call", line, "Bash", "t", cwd="/w", data={"command": line}),
                    px.Ev(3, "data", "result", (f"Exit code {done.returncode}\n" if done.returncode else "") + done.stdout, id="t", error=bool(done.returncode), version="2.1")]
             for r in px.Log(Path("s"), evs=evs).timeline:
-                m = re.search(r"\bk\d+(?:_(?:\$i|\{[^}]*\}|\d))?", r.text) if isinstance(r, px.Run) else None
-                if not m:
+                truths = []  # `git push k2 || git push k3` is one entry when the log doesn't say which of them it was
+                for m in re.finditer(r"\bk\d+(?:_(?:\$i|\{[^}]*\}|\d))?", r.text) if isinstance(r, px.Run) else ():
+                    word, rounds_ = re.sub(r"\$i|\{.*?\}", "", m.group()), bool(re.search(r"[${]", m.group()))
+                    rounds = [t.split(":")[1].split()[0] for t in began if re.search(rf":{word}\b", t) or rounds_ and re.search(rf":{word}\d", t)]
+                    truths.append("not started" if not rounds else "bad" if any(x in bad for x in rounds) else "good")
+                if not truths:
                     continue
-                word, rounds_ = re.sub(r"\$i|\{.*?\}", "", m.group()), bool(re.search(r"[${]", m.group()))
-                rounds = [t.split(":")[1].split()[0] for t in began if re.search(rf":{word}\b", t) or rounds_ and re.search(rf":{word}\d", t)]
-                truth = "not started" if not rounds else "bad" if any(x in bad for x in rounds) else "good"
                 said[r.state] += 1
-                if CLAIMS.get(r.state, truth) != truth:
-                    wrong.append((line, bad, done.stdout, done.returncode, r.text, r.state, truth))
+                if CLAIMS.get(r.state, truths[0]) not in (truths if " || " in r.text else truths[:1]):
+                    wrong.append((line, bad, done.stdout, done.returncode, r.text, r.state, truths[0]))
     print(f"{ran} lines, px.py says {dict(said)}, wrong: {len(wrong)}")
     for line, bad, out, code, text, state, truth in sorted(wrong, key=lambda x: len(x[0]))[: a.show]:
         print(f"- {line!r}\n    went badly: {bad}, exit {code}, printed {out!r}\n    px.py about `{text}`: {state}, in truth {truth}")
