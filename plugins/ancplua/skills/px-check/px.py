@@ -3442,9 +3442,9 @@ BY_HEAVY = re.compile(r"\s*(?:\w+=\S* +)*heavy\b")  # Alexander's wrapper that l
 HEAVY_ENDED = re.compile(r"\s*heavy: (?:exit [1-9]\d*|ended by signal \d+) after [\d.]+ s\s*")  # its last line when the command failed, also behind `| tail -20`, since 2026-12-23
 
 
-def speech(x: Leaf, good: bool, answer: object, strict: bool) -> Speech:
-    """What a command with what reads its output may print."""
-    p = printed_by(x, good, answer, strict)
+def speech(x: Leaf, good: bool | None, answer: object, strict: bool) -> Speech:
+    """What a command with what reads its output may print. good: did it go well; None when nothing in the line depends on that, which counts as a yes."""
+    p, good = printed_by(x, good, answer, strict), good is not False
     if BY_HEAVY.match(x.text) and good and p.most:
         p.checks = (*p.checks, lambda s: not HEAVY_ENDED.fullmatch(s))
     elif BY_HEAVY.match(x.text) and not good:
@@ -3454,9 +3454,9 @@ def speech(x: Leaf, good: bool, answer: object, strict: bool) -> Speech:
     return p
 
 
-def printed_by(x: Leaf, good: bool, answer: object, strict: bool) -> Speech:
+def printed_by(x: Leaf, good: bool | None, answer: object, strict: bool) -> Speech:
     """What a command with what reads its output may print. strict: one that is silent when it goes well prints nothing then; without it only what can't be otherwise counts."""
-    name, args, nothing = base(x.argv[0]) if x.argv else "", x.argv[1:], Speech([x], most=0)
+    name, args, nothing, asked, good = base(x.argv[0]) if x.argv else "", x.argv[1:], Speech([x], most=0), good is not None, good is not False
     out_, err = x.flow["1"] in "12", x.flow["2"] in "12"
     if x.halted:
         return Speech([x], (re.compile(r".*unbound variable.*|.*parameter not set.*"),), most=0)
@@ -3516,7 +3516,8 @@ def printed_by(x: Leaf, good: bool, answer: object, strict: bool) -> Speech:
         return nothing if name in ONLY_OUT | SURE | READERS or name == "git" and git_args(args)[0] in LOOKING_GIT else Speech([x])
     if tools & SILENT_TOOLS and err or name == "cargo" and args[:1] == ["fmt"]:
         return nothing
-    p = Speech([x], least=int(program(x.argv)[0] in ALONE and any(k == "test" for k, *_ in kinds(x))))  # a test runner isn't silent
+    runner = program(x.argv)[0]
+    p = Speech([x], least=int(any(k == "test" for k, *_ in kinds(x)) and (runner in ALONE and (err or runner != "unittest") or runner in SUBCOMMANDS and not quiet)))  # a test runner isn't silent; unittest speaks on stderr
     if (end := next((t for t in tools if t in ENDS), "")) and err and not (quiet and end not in ("pytest", "unittest")) and (end != "unittest" or program(x.argv)[0] == "unittest") and not re.search(r" -(?:qq|q -q|json)\b| --(?:json|dry-run|porcelain)", x.text):
         p.last, p.least = tuple(q for q, _ in ENDS[end]), 0
     code = "" if not re.fullmatch(r"python[\d.]*", name) else args[args.index("-c") + 1] if "-c" in args[:-1] else x.body if args in ([], ["-"]) and not (re.search(r"[$`\\]", x.body) and re.search(r"<<-?\s*\w", x.text)) else ""
@@ -3541,7 +3542,7 @@ def printed_by(x: Leaf, good: bool, answer: object, strict: bool) -> Speech:
             return nothing if quiet else p
         if any(re.match(r"-[a-zA-Z]*c|--count", a) for a in args):
             one = len(words_of(args)) == 2 and not re.search(r"[*?$\[{]", args[-1]) and not any(re.match(r"-[a-zA-Z]*[rR]|--recursive", a) for a in args)
-            p.checks = (lambda s: bool(re.search(r"(?:^|:)[1-9]\d*\s*$" if one else r"\d+\s*$", s)),)
+            p.checks, p.least = (lambda s: bool(re.search(r"(?:^|:)[1-9]\d*\s*$" if one and asked else r"\d+\s*$", s)),), int(one)  # it prints 0 when it finds nothing
         elif not any(re.match(r"-\d*[ABC]|--context|--after|--before|--passthru|--heading|-[a-zA-Z]*o|--only|--json|--files|--type-list", a) for a in args):
             p.checks = (lambda s: any(lets_through(x, t) is not False for t in (s, re.sub(r"^(?:[^:\s]+[:-])?(?:\d+[:-])?", "", s))),)
     elif name in ONE_LINE and not any("$" in a for a in args):
@@ -3635,12 +3636,12 @@ def spoken_by(ran: list[Leaf], well: dict, told: dict, strict: bool, memo: dict)
 
     def of(x: Leaf) -> Speech:
         full = bool(red) and x.argv[:1] in (["cat"], ["tail"], ["head"]) and not any(y.argv[:1] in (["tail"], ["head"]) and last_lines(y.argv) < 2 for y in (x, *x.readers)) and any(resolve(x.cwd, w) in red for w in x.argv[1:])
-        key = id(x), well.get(id(x), True), told.get(id(x)), strict, full
+        key = id(x), well.get(id(x)), told.get(id(x)), strict, full
         if key not in memo:
             memo[key] = speech(x, *key[1:4])
             if strict and (whose := memo.get("words")):
                 memo[key].checks = (*memo[key].checks, lambda s, me=id(x): s not in whose or me in whose[s])
-            memo[key].least = max(memo[key].least, int(full and key[1] and memo[key].most > 0))
+            memo[key].least = max(memo[key].least, int(full and key[1] is not False and memo[key].most > 0))
         return memo[key]
 
     for x in [*ran, None]:
@@ -4256,12 +4257,12 @@ PROOF = [(re.compile(p), re.compile(q, re.M)) for p, q in (  # the words of a co
     (r"git (?:show|diff|log)\b.*--stat", r"^ \d+ files? changed"), (r"gh pr view\b", r"^(?:title|state):\t"))]
 
 
-def proved(found: list[Leaf], text: str) -> set[int]:
-    """The commands whose own line stands in the output, so they ran."""
-    out = set()
-    for words, line in PROOF:
+def proved(found: list[Leaf], text: str) -> dict[str, set[int]]:
+    """By line: the command that prints such a line, so it ran."""
+    out = {}
+    for words, line in PROOF if not any(older(x, found) for x in found) else ():
         mine = [x for x in found if words.match(" ".join(x.argv)) and x.flow["1"] in "12"]
-        out |= {id(mine[0])} if len(mine) == 1 and line.search(text) and not any(older(x, found) for x in found) else set()
+        out |= {x.strip(): {id(mine[0])} for x in text.splitlines() if line.search(x)} if len(mine) == 1 else {}
     return out
 
 
@@ -4733,7 +4734,9 @@ def endings(node: tuple, text: str, failed: bool | None, deal: bool = False, who
         return len(got) == len(up) and all(id(x) in loud | in_log for x in up) and (len(up) < 2 or not any(id(x) in abreast for x in up)) and not strangely
 
     single = {id(x) for x in found if len({t for _, t, *_ in kinds(x)}) < 2 and not x.struck}  # one that does several things may fail in another of them
-    seen_to_run = proved(found, text)
+    signed = proved(found, text)
+    seen_to_run = {i for ids in signed.values() for i in ids}
+    about = {**{line: ids for line, ids in signed.items() if not any(x.argv[:1] == ["git"] and id(x) not in ids and may_say(x, line) for x in found)}, **about}
 
     def has_to_say(kind: str, x: Leaf) -> bool:
         """git always says so when a commit or push went well, and here it would be seen."""

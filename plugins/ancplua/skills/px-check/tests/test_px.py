@@ -459,6 +459,15 @@ class Results(unittest.TestCase):
         for last, state in ((passed, "passed"), (failed, "failed")):
             self.assertEqual(["lint passed: 14 skills checked, 0 problem(s)", f"lint passed: {passed}", f"lint {state}: {last}"], told(chain, f"14 skills checked, 0 problem(s)\n\n{passed}\n\n{last}\n12:Version 1.2.3\n" + "x = 1\n" * 30))
 
+    def test_what_stands_beside_a_run_takes_nothing_from_it(self):
+        """The zero of `grep -c` and the lines of `git status` are no words of the run between them."""
+        restore = "lockf -k ~/x.lock dotnet restore A.slnx > r.log 2>&1; echo restore_exit=$?; tail -2 r.log; grep -c -E 'warning|NU[0-9]{4}' r.log; dotnet tool restore 2>&1 | tail -1; dotnet build A.slnx > b.log 2>&1; echo build_exit=$?; tail -5 b.log"
+        printed = "restore_exit=0\n  Restored /w/a.csproj (in 47 ms).\n  Restored /w/b.csproj (in 50 ms).\n0\nRestore was successful.\nbuild_exit=0\n\nBuild succeeded.\n    0 Warning(s)\n    0 Error(s)\n\nTime Elapsed 00:00:02.44"
+        self.assertEqual("install passed: Restore was successful.", told(restore, printed)[1])
+        for last, state in (("app self-test: ok", "passed"), ("app self-test: FAILED", "failed")):
+            self.assertEqual(["test passed: 669 passed, 2 skipped in 8.33s", f"test {state}: {last}"], told("uv run python -m pytest -q 2>&1 | tail -3; uv run python src/app.py --self-test 2>&1 | tail -2; git status --short", f"...   [100%]\n669 passed, 2 skipped in 8.33s\n{last}\n M README.md"))
+        self.assertEqual("test not started: a command before it decided that", told("python3 -m unittest -q 2> err.log || dotnet test")[1])  # it would have said something
+
 
 class Every(unittest.TestCase):
     """What holds for all logs."""
