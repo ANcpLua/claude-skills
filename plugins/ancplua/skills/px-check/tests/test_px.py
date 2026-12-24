@@ -775,6 +775,34 @@ class Speed(unittest.TestCase):
         self.assertLess(steps(lambda: runs.extend(runs_of(one_call(gate, "All checks passed!\n" * 16 + "OK")))), 400_000)  # 2,200,000 before
         self.assertEqual([("passed", "All checks passed!")] * 16, [(r.state, r.tell) for r in runs])
 
+    def test_what_thousands_of_ways_print_alike_is_dealt_out_once(self):
+        self.assertLess(steps(lambda: runs_of(one_call(*self.checks(12)))), 300_000)  # 560,000 before
+        command, output = "cd /w || exit 1\n" + "\n".join(f"ruff check p{k}; grep -c TODO p{k}.txt" for k in range(9)), "\n".join(f"All checks passed!\n{k + 1}" for k in range(9))
+        runs = []
+        self.assertLess(steps(lambda: runs.extend(runs_of(one_call(command, output)))), 300_000)  # 1,600,000 before
+        self.assertEqual([("passed", "All checks passed!")] * 9, [(r.state, r.tell) for r in runs])
+
+    def test_the_lines_are_dealt_out_as_if_every_way_was_tried(self):
+        """Commands that print some lines for sure, some at the end, or a number of others that look like their own; the lines are single letters."""
+        dice, some = random.Random(8), 0
+        for _ in range(1500):
+            parts = []
+            for _ in range(dice.randint(1, 4)):
+                least, own = dice.choice((0, 0, 1, 2)), dice.choice(("ab", "abc", "c", ""))
+                parts.append(px.Speech([], tuple(re.compile(dice.choice("abc.")) for _ in range(dice.choice((0, 0, 1, 2)))), least, dice.choice((0, 1, 3, px.ENDLESS)) if not least else px.ENDLESS,
+                                       (lambda x, own=own: x in own,) if own else (), tuple(re.compile(dice.choice("abc")) for _ in range(dice.choice((0, 0, 1)))), needs=re.compile(dice.choice("abc")) if dice.random() < .15 else None))
+            lines = [dice.choice("aabc") for _ in range(dice.randint(0, 7))]
+
+            def fits(p: px.Speech, of: list[str]) -> bool:
+                first, rest, last = of[: len(p.first)], of[len(p.first): len(of) - len(p.last)], of[len(of) - len(p.last):]
+                return len(of) >= len(p.first) + len(p.last) and p.least <= len(rest) <= p.most and all(c(x) for x in rest for c in p.checks) and all(q.fullmatch(x) for q, x in zip((*p.first, *p.last), (*first, *last))) and (
+                    not p.needs or any(p.needs.search(x) for x in (*first, *rest)))
+            cuts = [at for inner in itertools.combinations_with_replacement(range(len(lines) + 1), len(parts) - 1) for at in [(0, *inner, len(lines))] if all(fits(p, lines[a: b]) for p, a, b in zip(parts, at, at[1:]))]
+            want = [(min(at[k] for at in cuts), max(at[k] for at in cuts), min(at[k + 1] for at in cuts), max(at[k + 1] for at in cuts)) for k in range(len(parts))] if cuts else None
+            some += bool(cuts)
+            self.assertEqual(want, px.divided(parts, lines, {}), (parts, lines))
+        self.assertGreater(some, 100)
+
     def test_every_way_that_a_line_can_go(self):
         """The commands that are reached, with a - when they fail and a ! when the line ends so; the ways first in which more goes well."""
         for line, want in (("a && b || c", "a b, a -b c, a -b -c!, -a c, -a -c!"), ("set -e; a; b && c; d", "set a b c d, set a b c -d!, set a b -c!, set a -b d, set a -b -d!, set -a!"),

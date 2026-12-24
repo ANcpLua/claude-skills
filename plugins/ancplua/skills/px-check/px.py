@@ -3620,11 +3620,34 @@ def own_words(found: list[Leaf], lines: list[str], about: dict) -> dict[str, set
     return out
 
 
-def spoken_by(ran: tuple[Leaf, ...], bad: frozenset, told: dict, strict: bool, memo: dict) -> list[Speech]:
-    """The commands and pipelines of one way, in the order in which they print."""
-    out, readers, rounds, met = [], {}, [], set()
+def turns_of(ran: tuple[Leaf, ...]) -> list[Leaf | tuple]:
+    """Who prints when these commands are reached, one after the other: a command with what reads its output, or several of whom nobody can tell who said what:
+    (their name, what reads them, they), where a loop that isn't read round by round has no readers."""
+    out, readers, rounds, met = [], set(), [], set()
+    for x in [*ran, None]:
+        if x is not None and x.repeated:
+            rounds.append(x)
+            continue
+        if rounds:
+            out, rounds = [*out, (tuple(dict.fromkeys(id(y) for y in rounds)), None, rounds)], []
+        if x is None or id(x) in met:
+            continue
+        met.add(id(x))
+        if x.mixed and x.readers and id(x) not in readers:  # (a; b) | tail -3
+            whole = [y for y in ran if y.readers and y.readers[-1] is x.readers[-1]]
+            nested = len({id(y.readers[0]) for y in whole}) > 1  # { a; b | tail -1; } | grep -c error
+            if (key := (id(x.readers[-1 if nested else 0]), "group")) not in met:
+                met.add(key)
+                out.append((key, x.readers[-1:] if nested else x.readers, whole if nested else [y for y in ran if y.readers and y.readers[0] is x.readers[0]]))
+        elif id(x) not in readers:
+            out.append(x)
+        readers |= {id(y) for y in x.readers}
+    return out
 
-    red = {resolve(x.cwd, w) for x in ran if x.writes and id(x) in bad and set(x.flow.values()) == {"held"} and any(k in ("lint", "build") for k, *_ in kinds(x)) for w in x.writes} if strict else set()  # the log of a run that failed isn't empty
+
+def spoken_by(turns: list[Leaf | tuple | Speech], bad: frozenset, told: dict, red: set[str], strict: bool, memo: dict) -> list[Speech]:
+    """What the commands and pipelines of one way print, in this order. bad: those that failed. red: the logs of runs that failed, which aren't empty."""
+    out = []
 
     def of(x: Leaf) -> Speech:
         full = bool(red) and x.argv[:1] in (["cat"], ["tail"], ["head"]) and not any(y.argv[:1] in (["tail"], ["head"]) and last_lines(y.argv) < 2 for y in (x, *x.readers)) and any(resolve(x.cwd, w) in red for w in x.argv[1:])
@@ -3636,95 +3659,92 @@ def spoken_by(ran: tuple[Leaf, ...], bad: frozenset, told: dict, strict: bool, m
             memo[key].least = max(memo[key].least, int(full and key[1] and memo[key].most > 0))
         return memo[key]
 
-    for x in [*ran, None]:
-        if x is not None and x.repeated:
-            rounds.append(x)
+    for t in turns:
+        if isinstance(t, Speech):
+            out.append(t)
             continue
-        if rounds:  # a loop that isn't read round by round: nobody knows who said what, unless only one of them speaks
-            key = tuple(dict.fromkeys(id(y) for y in rounds))
-            if key not in memo:
-                heads = [y for k, y in {id(y): y for y in rounds}.items() if not any(z is y for w in rounds for z in w.readers)]
-                loud = [p for y in heads for p in [of(y)] if p.first or p.most or p.last]
-                memo[key] = Speech([*loud[0].leaves, *loud[0].leaves[0].readers], checks=loud[0].checks) if len(loud) == 1 and not loud[0].first else Speech([y for p in loud for y in (*p.leaves, *p.leaves[0].readers)], most=ENDLESS if loud else 0, shared=True)
-            out, rounds = [*out, memo[key]], []
-        if x is None or id(x) in met:
+        if isinstance(t, Leaf):
+            out.append(of(t))
             continue
-        met.add(id(x))
-        if x.mixed and x.readers and id(x) not in readers:  # (a; b) | tail -3
-            whole = [y for y in ran if y.readers and y.readers[-1] is x.readers[-1]]
-            nested = len({id(y.readers[0]) for y in whole}) > 1  # { a; b | tail -1; } | grep -c error
-            key = id(x.readers[-1 if nested else 0]), "group"
-            if key not in met:
-                met.add(key)
-                if key not in memo:
-                    memo[key] = through(Speech([x]), x.readers[-1:] if nested else x.readers, x)
-                    memo[key].leaves, memo[key].shared = whole if nested else [y for y in ran if y.readers and y.readers[0] is x.readers[0]], True
-                out.append(memo[key])
-                past = [y for y in memo[key].leaves if y.flow["2"] == "2" and y.argv and not (id(y) not in bad and (y.argv[0] in SURE | READERS | SEARCH | ONLY_OUT or y.argv[0] in NO_WORDS))]
-                if past:  # what they say on stderr goes past the pipe
-                    side = (key, "past", tuple(id(y) for y in past))
-                    out.append(memo.setdefault(side, Speech(past, shared=True)))
-        elif id(x) not in readers:
-            out.append(of(x))
-        readers.update((id(y), x) for y in x.readers)
+        key, readers, some = t
+        if key not in memo and readers is None:  # nobody knows who said what, unless only one of them speaks
+            heads = [y for y in {id(y): y for y in some}.values() if not any(z is y for w in some for z in w.readers)]
+            loud = [p for y in heads for p in [of(y)] if p.first or p.most or p.last]
+            memo[key] = Speech([*loud[0].leaves, *loud[0].leaves[0].readers], checks=loud[0].checks) if len(loud) == 1 and not loud[0].first else Speech([y for p in loud for y in (*p.leaves, *p.leaves[0].readers)], most=ENDLESS if loud else 0, shared=True)
+        elif key not in memo:
+            memo[key] = through(Speech([some[0]]), readers, some[0])
+            memo[key].leaves, memo[key].shared = some, True
+        out.append(memo[key])
+        past = [y for y in memo[key].leaves if y.flow["2"] == "2" and y.argv and (id(y) in bad or not (y.argv[0] in SURE | READERS | SEARCH | ONLY_OUT or y.argv[0] in NO_WORDS))] if readers else []
+        if past:  # what they say on stderr goes past the pipe
+            out.append(memo.setdefault((key, "past", tuple(id(y) for y in past)), Speech(past, shared=True)))
     return [p for p in out if p.first or p.most or p.last]
 
 
-def divided(parts: list[Speech], lines: list[str], memo: dict) -> list[tuple[int, int, int, int]] | None:
+def reach(p: Speech, lines: list[str]) -> tuple[list[int], list[int]]:
+    """For every line, the first and the last one where its part can end when it begins there; the last before the first when it can't. Both only grow from line to line."""
+    m = len(lines)
+    limit = [m] * (m + 1)  # how far every line could be its own, from here
+    fit = [all(c(s) for c in p.checks) for s in lines] if p.checks else [True] * m
+    for k in range(m - 1, -1, -1) if p.checks else ():
+        limit[k] = limit[k + 1] if fit[k] else k
+    n, lo, hi = len(p.first), [1] * (m + 1), [0] * (m + 1)
+    for k in range(m - n - p.least + 1):
+        if all(q.fullmatch(lines[k + i]) for i, q in enumerate(p.first)):
+            lo[k], hi[k] = k + n + p.least, min(m, k + n + p.most, max(limit[k + n], k + n))
+    following = m + 1
+    for k in range(m, -1, -1) if p.needs else ():
+        following = k if k < m and p.needs.search(lines[k]) else following
+        lo[k] = max(lo[k], following + 1)
+    return lo, hi
+
+
+def bits(n: int) -> list[int]:
+    """A set of lines is a number, with a one for each line that is in it: which are these?"""
+    out = []
+    while n:
+        out.append((n & -n).bit_length() - 1)
+        n &= n - 1
+    return out
+
+
+def divided(parts: list[Speech] | tuple[Speech, ...], lines: list[str], memo: dict) -> list[tuple[int, int, int, int]] | None:
     """Every way to deal the lines out among the commands, in their order: for each (the first and the last line where its part can begin, the first and the last
-    where it can end). None when they can't have printed this."""
-    m, reach = len(lines), []
-    if any(p.last for p in parts):  # the end of what a command says is dealt out like the words of another one
-        split = [q for p in parts for q in ([p, memo.setdefault((id(p), "last"), Speech(p.leaves, p.last, most=0))] if p.last else [p])]
-        for p in parts:
-            p_last, p.last = p.last, ()
-            memo[(id(p), "words")] = p_last
-        found = divided(split, lines, memo)
-        for p in parts:
-            p.last = memo[(id(p), "words")]
-        out, k = [], 0
-        for p in parts if found else ():
-            out.append((*found[k][:2], *found[k + bool(p.last)][2:]))
-            k += 1 + bool(p.last)
-        return out if found else None
-    for p in parts:
+    where it can end). None when they can't have printed this. Where a command can end depends only on where it can begin, so that is worked out once for all the ways it stands in."""
+    m = len(lines)
+    split = [q for p in parts for q in ([p, memo.setdefault((id(p), "last"), Speech(p.leaves, p.last, most=0))] if p.last else [p])]  # the end of what a command says is dealt out like the words of another one
+    begins = [1]
+    for p in split:
         if id(p) not in memo:
-            limit = [m] * (m + 1)  # how far every line could be its own, from here
-            fit = [all(c(s) for c in p.checks) for s in lines] if p.checks else [True] * m
-            for k in range(m - 1, -1, -1) if p.checks else ():
-                limit[k] = limit[k + 1] if fit[k] else k
-            n, lo, hi = len(p.first), [1] * (m + 1), [0] * (m + 1)
-            for k in range(m - n - p.least + 1):
-                if all(q.fullmatch(lines[k + i]) for i, q in enumerate(p.first)):
-                    lo[k], hi[k] = k + n + p.least, min(m, k + n + p.most, max(limit[k + n], k + n))
-            following = m + 1
-            for k in range(m, -1, -1) if p.needs else ():
-                following = k if k < m and p.needs.search(lines[k]) else following
-                lo[k] = max(lo[k], following + 1)
-            memo[id(p)] = lo, hi, p  # p stays alive, and so does its id
-        reach.append(memo[id(p)][:2])
-    front = [[True] + [False] * m]
-    for lo, hi in reach:
-        steps = [0] * (m + 2)
-        for k in range(m + 1):
-            if front[-1][k] and lo[k] <= hi[k]:
-                steps[lo[k]] += 1
-                steps[hi[k] + 1] -= 1
-        front.append([n > 0 for n in itertools.accumulate(steps[: m + 1])])
-    if not front[-1][m]:
+            memo[id(p)] = *reach(p, lines), p  # p stays alive, and so does its id
+        if (key := (id(p), begins[-1])) not in memo:
+            lo, hi, _ = memo[id(p)]
+            ends = 0
+            for k in bits(begins[-1]):
+                ends |= (2 << hi[k]) - (1 << lo[k]) if lo[k] <= hi[k] else 0
+                if ends >> m:  # one that begins later adds nothing to that
+                    break
+            memo[key] = ends
+        if not memo[key]:
+            return None
+        begins.append(memo[key])
+    if not begins[-1] >> m:
         return None
-    back, out = [False] * m + [True], []
-    for (lo, hi), before in zip(reversed(reach), reversed(front[:-1])):
-        upto, after, last = [0, *itertools.accumulate(back)], [m + 1] * (m + 2), [-1] * (m + 1)
-        for k in range(m, -1, -1):
-            after[k] = k if back[k] else after[k + 1]
-        for k in range(m + 1):
-            last[k] = k if back[k] else last[k - 1] if k else -1
-        can = [lo[k] <= hi[k] and upto[hi[k] + 1] > upto[lo[k]] for k in range(m + 1)]
-        both = [k for k in range(m + 1) if can[k] and before[k]]
-        out.append((both[0], both[-1], min(after[lo[k]] for k in both), max(last[hi[k]] for k in both)))
-        back = can
-    return out[::-1]
+    out, next_ = [], 1 << m  # where the one behind it can begin, so that all lines are dealt out at the end
+    for p, before in zip(reversed(split), reversed(begins[:-1])):
+        if (key := (id(p), before, next_)) not in memo:
+            lo, hi, _ = memo[id(p)]
+            can = [k for k in bits(before) if lo[k] <= hi[k] and next_ & (2 << hi[k]) - (1 << lo[k])]
+            behind = next_ >> lo[can[0]]
+            memo[key] = (can[0], can[-1], lo[can[0]] + (behind & -behind).bit_length() - 1, (next_ & (2 << hi[can[-1]]) - 1).bit_length() - 1), sum(1 << k for k in can)
+        its, next_ = memo[key]
+        out.append(its)
+    out.reverse()
+    k, whole = 0, []
+    for p in parts:
+        whole.append((*out[k][:2], *out[k + bool(p.last)][2:]))
+        k += 1 + bool(p.last)
+    return whole
 
 
 WORK = 400_000  # more steps than this a line isn't worth
@@ -3737,19 +3757,31 @@ def dealt(choices: list[Course], lines: list[str], loosely: bool = False, about:
     words = own_words(max((way.ran for way in choices), key=len, default=[]), lines, about or {})
     failed_ = frozenset().union(*(way.bad for way in choices))  # in some of them
     open_ = {id(x): x for ran in {id(way.ran): way.ran for way in choices}.values() for x in ran if id(x) in failed_}
+    loud = lambda p: p.first or p.most or p.last
     for strict in (True, False) if not loosely else (False,):
-        speeches = {"words": words}
-        quiet = lambda x: not any(p.first or p.most or p.last for k in (True, False) for p in [speech(x, k, None, strict)])
-        same = {i for i, x in open_.items() if not x.writes and (x.repeated or (x.flow["2"] != "2" if x.mixed else not x.asks and quiet(x)))}  # nothing shows whether these went well
-        parts_of: dict[tuple, tuple] = {}  # by all that decides what a way prints
-        for way in choices:
-            if (key := (id(way.ran), way.bad - same, tuple(way.told.items()))) not in parts_of:
-                parts_of[key] = tuple(spoken_by(way.ran, way.bad, way.told, strict, speeches))
-        different = {tuple(map(id, parts)): parts for parts in parts_of.values()}
-        if sum(len(parts) + 1 for parts in different.values()) * (len(lines) + 1) > WORK:
-            return []
-        dealt_ = {key: None if (at := divided(list(parts), lines, memo)) is None else list(zip(parts, at)) for key, parts in different.items()}
-        out = [(way, its) for way in choices if (its := dealt_[tuple(map(id, parts_of[id(way.ran), way.bad - same, tuple(way.told.items())]))]) is not None]
+        speeches: dict = {"words": words}
+        alike = {i for i, x in open_.items() if not x.writes and (x.repeated or (x.flow["2"] != "2" if x.mixed else not x.asks and not any(loud(speech(x, k, None, strict)) for k in (True, False))))}  # nothing shows whether these went well
+        shows_it = failed_ - alike
+        turns, logs, parts_of, different, work = {}, {}, {}, {}, 0
+        keys = [(id(way.ran), way.bad & shows_it, tuple(way.told.items())) for way in choices]  # all that decides what a way prints
+        for way, key in zip(choices, keys):
+            if key in parts_of:
+                continue
+            ran = key[0]
+            if ran not in turns:
+                logs[ran] = [x for x in way.ran if x.writes and set(x.flow.values()) == {"held"} and any(k in ("lint", "build") for k, *_ in kinds(x))] if strict else []
+                varies = lambda t: not isinstance(t, Leaf) or id(t) in shows_it or id(t) in way.told or logs[ran] and t.argv[:1] in (["cat"], ["tail"], ["head"])
+                turns[ran] = [y for t in turns_of(way.ran) for y in ([t] if varies(t) else spoken_by([t], way.bad, way.told, set(), strict, speeches))]  # most of them say the same in each of thousands of ways
+            red = {resolve(x.cwd, w) for x in logs[ran] if id(x) in way.bad for w in x.writes}
+            parts = spoken_by(turns[ran], way.bad, way.told, red, strict, speeches)
+            parts_of[key] = its = tuple(map(id, parts))
+            if its not in different:
+                different[its] = parts
+                work += (len(parts) + 1) * (len(lines) + 1)
+                if work > WORK:
+                    return []
+        dealt_ = {its: at and list(zip(parts, at)) for its, parts in different.items() for at in [divided(parts, lines, memo)]}
+        out = [(way, its) for way, key in zip(choices, keys) if (its := dealt_[parts_of[key]]) is not None]
         if out:
             return out
     return []
@@ -4729,9 +4761,11 @@ def endings(node: tuple, text: str, failed: bool | None, deal: bool = False, who
         """May a command that shows an old text have printed this, while the run's own summary was cut off?"""
         return any(hidden(x, found[n]) and may_say(replace(found[n], flow={"1": "1", "2": "2"}, readers=[]), s.line) for n in strange)
 
+    place_of = {id(x): n for n, x in enumerate(found)}
+
     def own(v: tuple[str, str], up: list[Leaf], ran: list[Leaf] | tuple[Leaf, ...]) -> list[Sign] | None:
         """The signs that these commands gave. None: an earlier run may have given them, in a stored log that the line shows before anything wrote it anew."""
-        got, places = signs[v][-1:] if len(up) == 1 and up[0].retried else signs[v], [n for n, x in enumerate(found) if any(x is y for y in up)]
+        got, places = signs[v][-1:] if len(up) == 1 and up[0].retried else signs[v], [place_of[id(x)] for x in up]
         seen = all(id(x) in loud for x in up)
         if got and shows_stored and v[0] != "merge" and (key := frozenset(id(x) for x in ran)) not in stored_in:
             stored_in[key] = [x for x in ran if id(x) in shows_stored and older(x, ran)]
@@ -4775,7 +4809,8 @@ def endings(node: tuple, text: str, failed: bool | None, deal: bool = False, who
         return spoke[id(x), line]
 
     def asked_of(ran: tuple[Leaf, ...], there: frozenset, settled: dict, strict: float) -> tuple[set, set, list[set]] | None:
-        """What has to hold for a way that reaches these commands: (which of them can't have failed, which must have, sets of which one must have). None: it can't have gone so."""
+        """What has to hold for a way that reaches these commands: (which of them can't have failed, which must have, sets of which one must have). None: it can't have gone so.
+        settled: the runs whose own lines are known, and whether these tell nothing."""
         never, surely, one_of = set(), set(), []
         if strict < 2 and (not seen_to_run <= there or any(not ids & there for ids in heard_.values())):
             return None
@@ -4792,7 +4827,7 @@ def endings(node: tuple, text: str, failed: bool | None, deal: bool = False, who
             if strict < 1 and v[0] == "test" and len(signs[v]) == len(mine) > len(up) and not strange and all(id(x) in loud | in_log for x in mine) and not any(s.loose for s in signs[v]):
                 return None  # as many summaries as runs
             if any((v[0], id(x)) in settled for x in up):
-                surely |= {id(x) for x in up if strict < 2 and settled.get((v[0], id(x)), 1) is None and has_to_say(v[0], x)}
+                surely |= {id(x) for x in up if strict < 2 and settled.get((v[0], id(x))) and has_to_say(v[0], x)}
                 continue
             if (theirs := own(v, up, ran)) is None:
                 continue
@@ -4819,9 +4854,9 @@ def endings(node: tuple, text: str, failed: bool | None, deal: bool = False, who
             return False
         if failed is not None and way.status is not None and way.status == failed and (strict < 3 or strange):
             return False
-        settled = said_in.get(id(way), nothing_said)
-        if (key := (id(way.ran), id(settled), strict, len(deals))) not in wanted_:
-            wanted_[key] = asked_of(way.ran, way.there, settled, strict)
+        settled = settled_in.get(id(way), frozenset())
+        if (key := (id(way.ran), settled, strict, len(deals))) not in wanted_:
+            wanted_[key] = asked_of(way.ran, way.there, dict(settled), strict)
         if wanted_[key] is None:
             return False
         never, surely, one_of = wanted_[key]
@@ -4891,12 +4926,13 @@ def endings(node: tuple, text: str, failed: bool | None, deal: bool = False, who
                     out[(v[0], id(x))] = None
         return out
 
-    nothing_said: dict = {}
     said_by: dict[tuple[int, int], dict] = {}  # what reaches the same and prints the same says the same
     for way, parts in deals:
         if (id(way.ran), id(parts)) not in said_by:
             said_by[id(way.ran), id(parts)] = own_signs(way.there, parts)
     said_in = {id(way): said_by[id(way.ran), id(parts)] for way, parts in deals}
+    settled_by = {id(its): frozenset((i, s is None) for i, s in its.items()) for its in said_by.values()}
+    settled_in = {i: settled_by[id(its)] for i, its in said_in.items()}
     clash = lambda way: any(s and (s.ok is False and i not in way.bad or s.ok and not s.loose and i in way.bad and i in single and i in loud) for (_, i), s in said_in[id(way)].items())
     of_two = len(voices.get(("test", ""), ())) == 2 and [s.ok for s in signs.get(("test", ""), ())] == [True]
 
