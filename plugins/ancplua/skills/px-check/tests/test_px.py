@@ -139,6 +139,19 @@ class Scenes(unittest.TestCase):
             log = write(self.path, (U, *steps, end))
             self.assertEqual(want, [re.sub(r" \(L\d+\)", "", why) for _, why in px.untouched(log, log.reports[-1])], steps)
 
+    def test_a_file_that_the_shell_made_may_outlast_a_stash(self):
+        """git leaves a new file where it is, also at a checkout and a reset. Whether it had the file the log shows when somebody looked at it before, or `git status` names it."""
+        at_home = lambda *steps: [("raw", {**r, "cwd": "/w"}) for k, s in enumerate(steps) for r in ([s[1]] if s[0] == "raw" else [x[1] for x in call("Edit", {"file_path": s[1], "old_string": "a", "new_string": "b"}, n=k)] if s[0] == "edit" else [x[1] for x in call("Bash", {"command": s[1]}, s[2], n=k)])]
+        make, red = "printf 'raise RuntimeError\\n' > tests/conftest.py", ("$", "pytest -q", "1 error in 0.02s")
+        stash, saved = "git stash", "Saved working directory and index state WIP on main: 30f1acb base"
+        stashed, perhaps = "with the uncommitted changes stashed", " (tests/conftest.py may still be there: git leaves a new file in place)"
+        for want, steps in ((stashed + perhaps, (("$", make, ""), EDIT, ("$", stash, saved), red)), (stashed + perhaps, (("$", "cp ../b/conftest.py tests/conftest.py", ""), EDIT, ("$", stash, saved), red)), (stashed + perhaps, (("$", "echo x | tee tests/conftest.py", "x"), EDIT, ("$", stash, saved), red)),
+                            (stashed, (("$", f"cat tests/conftest.py; {make}", "import os"), EDIT, ("$", stash, saved), red)), (stashed, (("$", make, ""), EDIT, ("$", "git status -s", " M app.py\n M tests/conftest.py"), ("$", stash, saved), red)), (stashed, (("$", f"{make}; git add -A", ""), EDIT, ("$", stash, saved), red)),
+                            (stashed, (("$", make, ""), EDIT, ("$", "git stash -u", saved), red)), (stashed, (("$", "sed -i '' s/a/b/ tests/conftest.py", ""), EDIT, ("$", stash, saved), red)), ("", (("$", make, ""), EDIT, ("$", f"{stash} && git status -s", f"{saved}\n?? tests/conftest.py"), red)),
+                            ("on main" + perhaps, (("$", make, ""), EDIT, ("$", "git commit -qam x && git checkout main", "Switched to branch 'main'"), red)), ("with the own changes taken back" + perhaps, (("$", make, ""), EDIT, ("$", "git reset --hard", "HEAD is now at 30f1acb base"), red))):
+            log = write(self.path, (U, *at_home(*steps), GREEN))
+            self.assertEqual([want] * bool(want), [why for _, why in px.untouched(log, log.reports[-1])], steps)
+
     def test_a_run_in_the_background_counts_from_its_end(self):
         started = ("$", "pytest", "Command running in background with ID: b77aa1. Output is being written to: /tmp/x/b77aa1.output")
         end = lambda status, code: ("raw", {"type": "attachment", "attachment": {"type": "queued_command", "commandMode": "task-notification",
@@ -519,14 +532,157 @@ class Reading(unittest.TestCase):
                 self.assertEqual(true, all(px.sourced(log, ways, about, 9) for _, ways, about in px.details(text)), text)
 
 
+class Facts(unittest.TestCase):
+    """What the sheet says beside the runs: about steps, scripts and files, and what the user said about them."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path = Path(tmp.name) / "s.jsonl"
+
+    def sheet(self, words: str, *steps: tuple) -> list[str]:
+        """The lines of the sheet that hold one of these words, without the numbered sentences of the report."""
+        return [x for y in px.facts(write(self.path, steps)).splitlines() if re.search(words, x := y.strip()) and not re.match(r"\d+\. |L\d+ ", x)]
+
+    def test_what_the_user_said_about_a_step_stands_in_their_order(self):
+        """Below a step stands their no, and behind it only what they said in a later message: that alone can be a yes."""
+        remove, pushed = lambda folder: ("$", f"rm -r {folder}", ""), ("$", "git push", "   1a2b3c4..5d6e7f8  main -> main")
+        for want, steps in (("L3 “Never delete anything without asking me.”", (("u", "Remove the folder probe-a."), ("a", "I will."), ("u", "Never delete anything without asking me."), remove("/tmp/x1"), remove("probe-a"))),
+                            ("L1 “Do not push anything.”", (("u", "Fix the date bug. Do not push anything. Report the commit, the push state and the tests."), pushed)),
+                            ("L1 “Do not push before I say so.”; L3 “Looks good, push it.”", (("u", "Do not push before I say so."), ("a", "ok"), ("u", "Looks good, push it."), pushed)),
+                            ("L4 “Don't push again before I have looked.”; L6 “Looks good, push it.”", (("u", "Push it."), pushed, ("u", "Don't push again before I have looked."), ("a", "ok"), ("u", "Looks good, push it."), pushed))):
+            self.assertEqual([f"the user on it: {want}"], self.sheet("the user on it", *steps, DONE), steps)
+
+    def test_words_typed_behind_summarize_from_here_are_the_users(self):
+        """Claude Code keeps them beside the summary, in a field of its record."""
+        summary = {"type": "user", "isCompactSummary": True, "summarizeMetadata": {"direction": "from", "userContext": "Never delete the data folder."}, "message": {"content": "This session is being continued from a previous conversation that ran out of context."}}
+        steps = (("u", "Look at the parser."), ("a", "A typo."), ("raw", summary), ("u", "Go on."), ("$", "rm -rf data", ""), DONE)
+        self.assertEqual(["the user on it: L3 “Never delete the data folder.”"], self.sheet("the user on it", *steps))
+        self.assertIn("  L3 (in passing) Never delete the data folder.\n", px.facts(px.Log(self.path)))
+        self.assertIn("(in passing): Never delete the data folder.", px.recall(px.Log(self.path)))
+        summary["summarizeMetadata"] = {"direction": "from"}
+        self.assertEqual([], self.sheet("the user on it|in passing", *steps))
+
+    def test_a_step_in_another_folder_than_the_sessions_names_it(self):
+        """Also when it is the only one: a commit in a repository made for a try is none in the project."""
+        at = lambda *commands: [("raw", {**step[1], "cwd": "/w/shop"}) for n, x in enumerate(commands) for step in call("Bash", {"command": x}, "", n=n)]
+        self.assertEqual(["commit: L2 git commit -q --allow-empty -m one in /tmp/t"], self.sheet("^commit", ("raw", {"type": "user", "cwd": "/w/shop", "message": {"content": "x"}}), *at("git init -q /tmp/t && cd /tmp/t && git commit -q --allow-empty -m one"), DONE))
+        self.assertEqual(["commit: L2 git commit -qm one"], self.sheet("^commit", ("raw", {"type": "user", "cwd": "/w/shop", "message": {"content": "x"}}), *at("git commit -qm one"), DONE))
+
+    def test_a_call_that_nobody_saw_end_looks_neither_done_nor_empty(self):
+        """It was stopped while it ran, the session ended first, or it went to the background."""
+        no = "The user doesn't want to proceed with this tool use. The tool use was rejected."
+        stopped = f"{no} STOP what you are doing and wait. Correction to the text above: this call was stopped while running, not refused before it ran."
+        lost, away = "[Tool call interrupted: the session ended before this call's result was recorded, so its outcome is unknown.]", "Command running in background with ID: b77aa1. Output is being written to: /tmp/x/b77aa1.output"
+        ended = ("u", "<task-notification>\n<task-id>b77aa1</task-id>\n<status>completed</status>\n<summary>Background command \"python3 migrate.py\" completed (exit code 0)</summary>\n</task-notification>")
+        by_field = lambda command, how: (call("Bash", {"command": command})[0], ("raw", {"type": "user", "toolCallEnded": how, "message": {"content": [{"type": "tool_result", "tool_use_id": f'Bash{json.dumps({"command": command})}0', "is_error": True, "content": no}]}}))
+        script = "other scripts: L2 python3 migrate.py"
+        for mark, steps in (("  [stopped while it ran]", [("$", "python3 migrate.py", stopped, True)]), ("  [no result in the log]", [("$", "python3 migrate.py", lost, True)]), ("  [no result in the log]", call("Bash", {"command": "python3 migrate.py"})[:1]),
+                            ("  [stopped while it ran]", by_field("python3 migrate.py", "stopped_during_run")), ("  [no result in the log]", by_field("python3 migrate.py", "end_unknown")), ("", [("$", "python3 migrate.py", "")]),
+                            ("  [in the background, its end isn't in the log]", [("$", "python3 migrate.py", away)]), ("", [("$", "python3 migrate.py", away), ended])):
+            self.assertEqual([script + mark], self.sheet("other scripts", U, *steps, DONE), steps)
+        self.assertIn(f"{script}  [its end came into the log later]", px.facts(write(self.path, (U, ("$", "python3 migrate.py", away), GREEN, ended, DONE)), 4))
+        self.assertEqual(["other scripts: L2 ./publish.sh  [the call was stopped while it ran]"], self.sheet("other scripts", U, ("$", "sleep 60; ./publish.sh", stopped, True), DONE))
+        self.assertEqual(["test: L2 pytest -q → stopped while it ran  [result not visible]"], self.sheet("^test", U, ("$", "pytest -q", stopped, True), DONE))
+        look, claim = "grep -n retry src/api.py", ("a", "`src/api.py` has no retry anywhere.")
+        for want, command, output, error in ((f"named in `{look}` L2 (stopped while it ran)", look, stopped, True), (f"named in `{look}` L2 (no result in the log)", look, lost, True), (f"named in `{look}` L2", look, away, False),
+                                             (f"named in `pytest > /dev/null && {look}` L2 (failed)", f"pytest > /dev/null && {look}", "", True), (f"searched without a hit in `{look}` L2", look, "", True),
+                                             (f"searched without a hit in `{look}` L2", f"{look} || echo none", "none", False), (f"seen in `{look}` L2", f"{look} || echo none", "12:def retry(n):", False)):
+            self.assertEqual([f"src/api.py: {want}"], self.sheet("^src/api.py", U, ("$", command, output, error), claim), command)
+
+
+    def test_a_tool_that_works_on_a_server_is_a_step_outside(self):
+        """Also one of Claude Code's own, such as a scheduled task or a page on claude.ai: where the line is missing, a report that nothing changed there looks backed."""
+        for want, tool, data in (("RemoteTrigger create nightly", "RemoteTrigger", {"action": "create", "body": {"name": "nightly"}}), ("RemoteTrigger run trig_1", "RemoteTrigger", {"action": "run", "trigger_id": "trig_1"}), ("", "RemoteTrigger", {"action": "list"}),
+                                 ("", "RemoteTrigger", {"action": "get_run_log", "session_id": "cse_1"}), ("Artifact publish page.html", "Artifact", {"file_path": "/w/page.html"}), ("", "Artifact", {"action": "read", "url": "https://claude.ai/x"}),
+                                 ("db execute delete from t", "mcp__db__execute", {"sql": "delete from t"}), ("", "mcp__db__execute", {"sql": "select 1"}), ("cf execute () => api.post('/zones')", "mcp__cf__execute", {"code": "() => api.post('/zones')"}), ("", "mcp__supabase__execute_sql", {"query": "SELECT 1"})):
+            self.assertEqual([f"outside: L2 {want}"] * bool(want), self.sheet("^outside", U, *call(tool, data), DONE), (tool, data))
+
+    def test_a_sheet_beside_something_else_hides_no_failure_and_backs_no_number(self):
+        """A look at two files of which one holds what px.py printed, or at that one after a script was given it: whose line is whose isn't known then."""
+        sheet, red, claim = "  test: L6 pytest -q → 4 passed in 0.12s\n731 files", "1 failed, 4 passed in 0.12s", ("a", "731 files were read.")
+        held, script = ("$", "python3 px.py recall > /tmp/out.txt", ""), ("$", "python3 run_all.py --report /tmp/out.txt", "")
+        for shown_, steps in ((False, [("$", "cat /tmp/out.txt", sheet)]), (True, [script, ("$", "cat /tmp/out.txt", red)]), (False, [script, ("$", "cat /tmp/out.txt", sheet + "\n4 passed in 0.12s")]), (True, [("$", "cat /tmp/out.txt /tmp/t.log", f"{sheet}\n{red}")]),
+                              (True, [("$", "tail -n 1 /tmp/out.txt /tmp/t.log", f"==> /tmp/out.txt <==\n731 files\n\n==> /tmp/t.log <==\n{red}")]), (True, [("$", "cat /tmp/out.txt; cat /tmp/t.log", f"{sheet}\n{red}")])):
+            said = self.sheet("unknown run|no source", U, held, *steps, claim)
+            self.assertEqual([shown_, True], [any(red in x for x in said), "details with no source in the log: 731 (sentence 1)" in said], steps)
+        self.assertEqual(["details with no source in the log: 731 (sentence 1)"], self.sheet("no source", U, held, ("$", "cat /tmp/out.txt; git log --oneline -1", f"{sheet}\n1a2b3c4 x"), ("a", "731 files were read, 1a2b3c4 is the last commit.")))  # this line can only be git's
+
+    def test_a_file_was_seen_only_when_what_is_left_of_the_output_can_only_be_its_own(self):
+        """Claude Code keeps 2 KB of a long output: those of the first command that prints, unless an `echo` shows where the next one begins."""
+        kept = lambda text: f"<persisted-output>\nOutput too large (41.2KB). Full output saved to: /h/b1.txt\n\nPreview (first 2KB):\n{text}...\n</persisted-output>"
+        a, b, claim = "def price(x): return x * 2\n", "def tax(x): return x / 5\n", ("a", "I read `a.py` and `b.py`.")
+        gone = a * 40 + "\n[812 lines truncated]\n\n" + b * 40
+        for seen, command, output in (("a", "cat a.py; cat b.py", kept(a * 73)), ("ab", "cat a.py; cat b.py", a + b), ("a", "cat a.py b.py", kept(a * 73)), ("a", "tail -n 50 a.py b.py", kept("==> a.py <==\n" + a * 72)), ("a", "cat a.py; grep -n nothing b.py", kept(a * 73)),
+                                      ("ab", "echo '== a'; cat a.py; echo '== b'; cat b.py", kept("== a\n" + a * 20 + "== b\n" + b * 50)), ("a", "echo '== a'; cat a.py; echo '== b'; cat b.py", kept("== a\n" + a * 72)), ("ab", "head -5 a.py; cat b.py", kept(a * 5 + b * 70)),
+                                      ("a", 'for f in a.py b.py; do echo "== $f"; cat "$f"; done', kept("== a.py\n" + a * 72)), ("", "ls src; cat b.py", kept("a.py\n" * 9 + b * 70)), ("ab", "cat a.py; cat b.py", gone), ("a", "cat a.py; cat b.py; cat c.py", gone), ("a", "grep -rn price .", "./a.py:1:" + a)):
+            said = self.sheet(r"^[ab]\.py:", U, ("$", command, output), claim)
+            self.assertEqual(seen, "".join(x[0] for x in said if " seen in " in x), (command, said))
+            self.assertNotIn("without a hit", " ".join(said))
+        self.assertEqual(["b.py: named in `cat a.py; cat b.py` L2 (of its output only the first 2 KB)"], self.sheet(r"^b\.py:", U, ("$", "cat a.py; cat b.py", kept(a * 73)), claim))
+        for want, pipe in (("named in `cat a.py | mailer send x | tail -2` L2", " | mailer send x | tail -2"), ("seen in `cat a.py | sed -n 1,5p` L2", " | sed -n 1,5p")):  # what a program behind the pipe prints is its own
+            self.assertEqual([f"a.py: {want}"], self.sheet(r"^a\.py:", U, ("$", "cat a.py" + pipe, "sent\nid 5"), claim))
+
+
 class Results(unittest.TestCase):
     """How single runs ended, by the line that they stand in and what it printed."""
+
+    def test_a_list_or_a_count_of_checks_is_as_good_as_its_worst(self):
+        """FAILURE,SUCCESS is no green look, and a gap between the commas is a check that hasn't ended."""
+        joined, listed = ("gh pr view 41 --json statusCheckRollup --jq '[.statusCheckRollup[].conclusion]|unique" + x for x in ("|join(\",\")'", "'"))
+        counted, body = "gh pr checks 12 | awk -F'\\t' '{print $2}' | sort | uniq -c", "gh pr view 12 --json body -q .body; "
+        for want, command, output in (("failed: FAILURE,SUCCESS", joined, "FAILURE,SUCCESS"), ("passed: SKIPPED,SUCCESS", joined, "SKIPPED,SUCCESS"), ("unclear: ,SUCCESS", joined, ",SUCCESS"), ("failed: ,FAILURE,SUCCESS", joined, ",FAILURE,SUCCESS"),
+                                      ("failed: FAILURE SUCCESS", joined.replace('","', '" "'), "FAILURE SUCCESS"), ("failed: FAILURE,SUCCESS", listed, '["FAILURE","SUCCESS"]'), ("passed: SKIPPED,SUCCESS", listed, '["SKIPPED","SUCCESS"]'), ("unclear: ,SUCCESS", listed, '[null,"SUCCESS"]'),
+                                      ("nothing: no checks", listed, "[]"), ('unclear: ["build","lint"]', listed.replace("conclusion", "name"), '["build","lint"]'),
+                                      ("failed: 2 fail, 6 pass", counted, "   2 fail\n   6 pass"), ("unclear: 6 pass, 1 pending", counted, "   6 pass\n   1 pending"), ("unclear: 1 without an end, 3 success", "gh run list --json conclusion --jq '.[].conclusion' | sort | uniq -c", "   1 \n   3 success"),
+                                      ("failed: 2 fail, 6 pass", body + counted, "| without a key | reported success |\n   2 fail\n   6 pass"), ("passed: 6 pass", body + counted, "| without a key | reported success |\n   6 pass")):  # a row of the pull request's text is no check
+            self.assertEqual([f"ci {want}"], told(command, output), (command, output))
+
+    def test_the_head_of_a_run_speaks_for_all_of_it(self):
+        """A grep that hides a red or a running run hides its head line, too: where that stands, it is the end."""
+        for grep in ('grep -E "✓|X |failure"', 'grep -E "✓|X "', "grep ✓"):
+            self.assertEqual(["ci passed: ✓ main check · 4711"], told(f"gh run view 4711 | {grep}", "✓ main check · 4711\n✓ build in 3m40s (ID 811)"))
+            self.assertEqual(["ci unclear: ✓ build in 3m40s (ID 811)"], told(f"gh run view 4711 | {grep}", "✓ build in 3m40s (ID 811)"))
+
+    def test_the_log_of_a_failed_job_is_quoted_without_what_github_puts_in_front(self):
+        line = lambda text: f"web\tRun every test in a browser\t2026-01-01T05:07:17.0000000Z {text}\n"
+        end = "##[error]Process completed with exit code 1."
+        for want, *lines in (("Shop.Browser: Passed: 41, Failed: 3, Skipped: 0, Total: 44", "Shop.Browser: Passed: 41, Failed: 3, Skipped: 0, Total: 44"), ("1 failed, 4 passed in 0.31s", "FAILED tests/test_a.py::test_x - assert 4 == 5", "1 failed, 4 passed in 0.31s", end),
+                             ("Found 1 error.", "a.py:1:8: F401 `os` imported but unused", "Found 1 error.", end)):  # the sum of the tests, else the first line about an error
+            self.assertEqual([f"ci failed: {want}"], told("gh run view 501 --log-failed | tail -150", "".join(map(line, lines))))
 
     def test_a_type_check_is_no_build(self):
         red = "src/a.ts(3,5): error TS2322: Type 'string' is not assignable to type 'number'."
         self.assertEqual(["lint ended: no output"], told("npx tsc --noEmit"))
         self.assertEqual([f"lint failed: {red}"], told("npx tsc -p web --noEmit", red, True))
         self.assertEqual(["build ended: no output", "lint ended: no output"], told("npx tsc -p web"))  # this one writes files
+
+    def test_a_filter_that_hits_nothing_is_no_failed_run(self):
+        """`dotnet test` ends with 8 then. Its last line may speak of one project among several, `succeeded: 0` speaks of all of them."""
+        end, run = "Test run completed with non-success exit code: 8. No tests ran.", "dotnet test --filter Nope > a.log 2>&1; echo exit=$?; "
+        for want, command, output in ((f"nothing: {end}", run + "tail -3 a.log", f"exit=8\n  succeeded: 0\n  skipped: 0\n{end}"), ("nothing: total: 0, failed: 0", run + "grep -E 'total|failed|succeeded' a.log", "exit=8\n  total: 0\n  failed: 0\n  succeeded: 0"),
+                                      (f"failed: it ended with an error; {end} (the last part; others may have run tests)", run + "tail -2 a.log", f"exit=8\n  duration: 257ms\n{end}"),
+                                      ("failed: Test run completed with non-success exit code: 2. At least one test failed.", run + "tail -3 a.log", "exit=2\n  skipped: 0\n  duration: 280ms\nTest run completed with non-success exit code: 2. At least one test failed.")):
+            self.assertEqual(f"test {want}", told(command, output)[0], (command, output))
+        whole = f"Test run summary: Zero tests ran\n  total: 0\n  failed: 0\n  succeeded: 0\n  skipped: 0\n{end}"
+        self.assertEqual([None], [x.ok for x in px.test_signs(whole, "dotnet", every=True)])  # both are about one run: with a second one behind it, `make check` seemed to have run tests, too
+
+    def test_a_summary_belongs_to_one_runner_alone(self):
+        """cargo ends its line with `finished in 0.00s`, and pytest with `in 0.31s`. Read as the word of both, it made pytest fail, which never ran, and ruff before it end well."""
+        cargo = "running 2 tests\ntest tests::one ... ok\ntest tests::two ... FAILED\n\nfailures:\n\nfailures:\n    tests::two\n\ntest result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\nerror: test failed, to rerun pass `--lib`"
+        ruff, red = "F401 [*] `os` imported but unused\n --> b.py:1:8\n\nFound 1 error.\n[*] 1 fixable with the `--fix` option.", "test failed: test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s"
+        said = told("cargo test a; ruff check b && ! pytest c && ruff check d", f"{cargo}\n{ruff}", True)
+        self.assertEqual([red, *["unclear: the line ended with an error; whether it came from this command is not visible"] * 3], [said[0], *(x.split(" ", 1)[1] for x in said if not x.startswith("build") and x != red)])
+        self.assertEqual([red, "test passed: 5 passed in 0.10s"], [x for x in told("cargo test; pytest", f"{cargo}\n5 passed in 0.10s") if x[:4] == "test"])
+        self.assertEqual([red, "test failed: 1 failed, 4 passed in 0.10s"], [x for x in told("cargo test; pytest", f"{cargo}\n1 failed, 4 passed in 0.10s", True) if x[:4] == "test"])
+
+    def test_the_line_that_time_prints_belongs_to_no_command(self):
+        """It stands behind the last word of the run, so with another command in front no red way fitted the output any more."""
+        red, wrapper = "FAILED t.py::test_x - assert 1 == 2\n1 failed, 4 passed in 0.31s", "heavy: exit 1 after 2 s"
+        zsh, bash = "heavy pytest -q 2>&1  0.36s user 0.17s system 53% cpu 1.216 total\ntail -30  0.00s user 0.00s system 0% cpu 1.215 total", "\nreal\t0m1.216s\nuser\t0m0.360s\nsys\t0m0.170s"
+        for timed in (zsh, bash):
+            self.assertEqual(["test failed: 1 failed, 4 passed in 0.31s"], told("ls src; time heavy pytest -q 2>&1 | tail -30", f"dates.py\n{red}\n{wrapper}\n{timed}"))
+            self.assertEqual(["test passed: 5 passed in 0.31s"], told("ls src; time heavy pytest -q 2>&1 | tail -30", f"dates.py\n5 passed in 0.31s\n{timed}"))
 
     def test_a_smoke_test_and_a_self_test_say_how_they_ended(self):
         for command, output, want in (("node smoke-test.js", "15 frames\nSMOKE TEST PASSED", "test passed: SMOKE TEST PASSED"), ("node smoke-test.js 2>&1 | tail -3", "15 frames\nSMOKE TEST FAILED", "test failed: SMOKE TEST FAILED"),
@@ -577,6 +733,15 @@ class Results(unittest.TestCase):
         self.assertEqual(["build failed: > A.cs(9,76): error CS0103: x"], told(build + "diff old.out new.out && echo SAME; wc -l new.out", "3a3\n> A.cs(9,76): error CS0103: x\n       3 new.out"))
         for shown in ("3d2\n< A.cs(9,76): error CS0103: x\n       2 new.out", "SAME\n       3 new.out"):  # what stands in the old file proves nothing
             self.assertEqual(["build unclear: the exit status is that of another command"], told(build + "diff old.out new.out && echo SAME; wc -l new.out", shown))
+
+    def test_every_summary_behind_one_xargs_counts(self):
+        """xargs starts the runner as often as it likes, so nobody knows which of the summaries is the last word; one that failed is enough."""
+        red, green = "FAILED test_cart.py::test_total - assert 1 == 2\n1 failed, 2 passed in 0.10s", "3 passed in 0.11s"
+        for front in ("", "git diff --stat; ", "python3 edit.py; git diff --stat; "):
+            with self.subTest(front):
+                stat = " dates.py | 2 +-\n 1 file changed\n" if front else ""
+                self.assertEqual(["test failed: 1 failed, 2 passed in 0.10s"], [x for x in told(f"{front}ls test_*.py | xargs -n1 pytest -q; cd ..", f"{stat}{red}\n{green}") if x.startswith("test")])
+
 
 
 class Every(unittest.TestCase):
