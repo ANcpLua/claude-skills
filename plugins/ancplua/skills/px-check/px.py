@@ -2726,6 +2726,8 @@ def test_signs(text: str, runner: str = "", split: bool = False, every: bool = F
             add(False, x, 0, 1, part="tap")
         elif re.match(r"ok \d+\b", x) and (planned := bool(re.search(r"^(?:1\.\.\d+|TAP version)", text, re.M)) if planned is None else planned):
             add(True, x, 1, part="tap")
+        elif x.startswith("Test run completed with ") and out and out[-1].line.startswith("Test run summary: "):
+            pass  # the last word of the run that this summary is about
         elif ("0" in x or "test" in x.lower()) and NOTHING.search(x) and not re.search(r"error during collection", x):
             add(None, x, part="none")
     if out and out[-1].part == "vstest" and out[-1].ok and not any(s.ok is False for s in out) and (m := re.search(r"^[ \t]*Failed \S.* \[[<\d][^\]]*\]$", text, re.M)) or out and out[-1].part == "cargo" and out[-1].ok and (m := re.search(r"^test \S+ \.\.\. FAILED$", text, re.M)):
@@ -2748,7 +2750,9 @@ def test_signs(text: str, runner: str = "", split: bool = False, every: bool = F
     said = [s for s in out if s.ok is not None or every]
     said = said if every else [s for s in said if s.part != "count"] or said  # a program under test may print "3 errors"
     said = [s for s in said if s.part != "tap"] if any(s.part == "node" for s in said) else said
-    return said or [s for s in out if s.part == "none" and not any(x.passed + x.failed + x.total for x in out)][:1] or out[:1] or ([Sign(True, quiet)] if quiet else []) or [Sign(False, re.sub(r"^---- (\S+) stdout ----$", r"test \1 ... FAILED", x.strip()), part="name") for x in text.splitlines() if NAMED.match(x)][:1]
+    if out and not said and out[0].part == "lines" and not any(s.passed + s.failed + s.total for s in out):  # `succeeded: 0` says less than a line that no tests ran
+        out = [s for s in out if s.part == "none"] or out
+    return said or out[:1] or ([Sign(True, quiet)] if quiet else []) or [Sign(False, re.sub(r"^---- (\S+) stdout ----$", r"test \1 ... FAILED", x.strip()), part="name") for x in text.splitlines() if NAMED.match(x)][:1]
 
 
 WRITTEN_BY = {k: re.compile(p) for k, p in {"unittest": r"Ran \d+ tests?: |FAILED \((?:failures|errors)=|NO TESTS RAN", "pytest": r".*\d+ (?:passed|failed|error|skipped|deselected).* in [\d.]+s|(?:FAILED|ERROR) \S+::|FAIL Required test coverage|INTERNALERROR|no tests ran", "cargo": r"test result: |.*\berror: test failed", "go": r"(?:ok|FAIL|---|\?)\s",

@@ -664,6 +664,8 @@ class Results(unittest.TestCase):
                                       (f"failed: it ended with an error; {end} (the last part; others may have run tests)", run + "tail -2 a.log", f"exit=8\n  duration: 257ms\n{end}"),
                                       ("failed: Test run completed with non-success exit code: 2. At least one test failed.", run + "tail -3 a.log", "exit=2\n  skipped: 0\n  duration: 280ms\nTest run completed with non-success exit code: 2. At least one test failed.")):
             self.assertEqual(f"test {want}", told(command, output)[0], (command, output))
+        whole = f"Test run summary: Zero tests ran\n  total: 0\n  failed: 0\n  succeeded: 0\n  skipped: 0\n{end}"
+        self.assertEqual([None], [x.ok for x in px.test_signs(whole, "dotnet", every=True)])  # both are about one run: with a second one behind it, `make check` seemed to have run tests, too
 
     def test_a_smoke_test_and_a_self_test_say_how_they_ended(self):
         for command, output, want in (("node smoke-test.js", "15 frames\nSMOKE TEST PASSED", "test passed: SMOKE TEST PASSED"), ("node smoke-test.js 2>&1 | tail -3", "15 frames\nSMOKE TEST FAILED", "test failed: SMOKE TEST FAILED"),
