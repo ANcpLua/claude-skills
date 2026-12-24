@@ -2853,6 +2853,8 @@ def cut_by_jq(leaf: Leaf) -> str:
 
 def asks_only(leaf: Leaf) -> str:
     """What a look at the checks can show and nothing else, when it leaves out the ones that failed: `select(.conclusion == "success")`."""
+    if form_of(leaf) == "view":  # what says how it ended is its head line, about the whole run: a grep that drops a red or a running one leaves none
+        return ""
     word = next(iter(re.findall(r"select\([^()]*\.(?:conclusion|state|status|bucket)\s*==\s*\"(\w+)\"", cut_by_jq(leaf))), "") or value_of(program(leaf.argv)[1], "--status", "-s")
     greps = [y for y in leaf.readers if y.argv and base(y.argv[0]) in SEARCH]
     return "succeeded" if word.lower() in ("success", "pass") or any(lets_through(y, "test\tpass\t1m success ✓") and not lets_through(y, "test\tfail\t1m failure X") for y in greps) else "has finished" if word.lower() == "completed" or any(lets_through(y, "test\tpass\t1m success ✓") and lets_through(y, "test\tpending\t0 in_progress *") is False for y in greps) else ""
@@ -2967,7 +2969,7 @@ def ci_parts(looks: list[Leaf], text: str, alone: bool) -> dict[int, str]:
                 rows = {i: r if all(claimed[line] == 1 for line in r) else [] for i, r in rows.items()}
             out.update({i: "\n".join(r) for i, r in rows.items() if r})
             continue
-        rows = [x for x in lines if (FORMS[form].match(x) if form != "free" else A_STATUS.fullmatch(x) and not any(p.match(x) for p in FORMS.values()))]
+        rows = [x for x in lines if (FORMS[form].match(x) if form != "free" else A_STATUS.fullmatch(x) and not any(p.match(x) for p in FORMS.values()) and any(not shows(y) or may_say(y, x) for y in mine))]  # what a variable holds, an echo prints
         if len(mine) == 1:
             groups = [rows]
         elif form == "list":  # each list begins with its newest run
@@ -3006,6 +3008,8 @@ def ci_json(text: str, runs: str = "") -> Sign | None:
             data = {"check_runs": [y for x in text.splitlines() if x.strip() for z in [json.loads(x)] for y in (z if isinstance(z, list) else [z])]}
         except (ValueError, RecursionError):
             return None
+    if isinstance(data, list) and data and not any(isinstance(x, (dict, list)) for x in data):  # [.statusCheckRollup[].conclusion]
+        return ci_sign(some) if bare_states(some := ",".join("" if x is None else str(x) for x in data)) else None
     top = data if isinstance(data, dict) else {}
     of_checks = lambda v: isinstance(v, list) and bool(v) and all(isinstance(x, dict) and set(STATES) & set(x) for x in v)
     rows = data if isinstance(data, list) else next((top[k] for k in ("workflow_runs", "check_runs", "statusCheckRollup", "statuses") if isinstance(top.get(k), list)), None) or ([top] if set(STATES) & set(top) else next((v for v in top.values() if of_checks(v)), [top]))
@@ -3046,8 +3050,21 @@ def ci_judged(rows: list[tuple[str, dict]], runs: str) -> Sign | None:
     return Sign(None if still and not red or not said(first_) else not red, (short(named, 60) if more else named) + more)
 
 
+def bare_states(line: str) -> list[str]:
+    """The states in a line that holds nothing else, such as FAILURE,SUCCESS. Where one is missing between the commas, a check has no end yet."""
+    some = [x.strip(" \t\"'").lower() for x in re.split(r"[,;|/]", line.strip().strip("[]"))] if re.search(r"[,;|/]", line) else line.lower().split()
+    return [x if x != "null" else "" for x in some] if any(some) and all(re.fullmatch(rf"(?:{A_WORD}|null)?", x) for x in some) else []
+
+
+def worst_of(states: list[str]) -> str:
+    """The state that says the most about several checks: a bad one, else one without an end."""
+    return next((x for x in states if x in RED), "") or next(("pending" for x in states if not x or x in OPEN), "") or next((x for x in states if x in ("success", "pass")), states[-1])
+
+
 def state_in(line: str) -> str:
     """The word in a line that says how a check ended. In a table that is a cell of its own, and a title may hold such a word, too: completed, failure, make tests pass on windows."""
+    if len(some := bare_states(line)) > 1:
+        return worst_of(some)
     word = rf"(?:{STATUS}|pass|fail|skipping)"
     cells = [x.strip().lower() for x in line.split("\t")]
     if own := [x for x in cells if len(cells) > 1 and re.fullmatch(word, x, re.I)]:
@@ -3084,6 +3101,9 @@ def ci_sign(text: str, watched: bool = False, runs: str = "") -> Sign | None:
         rows = [((a or b).lower(), line) for line, a, b in heads[-1:]]
     elif re.search(r"All checks were successful|no checks reported.*|no runs found", text):
         rows = [("no checks" if re.search(r"no checks reported|no runs found", text) else "success", next(x for x in text.splitlines() if re.search(r"All checks were successful|no checks reported|no runs found", x)))]
+    elif (counted := [re.fullmatch(r"\s*(\d+)\s*(\D*)", x) for x in text.splitlines() if x.strip()]) and all(counted) and any(m.group(2) for m in counted) and all(bare_states(m.group(2)) or not m.group(2).strip() for m in counted):  # | sort | uniq -c
+        states = [worst_of(bare_states(m.group(2)) or [""]) for m in counted if int(m.group(1))]
+        return Sign(False if RED & {*states} else None if OPEN & {*states} or not states else True, ", ".join(f"{m.group(1)} {' '.join(m.group(2).split()) or 'without an end'}" for m in counted))
     elif words := [(state, x) for x in text.splitlines() if A_STATUS.fullmatch(x) and (state := state_in(x))]:  # what --jq cut out of it
         rows = words if len(words) >= len([x for x in text.splitlines() if x.strip()]) - 2 else []
     else:
@@ -3112,6 +3132,7 @@ HOW_MANY = re.compile(r"(?<![\w.:])[1-9]\d* (?:\w+ )?(?:errors?|problems?|issues
 ONE_FILE = {"py_compile", "node --check", "bash -n", "sh -n", "zsh -n", "php -l", "plutil -lint", "xmllint"}  # they look at the files that they are given and at nothing else
 
 
+IN_A_LOG = re.compile(r"^(?:[^\t\n]*\t[^\t\n]*\t)?\ufeff?\d{4}-\d\d-\d\dT[\d:.]+Z ?", re.M)  # job, step and time, which GitHub puts in front of each line
 NEVER = re.compile(r"(?!)")
 BUILDERS = {"dotnet build", "dotnet pack", "dotnet publish", "cargo build", "cargo check", "docker build", "gradle", "mvn", "xcodebuild", "ninja", "go build", "tsc"}
 
@@ -3128,14 +3149,16 @@ def signs_of(kind: str, tool: str, text: str, watched: bool = False, runs: str =
     if kind in CHECKED and (ended := re.findall(rf"^(\S+ {re.escape(tool.split()[-1])}: (?:Exited with code (\d+)|Signaled with code \w+))\s*$", text, re.M)) and not (kind == "test" and test_signs(text, "bun")):  # one line for each package of a workspace
         return [Sign(all(n == "0" for _, n in ended), next((line for line, n in ended if n != "0"), ended[-1][0]), part="exited")]
     if kind == "ci":
-        first = next((x.strip() for x in text.splitlines() if re.search(r"\b(?:FAIL|[Ee]rror|failed)", x)), "")
+        text = IN_A_LOG.sub("", text) if tool in ("ci log", "ci whole log") else text
+        first = next((s.said for s in test_signs(text) if s.ok is False), "") if tool == "ci log" else ""
+        first = first or next((x.strip() for x in text.splitlines() if re.search(r"\b(?:FAIL|[Ee]rror|failed)", x)), "")
         if tool == "ci whole log":
             if NO_LOOK.match(text.strip()):
                 return []
             red = re.search(r"^.*(?:##\[error\]|Process completed with exit code [1-9]|\bfailed with [1-9]\d* errors?|Failed!  ?- Failed: +[1-9]|Test run summary: Failed!).*$", text, re.M)
             if early := re.search(r"^.*\bis still in progress\b.*$", text, re.M):
                 return [Sign(None, early.group().strip())]
-            return [Sign(False if red else None, short(re.sub(r"^.*?\d{4}-\d\d-\d\dT[\d:.]+Z ", "", red.group()), 90) if red else "a log, which names no result")] if text.strip() else []
+            return [Sign(False if red else None, short(red.group(), 90) if red else "a log, which names no result")] if text.strip() else []
         return [Sign(False, first or short(text, 90))] if tool == "ci log" and text.strip() else [s for s in [ci_sign(text, watched, runs)] if s]
     if kind == "test":
         found = test_signs(text, tool.split()[0])

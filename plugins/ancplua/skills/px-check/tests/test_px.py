@@ -571,6 +571,30 @@ class Facts(unittest.TestCase):
 class Results(unittest.TestCase):
     """How single runs ended, by the line that they stand in and what it printed."""
 
+    def test_a_list_or_a_count_of_checks_is_as_good_as_its_worst(self):
+        """FAILURE,SUCCESS is no green look, and a gap between the commas is a check that hasn't ended."""
+        joined, listed = ("gh pr view 41 --json statusCheckRollup --jq '[.statusCheckRollup[].conclusion]|unique" + x for x in ("|join(\",\")'", "'"))
+        counted, body = "gh pr checks 12 | awk -F'\\t' '{print $2}' | sort | uniq -c", "gh pr view 12 --json body -q .body; "
+        for want, command, output in (("failed: FAILURE,SUCCESS", joined, "FAILURE,SUCCESS"), ("passed: SKIPPED,SUCCESS", joined, "SKIPPED,SUCCESS"), ("unclear: ,SUCCESS", joined, ",SUCCESS"), ("failed: ,FAILURE,SUCCESS", joined, ",FAILURE,SUCCESS"),
+                                      ("failed: FAILURE SUCCESS", joined.replace('","', '" "'), "FAILURE SUCCESS"), ("failed: FAILURE,SUCCESS", listed, '["FAILURE","SUCCESS"]'), ("passed: SKIPPED,SUCCESS", listed, '["SKIPPED","SUCCESS"]'), ("unclear: ,SUCCESS", listed, '[null,"SUCCESS"]'),
+                                      ("nothing: no checks", listed, "[]"), ('unclear: ["build","lint"]', listed.replace("conclusion", "name"), '["build","lint"]'),
+                                      ("failed: 2 fail, 6 pass", counted, "   2 fail\n   6 pass"), ("unclear: 6 pass, 1 pending", counted, "   6 pass\n   1 pending"), ("unclear: 1 without an end, 3 success", "gh run list --json conclusion --jq '.[].conclusion' | sort | uniq -c", "   1 \n   3 success"),
+                                      ("failed: 2 fail, 6 pass", body + counted, "| without a key | reported success |\n   2 fail\n   6 pass"), ("passed: 6 pass", body + counted, "| without a key | reported success |\n   6 pass")):  # a row of the pull request's text is no check
+            self.assertEqual([f"ci {want}"], told(command, output), (command, output))
+
+    def test_the_head_of_a_run_speaks_for_all_of_it(self):
+        """A grep that hides a red or a running run hides its head line, too: where that stands, it is the end."""
+        for grep in ('grep -E "✓|X |failure"', 'grep -E "✓|X "', "grep ✓"):
+            self.assertEqual(["ci passed: ✓ main check · 4711"], told(f"gh run view 4711 | {grep}", "✓ main check · 4711\n✓ build in 3m40s (ID 811)"))
+            self.assertEqual(["ci unclear: ✓ build in 3m40s (ID 811)"], told(f"gh run view 4711 | {grep}", "✓ build in 3m40s (ID 811)"))
+
+    def test_the_log_of_a_failed_job_is_quoted_without_what_github_puts_in_front(self):
+        line = lambda text: f"web\tRun every test in a browser\t2026-01-01T05:07:17.0000000Z {text}\n"
+        end = "##[error]Process completed with exit code 1."
+        for want, *lines in (("Shop.Browser: Passed: 41, Failed: 3, Skipped: 0, Total: 44", "Shop.Browser: Passed: 41, Failed: 3, Skipped: 0, Total: 44"), ("1 failed, 4 passed in 0.31s", "FAILED tests/test_a.py::test_x - assert 4 == 5", "1 failed, 4 passed in 0.31s", end),
+                             ("Found 1 error.", "a.py:1:8: F401 `os` imported but unused", "Found 1 error.", end)):  # the sum of the tests, else the first line about an error
+            self.assertEqual([f"ci failed: {want}"], told("gh run view 501 --log-failed | tail -150", "".join(map(line, lines))))
+
     def test_a_type_check_is_no_build(self):
         red = "src/a.ts(3,5): error TS2322: Type 'string' is not assignable to type 'number'."
         self.assertEqual(["lint ended: no output"], told("npx tsc --noEmit"))
