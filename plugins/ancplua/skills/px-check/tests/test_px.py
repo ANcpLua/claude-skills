@@ -284,6 +284,12 @@ class Reading(unittest.TestCase):
         self.assertTrue(px.like("src/a.py", "src/[ab]*.py"))
         self.assertFalse(px.like("src/c.py", "src/[ab]*.py"))
 
+    def test_words_that_stopped_the_sheet(self):
+        for command, output, report, want in (("python3 -c 'print(\"Start: \")'; pytest", "Start: \n3 passed in 0.1s", "All 3 pass.", "test: L2 pytest → 3 passed in 0.1s"), ("python3 - <<'E'\nprint(\"done\\t\")\nE\ngit commit -am x", "done\t\n[main 1a2b3c4] x", "Done.", "commit: L2 git commit -am x → [main 1a2b3c4]"),
+                                              ("find \"\" -name '*.pyc' -delete", "", "Done.", "delete: L2 find"), ("du -h a.bin", " 12M\ta.bin", "Each has 10..20MB, or 0.5..1.5 GB.", "no source in the log: 10..20MB (sentence 1), 0.5..1.5 GB (sentence 1)")):
+            with tempfile.TemporaryDirectory() as tmp, self.subTest(command):
+                self.assertIn(want, px.facts(write(Path(tmp) / "s.jsonl", (U, ("$", command, output), ("a", report)))))
+
     def test_how_much_of_a_file_was_read(self):
         lines = lambda a, b: "\n".join(f"{n:>6}\tx" for n in range(a, b + 1))
         with tempfile.TemporaryDirectory() as tmp:

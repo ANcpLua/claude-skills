@@ -3339,14 +3339,16 @@ A_NUMBER = r"[-+]?[\d.,_]+(?:e[-+]?\d+)?%?"
 @lru_cache(2048)
 def python_says(code: str) -> tuple[re.Pattern, ...] | None:
     """Every line that a Python script can print when it goes well: nothing for one that only edits files. None: that can't be told."""
+    literal = lambda text: re.sub(r"\\(\s)", r"\1", re.escape(text))  # its blanks stand for themselves, so that the lines can be cut out and stripped
+
     def spelled_(x: ast.AST) -> str | None:
         if isinstance(x, ast.Constant):
-            return re.escape(str(x.value))
+            return literal(str(x.value))
         if isinstance(x, ast.Call) and isinstance(x.func, ast.Name) and x.func.id == "len":
             return A_NUMBER
         if not isinstance(x, ast.JoinedStr):
             return None
-        bits = [spelled_(y.value) if isinstance(y, ast.FormattedValue) else re.escape(str(y.value)) for y in x.values]
+        bits = [spelled_(y.value) if isinstance(y, ast.FormattedValue) else literal(str(y.value)) for y in x.values]
         return None if None in bits else "".join(bits)
 
     try:
@@ -3366,7 +3368,7 @@ def python_says(code: str) -> tuple[re.Pattern, ...] | None:
             words = [spelled_(y) for y in x.args]
             if x.keywords or None in words:
                 return None
-            out += [y.strip() for y in " ".join(words).replace("\\\n", "\n").split("\n")]
+            out += [y.strip() for y in " ".join(words).split("\n")]
     if any(isinstance(x, ast.Name) and x.id == "print" and id(x) not in prints for x in ast.walk(tree)):
         return None
     return tuple(re.compile(x) for x in out if x)
@@ -5352,7 +5354,7 @@ def changes_of(leaf: Leaf, text: str, failed: bool = False, alone: bool = True, 
 
 def sought(args: list[str]) -> str:
     """What `find` looks for, as a pattern: src/*_old.py."""
-    root = next((a for a in args[:1] if a[0] not in "-(!"), ".")
+    root = next((a for a in args[:1] if a[:1] not in ("-", "(", "!")), ".")
     return posixpath.join(root, value_of(args, "-name", "-iname", "-path") or "*").removeprefix("./")
 
 
@@ -6305,7 +6307,7 @@ def sourced(log: Log, ways: set[str], about: tuple[float, float] | None, before:
             half = 0.5 * 10 ** -places + 1e-9
             if any(abs(x - float(w)) <= half and x != int(x) and len(repr(x).partition(".")[2]) > places and k < before for x, k in log.numbers):
                 return True
-        if m := re.fullmatch(r"([\d.]+)\s?([KMGTk])(i?)B", w):
+        if m := re.fullmatch(r"(\d+(?:\.\d+)?)\s?([KMGTk])(i?)B", w):  # 10..20MB is no number
             places, unit = len(m.group(1).partition(".")[2]), m.group(2).upper()
             for size in (BYTES[unit], 1024 ** ("KMGT".index(unit) + 1)):
                 if any(abs(x / size - float(m.group(1))) <= 0.5 * 10 ** -places + 1e-9 and x > 999 and k < before for x, k in log.numbers):
