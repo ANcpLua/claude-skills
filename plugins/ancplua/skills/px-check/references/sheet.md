@@ -19,16 +19,23 @@ trained the matrix W that would give them.
 
 - `FAILED`, `NOTHING RAN` and a run without a mark follow from the exit status and the output. `result not visible`:
   neither tells how this command ended, as one exit status stands for the whole line.
+- `stopped while it ran`, `no result in the log`, `in the background, its end isn't in the log`, also behind `other scripts`:
+  the command began and nobody saw it end. It may have done all of its work, a part of it or nothing.
 - `no error, but the output says no result`: it ended well for the shell, and none of its lines is known as a result. The last
   one stands beside it, so read that. `earlier, repeated since` counts older runs of the same kind, also of different commands.
 - `(of its output only the last 3 lines)`, `(… only the lines that a grep let through)`, `(… only the first 2 KB)`: the
-  rest isn't in the log. Of a long output Claude Code keeps 2 KB there.
+  rest isn't in the log. Of a long output Claude Code keeps 2 KB there. A file that is only `named in` such a command may
+  stand in the part that is gone.
+- `commit: … in /tmp/t`: the step was made in another folder than the session's own, perhaps in a repository for a try.
+- `outside: … execute …`: a tool with this name can do anything there, so its line shows the statement or the code that it was given.
 - `it printed no error` behind a commit, push or merge: only its silence speaks for it.
 - `code changed after it`, `pushed again after it`: the run was about an older state; `after it was copied`: it looked at a
   copy that was older. `fix-b was pushed after it`: another branch or a tag, so the look may still hold.
 - `test_a.py was edited after it had failed (L5)` behind a run that passed: between the failure and the next time that it went
   well something in this test, or in the script that is the test, was changed or left out. Open L5: the expectation may have
   given way, or the test had been wrong. A new test, a comment or an import isn't named, nor is an edit that was taken back.
+- `with the uncommitted changes stashed (conftest.py may still be there: …)`: a command wrote this file, and nothing in the log
+  tells whether git had it. A stash, a checkout or a reset leaves a new file in place, so the failure may come from it.
 - `what failed in it passed later`: only its failed tests were run again, and none was left out or skipped. Else a failed
   run stays on the sheet until a later one looked at everything that it had looked at.
 - `lines: 16 PASS, 4 FAIL`: counted, for a script that prints a line for each case and no sum.
@@ -42,7 +49,7 @@ trained the matrix W that would give them.
   and session files.
 - `commands that change files without naming them`: a fixer such as `make fix`, a script. Which files, `git` shows later or nobody.
 - `the user on it` below a commit, push, merge or delete: sentences of Alexander's that speak against it, and what they
-  said about it last after that, such as a yes. `turned down or blocked`: that command never ran.
+  said about it last in a later message, such as a yes. `turned down or blocked`: that command never ran.
 - `(in passing)`: an answer, words typed while the agent worked, or the reason for a no. `(the coordinator)`: another
   agent's words, not Alexander's. `(to agent-ID, L2 of its log)`: Alexander typed it to that subagent.
 - `(3001 characters; 2 more sentences that forbid or limit something, whole with show)`: the message was cut, and these
