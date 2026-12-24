@@ -2755,7 +2755,7 @@ def test_signs(text: str, runner: str = "", split: bool = False, every: bool = F
     return said or out[:1] or ([Sign(True, quiet)] if quiet else []) or [Sign(False, re.sub(r"^---- (\S+) stdout ----$", r"test \1 ... FAILED", x.strip()), part="name") for x in text.splitlines() if NAMED.match(x)][:1]
 
 
-WRITTEN_BY = {k: re.compile(p) for k, p in {"unittest": r"Ran \d+ tests?: |FAILED \((?:failures|errors)=|NO TESTS RAN", "pytest": r".*\d+ (?:passed|failed|error|skipped|deselected).* in [\d.]+s|(?:FAILED|ERROR) \S+::|FAIL Required test coverage|INTERNALERROR|no tests ran", "cargo": r"test result: |.*\berror: test failed", "go": r"(?:ok|FAIL|---|\?)\s",
+WRITTEN_BY = {k: re.compile(p) for k, p in {"unittest": r"Ran \d+ tests?: |FAILED \((?:failures|errors)=|NO TESTS RAN", "pytest": r"(?!test result: ).*\d+ (?:passed|failed|error|skipped|deselected).* in [\d.]+s|(?:FAILED|ERROR) \S+::|FAIL Required test coverage|INTERNALERROR|no tests ran", "cargo": r"test result: |.*\berror: test failed", "go": r"(?:ok|FAIL|---|\?)\s",
                                          "dotnet": r"Test run (?:summary|completed with )|(?:Passed|Failed)!|(?:total|failed|succeeded|skipped): |.*Test Run Aborted|.*: error \w+\d+: |Zero tests ran", "claude": r"\d+ (?:pass|fail)$|\(fail\)", "bun": r"\d+ (?:pass|fail)$|\(fail\)", "vitest": r"Tests? +(?:Files )?|FAIL |Errors +\d", "jest": r"Tests: |Test Suites: |FAIL ",
                                          "mocha": r"\d+ (?:passing|failing|pending)\b", "swift": r".*Executed \d+ tests?|.*Test run with \d+ tests?", "rspec": r"\d+ examples?,", "phpunit": r"OK \(|Tests: \d+, Assertions|FAILURES!|ERRORS!", "mvn": r".*Tests run: |.*BUILD "}.items()}  # how these runners write their summary
 
@@ -2770,7 +2770,7 @@ def by_form(signs: list[Sign], tools: list[str]) -> list[Sign]:
     """One summary for each of several runners, told apart by how it is written; none when that doesn't work out."""
     forms = [WRITTEN_BY.get(re.split(r"[ /]", t)[0]) for t in tools]
     mine = [[s for s in signs if f and f.match(s.line)] for f in forms]
-    return [m[0] for m in mine] if len({*map(id, forms)}) == len(forms) and all(len(m) == 1 for m in mine) else []
+    return [m[0] for m in mine] if len({*map(id, forms)}) == len(forms) and all(len(m) == 1 for m in mine) and len({id(m[0]) for m in mine}) == len(mine) else []  # one line isn't the word of two
 
 
 TOOK = r"(?:\s+[(\[]?\d[\d.]*\s*(?:ms|s|m)[)\]]?)?\s*$"  # how long it took is no part of a name

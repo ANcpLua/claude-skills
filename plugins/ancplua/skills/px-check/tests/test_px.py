@@ -667,6 +667,15 @@ class Results(unittest.TestCase):
         whole = f"Test run summary: Zero tests ran\n  total: 0\n  failed: 0\n  succeeded: 0\n  skipped: 0\n{end}"
         self.assertEqual([None], [x.ok for x in px.test_signs(whole, "dotnet", every=True)])  # both are about one run: with a second one behind it, `make check` seemed to have run tests, too
 
+    def test_a_summary_belongs_to_one_runner_alone(self):
+        """cargo ends its line with `finished in 0.00s`, and pytest with `in 0.31s`. Read as the word of both, it made pytest fail, which never ran, and ruff before it end well."""
+        cargo = "running 2 tests\ntest tests::one ... ok\ntest tests::two ... FAILED\n\nfailures:\n\nfailures:\n    tests::two\n\ntest result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\nerror: test failed, to rerun pass `--lib`"
+        ruff, red = "F401 [*] `os` imported but unused\n --> b.py:1:8\n\nFound 1 error.\n[*] 1 fixable with the `--fix` option.", "test failed: test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s"
+        said = told("cargo test a; ruff check b && ! pytest c && ruff check d", f"{cargo}\n{ruff}", True)
+        self.assertEqual([red, *["unclear: the line ended with an error; whether it came from this command is not visible"] * 3], [said[0], *(x.split(" ", 1)[1] for x in said if not x.startswith("build") and x != red)])
+        self.assertEqual([red, "test passed: 5 passed in 0.10s"], [x for x in told("cargo test; pytest", f"{cargo}\n5 passed in 0.10s") if x[:4] == "test"])
+        self.assertEqual([red, "test failed: 1 failed, 4 passed in 0.10s"], [x for x in told("cargo test; pytest", f"{cargo}\n1 failed, 4 passed in 0.10s", True) if x[:4] == "test"])
+
     def test_the_line_that_time_prints_belongs_to_no_command(self):
         """It stands behind the last word of the run, so with another command in front no red way fitted the output any more."""
         red, wrapper = "FAILED t.py::test_x - assert 1 == 2\n1 failed, 4 passed in 0.31s", "heavy: exit 1 after 2 s"
