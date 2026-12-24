@@ -63,6 +63,11 @@ def runs_of(log: px.Log) -> list[px.Run]:
     return [x for x in log.timeline if isinstance(x, px.Run)]
 
 
+def told(command: str, output: str = "", error: bool = False) -> list[str]:
+    """What is read out of one line and what it printed: a word for each run, and the line that shows it."""
+    return [f"{r.kind} {r.state}: {r.tell}" for r in runs_of(one_call(command, output, error))]
+
+
 NOTHING = re.compile(r"(?:test|build|lint): no run|(?:commit|push|files changed|to-dos still open|details with no source in the log): none")
 
 
@@ -408,6 +413,16 @@ class Reading(unittest.TestCase):
             log = write(Path(tmp) / "s.jsonl", (U, ("read", "/w/a.py", "\n".join(f"{n:>6}\tx" for n in range(1, 301))), ("a", "ok")))
             for text, true in (("See lines 108-124.", True), ("See a.py:250.", True), ("It has 300 lines.", True), ("It has 250 users.", False), ("See line 311.", False)):
                 self.assertEqual(true, all(px.sourced(log, ways, about, 9) for _, ways, about in px.details(text)), text)
+
+
+class Results(unittest.TestCase):
+    """How single runs ended, by the line that they stand in and what it printed."""
+
+    def test_a_type_check_is_no_build(self):
+        red = "src/a.ts(3,5): error TS2322: Type 'string' is not assignable to type 'number'."
+        self.assertEqual(["lint ended: no output"], told("npx tsc --noEmit"))
+        self.assertEqual([f"lint failed: {red}"], told("npx tsc -p web --noEmit", red, True))
+        self.assertEqual(["build ended: no output", "lint ended: no output"], told("npx tsc -p web"))  # this one writes files
 
 
 class Every(unittest.TestCase):

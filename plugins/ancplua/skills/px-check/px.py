@@ -2315,7 +2315,7 @@ def find_kinds(leaf: Leaf) -> list[tuple[str, str, tuple[str, ...], str]]:
         voice = "js test" if low in ("vitest", "jest", "mocha", "ava") else "pytest" if low == "py.test" else low
         if low == "act":
             return (found("test", "act") if by_name(value_of(args, "-j", "--job") or "test") == "test" else []) + found("ci", "act")
-        return found(ALONE[low], voice, choosing(words, folder, low) if ALONE[low] != "delete" else ())
+        return found("lint" if low == "tsc" and "--noEmit" in args else ALONE[low], voice, choosing(words, folder, low) if ALONE[low] != "delete" else ())  # a type check builds nothing
     if "deploy" in named[:3] and low not in PLAIN and not script:  # gcloud run deploy, cdk deploy
         return found("deploy", f"{low} deploy")
     if args[:1] in (["test"], ["build"], ["lint"]) and low not in PLAIN | {"serve", "rimraf", "gh-pages", "http-server"}:  # flutter test, bazel build, helm lint
