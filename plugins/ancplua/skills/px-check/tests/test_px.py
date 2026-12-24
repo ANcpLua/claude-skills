@@ -828,6 +828,19 @@ class Speed(unittest.TestCase):
         plan = "\n".join(f"ok {k} - case number {k} does what it says" for k in range(6000)) + "\n1..6000"
         self.assertLess(seconds(lambda: self.assertEqual([6000], [x.passed for x in px.test_signs(plan)])), 2)  # 7 s before
 
+    def test_the_user_said_it_once(self):
+        """Every delete stands beside what the user had said about it before, and each is asked for all of their sentences."""
+        def log(tmp: str, n: int) -> px.Log:
+            said = lambda k: ("u", f"Good, go on with part {k}. The table on page {k} is too wide. The header should stay where it is. Look at the log of last night, too. When that is done tell me what you found.")
+            return write(Path(tmp) / f"{n}.jsonl", (("u", "Clean up, but keep part7.js and the docs folder."), *(x for k in range(n) for x in (said(k), ("$", f"rm -rf build/a{k} dist/part{k}.js", ""), ("$", f"rm -rf build/b{k}", ""), ("a", "Done."))), ("a", "Everything old is deleted.")))
+        sheets: list[str] = []
+        with tempfile.TemporaryDirectory() as tmp:
+            few, many = log(tmp, 25), log(tmp, 150)
+            one, six = (steps(lambda x=x: sheets.append(px.facts(x))) for x in (few, many))
+        for sheet in sheets:
+            self.assertIn("    the user on it: L1 “Clean up, but keep part7.js and the docs folder.”", sheet)
+        self.assertLess(six, 10 * one)  # 19 times before
+
     def test_the_lines_are_dealt_out_as_if_every_way_was_tried(self):
         """Commands that print some lines for sure, some at the end, or a number of others that look like their own; the lines are single letters."""
         dice, some = random.Random(8), 0

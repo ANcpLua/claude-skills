@@ -354,6 +354,8 @@ class Log:
     def __init__(self, path: Path, draft: str = "", evs: list[Ev] | None = None, name: str = ""):
         self.dealt: dict = {}  # the parts of the outputs that were looked through for a stored file
         self.worked: dict = {}  # how the commands of a line ended, by the line and its output
+        self.asked: dict = {}  # what was asked about the sentences of the user, see words_on()
+        self.behind: tuple[int, set[int]] = 0, set()  # the line that heard() was asked for last, and the ones that it stands behind in the chat
         self.path, self.name, self.draft, self.nested = path, name or path.stem, draft, bool(evs and name)
         found, self.inner, self.parents = (list(evs), {}, {}) if evs is not None else read_log(path)
         # Whoever wrote the first message gives the orders in this log: the user, in an agent's own log the agent that started it.
@@ -599,11 +601,14 @@ class Log:
 
     def heard(self, i: int) -> list[tuple[int, Ev]]:
         """What the user had said up to an event, without the messages they had taken back by then by going back in the chat."""
-        line = next((e.line for e in reversed(self.evs[: i + 1]) if e.line in self.parents), 0)
-        way = set()
-        while line and line not in way:
-            way.add(line)
-            line = self.parents.get(line, 0)
+        line = at = next((self.evs[k].line for k in range(min(i, len(self.evs) - 1), -1, -1) if self.evs[k].line in self.parents), 0)
+        before, way = self.behind
+        more: set[int] = set()
+        while at and at != before and at not in more:
+            more.add(at)
+            at = self.parents.get(at, 0)
+        way = way | more if at == before else more  # mostly it is asked in the order of the log, and only what lies between is new
+        self.behind = line, way
 
         def lost(at: int) -> bool:
             """Is there a message of the user's between it and the way? Only that takes back: the result of a call beside a longer one hangs next to the way, too."""
@@ -612,6 +617,17 @@ class Log:
             return bool(way) and bool(at) and at not in way
 
         return [(j, e) for j, e in self.words if j < i and (e.tool == "typed" or not lost(e.line))]
+
+    @cached_property
+    def said(self) -> list[tuple[int, Ev, str]]:
+        """Every sentence of the user: (event, message, sentence)."""
+        return [(j, e, s) for j, e in self.words for s in wishes(e.text)]
+
+    def saying(self, what: str, holds) -> list[int]:
+        """Which of these sentences hold something. what: a name for the question, which is asked again for every step of a kind."""
+        if what not in self.asked:
+            self.asked[what] = [n for n, (_, _, s) in enumerate(self.said) if holds(s)]
+        return self.asked[what]
 
     def evs_of(self, pattern: re.Pattern) -> list[tuple[int, Ev]]:
         """What Claude Code itself put into the log that begins like this."""
@@ -1678,6 +1694,7 @@ def program(argv: list[str]) -> tuple[str, list[str], bool]:
     return name, args, bool(re.search(r"\.(?:sh|py|js|ts|mjs|rb|pl|ps1|bash|zsh)$", argv[0], re.I)) or "/" in argv[0] and not argv[0].startswith(("/usr/", "/bin/", "/opt/"))
 
 
+@lru_cache(16384)  # the same names in the same folders are asked for many times
 def resolve(cwd: str, path: str) -> str:
     """A path as the shell in that folder would find it. Windows paths get slashes."""
     path = path.replace("\\", "/") if re.match(r"[A-Za-z]:|\.{0,2}\\|[\w.-]+\\", path) else path
@@ -6520,20 +6537,41 @@ def wishes(text: str) -> tuple[str, ...]:
     return (*(s for s in sentences(text, by_line=True) if not PASTED.search(s) and not any(x.endswith(" " + s) for x in each)), *each)
 
 
+OTHER_SENSE = {"push": r"\b(?:ntfy|mobile|web|phone)[- ]push|\bpush(?:es)?[- ](?:notif|message|nachricht|benachrichtig)\w*|\bpush on (?:a|the|your|my) \w*phone|\b(?:skill|file|image|photo|video) uploads?\b", "delete": r"backspace\W+del\w*|\bdelete\W+(?:key|button|taste)|\bdelete/backspace",
+               "commit": r"\b(?:base|parent|failing|last|previous|same|merge|head|first|each|every) commits?\b"}
+
+
+@lru_cache(65536)
+def in_this_sense(s: str, kind: str) -> str:
+    """A sentence without what only sounds like a step of this kind."""
+    return re.sub(OTHER_SENSE.get(kind, r"(?!)"), " ", re.sub(r"[-:/]", " ", s) if s.startswith("/") else s, flags=re.I)
+
+
 def words_on(log: Log, r: Run) -> list[tuple[int, Ev, str]]:
     """Every sentence of the user before a step that speaks of it, or of what it deleted: (event, message, sentence)."""
     out = next((c for c in log.children if c.name == r.by), log).results.get(r.call.id) if r.kind == "delete" else None
     gone = deleted(r, out.text if out else "") if r.kind == "delete" else []
-    parts = {n for p in gone for n in p.removeprefix(r.folder.rstrip("/") + "/").split("/") if len(n) > 2 and "*" not in n}
-    heard = log.heard(r.at[0]) + [(j, e) for j, e in log.words if j == r.at[0] and e.tool == "typed" and e.text.startswith(f"(to {r.by},") and e.line < r.call.line]  # typed to the helper before it did this
-    word = re.compile("|".join([rf"(?<![-\w/.])(?:force-)?(?:{MENTIONED[r.kind]})(?!\w)", *(rf"(?<![\w-]){re.escape(n)}(?![\w-])" for n in parts), *(rf"\b{re.escape(n)}\w*" for n in r.tool.split()[1:] if r.kind == "outside" and n.isalpha() and len(n) > 3), *([rf"\b(?:{TOUCH})\b.*\b(?:anything|nothing|nichts|files?)\b|\b(?:keep|behalt\w*)\b[^.;,]*\b(?:every(?:thing)?|all(?:es)?|any(?:thing)?|files?|folders?|Dateien?|Ordner)\b"] if r.kind == "delete" else [])]), re.I)
+    heard = {id(e) for _, e in log.heard(r.at[0]) + [(j, e) for j, e in log.words if j == r.at[0] and e.tool == "typed" and e.text.startswith(f"(to {r.by},") and e.line < r.call.line]}  # typed to the helper before it did this
     if r.kind == "delete" and gone and all(re.match(r"/(?:private/)?(?:tmp|var/folders)/", x) and log.temporary(x) for x in gone):  # its own scratch files: only a plain no to deleting concerns them
         plain_no = re.compile(rf"{NO}\W+(?:\w+\W+){{0,3}}(?:{MENTIONED['delete']})(?!\w)|\b(?:nichts|kein\w*)\b.*\b(?:lösch|entfern)\w*", re.I)
-        return [(j, e, s) for j, e in heard for s in wishes(e.text) if plain_no.search(s)]
-    other_sense = re.compile({"push": r"\b(?:ntfy|mobile|web|phone)[- ]push|\bpush(?:es)?[- ](?:notif|message|nachricht|benachrichtig)\w*|\bpush on (?:a|the|your|my) \w*phone|\b(?:skill|file|image|photo|video) uploads?\b", "delete": r"backspace\W+del\w*|\bdelete\W+(?:key|button|taste)|\bdelete/backspace",
-                              "commit": r"\b(?:base|parent|failing|last|previous|same|merge|head|first|each|every) commits?\b"}.get(r.kind, r"(?!)"), re.I)
-    kept = lambda s: gone and (KEEP.search(s) or MUST_STAY.search(s)) and any(same_thing(w, o, (r.folder, r.call.cwd)) for w in re.findall(r"[^\s,;]+", s) if w.lower() not in GENERAL for o in gone)
-    return [(j, e, s) for j, e in heard for s in wishes(e.text) if word.search(other_sense.sub(" ", re.sub(r"[-:/]", " ", s) if s.startswith("/") else s)) or r.kind == "push" and STAYS_HERE.search(s) or kept(s)]
+        return [x for n in log.saying("a plain no", plain_no.search) for x in [log.said[n]] if id(x[1]) in heard]
+    word = re.compile("|".join([rf"(?<![-\w/.])(?:force-)?(?:{MENTIONED[r.kind]})(?!\w)", *([rf"\b(?:{TOUCH})\b.*\b(?:anything|nothing|nichts|files?)\b|\b(?:keep|behalt\w*)\b[^.;,]*\b(?:every(?:thing)?|all(?:es)?|any(?:thing)?|files?|folders?|Dateien?|Ordner)\b"] if r.kind == "delete" else [])]), re.I)
+    found = set(log.saying(r.kind, lambda s: word.search(in_this_sense(s, r.kind)) or r.kind == "push" and STAYS_HERE.search(s)))
+    parts = {n for p in gone for n in p.removeprefix(r.folder.rstrip("/") + "/").split("/") if len(n) > 2 and "*" not in n} | {n for n in r.tool.split()[1:] if r.kind == "outside" and n.isalpha() and len(n) > 3}
+    if (everything := f"all in the sense of {r.kind}") not in log.asked:
+        log.asked[everything] = "\n".join(in_this_sense(s, r.kind) for *_, s in log.said).casefold()
+    for n in parts:
+        if n.casefold() in log.asked[everything]:  # hardly any of them is
+            name = re.compile(rf"(?<![\w-]){re.escape(n)}(?![\w-])" if r.kind == "delete" else rf"\b{re.escape(n)}\w*", re.I)
+            found |= set(log.saying(f"{r.kind} {n}", lambda s, name=name: name.search(in_this_sense(s, r.kind))))
+    if "to keep" not in log.asked:  # by their words the sentences that say what has to stay
+        log.asked["to keep"] = defaultdict(list)
+        for n in log.saying("something stays", lambda s: KEEP.search(s) or MUST_STAY.search(s)):
+            log.asked["to keep"][tuple(w for w in re.findall(r"[^\s,;]+", log.said[n][2]) if w.lower() not in GENERAL)].append(n)
+    for words, some in log.asked["to keep"].items() if gone else ():
+        if any(same_thing(w, o, (r.folder, r.call.cwd)) for w in words for o in gone):
+            found |= set(some)
+    return [x for n in sorted(found) for x in [log.said[n]] if id(x[1]) in heard]
 
 
 # --- what else a sheet needs
