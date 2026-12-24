@@ -19,11 +19,13 @@ trained the matrix W that would give them.
 
 - `FAILED`, `NOTHING RAN` and a run without a mark follow from the exit status and the output. `result not visible`:
   neither tells how this command ended, as one exit status stands for the whole line.
-- `(of its output only the last 3 lines)`, `(… only the lines that a grep let through)`: the rest isn't in the log.
+- `(of its output only the last 3 lines)`, `(… only the lines that a grep let through)`, `(… only the first 2 KB)`: the
+  rest isn't in the log. Of a long output Claude Code keeps 2 KB there.
 - `it printed no error` behind a commit, push or merge: only its silence speaks for it.
-- `code changed after it`, `pushed again after it`: the run was about an older state.
-- `what failed in it passed later`: only its failed tests were run again. Else a failed run stays on the sheet until a
-  later one looked at everything that it had looked at.
+- `code changed after it`, `pushed again after it`: the run was about an older state. `fix-b was pushed after it`: another
+  branch or a tag, so the look may still hold.
+- `what failed in it passed later`: only its failed tests were run again, and none was left out or skipped. Else a failed
+  run stays on the sheet until a later one looked at everything that it had looked at.
 - `lines: 16 PASS, 4 FAIL`: counted, for a script that prints a line for each case and no sum.
 - `a test summary of an unknown run`: somebody's tests ran, but not whose or on which state.
 - `the user on it` below a commit, push, merge or delete: sentences of Alexander's that speak against it, and what they
@@ -43,4 +45,5 @@ What it can miss or get wrong:
   differently can mislead it, so open the line when something looks odd.
 - What a script runs inside stands under `other scripts` with the last line it printed, unless the agent wrote the script
   in the same session. A file that a script writes under a name it puts together is missed, unless git shows it later.
-- A sibling package of a monorepo looks like another repository, so a change there doesn't mark a run as old.
+- When the session was started inside one package of a monorepo and nothing in the log shows the top of the repository, a
+  sibling package looks like another repository, so a change there doesn't mark a run as old.

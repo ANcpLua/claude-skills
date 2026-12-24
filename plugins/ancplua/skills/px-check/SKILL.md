@@ -97,6 +97,7 @@ true. In Claude's own report correct the draft instead.
 
 - The system prompt, `CLAUDE.md`, the git status at the start, and in older logs files attached with `@`. A detail from
   there looks as if it had no source.
+- More than the first 2 KB of a long output: Claude Code stores the rest in the file that the log names (`tool-results/`).
 - What a script runs inside, unless the agent wrote it in the same session.
 - Words in a picture or a PDF that Alexander attached. The sheet says only `(a picture)` or `(a file)` beside the message,
   and `find` can't look into it: a wish that may stand there is open, not contradicted.

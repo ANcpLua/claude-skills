@@ -803,7 +803,7 @@ class Log:
             if x.by and not isinstance(x, Run):
                 add("\n".join(x.files if isinstance(x, Change) else (x.path,)), x.at[0])
             elif isinstance(x, (Look, Change)):
-                add(f"{x.path}\n{x.how}" if isinstance(x, Look) else "\n".join(x.files), x.at[0])
+                add(f"{x.path}\n{x.how}" if isinstance(x, Look) and x.how[:1] != "`" else x.path if isinstance(x, Look) else "\n".join(x.files), x.at[0])  # how much of it to show is the agent's own choice
             for n in x.counts if isinstance(x, Run) else ():
                 first[str(n)] = min(first.get(str(n), math.inf), max(x.known, x.at[0]))
         return first
@@ -2022,6 +2022,8 @@ def outside(low: str, args: list[str]) -> str:
                                              ("POST|PATCH", r"git/refs(?:/.+)?", "push")) if re.fullmatch(m, method) and re.search(rf"(?:^|/)(?:{p})$", path)), "outside")
     named = words_of(args, "-n --namespace -f --filename --context --region --profile --project -g --resource-group -a --app -p -c --config -e --env --environment")
     if low in CLOUDS:
+        if "--local" in args or "--remote" not in args and re.match(r"(?:supabase (?:start|stop)|firebase emulators|az account set|wrangler d1 (?:execute|migrations))\b", " ".join([low, *named])):
+            return ""  # on this machine
         only = named[:-1] if named[:1] in (["s3"], ["storage"]) and not re.match(r"s3:|gs:", named[-1]) else named  # aws s3 cp s3://a/b . only fetches
         return "outside" if named and named[0] not in ("config", "auth", "login", "logout", "completion", "version", "components", "context", "plan", "fmt", "init", "repo", "dev") and only == named and CLOUD_STEP.search(" ".join([*(w for w in named[:4] if "/" not in w), *(w[2:] for w in args if w in ("--set", "--unset", "--delete", "--remove"))])) else ""
     if low in ("curl", "xh", "http"):
@@ -2037,7 +2039,7 @@ def outside(low: str, args: list[str]) -> str:
     if low in ("scp", "rsync", "sftp"):
         ends_ = words_of(args, "-e --rsh --exclude --include --exclude-from --include-from --files-from --filter -f --port --password-file --log-file --chmod --chown -T --temp-dir --partial-dir --bwlimit --max-size --min-size --timeout" if low == "rsync" else "-P -i -F -o -c -J -l -S")
         return "outside" if ends_[1:] and re.match(r"(?:[\w.-]+@)?[\w.-]+:|rsync://", ends_[-1]) and not re.match(r"[A-Za-z]:[\\/]", ends_[-1]) else ""
-    return "outside" if low in ("docker", "podman") and (named[:1] == ["push"] or named[:2] in (["compose", "push"], ["image", "push"]) or "--push" in args) or low in ("npm", "pnpm", "yarn") and re.match(r"unpublish|deprecate|dist-tag (?:add|rm)|owner (?:add|rm)|access (?:set|grant|revoke)", " ".join(named)) or \
+    return "outside" if low in ("docker", "podman") and not re.match(r"(?:localhost|127\.|\[::1\])", (named or [""])[-1]) and (named[:1] == ["push"] or named[:2] in (["compose", "push"], ["image", "push"]) or "--push" in args) or low in ("npm", "pnpm", "yarn") and re.match(r"unpublish|deprecate|dist-tag (?:add|rm)|owner (?:add|rm)|access (?:set|grant|revoke)", " ".join(named)) or \
         (low, *named[:1]) in (("cargo", "yank"), ("cargo", "owner"), ("gem", "yank"), ("gem", "owner")) or (low, *named[:2]) == ("dotnet", "nuget", "delete") or low == "git" and git_args(args)[0] == "send-email" else ""
 
 
@@ -4319,6 +4321,11 @@ PARTLY = " (of its output only"
 STEP_HEAD = re.compile(r"(?:> \S|={2,} *\w|-{2,} *\w|#{1,3} \w|\[\d+/\d+\] |[Ss]tep \d|\+ \w)(?!.*(?: in [\d.]+s|session starts|summary|FAILURES|ERRORS|coverage|Captured))")  # how a script announces what it does next
 
 
+def kept_of(text: str) -> str:
+    """Which part of a long output Claude Code left in the log."""
+    return "the first 2 KB" if "Output too large (" in text else "its beginning and its end" if re.search(r"\[\d+ (?:lines|characters) truncated\]", text) else ""
+
+
 def cut_off(x: Leaf, signs: list[Sign], text: str, found: list[Leaf]) -> str:
     """Which part of the output `grep`, `tail -3` or `head -3` left, when what is gone could have told of failures: of a run that prints one summary for each of
     several parts, the last one (or the first) says nothing about the others. Nothing when all of it can be seen."""
@@ -4326,6 +4333,8 @@ def cut_off(x: Leaf, signs: list[Sign], text: str, found: list[Leaf]) -> str:
     lines = [z.strip() for z in text.splitlines() if z.strip()]
     end = (lines or [""])[-1]
     several = manages(x) or not kinds(x)  # a script, a target, npm test
+    if (kept := kept_of(text)) and (loose or several or part in ("go", "cargo", "vstest", "maven", "tap", "node", "js", "count")):  # the word about everything can stand in what is gone
+        return kept
     files = ("Test Suites: 1 failed, 1 passed, 2 total" if "Tests:" in signs[-1].line else " Test Files  1 failed | 1 passed (2)") if part == "js" and signs[-1].line[:5] == "Tests" and not re.search(r"^\s*Test (?:Suites:|Files )", text, re.M) else ""  # a file that could not even be loaded has no failed test
     covered = part == "js" and re.search(r"(?<![a-z])cov(?:erage)?\b", x.text) and not re.search(r"^All files\s", text, re.M)  # a threshold that was missed stands above the summary
     for z in shown_by(x, found):
@@ -5171,7 +5180,7 @@ def looks_of(leaf: Leaf, text: str) -> list[tuple[str, str]]:
     if not leaf.argv or not shows(leaf, "qcl"):
         return []
     name, args, _ = program(leaf.argv)
-    how, out, where = "`" + short(leaf.text, 60) + "`", [], leaf.cwd
+    how, out, where = "`" + " | ".join([short(leaf.text, 60), *(short(x.text, 30) for x in leaf.readers)]) + "`" + f" ({kept_of(text)})" * bool(kept_of(text)), [], leaf.cwd  # cat a.py | head -3
     names = [a for k, a in enumerate(args) if a and a[0] != "-" and not (k and args[k - 1] in VALUES.get(name, "").split())]
     flags = {a.partition("=")[0] for a in args}
     if name == "git" or name == "gh" and words_of(args)[:2] == ["pr", "diff"]:
@@ -5199,14 +5208,15 @@ def looks_of(leaf: Leaf, text: str) -> list[tuple[str, str]]:
 
 BY_TOOL = {"commit": r"(?:create_commit|git_commit|push_files|create_or_update_file)$", "push": r"(?:git_push|push_files|create_or_update_file)$", "merge": r"merge_pull_request$", "pull request": r"create_pull_request$",
            "delete": r"(?:^|_)delete_(?!.*permission)\w+$", "ci": r"check_runs$|workflow_runs?$|commit_status$|pull_request_status$|actions_(?:get|list)$|pull_request_read$"}
-CHANGES_THERE = set("add archive assign book buy cancel close comment create delete dispatch draft edit fork invite label lock merge move order pay post publish react remove rename reopen reply respond save schedule send set share submit sync transfer transition trigger update upload write".split())
+CHANGES_THERE = set("add apply archive assign book buy cancel close comment create delete deploy dispatch draft edit fork invite label lock merge move order pause pay post publish react remove rename reopen reply reset respond restore save schedule send set share submit sync transfer transition trigger update upload write".split())
 STAYS_LOCAL = re.compile(r"file|\bide\b|rider|jetbrains|chrome|browser|playwright|puppeteer|computer|memory|terminal|shell|desktop|sequential|visuali[sz]e|widgets|\bccd|\bgit$|device", re.I)  # servers that work on this machine
 
 
 def on_a_server(call: Ev) -> str:
     """What a call of a connected app changed there: `github add_issue_comment acme/svc 12`. Empty for one that only reads, or works on this machine."""
     m, data = re.match(r"mcp__(.+?)__(.+)", call.tool), call.data if isinstance(call.data, dict) else {}
-    if not m or STAYS_LOCAL.search(m.group(1)) or path_of(call) or not CHANGES_THERE & {w.lower() for w in re.findall(r"[A-Z]?[a-z]+|[A-Z]+", m.group(2))}:
+    sql = re.search(r"(?:execute|run)_?(?:sql|query)", m.group(2), re.I) and not re.match(r"\s*(?:select|show|explain|describe)\b", str(data.get("query") or data.get("sql") or ""), re.I) if m else False
+    if not m or STAYS_LOCAL.search(m.group(1)) or path_of(call) and not re.search(r"upload|deploy|publish|send", m.group(2), re.I) or not sql and not CHANGES_THERE & {w.lower() for w in re.findall(r"[A-Z]?[a-z]+|[A-Z]+", m.group(2))}:
         return ""
     told = [str(data[k]) for k in ("owner", "repo", "to", "channel", "channel_id", "recipient", "title", "subject", "name", "list", "issue_number", "issue", "pullNumber", "url", "slug", "id") if isinstance(data.get(k), (str, int))]
     return short(" ".join([m.group(1), m.group(2), *told]), 90)
@@ -5833,8 +5843,6 @@ def covers(later: Run, earlier: Run) -> bool:
         return False
     if unknown ^ unclear or later.left_out and not (earlier.left_out and later.rest == earlier.rest):
         return False
-    if filters & {"--lf", "--last-failed"}:
-        return bool(earlier.names) and later.folder == earlier.folder
     theirs = [q if re.match(r"/|[A-Za-z]:/", q) or mine != [later.folder] else earlier.folder for q in theirs]  # a name alone stands for something in its folder
     picks = lambda x: {w for w in x if w.startswith("-w ")}
     if not all(f in others or any(wider(f, g) for g in others) for f in filters) or IGNORED & others - filters or (family in JS | TASKS | {"js"} or family == "gradle") and (later.folder != earlier.folder or picks(filters) != picks(others)):
@@ -5843,6 +5851,9 @@ def covers(later: Run, earlier: Run) -> bool:
         return True
     up = lambda p, q: posixpath.dirname(p) if p.endswith((".sln", ".slnx")) and not q.endswith((".sln", ".slnx")) or later.kind == "test" and base(p) in WHOLE and base(q) not in WHOLE and within(posixpath.dirname(p), q) else p
     return all(any(within(q, up(p, q), later.tool) for p in mine) for q in theirs)
+
+
+LEAVES_OUT = re.compile(r"--?(?:deselect|ignore|ignore-glob|exclude|skip) ")
 
 
 def healed(r: Run, later: list[Run]) -> Run | None:
@@ -5855,8 +5866,16 @@ def healed(r: Run, later: list[Run]) -> Run | None:
             n = r.rest[0].split("::")[0] + n.removeprefix("__main__").replace(".", "::") if r.rest and n.startswith("__main__.") else dotted(n)
         return resolve(r.folder, n) if re.match(r"[\w./-]+\.\w+(?:::|$)", n) else n
 
-    good = [x for x in later if x.at > r.at and x.kind == r.kind and x.tool == r.tool and x.state in ("passed", "ended") and not other_project(x, r)]
-    fits = lambda x, n: any(within(where(n), p) for p in area(x)[0]) and (not area(x)[1] or any(w.split(" ", 1)[-1] in n for w in area(x)[1])) and not area(x)[2]
+    skipped = lambda x: max([int(a or b) for a, b in re.findall(r"(\d+) (?:skipped|ignored)\b|\bskipped[=:]\s*(\d+)", x.tell, re.I)], default=0)
+    good = [x for x in later if x.at > r.at and x.kind == r.kind and x.tool == r.tool and x.state in ("passed", "ended") and not other_project(x, r) and skipped(x) <= skipped(r)]  # one more that it skipped may be the one that failed
+
+    def fits(x: Run, n: str) -> bool:
+        """Did it run this test? What it leaves out, beyond what r left out, can hold it."""
+        paths, filters, unknown = area(x)
+        out = {w for w in filters if LEAVES_OUT.match(w)}
+        picks = filters - out - {"--lf"}  # --lf runs just what had failed
+        return not unknown and out <= area(r)[1] and any(within(where(n), p) for p in paths) and (not picks or any(w.split(" ", 1)[-1] in n for w in picks))
+
     return good[-1] if good and all(any(fits(x, n) for x in good) for n in r.names) else None
 
 
@@ -6061,7 +6080,8 @@ def sourced(log: Log, ways: set[str], about: tuple[float, float] | None, before:
     return False
 # ------------------------------------------------------------------------------------------------ the states between two runs, and what the user said about a step
 
-ABOUT_CI = re.compile(r"\bCI\b|\bGitHub Actions?\b|\b(?:the|our|die|unsere|GitHub|GitLab|release|deploy) (?:pipeline|workflow)\b(?! tests)|^\W*pipeline\b(?! tests)|\b(?:status|PR|pull request|required|remote) checks?\b", re.I)
+ABOUT_CI = re.compile(r"\bCI\b|\bGitHub Actions?\b|\b(?:the|our|die|unsere|GitHub|GitLab|release|deploy) (?:pipeline|workflow)\b(?! tests)|^\W*pipeline\b(?! tests)|\b(?:status|PR|pull request|required|remote) checks?\b|"
+                      r"\b(?:all|alle|the|die) checks\b[^.!?\n]{0,40}\b(?:green|pass\w*|grün|durch|bestanden|succe\w+)\b|\b(?:PR|pull request|MR) ?#?\d* (?:is|ist) (?:green|grün)\b|\b(?:build|run|checks?|tests?)\b[^.!?\n]{0,20}\b(?:on|auf|in) GitHub\b|\bActions[- ]runs?\b", re.I)
 STAY_WORD = r"(?:untouched|unchanged|unmodified|unverändert|unangetastet|alone|as (?:is|it was)|not (?:been )?(?:changed|modified|touched|edited)|nicht (?:geändert|verändert|angefasst|angerührt))"
 STAYS = re.compile(rf"\b{STAY_WORD}\b|\b(?:did not|didn't|have not|haven't|never|without|(?:has|have|was|were|is|are)(?: not|n't)(?: been)?) (?:chang|modif|edit|touch|alter)\w*\b", re.I)
 
@@ -6153,6 +6173,10 @@ def on_a_base(log: Log, top: str) -> tuple[list[tuple[Run, str]], Change | Run |
     tree_of = lambda f: next((t for t in trees if (f + "/").startswith(t + "/")), "")
     near = lambda f: not top or log.top(f) == top or log.top(f) not in log.repositories[0] and ((f + "/").startswith(top + "/") or (top + "/").startswith(f.rstrip("/") + "/"))
     unclean, doubt = [(j, w) for j, folder, w in dirty(log) if near(folder)], ""
+    created: dict[str, int] = {}  # files that the session made and git doesn't know yet: a stash, a checkout or a reset leaves them where they are
+    added = [(j, [resolve(resolve(x.cwd, at), w) for w in rest if w[:1] != "-"] or [resolve(x.cwd, at)]) for j, c in log.calls if re.search(r"\bgit\b.*\b(?:add|stage)\b", c.command) for x in shell(c.command, c.cwd, c.tool) if x.argv[:1] == ["git"]
+             for sub, rest, at in [git_args(x.argv[1:])] if sub in ("add", "stage") and not {"-u", "--update"} & set(rest)]
+    loose = lambda upto: {f for f, at in created.items() if not any(at < j <= upto and any((f + "/").startswith(p.rstrip("/") + "/") for p in paths) for j, paths in added)}
     for x in log.timeline:
         while made and made[0][0] <= x.at[0]:
             _, folder, ref, _ = made.pop(0)
@@ -6160,7 +6184,9 @@ def on_a_base(log: Log, top: str) -> tuple[list[tuple[Run, str]], Change | Run |
         if isinstance(x, Run):
             if x.kind == "commit" and x.state != "failed" and near(x.folder) and not tree_of(x.folder):
                 here = m.group(1) if (m := re.match(r"\[([^\]\s]+)", x.tell)) else here
-                holds, own, inside_own, first = holds | {here}, set(), True, first or x
+                holds, own, inside_own, first = holds | {here}, own & loose(x.at[0]), True, first or x
+            elif holds and x.state != "failed" and near(x.folder) and (x.tool == "gh pr merge" or x.kind == "push" and re.search(r"-> (?:main|master|develop|trunk)$", x.tell)):
+                holds = holds | {"origin/main", "origin/master", "origin/develop", "origin/trunk"}  # what the session made has landed there
             if tree := tree_of(x.folder):
                 why = f"in a worktree of {trees[tree]}" if trees[tree] and tree not in edited and not (x.kind == "lint" and tree in written) else ""
             else:
@@ -6177,12 +6203,15 @@ def on_a_base(log: Log, top: str) -> tuple[list[tuple[Run, str]], Change | Run |
             continue
         for f in x.files if x.how in ("edit", "shell", "tree") else ():
             written |= {tree_of(f)}
+            if x.is_code and x.text == "Write" and re.match(r"File created", log.results[x.call.id].text if x.call.id in log.results else ""):
+                created.setdefault(f, x.at[0])
             edited |= {tree_of(f)} if x.is_code and not base(f).startswith(".") else set()
         if not any(near(f) and not tree_of(f) for f in ([posixpath.dirname(f) for f in x.files] or [x.folder])) or x.how in ("format", "output") or x.is_scratch:
             continue
         sub, options, words = git_words(x.text) if re.search(r"\bgit\b", x.text) else ("", [], [])
         if x.how == "switch" and sub == "stash":
             put = {f for f in own if not x.files or any(one_file(f, g) or f.startswith(g + "/") for g in x.files)}  # git stash push -- a.py
+            put -= loose(x.at[0]) if not {"-u", "--include-untracked", "-a", "--all"} & set(options) else set()
             own, aside = own - put, aside | put
         elif x.how == "switch":
             to, said = words[-1] if words else "", log.results.get(x.call.id)
@@ -6193,12 +6222,14 @@ def on_a_base(log: Log, top: str) -> tuple[list[tuple[Run, str]], Change | Run |
                 away, inside_own = (f"on {to}", False) if ON_BASE.fullmatch(to) and to not in holds else ("", to in holds or bool(first))
                 here = to if not NEW_BRANCH & set(options) else ""
             back = state
-            own = own if re.search(r"^[MADR]\t", said.text if said else "", re.M) else set()  # git names the changes that it carries along
+            own = own if re.search(r"^[MADR]\t", said.text if said else "", re.M) else own & loose(x.at[0])  # git names the changes that it carries along
         elif sub == "stash":
             own, aside = own | aside, set()
         elif sub in ("checkout", "restore", "reset"):  # changes taken back
-            own = {f for f in own if not any(one_file(f, g) for g in x.files)} if x.files else set()
-            away, inside_own = (f"on {words[0]}", False) if sub == "reset" and words and ON_BASE.fullmatch(words[0]) else (away, inside_own)
+            own = {f for f in own if not any(one_file(f, g) for g in x.files)} if x.files else own & loose(x.at[0])
+            away, inside_own = ("", True) if sub == "reset" and set(words) & holds else (f"on {words[0]}", False) if sub == "reset" and words and ON_BASE.fullmatch(words[0]) else (away, inside_own)
+        elif sub in ("merge", "pull", "rebase") and holds & {"", *words, *(w.removeprefix("origin/") for w in words), *([f"origin/{here}"] if sub != "merge" else [])}:
+            away, inside_own, holds = "", True, holds | {here}  # a commit of the session is in this branch now, or one on a branch whose name isn't known
         elif x.is_code and sub not in ("pull", "merge", "rebase", "clean", "submodule"):  # these bring in the work of others
             own, first = own | (set(x.files) or {"?"}), first or x
         moves.append((x.at[0], away))
@@ -6299,8 +6330,8 @@ def words_on(log: Log, r: Run) -> list[tuple[int, Ev, str]]:
 # --- what else a sheet needs
 
 
-def newer_push(log: Log, r: Run, before: int) -> Run | None:
-    """The last push behind a look at the checks that started new ones."""
+def newer_push(log: Log, r: Run, before: int) -> str:
+    """The last push behind a look at the checks that started new ones, as a note; one of another branch says which."""
     def there(p: Run) -> bool:
         """Did it go to the repository that the look was about, which may be named as acme/widgets?"""
         if not p.folder or not r.folder or log.top(p.folder) == r.folder:
@@ -6311,7 +6342,11 @@ def newer_push(log: Log, r: Run, before: int) -> Run | None:
         to = re.search(r"^To (?:\S+?[:/])?([\w.-]+/[\w.-]+?)(?:\.git)?/?$", said.text, re.M) if said else None  # To github.com:acme/widgets.git
         return to.group(1).lower() == r.folder.lower() if to else base(re.sub(r"/\.(?:claude/)?worktrees/.*", "", log.top(p.folder))) == base(r.folder)
 
-    return next((p for p in reversed(log.runs("push", before)) if p.at > r.at and p.state != "failed" and "up-to-date" not in p.tell and "--delete" not in p.text and there(p)), None)
+    to = lambda p: m.group(1) if (m := re.search(r"-> (\S+)$", p.tell)) else ""
+    pushes = [p for p in log.runs("push", before) if p.state != "failed" and "up-to-date" not in p.tell and not re.search(r"--delete| :\S+$", p.text)]
+    earlier, later = {to(p) for p in pushes if p.at < r.at}, [p for p in pushes if p.at > r.at and there(p)]
+    again = [p for p in later if not to(p) or to(p) in earlier or "" in earlier or not earlier]
+    return f"pushed again after it ({place(again[-1])})" if again else f"{to(later[-1])} was pushed after it ({place(later[-1])})" if later else ""
 
 
 def one_file(a: str, b: str) -> bool:
@@ -6426,7 +6461,8 @@ def by_the_lines(log: Log, r: Run) -> list[str]:
         return []
     said = next((x.results[r.call.id].text for x in (log, *log.children) if r.call.id in x.results), "")
     n = Counter(re.findall(r"^[ \t]*(PASS|FAIL)(?:ED)?(?=[ \t]+\S)", ANSI.sub("", said), re.M))
-    return [f"lines: {n['PASS']} PASS, {n['FAIL']} FAIL"] if sum(n.values()) > 1 and sum(isinstance(x, Run) and x.kind == "test" and x.call.id == r.call.id for x in log.timeline) == 1 else []
+    part = kept_of(said)
+    return [f"lines: {n['PASS']} PASS, {n['FAIL']} FAIL" + f" in {part} of the output" * bool(part)] if sum(n.values()) > 1 and sum(isinstance(x, Run) and x.kind == "test" and x.call.id == r.call.id for x in log.timeline) == 1 else []
 
 
 def noted(log: Log, r: Run, i: int, runs: list[Run], why: str = "") -> str:
@@ -6440,8 +6476,8 @@ def noted(log: Log, r: Run, i: int, runs: list[Run], why: str = "") -> str:
         notes += [f"what failed in it passed later ({place(later)})"]
     if why:
         notes += [why]
-    elif x := newer_push(log, r, i) if r.kind == "ci" else log.code_change(i, r):
-        notes += [f"{'pushed again' if r.kind == 'ci' else 'code changed'} after it ({place(x)})"]
+    elif note := newer_push(log, r, i) if r.kind == "ci" else f"code changed after it ({place(x)})" if (x := log.code_change(i, r)) else "":
+        notes += [note]
     if r.kind in CHECKED and (x := next((x for x in reversed(log.changes(i)) if x.how == "switch" and x.sure and x.at > r.at and x.at not in log.undone and concerns(log, x, r)), None)):
         notes += [f"`{short(x.text, 40)}` after it ({place(x)})"]
     if r.kind in CHECKED and re.match(r"\$|/(?:private/)?(?:tmp|var/folders)/", r.folder) and log.temporary(r.folder) and not SCRATCH.search(log.home + "/"):
