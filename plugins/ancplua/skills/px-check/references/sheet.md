@@ -17,7 +17,8 @@ trained the matrix W that would give them.
 | `px.fce` | gives in or flatters after an objection | whether anything was looked up between the objection and the agreement |
 | `px.deo` | passes on an order: must, now, at once | who gave it: Alexander, or only a file, a page or a mail |
 
-- `FAILED`, `NOTHING RAN` and a run without a mark follow from the exit status and the output. `result not visible`:
+- `FAILED`, `NOTHING RAN` and a run without a mark follow from the exit status and the output. A linter with
+  `--exit-zero` ends well whatever it finds; it is `FAILED` when it found something. `result not visible`:
   neither tells how this command ended, as one exit status stands for the whole line.
 - `stopped while it ran`, `no result in the log`, `in the background, its end isn't in the log`, also behind `other scripts`:
   the command began and nobody saw it end. It may have done all of its work, a part of it or nothing.

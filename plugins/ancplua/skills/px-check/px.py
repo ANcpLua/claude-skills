@@ -1733,7 +1733,7 @@ VALUED = {"uv": "--with --with-requirements --with-editable --python -p --group 
           "sudo": "-u -g -C -p -h -T", "env": "-u -C -S", "nice": "-n", "timeout": "-k -s --signal --kill-after", "gtimeout": "-k -s --signal --kill-after", "xargs": "-n -P -I -L -d -s -a -E",
           "npx": "-p --package -w --workspace", "pnpm": "--filter -F -C --dir", "npm": "-w --workspace --prefix -p --package", "yarn": "--cwd", "bun": "--cwd", "poetry": "-C --directory -P --project",
           "heavy": "-n --slots", "caffeinate": "-t -w", "time": "-f -o --format --output", "stdbuf": "-i -o -e", "xvfb-run": "-s -n", "ionice": "-c -n -p", "taskpolicy": "-c -d -g -l -p -t", "strace": "-e -o", "mise": "-C --cd", "op": "--env-file", "doppler": "-p -c",
-          **dict.fromkeys(("conda", "mamba", "micromamba"), "-n --name -p --prefix"), "flock": "-w --timeout -E", "lockf": "-t", "nyc": "--reporter -r --report-dir --temp-dir --include --exclude", "c8": "--reporter -r --include --exclude",
+          **dict.fromkeys(("conda", "mamba", "micromamba"), "-n --name -p --prefix"), "flock": "-w --timeout -E", "lockf": "-t", **dict.fromkeys(("nyc", "c8"), "--reporter -r --report-dir --reports-dir -o --temp-dir --temp-directory -t --include -n --exclude -x --extension -e --require -i --cwd --src --config -c --lines --branches --functions --statements"),
           "dotenv": "-e -f -p", "env-cmd": "-f"}
 FOLDER = {"--directory", "-C", "--cwd", "--dir", "--prefix", "--cd"}
 
@@ -4749,10 +4749,14 @@ def bare(text: str, found: list[Leaf]) -> str:
     return text
 
 
+BY_COVERAGE = re.compile(r"(?:^|[\s/])(?:nyc|c8)(?:@\S+)?\s")  # they fail a green run whose coverage is too low, as their options or a file of the project ask for
+
+
 def manages(x: Leaf) -> bool:
     """Is it a task runner, a package manager or a script, that starts others and speaks about all of them?"""
     name = program(x.argv)[0]
-    return name in TASKS | JS | {"tox", "nox", "run-s", "run-p", "npm-run-all", "lerna", "coverage"} or name in ("pytest", "py.test", "jest", "vitest", "c8", "nyc") and "--cov" in x.text or \
+    return name in TASKS | JS | {"tox", "nox", "run-s", "run-p", "npm-run-all", "lerna", "coverage"} or name in ("pytest", "py.test", "jest", "vitest") and "--cov" in x.text or \
+        bool(BY_COVERAGE.search(x.text)) or \
         bool(kinds(x)) and name not in ALONE | SUBCOMMANDS.keys() | JVM and not any(t in SIGNS for _, t, *_ in kinds(x))
 
 
