@@ -880,6 +880,21 @@ class Memory(unittest.TestCase):
                     for line in lines:
                         self.assertIn(f"   {line}", said)
 
+    def test_words_that_the_user_sent_again_are_not_taken_back(self):
+        """After a stop the same order often stands there twice. The first one is a chapter of its own only when something was done for it."""
+        rec = lambda kind, uuid, parent, content: ("raw", {"type": kind, "uuid": uuid, "parentUuid": parent, "message": {"content": content if kind == "user" else [{"type": "text", "text": content}]}})
+        order = "Never touch the index. " + "Look at each of the queries and at what they read. " * 3
+        begin, end = (rec("user", "a", None, "Find out why the page is slow."), rec("assistant", "b", "a", "I look at the queries.")), (rec("user", "d", "b", order), rec("assistant", "e", "d", "The index stays as it is."))
+        said = self.recall(*begin, rec("user", "c", "b", order), *end)
+        self.assertEqual((["L4 user"], 0), (re.findall(r"L\d+ user[^:]*(?=: Never)", said), said.count("taken back")), said)
+        said = self.recall(*begin, rec("user", "c", "b", order), rec("assistant", "x", "c", "I begin with the index."), *end)
+        self.assertEqual((["L3 user, sent again at L5", "L5 user"], 0), (re.findall(r"L\d+ user[^:]*(?=: Never)", said), said.count("taken back")), said)
+        said = self.recall(*begin, rec("user", "c", "b", "Drop the index."), *end)
+        self.assertIn("L3 user, taken back by going back in the chat: Drop the index.", said)
+        with tempfile.TemporaryDirectory() as tmp:
+            log = write(Path(tmp) / "s.jsonl", [*begin, rec("user", "c", "b", order), *end, ("u", "ok")])
+            self.assertIn("L3  user (taken back, by going back in the chat; sent again at L4): Never touch", px.find_in(log, ["the index"]))
+
     def test_recall_names_what_a_connected_app_committed(self):
         push = call("mcp__github__push_files", {"owner": "o", "repo": "r", "branch": "fix", "message": "Fix dates", "files": []}, '{"object": {"sha": "1a2b3c4"}}')
         self.assertRegex(self.recall(U, *push, *self.NEWEST, DONE, worked_out=1), r"commit: L2 mcp__github__push_files")

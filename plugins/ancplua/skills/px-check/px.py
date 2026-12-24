@@ -685,6 +685,13 @@ class Log:
         return [(j, e) for j, e in self.words if j < i and (e.tool == "typed" or not lost(e.line))]
 
     @cached_property
+    def withdrawn(self) -> dict[int, int]:
+        """The messages that the user took back by going back in the chat, by their id: the line where they sent the same words again, else 0. What was done for one may still stand."""
+        kept = [e for _, e in self.heard(len(self.evs))]
+        held = {*map(id, kept)}
+        return {id(e): next((x.line for x in kept if x.line > e.line and x.text == e.text), 0) for _, e in self.words if id(e) not in held}
+
+    @cached_property
     def said(self) -> list[tuple[int, Ev, str]]:
         """Every sentence of the user: (event, message, sentence)."""
         return [(j, e, s) for j, e in self.words for s in wishes(e.text)]
@@ -7767,8 +7774,8 @@ def share(lengths: list[int], space: int) -> int:
     return max(lengths, default=0)
 
 
-def chapter(log: Log, words: list[Ev], back: list[Ev], work: list[str], final: list[tuple[int, str]], way: list[tuple[int, int, str]], detail: tuple[int, int, int], day: str, space: int) -> str:
-    """What the user said, what was done until they spoke again, and what the agent said to it. back: what they took back. final: the agent's last words with their line; when
+def chapter(log: Log, words: list[Ev], work: list[str], final: list[tuple[int, str]], way: list[tuple[int, int, str]], detail: tuple[int, int, int], day: str, space: int) -> str:
+    """What the user said, what was done until they spoke again, and what the agent said to it. final: the agent's last words with their line; when
     something woke it again, those before that and the last ones. space: how much all chapters have."""
     told, said, most = detail
     out, half = [], max(3, space // 800)  # so many words in passing at the beginning and at the end of a chapter; with all of them nothing else would find room
@@ -7781,7 +7788,8 @@ def chapter(log: Log, words: list[Ev], back: list[Ev], work: list[str], final: l
         at, text = local(x.time), texts[n]
         room = max(told if not n else told // 2, 400 if AGAINST.search(x.text) else 0, 900 if text != x.text else 0)  # a no, a rule, an answer with its question stay whole
         room = min(room, max(60, each)) if n else room  # unless there are many of them
-        who = ("user" if x.kind == "say" or not n else "(in passing)") + ", taken back by going back in the chat" * any(x is y for y in back)
+        resent = log.withdrawn.get(id(x), -1)
+        room, who = min(room, 60) if resent > 0 else room, ("user" if x.kind == "say" or not n else "(in passing)") + (f", sent again at L{resent}" if resent > 0 else ", taken back by going back in the chat" * (not resent))
         out.append(" ".join(w for w in (f"{'   ' * bool(n)}L{x.line}", at[11:] if at[:10] == day else at, f"{who}:", gist(text, room)) if w))
     out += work if said else []
     ends = [f"   agent, L{line}{', before something woke it again' * (k + 1 < len(final))}: {last_words(text, said)}" for k, (line, text) in enumerate(final) if said and text]
@@ -7798,9 +7806,7 @@ def recall(log: Log, a: int = 0, b: int = 0, size: int = 24000, runs: bool = Fal
     """The session in chapters, each with the user's words and what came of them. a, b: from this line to that one. size: about how many characters. runs: work out how
     every command ended and not only the newest ones, which takes long in a big log."""
     heard, stop = log.words, len(log.evs)
-    held = {id(e) for _, e in log.heard(stop)}
-    back = [e for _, e in heard if id(e) not in held]  # taken back by going back in the chat; what was done for it may still stand
-    idle = lambda j, e: re.fullmatch(r"/[\w:-]+", e.text.strip()) and all(x.who == "meta" for x in log.evs[j + 1: next((k for k, x in heard if x.kind == "say" and k > j), stop)])  # /model
+    idle = lambda j, e: (re.fullmatch(r"/[\w:-]+", e.text.strip()) or log.withdrawn.get(id(e))) and all(x.who == "meta" for x in log.evs[j + 1: next((k for k, x in heard if x.kind == "say" and k > j), stop)])  # /model, or words that were sent again at once
     opens = lambda j, e: e.kind == "say" or j == heard[0][0]  # a session can begin with a message that came in passing
     a = max((e.line for j, e in heard if e.line <= a and opens(j, e) and not idle(j, e)), default=a)  # the chapter that is still running at this line
     starts = [(j, e) for j, e in heard if opens(j, e) and a <= e.line and (not b or e.line <= b) and not idle(j, e)]
@@ -7861,7 +7867,7 @@ def recall(log: Log, a: int = 0, b: int = 0, size: int = 24000, runs: bool = Fal
             works[n, much] = [f"   {len(before)} command{'s' * (len(before) > 1)} up to L{before[-1]}, not looked at (--runs)" for _ in before[:1]] + by_runs(did(n), much) + [f"   turned down or blocked, never ran: {last_ones(down[n], 4)}"] * bool(down[n]) + \
                 [f"   subagents: {last_ones(helpers, 6)}; what they changed and ran is not told here, `recall ID` shows it"] * bool(helpers)
         told[n], ways_[n] = level, ways_[n] if n in ways_ else on_the_way(says[n])
-        return chapter(log, words[n], back, works.get((n, much), []), finals[n], ways_[n], DETAIL[level], days[n - 1] if n and not first else "", size)
+        return chapter(log, words[n], works.get((n, much), []), finals[n], ways_[n], DETAIL[level], days[n - 1] if n and not first else "", size)
 
     compacted = log.evs_of(COMPACTED)
     shortened = [f"L{e.line}" for _, e in compacted]
@@ -7902,7 +7908,7 @@ def recall(log: Log, a: int = 0, b: int = 0, size: int = 24000, runs: bool = Fal
         if any(j < since and c.command for n in texts if told[n] < least for j, c in calls[n]):
             out.append(f"(how each command ended is worked out from L{log.evs[since].line} on. Before that test runs are only counted and those that look red named, commits and pushes are told by what git printed, and builds, checks and deploys are left out; --runs works out everything)")
         if gone := len(starts) - len(texts):
-            rules = [f"L{e.line} “{short(s, 160)}”" for n in range(gone) for e in words[n] if not any(e is y for y in back) for s in wishes(e.text) if A_RULE.search(s) or any(p.search(s) for p in (KEEP, MUST_STAY, STAYS_HERE))]
+            rules = [f"L{e.line} “{short(s, 160)}”" for n in range(gone) for e in words[n] if id(e) not in log.withdrawn for s in wishes(e.text) if A_RULE.search(s) or any(p.search(s) for p in (KEEP, MUST_STAY, STAYS_HERE))]
             out.append(f"({gone} earlier chapters left out; `recall --to {starts[gone - 1][1].line}` shows them" + (f". The user's rules in them: {last_ones(rules, max(3, min(10, size // 900)))}" if rules else "") + ")")
         if bare_ones := [n for n in sorted(texts) if told[n] == least and (calls[n] or finals[n])]:
             failed = [at for n in bare_ones for at in dict.fromkeys(failed_in(n))]
@@ -7935,7 +7941,7 @@ def find_in(log: Log, wanted: list[str], every: bool = False) -> str:
     for one in dict.fromkeys((tuple(whole), tuple(bare_))):
         hits: dict[str, list[list[str]]] = {k: [] for k in KINDS_OF_PLACES}
         for source in (log, *log.children):
-            calls, valid = {c.id: c for _, c in source.calls}, {id(x) for _, x in source.heard(len(source.evs))}
+            calls = {c.id: c for _, c in source.calls}
             for e in source.evs:
                 c = calls.get(e.id) if e.kind == "result" else e if e.kind == "call" else None
                 if c and (e is not c and c.tool in EDITS | {"ExitPlanMode"} and not e.error or own_call(c)):
@@ -7950,7 +7956,7 @@ def find_in(log: Log, wanted: list[str], every: bool = False) -> str:
                 theirs, ordered = e.who == "user" and (source is log or e.tool == "typed"), e.who == "user" and e.text.startswith("(the coordinator) ")
                 other = PASSED_ON.match(e.text) if e.who == "meta" else None
                 by = "the coordinator" if ordered else "the agent that started it" if e.who == "user" and not theirs else ("another agent" if other.group(1) else "a notification") if other else "Claude Code" if e.who == "meta" else e.who
-                by += " (taken back, by going back in the chat)" * (e.who == "user" and e.kind in ("say", "aside") and id(e) not in valid)
+                by += "" if (resent := source.withdrawn.get(id(e))) is None else f" (taken back, by going back in the chat{f'; sent again at L{resent}' * bool(resent)})"
                 who = {"say": by, "aside": f"{by} (in passing)", "call": f"{e.tool or 'call'} {'' if e.command else brief(path_of(e), 50)}".strip(), "file": f"file {brief(path_of(e), 50)}"}.get(e.kind, f"output of L{c.line} {brief(c.command or c.tool + ' ' + path_of(c), 50)}" if c else e.kind)
                 more, before, behind = len(spots[0]) - 1, *((90, 170) if e.kind in ("call", "result") else (150, 350))
                 kind = KINDS_OF_PLACES[2 if ordered or other else 0 if theirs else 3 if e.kind in ("call", "result") or e.kind == "file" and e.data["by"] != "loaded by Claude Code" else 4 if e.who == "meta" else 1]
