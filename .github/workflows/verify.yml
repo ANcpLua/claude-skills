@@ -56,7 +56,7 @@ jobs:
           fi
           for skill in csharp-15 csharp-union-types mstest-assertions mstest tgc nami-typespec px-check; do
             run=$all
-            if [ "$run" = false ] && echo "$changed" | grep -q "^plugins/ancplua/skills/$skill/"; then run=true; fi
+            if [ "$run" = false ] && echo "$changed" | grep -Eq "^(plugins/ancplua/skills|scripts)/$skill/"; then run=true; fi  # scripts/px-check holds the checks of px-check
             echo "$skill: $run"
             echo "${skill//-/_}=$run" >> "$GITHUB_OUTPUT"
           done
