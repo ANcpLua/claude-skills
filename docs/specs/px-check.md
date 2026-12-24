@@ -93,13 +93,36 @@ Something on a sheet is wrong. Then:
 | --- | --- | --- | --- |
 | `python3 -B plugins/ancplua/skills/px-check/tests/test_px.py`, also with `/usr/bin/python3` | old mistakes that come back | «» | «» tests |
 | `python3 -B scripts/px-check/pairs.py` (`--every 1` for all) | a result given to the wrong command of a line | «» | «» |
+| `python3 -B scripts/px-check/recorded_tools.py` (Linux) | the output of a real tool misread, behind `\| tail -3`, `> log; tail log` and 28 more | 4 minutes | 1,128 recorded runs in 33,128 lines: 113 wrong, all of them known |
+| `python3 -B scripts/px-check/neighbours.py` | a verdict that changes with what stands beside the command | 40 seconds | 17,406 changes: 39 greener, 11 redder, each looked at |
+| `python3 -B scripts/px-check/real_bash.py --seed N` | a way of a line that was ruled out too early | 20 seconds | more than 100,000 random lines in a real bash, none wrong |
+| `python3 -B scripts/px-check/public.py get`, then `score`, `run`, `bans` | what it misses in sessions that aren't Alexander's; crashes; what the user forbade and recall lost | 5 minutes | «» |
 | `python3 -B scripts/px-check/handnotes.py score` (Alexander's Mac only) | what a person reads in 41 real logs and px.py doesn't | 3 minutes | 764 runs: «» right, 0 wrong green, 0 wrong red |
 | `python3 -B scripts/px-check/compare.py OLD/px.py NEW/px.py` (a machine with logs) | what nobody thought of, crashes, time | «» | «» |
 | fresh reviewers, then a second agent that rebuilds each finding | whole kinds of mistakes | hours | «» |
 
 The tests say that nothing old came back. Whether px.py is right about sessions that nobody has looked at, only the lower half of the
-table says. It was built with the logs in the hand notes: on five logs that nobody had seen before it found 43 of 66 runs where it
-found 75 to 90 % on the known ones, and said nothing wrong about either (2026-12-23).
+table says. It was built with the logs in the hand notes, and each new set of sessions gave it less than the known ones:
+
+| Sessions | Runs noted by hand | Right | Listed as a script, with its last line | Not visible | Missing | Wrong green or red |
+| --- | --- | --- | --- | --- | --- | --- |
+| Alexander's, px.py was built with them | 764 | 85 % | 9 % | 5 % | 1 % | 0 |
+| 5 others, new on 2026-12-23 | 66 | 65 % | | | | 0 |
+| 12 public ones, new on 2026-12-24 | 72 | 54 % | 15 % | 7 % | 22 % | 0 |
+| 9 public ones, new on 2026-12-24, research with check scripts of its own | 130 | 26 % | 32 % | 22 % | 18 % | 1, mended |
+
+Each row is the first look at these sessions, before anything was mended with them. So believe the lowest one, and take new sessions
+before you say that it got better.
+
+**Fresh notes.** `scripts/px-check/taking-notes.md` is the order for the agents that write them, one agent for three sessions. New sessions:
+`handnotes.py pick` on the Mac, or a public set that nobody used yet (huggingface.co marks them `format:agent-traces`). The notes are frozen
+before anybody sees what px.py says. Then mend what is false and what will come again in Alexander's work; a mend for each missing run of
+somebody else's scripts makes the file longer and nobody's report safer. `public.py note` adds the notes, without any text of the sessions.
+
+**Where new mistakes come from.** Claude Code and the programs around it change what they write. Three of the four mistakes of the last set
+were new forms: a session started by another one (`turnOrigin: host_synthetic`), a refusal by Claude Code itself that was marked as the user's
+words, and `[… earlier output omitted …]` in front of an output (all of version 2.1.34x). When a speaker is wrong, look at the fields of the
+record first: `origin`, `turnOrigin`, `promptSource`, `toolDenialKind`, `holdsPersonsWords`, `toolCallEnded`.
 
 **Fresh reviewers** pay when much has changed. What worked: one agent for each subject (who said what; several commands in a line; recall; crashes and
 time; the texts), a brief with the ranks, made-up logs only, a generator of random sessions whose truth it knows, and the
@@ -117,19 +140,36 @@ smallest steps for each finding. Then another agent that gets the findings and t
 | Red counts more than green in the same output | One failed package among four that passed is what the reader has to know |
 | What a subagent did stands under its name with a line of its own log | The session's log holds only its last words |
 | The skill's description names no slash command and no file format | It is what makes the skill load; `scripts/trigger_test.py px-check` checks it |
-| «from opus-px-4r8t» | |
+| How a line ended is worked out from all the ways that it could have gone | The versions before went by a pattern for each case. Two rounds of readers found 1,162 and 830 mistakes in them. The first version that played the lines said nothing wrong about 12,000 random ones in a real bash |
+| `ended` stands beside `passed` | A quiet command that ended well has not said that anything was tested. The sheet says so instead of calling it green |
+| A later run takes the place of an earlier one only when it covers it: the same command, or a whole run of the same tool in the same folder | Otherwise a red run that nobody repeated disappears behind any green one |
+| The user's sentence stands beside the step, and nothing is said about whether the step was allowed | To tell a ban, its object and a later yes apart takes a reader. The word lists that tried were wrong too often |
+| No score for how far a report can be trusted | Nobody measured one. A number would look as if somebody had |
+| A number without a source is listed and not called invented | It can be a sum or a count of the agent's own |
+| In `recall` the user's words come before the agent's, and what rules something out before a wish | It is what a session breaks after a compaction. Of 71 such sentences in 60 public sessions the usual size kept 51 before and 65 since |
+| Nothing in the texts or tests names a smaller model | Alexander doesn't use one |
 
 ## What it can't do, and why it stays so
 
-«»
+- **A check of the project's own that prints neither a sum nor a verdict** stands under `other scripts` with its last line. Whether
+  `clean` or `re-answer prompt: ok` is good news knows the reader and not a pattern.
+- **A check typed into the line** (`python3 - <<E`) is told when its words stand in the code itself. Others are missing.
+- **Several quiet commands under one exit status**, a filter between a tool and the log, an output that was cut: `result not visible`.
+- **A service whose output nobody taught it** (`hf upload` prints `url=…/commit/…`) is told by the exit status alone.
+- **A number counts as backed as soon as it stands anywhere in the log**, so "13 screenshots" is backed by any 13.
+- **What a report leaves out** takes a reader of the raw log. That is what `brief` is for.
+- **Logs in which somebody blacked out names** can hold broken commands (`e<NAME> "done"` was an echo), and then the files on the sheet are wrong.
+- A line of 2,500 commands is slow; the longest in 120 real logs has 123.
+- After `git stash && git status -s` that shows nothing a sheet can still say that a new file may be there. It says "may".
+- The names of the fields in Artifact's tools are partly guessed.
 
 ## Where things are
 
 | What | Where |
 | --- | --- |
 | The skill, its tests | `plugins/ancplua/skills/px-check`, copied as it is to claude.ai; on Alexander's Mac read from the clone |
-| The tools above, with 154 recorded runs | `scripts/px-check` |
+| The tools above, with 154 recorded runs for the pairs and 1,128 for `recorded_tools.py` | `scripts/px-check` |
 | Hand notes and the logs they are about | `~/px-gold` on Alexander's Mac. They quote private sessions, so they stay there |
-| Public logs to measure on | «list from opus-px-4r8t» |
+| Public logs to measure on | `scripts/px-check/public.py` names the sets, with licence and revision; the logs lie in `~/px-public` and not here |
 | How the skill came about | pull requests 163, 164 and «» of this repository, and their commit messages, which say what was wrong before each change |
 | After a merge | "After a merge" in `docs/mac/skills.md` of the dotfiles |
