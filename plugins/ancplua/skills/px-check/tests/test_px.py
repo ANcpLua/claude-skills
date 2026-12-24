@@ -990,6 +990,17 @@ class Memory(unittest.TestCase):
             log = write(Path(tmp) / "s.jsonl", [U, gate, red, no, ("a", "Understood.")])
             self.assertEqual([4, 6], [log.evs[i].line for i in log.reports])
 
+    def test_the_end_of_a_long_report_stands_there_as_it_was_said(self):
+        """A code block in it is what the user has to run, or the list of what is open. A semicolon parts lines, not the words of one sentence."""
+        notes = "The notes list every change of the last month with its author and its date. " * 14
+        for end, told in (("Please run this yourself:\n\n```sh\ngit push origin main\n```\n\nThen I go on.", "Please run this yourself: `git push origin main` Then I go on."),
+                          ("Open points:\n\n```\n1. the price of the lamp\n2. the date\n```\n", "Open points: `1. the price of the lamp / 2. the date` (2 lines)"), ("Open is:\n- the price of the lamp\n- the date (which one?)\n- the word \"new\"\n- the chair", "Open is: the price of the lamp; the date (which one?) the word \"new\"; the chair"),
+                          ("In it a typo (\"6c?\") slipped in front of the number. Nothing is open.", "In it a typo (\"6c?\") slipped in front of the number. Nothing is open."), ("~~~\n~~~\nDone.", "date. Done.")):
+            with self.subTest(end):
+                said = px.last_words(f"{notes}\n\n{end}", 450)
+                self.assertTrue(said.endswith(told), said[-200:])
+                self.assertLessEqual(len(said), 450)
+
     def test_recall_never_loses_the_newest_to_its_size(self):
         """The rules out of the chapters left out come on top; what is too long must not be cut where the newest stands. Of a long message the end says what is still open."""
         steps = [x for n in range(60) for x in (("u", f"Message {n}: never touch the folder number {n}, " + "whatever happens there " * 6), ("a", "Done. " + "It went well. " * 90 + f"Still open: the notes for part {n}. Let me know if you need anything else."))]

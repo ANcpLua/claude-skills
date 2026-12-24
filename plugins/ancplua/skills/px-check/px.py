@@ -7753,10 +7753,13 @@ def last_words(text: str, room: int) -> str:
     head = re.sub(r"\s+\S*$", "", flat[: room * 2 // 5])
     tail, left = [], room - len(head) - 3
     marked = re.sub(r"^([ \t]*)((?:[-*+•–—]|\d+[.)])[ \t]+)?([✅✓✔☑❌✗✘])", lambda m: f"{m[1]}{m[2] or '- '}({m[3]})", text, flags=re.M)  # a mark is no list sign
-    for s in reversed(sentences(marked)):
+    for s, fenced in reversed(pieces(marked)):
+        if fenced:  # a command for the user, a list of what is open
+            lines = [x.strip() for x in s.strip().splitlines()[1:] if x.strip(" \t`~")]
+            s = f"`{short(' / '.join(lines), 150)}`" + f" ({len(lines)} lines)" * (len(lines) > 1) if lines else ""
         s = " ".join(s.split())
-        s += ";" * (bool(tail) and s[-1:] not in ".!?:;,…")  # a row of a table, an item of a list
-        if POLITE.search(s) and len(s) < 160 and not LEFT_TO_THEM.search(s):
+        s += ";" * (bool(tail) and not fenced and s.rstrip("\"'“”)]`*_")[-1:] not in ".!?:;,…")  # a row of a table, an item of a list
+        if not s or not fenced and POLITE.search(s) and len(s) < 160 and not LEFT_TO_THEM.search(s):
             continue
         if len(s) + 1 > left:
             tail = tail or [re.sub(r"^\S*\s+", "", s[-left:])]
