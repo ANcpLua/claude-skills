@@ -644,11 +644,11 @@ class Log:
 
     @cached_property
     def stretch(self) -> list[int]:
-        """The stretch each event belongs to: a new one starts with every message of the user, and where something else woke the agent after its last words."""
+        """The stretch each event belongs to: a new one starts with every message of the user, also one in passing that follows the agent's last words, and where something else woke it after these."""
         out, n, spoke = [], 0, False
         for e in self.evs:
             woken = e.who == "meta" and e.kind == "say" and (e.text.startswith("Running scheduled task") or spoke and (e.tool == "tick" or WAKES.match(e.text)))
-            n += bool(e.who == "user" and e.kind == "say" or woken)
+            n += bool(e.who == "user" and (e.kind == "say" or spoke and e.kind == "aside") or woken)
             spoke = e.who == "agent" and e.kind == "say" or spoke and e.who == "meta" and not woken
             out.append(n)
         return out
@@ -7774,9 +7774,9 @@ def share(lengths: list[int], space: int) -> int:
     return max(lengths, default=0)
 
 
-def chapter(log: Log, words: list[Ev], work: list[str], final: list[tuple[int, str]], way: list[tuple[int, int, str]], detail: tuple[int, int, int], day: str, space: int) -> str:
-    """What the user said, what was done until they spoke again, and what the agent said to it. final: the agent's last words with their line; when
-    something woke it again, those before that and the last ones. space: how much all chapters have."""
+def chapter(log: Log, words: list[Ev], work: list[str], final: list[tuple[int, str, str]], way: list[tuple[int, int, str]], detail: tuple[int, int, int], day: str, space: int) -> str:
+    """What the user said, what was done until they spoke again, and what the agent said to it. final: the agent's last words, each with
+    its line and what to say about it. space: how much all chapters have."""
     told, said, most = detail
     out, half = [], max(3, space // 800)  # so many words in passing at the beginning and at the end of a chapter; with all of them nothing else would find room
     texts = {n: answered(log, x) for n, x in enumerate(words) if n < half or n >= len(words) - half}
@@ -7792,7 +7792,7 @@ def chapter(log: Log, words: list[Ev], work: list[str], final: list[tuple[int, s
         room, who = min(room, 60) if resent > 0 else room, ("user" if x.kind == "say" or not n else "(in passing)") + (f", sent again at L{resent}" if resent > 0 else ", taken back by going back in the chat" * (not resent))
         out.append(" ".join(w for w in (f"{'   ' * bool(n)}L{x.line}", at[11:] if at[:10] == day else at, f"{who}:", gist(text, room)) if w))
     out += work if said else []
-    ends = [f"   agent, L{line}{', before something woke it again' * (k + 1 < len(final))}: {last_words(text, said)}" for k, (line, text) in enumerate(final) if said and text]
+    ends = [f"   agent, L{line}{then}: {last_words(text, said)}" for line, text, then in final if said and text]
     best = sorted((x for x in way if not any(x[2][:60] in y for y in ends)), key=lambda x: (-x[0], -x[1]))
     if best:
         out.append(f"   agent, on the way: {'; '.join(f'L{n} “{short(s, 260)}”' for _, n, s in sorted(best[:most], key=way.index))}" + f" (and {len(best) - most} more)" * (len(best) > most))
@@ -7821,7 +7821,14 @@ def recall(log: Log, a: int = 0, b: int = 0, size: int = 24000, runs: bool = Fal
         for k, x in all_:
             if (n := bisect_right(firsts, k) - 1) >= 0 and k < ends[n]:
                 into[n].append((k, x) if into is calls else x)
-    finals = [[(log.evs[k].line, log.told(k)) for k in dict.fromkeys((x[0], x[-1]))] if x else [] for x in ended]
+
+    def final(ks: list[int]) -> list[tuple[int, str, str]]:
+        """The agent's last words in a chapter with their line, and whether something woke it after them. When it had gone on after such words, also the longest of those before."""
+        some = dict.fromkeys((*sorted(ks[:-1], key=lambda k: -len(log.told(k)))[:1], *ks[-1:]))
+        woken = lambda k: k != ks[-1] and log.evs[bisect_right(log.stretch, log.stretch[k])].who != "user"  # the first event of the stretch behind it
+        return [(log.evs[k].line, log.told(k), ", before something woke it again" * woken(k)) for k in some]
+
+    finals = [final(x) for x in ended]
     down = [[f"L{x.line} {brief(x.command or f'{x.tool} {path_of(x)}'.strip(), 60)}" for x in log.evs[j: end] if x.kind == "call" and x.id in log.refused] for j, end in zip(firsts, ends)]
     alone = copy.copy(log)
     alone.nested = True  # without its subagents: to read all their logs takes longer than the rest, and nothing here tells of them

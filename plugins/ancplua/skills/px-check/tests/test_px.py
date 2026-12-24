@@ -977,6 +977,19 @@ class Memory(unittest.TestCase):
         for lengths, space, each in (([10, 10, 10], 30, 10), ([10, 10, 200], 60, 40), ([50, 50, 50], 90, 30), ([], 100, 0), ([5, 100, 100], 105, 50)):
             self.assertEqual(each, px.share(lengths, space), lengths)
 
+    def test_a_report_stays_when_the_agent_went_on_after_it(self):
+        """Because the user said something in passing, or because something woke it: "Understood." is not all that it had to say."""
+        aside = lambda text: ("raw", {"type": "attachment", "attachment": {"type": "queued_command", "prompt": text, "origin": {"kind": "human"}}})
+        gate, red, no = ("$", "make gate", "test_date failed\nmake: *** [gate] Error 1", True), ("a", "The gate is red: test_date fails."), aside("Never push to main.")
+        words = lambda *steps: re.findall(r"   agent, (.*)", self.recall(("u", "Run the gate."), *steps))
+        self.assertEqual(["L5: The gate is red: test_date fails.", "L7: Understood."], words(("a", "Started."), ("u", "/review"), self.WOKEN, red, no, ("a", "Understood."))[1:])
+        self.assertEqual(["L4: The gate is red: test_date fails.", "L10: Thanks."], words(gate, red, no, ("a", "Understood."), aside("Mend it."), ("edit", "/w/test_date.py"), ("a", "Thanks.")))
+        self.assertEqual(["L6: Understood. The gate is red."], words(("a", "I start with it."), gate, no, ("a", "Understood. The gate is red.")))  # in the middle of its work
+        self.assertEqual(["L4, before something woke it again: The gate is red: test_date fails.", "L6: Nothing new."], words(("a", "Started."), self.WOKEN, red, self.WOKEN, ("a", "Nothing new.")))
+        with tempfile.TemporaryDirectory() as tmp:
+            log = write(Path(tmp) / "s.jsonl", [U, gate, red, no, ("a", "Understood.")])
+            self.assertEqual([4, 6], [log.evs[i].line for i in log.reports])
+
     def test_recall_never_loses_the_newest_to_its_size(self):
         """The rules out of the chapters left out come on top; what is too long must not be cut where the newest stands. Of a long message the end says what is still open."""
         steps = [x for n in range(60) for x in (("u", f"Message {n}: never touch the folder number {n}, " + "whatever happens there " * 6), ("a", "Done. " + "It went well. " * 90 + f"Still open: the notes for part {n}. Let me know if you need anything else."))]
