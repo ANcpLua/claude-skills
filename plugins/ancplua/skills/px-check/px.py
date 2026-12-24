@@ -1375,27 +1375,38 @@ class Tree:
     def rounds(self) -> tuple:
         """A loop. `for x in a b` is read as its body for a and then for b."""
         word, first = self.t[self.k][1], self.k + 1
-        while self.k < len(self.t) and not self.at("do"):
+        begins = lambda: self.at("do") or self.at("{") and self.t[self.k - 1][0] in ("op", "q")  # zsh takes { } as well
+        while self.k < len(self.t) and not begins() and not (word in ("for", "select") and self.at(";", "\n")):
             self.k += 1
-        head, start = [t for t in self.t[first: self.k] if t[0] in ("w", "q", "sub")], self.k + 1
+        listed = next((k + 1 for k in range(first + 2, self.k) if self.t[k][:2] == ["op", ")"]), 0) if word == "for" and self.t[first + 1: first + 2] and self.t[first + 1][:2] == ["op", "("] else 0
+        self.skip(";", "\n")
+        if not begins() and listed:  # for f (a b) pytest $f
+            self.known.pop(self.t[first][1], None)
+            self.k = listed
+            return "loop", EMPTY, self.unsettled(self.chain), False, False
+        if not begins():  # no loop that this knows: its commands are read one by one, and so is what stands behind it
+            self.k = first - 1
+            return self.simple()
+        do, done = ("do", "done") if self.at("do") else ("{", "}")
+        head, inner, start = [t for t in self.t[first: self.k] if t[0] in ("w", "q")], [t[1] for t in self.t[first: self.k] if t[0] == "sub"], self.k + 1
         rest, depth, end = [], 0, len(self.t)
         for k, t in enumerate(self.t[start:], start):
-            depth += t[:2] == ["w", "do"] and self.leads(k)
-            depth -= t[:2] == ["w", "done"] and self.leads(k)
+            depth += t[:2] == ["w", do] and self.leads(k)
+            depth -= t[:2] == ["w", done] and self.leads(k)
             if depth < 0:
                 end = k
                 break
             rest += [t] if not (depth and t[1] in ("break", "continue")) else []  # what leaves a loop inside this one leaves only that
-        asks = [(("aside", Tree(t[1], self.s, self.tool, self).block(), False), False) for t in head if t[0] == "sub"] if word in ("for", "select") else []  # for f in $(git ls-files)
+        asks = [(("aside", Tree(x, self.s, self.tool, self).block(), False), False) for x in inner] if word in ("for", "select") else []  # for f in $(git ls-files)
         for x, _ in asks:
             passed_on(x, {"1": "held"})
-        if word == "for" and len(head) > 2 and head[1][1] == "in" and all(t[0] != "sub" for t in head):
+        if word == "for" and len(head) > 2 and head[1][1] == "in" and not inner:
             values = [x for t in head[2:] for x in self.expand(t[1], t[0] == "q")]
             if (self.unroll is True or self.unroll and not self.within) and len(values) <= 8 and not any(re.search(r"[$`{]", x) for x in values) and not any(t[1] in ("break", "continue") for t in rest):
                 bodies = []
                 for value in values:
                     self.k, self.known[head[0][1]], self.within = start, value, self.within + 1
-                    body = self.closed("done")
+                    body = self.closed(done)
                     self.within -= 1
                     bodies.append((("loop", EMPTY, body, True, False) if re.search(r"[*?\[]", value) else body, False))
                 return "list", bodies
@@ -1410,14 +1421,14 @@ class Tree:
             self.known[head[0][1]] = every
         if word in ("for", "select"):
             self.k = start
-            node = "loop", EMPTY, (body := self.closed("done")), word == "for" and len(head) > 2 and (all(t[0] != "sub" and "$" not in t[1] for t in head) or bool(re.fullmatch(r"\$\(seq(?: \d+)+\)|`seq(?: \d+)+`", head[2][1]))), again and "good" in left_by(body)
+            node = "loop", EMPTY, (body := self.closed(done)), word == "for" and len(head) > 2 and (not inner and all("$" not in t[1] for t in head) or bool(re.fullmatch(r"\$\(seq(?: \d+)+\)|`seq(?: \d+)+`", head[2][1]))), again and "good" in left_by(body)
             return ("list", [*asks, (node, False)]) if asks else node
         self.k = first
-        condition = self.closed("do")
+        condition = self.closed(do)
         reads = [x for x in leaves_of(condition) if x.argv[:1] == ["read"]] if word == "while" and (self.unroll is True or self.unroll and not self.within) else []
         if len(reads) == 1 and len(leaves_of(condition)) == 1 and not any(t[1] in ("break", "continue") for t in rest):
             self.k = start
-            self.closed("done")
+            self.closed(done)
             lines = [x for x in self.t[self.k][1].splitlines() if x.strip()] if self.k < len(self.t) and self.t[self.k][0] == "here" else []
             names = words_of(reads[0].argv[1:], "-d -n -t -p -u -a -N") or ["REPLY"]
             by = m.group(1) if (m := re.search(r"\bIFS=[\"']?([^\s\"'])", reads[0].text)) else None
@@ -1427,16 +1438,16 @@ class Tree:
                     self.k = start
                     self.known.update(zip(names, [x.strip() for x in line.split(by, len(names) - 1)] + [""] * len(names)))
                     self.within += 1
-                    bodies.append((self.closed("done"), False))
+                    bodies.append((self.closed(done), False))
                     self.within -= 1
                 return "list", bodies
             self.k = first
-            condition = self.closed("do")
+            condition = self.closed(do)
         waits = word == "until" or word == "while" and condition[0] == "list" and len(condition[1]) == 1 and condition[1][0][0][0] == "pipe" and condition[1][0][0][2]  # while ! npm test
         gives_up = any(t[1] in ("break", "exit") for t in rest)
         for leaf in leaves_of(condition)[-1:] if waits and not gives_up else ():
             leaf.awaited = True
-        body = self.closed("done")
+        body = self.closed(done)
         return "loop", ("pipe", [condition], True) if word == "until" else condition, body, False, again and (waits and gives_up or "good" in left_by(body) or any(re.search(rf"\$\{{?{name}\b", x.text) for x in leaves_of(condition) for y in leaves_of(body) for name in KEPT.findall(y.text)))
 
     def defined(self, name: str) -> tuple:
@@ -1445,7 +1456,9 @@ class Tree:
         return "defined", self.functions[name]
 
     def called(self, name: str, args: list[str]) -> tuple:
-        """The body of a function that the line defines, with the arguments of this call."""
+        """The body of a function that the line defines, with the arguments of this call; of `eval` its words as commands."""
+        if name not in self.functions:
+            return Tree(Lexer(" ".join(args)).tokens(), " ".join(args), self.tool, self).block()
         node = copy.deepcopy(self.functions[name])
         for leaf in leaves_of(node):
             put = lambda w: re.sub(r"\$(?:(\d)|\{(\d)\})", lambda m: (args + [""] * 9)[int(m.group(1) or m.group(2)) - 1], w)
@@ -1479,7 +1492,7 @@ class Tree:
 
     def simple(self) -> tuple:
         words, writes, body, inner, flow, first, last = [], [], "", [], {"1": "1", "2": "2"}, self.k, self.k
-        while self.k < len(self.t) and self.t[self.k][0] != "op":
+        while self.k < len(self.t) and self.t[self.k][0] != "op" and not self.at("}"):  # in zsh { pytest } needs no ;
             kind, value = self.t[self.k][:2]
             if kind == "sub":
                 inner.append(Tree(value, self.s, self.tool, self).block())
@@ -1524,7 +1537,7 @@ class Tree:
             passed_on(node, flow, writes)
             node = "aside", ("list", [(("cmd", Leaf([], writes, "", text)), False), (node, False)]) if writes else node, True, "a shell of its own", Leaf(words, [], "", text, folder, flow)
             return ("list", [*((("aside", x, False), False) for x in inner), (node, False)]) if inner else node
-        if words and words[0] in self.functions:
+        if words and (words[0] in self.functions or words[0] == "eval" and words[1:]):
             node = "called", self.called(words[0], words[1:])
             passed_on(node, flow, writes)
             node = ("list", [(("cmd", Leaf([], writes, "", text)), False), (node, False)]) if writes else node

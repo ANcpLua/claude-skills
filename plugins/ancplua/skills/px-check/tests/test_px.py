@@ -233,6 +233,17 @@ class Reading(unittest.TestCase):
         self.assertEqual(["pytest -x"], argv("FOO=1 timeout -k 5 60 uv run --with x pytest -x > log.txt 2>&1"))
         self.assertEqual(["/w/a", "/w", "/w/b"], [x.cwd for x in px.shell("(cd a && pytest); npm test; cd b && pytest", "/w") if x.argv[0] != "cd"])
 
+    def test_loops_and_groups_of_zsh_hide_nothing(self):
+        """Claude Code runs zsh on a Mac. What stands in a loop of its own form, or behind one, was run as well."""
+        argv = lambda line: [" ".join(s.argv) for s in px.shell(line) if s.argv[:1] in (["pytest"], ["git"])]
+        for line in ("for f ($(ls tests)); do pytest $f; done; git push", "for f (`ls tests`) { pytest $f }; git push", "for f (a b) pytest $f; git push", "for f ($(ls)) echo $f; pytest $f && git push", "for ((i=0; i<2; i++)) { pytest $f; }; git push",
+                     "t() { pytest $f }; t; git push", "{ pytest $f } && git push", "for f $(ls tests); do pytest $f; done; git push", "for f do pytest $f; done; git push", "while true; pytest $f; git push"):
+            self.assertEqual(["pytest $f", "git push"], argv(line), line)
+        self.assertEqual(["pytest a", "pytest b"], argv("for f in a b; { pytest $f; }"))
+        self.assertEqual(["pytest -q", "git push"], argv("T='pytest -q'; eval $T && git push"))
+        self.assertEqual(["failed"], [r.state for r in runs_of(one_call("t() { pytest -q }; t", "1 failed, 2 passed in 0.1s", True))])
+        px.shell("for > >(tee x) in a; do pytest; done")
+
     def test_how_much_of_a_file_was_read(self):
         lines = lambda a, b: "\n".join(f"{n:>6}\tx" for n in range(a, b + 1))
         with tempfile.TemporaryDirectory() as tmp:
