@@ -776,10 +776,15 @@ class Memory(unittest.TestCase):
         for command, output, error, line in (("pytest -q", "Command timed out after 2m 0.0s", True, "test: 1 run up to L2, not worked out (--runs); looks red: L2 pytest -q: the line ended with an error: Command timed out after 2m 0.0s"), ("pytest -q > /tmp/t.log 2>&1; echo exit=$?", "exit=1", False, "the last line tells of a failure: exit=1"),
                                              ("cargo test 2>&1 | tail -20", "error: could not compile `x` (lib) due to 1 previous error", False, "looks red: L2 cargo test 2>&1 | tail -20: error: could not compile"), ("./gate.sh", "2 failed, 30 passed in 3.1s\ngate failed", True, "looks red: L2 ./gate.sh: 2 failed, 30 passed in 3.1s"),
                                              ("/tmp/t.sh", " 70 pass\n 1 fail\nRan 71 tests across 2 files. [0.80s]", True, "looks red: L2 /tmp/t.sh: 1 fail"), ("tail -2 /tmp/test.log", "1 failed, 4 passed in 0.12s", False, "shown, not run here: L2 tail -2 /tmp/test.log → 1 failed, 4 passed in 0.12s"),
-                                             ("cd web && npm test", "Tests:       1 failed, 4 passed, 5 total", True, "looks red: L2 cd web && npm test: Tests: 1 failed, 4 passed, 5 total"), ("pytest -q tests/a; pytest -q tests/b", "1 failed, 1 passed in 0.01s\n2 passed in 0.00s", False, "test: 2 runs up to L2, not worked out (--runs); looks red: L2 pytest -q tests/a; pytest -q tests/b: 1 failed, 1 passed in 0.01s"),
+                                             ("cd web && npm test", "Tests:       1 failed, 4 passed, 5 total", True, "looks red: L2 cd web && npm test in web: Tests: 1 failed, 4 passed, 5 total"), ("pytest -q tests/a; pytest -q tests/b", "1 failed, 1 passed in 0.01s\n2 passed in 0.00s", False, "test: 2 runs up to L2, not worked out (--runs); looks red: L2 pytest -q tests/a; pytest -q tests/b: 1 failed, 1 passed in 0.01s"),
                                              ("cmake --build build --target test", "100% tests passed, 0 tests failed out of 12", False, "test: 1 run up to L2, not worked out (--runs)\n"), ("pytest -q", "Exit code 1\n5 passed in 0.10s", True, "looks red: L2 pytest -q: the line ended with an error\n"), ("tail -2 /tmp/test.log", "5 passed in 0.10s", False, "L1 user: x\n   lint"),
                                              ("cat notes.md", "1 failed, 4 passed in 0.12s", False, "L1 user: x\n   lint"), ("./gate.sh", "5 passed in 0.10s", False, "test: 1 run up to L2, not worked out (--runs)\n"), ("pytest -q > /tmp/t.log; git log --oneline -1", "1a2b3c4 Mend the error in the reader", False, "test: 1 run up to L2, not worked out (--runs)\n"),
-                                             ("node ui-test.js 2>&1 | grep errors", "Page errors captured: none", False, "test: 1 run up to L2, not worked out (--runs)\n"), ("dotnet test; grep -rn 'error:' src", "Passed!  - Failed:     0, Passed:    12, Skipped:     0, Total:    12, Duration: 34 ms - A.Tests.dll (net8.0)\nsrc/a.cs:12:4: error: see below", False, "test: 1 run up to L2, not worked out (--runs)\n"), ("./report.sh", "3 rows written", False, "L1 user: x\n   lint")):
+                                             ("node ui-test.js 2>&1 | grep errors", "Page errors captured: none", False, "test: 1 run up to L2, not worked out (--runs)\n"), ("dotnet test; grep -rn 'error:' src", "Passed!  - Failed:     0, Passed:    12, Skipped:     0, Total:    12, Duration: 34 ms - A.Tests.dll (net8.0)\nsrc/a.cs:12:4: error: see below", False, "test: 1 run up to L2, not worked out (--runs)\n"), ("./report.sh", "3 rows written", False, "L1 user: x\n   lint"),
+                                             ("./test.sh > t.log 2>&1; grep -n -A1 '^failed ' t.log", "30:failed Order_IsRefused (801ms)\n31-  Assertion failed.", False, "looks red: L2 ./test.sh > t.log 2>&1; grep -n -A1 '^failed ' t.…: failed Order_IsRefused (801ms)"), ("python3 scripts/word_test.py", "PASS  case 1\nFAIL  case 2\nPASS  case 3", False, "looks red: L2 python3 scripts/word_test.py: FAIL case 2"),
+                                             ("python3 -m pytest -q 2>&1 | tail -1", "/usr/bin/python3: No module named pytest", False, "looks red: L2 python3 -m pytest -q 2>&1 | tail -1: /usr/bin/python3: No module named pytest"), ("heavy make test 2>&1 | tail -3 && git push -q", "step 3\nheavy: exit 2 after 9 s", False, "tells of a failure: heavy: exit 2 after 9 s"),
+                                             ("cat > run.sh <<'E'\ndotnet test > a.log 2>&1; echo \"exit $?  $(tail -1 a.log)\"\nE\nbash run.sh", "exit 2  Test run completed with non-success exit code: 2.", False, "looks red: L2 cat > run.sh <<'E' dotnet test > a.log 2>&1; echo…: exit 2 Test run completed with non-success exit code: 2."),
+                                             *((command, output, error, "test: 1 run up to L2, not worked out (--runs)\n") for command, output, error in (("pytest -q; make lint | tail -1", "12 passed in 0.31s\nPASS no warnings or errors", False), ("pytest -q > t.txt 2>&1; echo \"lint exit=$l | test exit=$?\"", "lint exit=0 (no errors found) | test exit=0", False), ("pytest -q; ls src", "5 passed in 0.10s\nerrors.py", False),
+                                               ("pytest -q; gh run list -L 1", "5 passed in 0.10s\ncompleted\tfailure\tFix\tCI\tmain\tpush\t123\t1m", False), ("pytest -q && tail -3 notes.log", "5 passed in 0.10s\ntail: cannot open 'notes.log' for reading: No such file or directory", True), ("make test && make lint", "12 passed in 0.10s\nChecked 14 files, no errors found", False)))):
             with self.subTest(command, output=output):
                 said = self.recall(U, ("$", command, output, error), *self.NEWEST, DONE, worked_out=1)
                 self.assertIn(line, said)
@@ -813,14 +818,42 @@ class Memory(unittest.TestCase):
                 with self.subTest(line, runs=runs):
                     self.assertIn(f"   {line}", self.recall(U, *steps, DONE, runs=runs))
 
-    def test_a_change_in_a_line_that_ended_with_an_error_is_named_and_not_sure(self):
-        """Which command it was that failed is worked out for the newest ones alone."""
-        for command, output, looked_at, worked_out in (("rm data.db; pytest -q", "1 failed, 4 passed in 0.12s", "data.db (perhaps deleted)", "data.db (deleted)\n"), ("pytest -q && sed -i '' s/a/b/ app.py", "1 failed, 4 passed in 0.12s", "app.py (perhaps)", None),
-                                                       ("rm data.db", "rm: data.db: No such file or directory", None, None), ("sed -i '' s/a/b/ app.py; sed -i '' s/b/c/ app.py", "", "app.py (2x)", "app.py (2x)")):
-            for number, changed in ((1, looked_at), (40, worked_out)):
-                with self.subTest(command, worked_out=number):
-                    said = self.recall(U, ("$", command, output, bool(output)), *self.NEWEST, DONE, worked_out=number)
-                    (self.assertIn if changed else self.assertNotIn)(f"   changed: {changed or ''}", said)
+    STOPPED = ("The user doesn't want to proceed with this tool use. The tool use was rejected. STOP what you are doing and wait for the user to tell you how to proceed. Correction to the text above: this call was stopped while "
+               "running, not refused before it ran. It may have run in part or in full, and its changes may have been written.")
+
+    def test_a_change_that_may_not_have_happened_is_not_told_as_done(self):
+        """Neither where every command is worked out nor where recall only looks: behind tests that failed, in a call that was stopped, in a script that broke off, where the shell was refused."""
+        red, edit = "1 failed, 4 passed in 0.12s", "cat > edit.py <<'E'\nfrom pathlib import Path\np = Path('README.md')\np.write_text(p.read_text().replace('a', 'b'))\nE\npython3 edit.py"
+        for command, output, error, looked_at, worked_out in (
+                ("rm data.db; pytest -q", red, True, "data.db (deleted)", None), ("pytest -q && sed -i '' s/a/b/ app.py", red, True, "app.py (perhaps)", ""), ("pytest -q && sed -i '' s/a/b/ app.py; git status -s", red, False, "app.py (perhaps)", ""),
+                ("cd web && sed -i '' s/a/b/ app.py; git status -s", " M app.py", False, "web/app.py", None), ("pytest -q; sed -i '' s/a/b/ app.py; git status -s", red, False, "app.py", None), ("pytest -q || sed -i '' s/a/b/ app.py; ls", "5 passed in 0.10s\napp.py", False, "app.py (perhaps)", ""),
+                ("rm data.db", "rm: data.db: No such file or directory", True, "", None), ("touch /usr/lib/x; touch new.txt", "touch: /usr/lib/x: Operation not permitted", False, "new.txt", None), ("sleep 60; rm -rf data", self.STOPPED, True, "data (perhaps deleted)", None),
+                ("sed -i '' s/a/b/ app.py; sed -i '' s/b/c/ app.py", "", False, "app.py (2x)", None), ("rm app.py; cat > app.py <<'E'\nx = 1\nE", "", False, "app.py (2x)", None), (edit, "", False, "edit.py, README.md", None),
+                (edit + "; ls", 'Traceback (most recent call last):\n  File "/w/edit.py", line 3, in <module>\nFileNotFoundError: README.md\nedit.py', False, "edit.py, README.md (perhaps)", None),
+                (edit + " 2>&1 | tail -1; ls", "FileNotFoundError: README.md\nedit.py", False, "edit.py, README.md (perhaps)", None), (edit + "; python3 -m unittest", 'Traceback (most recent call last):\n  File "/w/test_a.py", line 3, in test_a\nAssertionError: 1 != 2\n\nRan 1 test in 0.1s\n\nFAILED (failures=1)', True, "edit.py, README.md (perhaps)", "edit.py, README.md"),
+                ("pytest a.py | tee t.log > /dev/null; tail -1 t.log", red, False, "", None), ("for f in $(ls); do sed -i '' s/a/b/ $f; done; sed -i '' s/a/b/ web/$(date).py; sed -i '' s/a/b/ b.py", "", False, "web/*.py, b.py", None)):
+            for number, changed in ((1, looked_at), (40, looked_at if worked_out is None else worked_out)):
+                with self.subTest(command, output=output, worked_out=number):
+                    said = self.recall(U, ("$", command, output, error), *self.NEWEST, DONE, worked_out=number)
+                    self.assertEqual([f"   changed: {changed}"] * bool(changed), [x for x in said.splitlines() if x.startswith("   changed")])
+
+    def test_which_commands_of_a_line_ran_whatever_became_of_the_others(self):
+        """In capitals those that ran for sure; behind the bar the same when the line is known to have ended well. cd says so when it fails, other programs may not."""
+        for line, sure, well in (("a; b", "A B", "A B"), ("a && b", "A b", "A B"), ("a && b; c", "A b C", "A b C"), ("a || b", "A b", "A b"), ("a || exit 1; b", "A exit b", "A exit B"), ("a || exit 0; b", "A exit b", "A exit b"), ("cd x && b && c; d", "CD B c D", "CD B c D"),
+                                 ("a | tail -1 && c; d", "A TAIL C D", "A TAIL C D"), ("if a; then b; else c; fi; d", "A b c D", "A b c D"), ("for f in 1 2; do b; done; c", "B B C", "B B C"), ("for f in $(ls); do b; done; c", "LS b C", "LS b C"), ("(a && b); c", "A b C", "A b C"), ("a && b &", "A b", "A b"),
+                                 ("bash -c 'a && b'", "A b", "A B"), ("a && (b || c) && d", "A b c d", "A B c D"), ("case $x in a) b;; esac; c", "b C", "b C"), ("set -e; a; b", "SET a b", "SET A B")):
+            for ended_well, want in ((False, sure), (True, well)):
+                with self.subTest(line, ended_well=ended_well):
+                    node = px.grown(line, "/w")
+                    ran = px.ran_anyway(node, ended_well, lambda x: x.argv[0] not in px.SURE | px.NOISY)
+                    self.assertEqual(want, " ".join(x.argv[0].upper() if id(x) in ran else x.argv[0] for x in px.leaves_of(node) if x.argv))
+
+    def test_looked_at_a_step_that_may_have_been_passed_over_says_so(self):
+        red = "1 failed, 4 passed in 0.12s"
+        for command, output, line in (("pytest -q && git commit -qam x; git status -s", red, "commit: L2 git commit -qam x → whether it ran is not worked out (--runs)"), ("make test && git commit -qam x", "ok", "commit: L2 git commit -qam x → not worked out (--runs)"),
+                                      ("if pytest -q; then git push -q; fi", red, "push: L2 git push -q → whether it ran is not worked out (--runs)"), ("git push -q; git -C ../lib push -q", "error: failed to push some refs to 'https://x/lib.git'", "push: L2 git push -q; git -C ../lib push -q → 1 of the 2 in this line not worked out (--runs)")):
+            with self.subTest(command):
+                self.assertIn(line + "\n", self.recall(U, ("$", command, output), *self.NEWEST, DONE, worked_out=1).replace("; L2", "\n   push: L2"))
 
     def test_a_changed_file_is_named_once_with_what_became_of_it(self):
         """The last thing that happened to it counts, and of files that are called alike as much of the path as tells them apart."""
