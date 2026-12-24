@@ -485,6 +485,17 @@ class Results(unittest.TestCase):
             line = f'for f in {files}; do cp "$f" /tmp/check.mjs && node --check /tmp/check.mjs || echo "FAIL $f"; done; echo "syntax all OK"; node /tmp/ui-test.js 2>&1 | tail -1'
             self.assertEqual({"lint ended: what follows in the line shows that it ended well"}, set(told(line, "syntax all OK\nConsole/page errors captured: none")))
 
+    def test_a_line_of_many_commands_tells_how_each_of_its_runs_ended(self):
+        """Nine to fifteen commands, as agents type them. Such a line is cut into pieces, and what a tool says at its very end is one of the lines of its piece."""
+        edit = "python3 - <<'EOF'\nfrom pathlib import Path\np = Path('a.md')\np.write_text(p.read_text().replace('x', 'y'))\nEOF\n"
+        around = ((f"cd /w && git fetch -q origin && git worktree add -q -b fix /tmp/cs origin/main && cd /tmp/cs && mkdir -p a/b && {edit}git --no-pager diff --stat; git status --short; ", " a.md | 2 +-\n 1 file changed, 1 insertion(+), 1 deletion(-)\n M a.md\n", "", ""),
+                  (f"cd /w && {edit}git diff --stat\ngit add -A\nhead -2 a.md\ndate +%Y\ngit branch --show-current\nls\ngrep -c x a.md; ", " a.md | 2 +-\n 1 file changed, 1 insertion(+), 1 deletion(-)\n# Title\nText\n2026\nfix\na.md\na.py\n1\n", "; git log --oneline -1; echo done", "\n6100758 Fix 2 failed tests\ndone"))
+        runs = (("lint", "python3 scripts/check_skills.py --base main", "15 skills checked, 0 problem(s)", "15 skills checked, 2 problem(s)"), ("lint", "claude plugin validate .", "✔ Validation passed", "✘ Validation failed"), ("test", "pytest -q", "7 passed in 0.02s", "1 failed, 6 passed in 0.02s"),
+                ("lint", "mypy a.py", "Success: no issues found in 1 source file", "Found 1 error in 1 file (checked 1 source file)"), ("lint", "ruff check .", "All checks passed!", "Found 1 error."), ("test", "python3 -m unittest", "OK", "FAILED (failures=1)"), ("push", "git push", "1a2b3c4..5d6e7f8  main -> main", "error: failed to push some refs to 'a.git'"))
+        for (front, said, back, more), (one, two), (a, b) in itertools.product(around, zip(runs, runs[1:] + runs[:1]), itertools.product((2, 3), repeat=2)):
+            line = f"{front}{one[1]} 2>&1 | tail -1; {two[1]} 2>&1 | tail -1{back}"
+            self.assertEqual([f"{x[0]} {('passed', 'failed')[k - 2]}: {x[k]}" for x, k in ((one, a), (two, b))], told(line, f"{said}{one[a]}\n{two[b]}{more}"), line)
+
     def test_a_line_that_the_shell_refuses_runs_nothing(self):
         line = 'out=$(ruff check . 2>&1); echo "$out" | tail -2; mypy a.py && ls && bun test || git commit -m x |& tail -3 && if cargo build; then npm test; else ruff check --fix .; fi && pytest a.py'
         self.assertEqual({"not started"}, {x.split(": ")[0].split(" ", 1)[1] for x in told(line, "/bin/bash: -c: line 0: syntax error near unexpected token `&'\n/bin/bash: -c: line 0: `" + line + "'", True)})

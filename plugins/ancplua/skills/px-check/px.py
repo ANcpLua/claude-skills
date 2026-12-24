@@ -3817,9 +3817,9 @@ def stretches(node: tuple, text: str) -> list[tuple[tuple, str]]:
         if len(heads) == 1 and not heads[0].repeated and heads[0].argv:
             good, bad = speech(heads[0], True, None, True), speech(heads[0], False, None, True)
             quiet = good.most == 0 and not good.first and not good.last
-            units.append(good if heads[0].argv[0] in ("echo", "printf") or quiet and (heads[0].argv[0] in NO_WORDS or heads[0].argv[0] in NOISY | {"trash"} and heads[0].argv[0] not in complaints) else Speech([heads[0]], most=max(good.most + len(good.first), bad.most + len(bad.first))))
+            units.append(good if heads[0].argv[0] in ("echo", "printf") or quiet and (heads[0].argv[0] in NO_WORDS or heads[0].argv[0] in NOISY | {"trash"} and heads[0].argv[0] not in complaints) else Speech([heads[0]], most=max(p.most + len(p.first) + len(p.last) for p in (good, bad))))
         else:
-            units.append(Speech(heads, most=ENDLESS if any(speech(y, k, None, True).most or speech(y, k, None, True).first for y in heads for k in (True, False)) else 0))
+            units.append(Speech(heads, most=ENDLESS if any(p.most or p.first or p.last for y in heads for p in (speech(y, True, None, True), speech(y, False, None, True))) else 0))
     dealt_ = divided(units, lines, {}) if len(units) > 1 and len(lines) <= 3000 else None
     if not dealt_:
         return []
