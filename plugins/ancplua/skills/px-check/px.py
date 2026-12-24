@@ -2605,7 +2605,7 @@ SIGNS = {
                 r"error NU\d+|Restore failed|^npm (?:ERR!|error) |^ERROR: |^E: |^chezmoi: |^error: |No matching distribution|\bEINTEGRITY\b|ERR_PNPM_"),
     "delete": (r"^Deleted (?:remote-tracking )?branch \S+|^ - \[deleted\]", r"^error: |^fatal: |is not a working tree|contains modified or untracked files"),
     "deploy": (r"\bDeploy(?:ment)? (?:complete|succeeded|successful)|\bdeployed (?:to|successfully)\b|^Published \S+ \(|^Deployed \S+", r"\bDeploy(?:ment)? failed|\bBuild failed\b"),
-    "claude plugin validate": (r"Validation passed", r"Validation failed|✘"), "crew docs-review": (r"\[APPROVED\]", r"\[CHANGES REQUESTED\]"),
+    "claude plugin validate": (r"Validation passed", r"Validation failed|^✘ Found \d+ errors?:"), "crew docs-review": (r"\[APPROVED\]", r"\[CHANGES REQUESTED\]"),
     "ruff check": (r"All checks passed|, 0 remaining\)|^No errors would be fixed", r"^Found \d+ errors?(?: \((?!.*, 0 remaining).*)?\.$|^\S+:\d+:\d+: (?:[A-Z]+\d+|invalid-syntax)|^[A-Z]{1,4}\d{3,4} (?:\[\*\] )?\S|^invalid-syntax: |^::error |^Would fix [1-9]"),
     "ruff format": (r"\bunchanged\b(?!.*would)|already formatted$|\d files? reformatted", r"[Ww]ould reformat|would be reformatted|^error: |^invalid-syntax|^--- |^\s*(?:\d+ )?\|(?: |$)"),
     "isort": (r"(?!)", r"^ERROR: .*Imports are incorrectly"), "markdownlint-cli2": (r"^Summary: 0 (?:error|issue)", r"^Summary: [1-9]\d* (?:error|issue)"), "pyflakes": (r"(?!)", r"^\S+\.pyi?:\d+:\d+:? "), "flake8": (r"(?!)", r"^\S+:\d+:\d+: [A-Z]+\d+ "), "pycodestyle": (r"(?!)", r"^\S+:\d+:\d+: [EW]\d+ "),
@@ -3301,7 +3301,7 @@ BLANK = re.compile("")  # an empty line, which only `tail -2` counts
 ENDS = {tool: tuple((re.compile(p) if p else BLANK, example) for p, example in lines) for tool, lines in {  # what a tool says at the very end when it went well, with an example
     **dict.fromkeys(("cargo build", "cargo check", "cargo clippy"), [(r"Finished .*", "    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.10s")]),
     "unittest": [(r"Ran \d+ tests? in .*", "Ran 3 tests in 0.010s"), ("", ""), (r"OK(?: \(.*\))?", "OK")], "pytest": [(r".*\bin [\d.]+s\b.*|\d+ (?:passed|skipped|deselected|xfailed|xpassed)\b.*", "3 passed in 0.10s")], "go test": [(r"(?:ok|\?)\s.*", "ok  \texample.com/a\t0.1s")],
-    "claude plugin validate": [(r".*Validation passed.*", "✔ Validation passed")], "markdownlint-cli2": [(r"Summary: .*", "Summary: 0 issues in 0 files")], "mypy": [(r"Success: .*", "Success: no issues found in 3 source files")], "black": [(r"(?!.*would be reformatted).*(?:unchanged|reformatted)\.", "3 files left unchanged.")],
+    "claude plugin validate": [("", ""), (r".*Validation passed.*", "✔ Validation passed")], "markdownlint-cli2": [(r"Summary: .*", "Summary: 0 issues in 0 files")], "mypy": [(r"Success: .*", "Success: no issues found in 3 source files")], "black": [(r"(?!.*would be reformatted).*(?:unchanged|reformatted)\.", "3 files left unchanged.")],
     "git push": [(r"Everything up-to-date|(?!\s*!).*\s->\s.*|branch .* set up to track .*|- \[deleted\].*|remote: .*", "   0001110..0001111  main -> main")]}.items()}
 EXAMPLES = {p: example for lines in ENDS.values() for p, example in lines}
 COMPLAINTS = {tool: re.compile(p) for tool, p in {"unittest": r"^FAILED \(|^NO TESTS RAN|Error\b|^usage: |No module named|\b(?:[Ss]egmentation fault|[Kk]illed|[Aa]bort(?:ed)?|[Tt]erminated|[Bb]us error|core dumped)\b", "tsc": r"\berror\b|^Found \d+ error", "go build": r":\d+:\d+: |^# |^go: |\berror\b|cannot|undefined|no required", "go vet": r":\d+:\d+: |^# |^vet: |^go: ", "cargo fmt": r"^Diff in|^error|^Error", "shellcheck": r"SC\d{4}|^In .* line \d|: ",
@@ -3311,11 +3311,12 @@ MERGE_FAILS = re.compile(r"^CONFLICT|^error: |^fatal: |^Automatic merge failed|^
 ADD_FAILS = re.compile(r"pathspec|\bindex\b|commit checked out|ermission|unable to|adding files|\bignored\b|not a git repository|outside repository|symbolic link|would be replaced|unknown (?:option|switch)|^usage: git|\bopen\b|unmerged|[Nn]othing specified")
 PUSH_FAILS = re.compile(r"^(?:remote: )?(?:error|fatal|hint|ERROR)\b|^ ?!(?: \[|\t)")  # git says so itself, also when a hook stopped it
 MAKE_ENDS = re.compile(r"g?make(?:\[\d+\])?: .*|\S+:\d+: \*\*\* .*")  # what make says last when something failed
+NOT_VALID = re.compile(r".*Validation failed.*")  # and claude plugin validate
 GRUMBLE = re.compile(r"(?:\S*/)?(?:ba|z|da)?sh: (?:-c: )?(?:line \d+: |\d+: )(\[\[?|[a-z]+): ")  # the shell about a word of its own
 TIMED = re.compile(r"^(?:(?:real|user|sys)\s+\d*m?[\d.]+s?|.*\s[\d.]+s user [\d.]+s system \d+% cpu .* total)$")  # what `time` prints
 A_SLOT = re.compile(r"%(?!%)[-+ #0]*[\d.*]*[a-zA-Z]")  # %s in a format of printf
 A_PULL, DELETED = re.compile(r"https?://\S+/pull/\d+"), re.compile(r"Deleted (?:remote-tracking )?branch .*")  # what `gh pr create` and `git branch -D` say last
-EXAMPLES |= {A_PULL: "https://github.com/acme/app/pull/12", DELETED: "Deleted branch fix (was 0001111)."}
+EXAMPLES |= {A_PULL: "https://github.com/acme/app/pull/12", DELETED: "Deleted branch fix (was 0001111).", NOT_VALID: "✘ Validation failed"}
 A_RESULT = re.compile(r"(?=.*\d).*\b(?:checked|problems?|errors?|warnings?|passed|failed|failures?|valid|ok)\b", re.I)
 UNKNOWN_BIT = re.compile(r"(\$\?|\$\{\?\}|\$\{?(?:PIPESTATUS|pipestatus)\[\d\]\}?|\$\{[^{}]*\}|\$\w+|\$\([^()]*(?:\([^()]*\)[^()]*)*\)|\$\(.*|`[^`]*`|[*?\[\]\\])")
 
@@ -3506,6 +3507,8 @@ def printed_by(x: Leaf, good: bool, answer: object, strict: bool) -> Speech:
             p.needs = MERGE_FAILS
         if strict and name in ("make", "gmake") and (x.flow["2"] == "1" or not x.readers) and err and not in_turns(x):
             p.last, p.least = (MAKE_ENDS,), 0
+        if strict and out_ and "claude plugin validate" in tools:
+            p.last, p.least = (BLANK, NOT_VALID), 0
         return through(p, x.readers, x) if out_ and (x.flow["2"] != "2" or tools & ON_STDOUT) else p
     if not strict or x.readers and x.flow["2"] == "2" and not (name in ONLY_OUT or tools and re.fullmatch(r"python[\d.]*", name) and "unittest" not in tools and "pytest" not in tools and any(a.endswith(".py") for a in args) or name == "git" and git_args(args)[0] not in ("push", "fetch", "clone", "checkout", "switch", "pull", "merge", "rebase", "commit", "worktree", "gc")):  # what it says on stderr goes past the pipe
         return through(Speech([x]), x.readers, x) if x.flow["2"] != "2" and out_ else Speech([x])
@@ -4356,7 +4359,8 @@ def bare(text: str, found: list[Leaf]) -> str:
 def manages(x: Leaf) -> bool:
     """Is it a task runner, a package manager or a script, that starts others and speaks about all of them?"""
     name = program(x.argv)[0]
-    return name in TASKS | JS | {"tox", "nox", "run-s", "run-p", "npm-run-all", "lerna", "coverage"} or name in ("pytest", "py.test", "jest", "vitest", "c8", "nyc") and "--cov" in x.text or bool(kinds(x)) and name not in ALONE | SUBCOMMANDS.keys() | JVM
+    return name in TASKS | JS | {"tox", "nox", "run-s", "run-p", "npm-run-all", "lerna", "coverage"} or name in ("pytest", "py.test", "jest", "vitest", "c8", "nyc") and "--cov" in x.text or \
+        bool(kinds(x)) and name not in ALONE | SUBCOMMANDS.keys() | JVM and not any(t in SIGNS for _, t, *_ in kinds(x))
 
 
 def weighed(voices: dict, signs: dict, found: list[Leaf], text: str) -> None:

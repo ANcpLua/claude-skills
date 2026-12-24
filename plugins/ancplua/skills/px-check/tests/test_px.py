@@ -445,6 +445,20 @@ class Results(unittest.TestCase):
         line = 'out=$(ruff check . 2>&1); echo "$out" | tail -2; mypy a.py && ls && bun test || git commit -m x |& tail -3 && if cargo build; then npm test; else ruff check --fix .; fi && pytest a.py'
         self.assertEqual({"not started"}, {x.split(": ")[0].split(" ", 1)[1] for x in told(line, "/bin/bash: -c: line 0: syntax error near unexpected token `&'\n/bin/bash: -c: line 0: `" + line + "'", True)})
 
+    def test_claude_plugin_validate_says_at_its_end_how_it_went(self):
+        """Above that it also names what only the plugin directory would refuse."""
+        head, warned, passed, failed = "Validating plugin manifest: /w/a/.claude-plugin/plugin.json\n\n", "⚠ Found 1 warning:", "✔ Validation passed", "✘ Validation failed"
+        directory = "Plugin directory checks for /w/a.\n\n✘ Found 2 problems the plugin directory refuses a submission for:\n\n  ❯ README.md: README missing (README_MISSING).\n\n"
+        self.assertEqual([f"lint passed: {passed}"], told("claude plugin validate a", head + directory + passed))
+        self.assertEqual(["lint failed: ✘ Found 1 error:"], told("claude plugin validate a", f"{head}✘ Found 1 error:\n\n  ❯ name: no.\n\n{directory}{failed}", True))
+        self.assertEqual([f"lint {state}: {end}" for state, end in (("passed", passed), ("failed", failed))], told("claude plugin validate a | tail -1; claude plugin validate b | tail -1", f"{passed}\n{failed}"))
+        twice = "claude plugin validate . 2>&1 | grep -i warn | head -5; (cd /w/main && claude plugin validate . 2>&1 | grep -i warn | head -5)"
+        self.assertEqual([f"lint passed: {passed} with warnings"] * 2, told(twice, f"{warned}\n{passed} with warnings\n" * 2))
+        self.assertNotIn("passed", " ".join(told(twice, f"{warned}\n{warned}\n{passed} with warnings")))  # the first one printed no verdict
+        chain = "python3 scripts/check_skills.py 2>&1 | tail -2 && claude plugin validate . 2>&1 | tail -2 && claude plugin validate a 2>&1 | tail -2 && grep -rn '1.2.3' README.md | cut -c1-160; sed -n 1,30p b.py | head -30"
+        for last, state in ((passed, "passed"), (failed, "failed")):
+            self.assertEqual(["lint passed: 14 skills checked, 0 problem(s)", f"lint passed: {passed}", f"lint {state}: {last}"], told(chain, f"14 skills checked, 0 problem(s)\n\n{passed}\n\n{last}\n12:Version 1.2.3\n" + "x = 1\n" * 30))
+
 
 class Every(unittest.TestCase):
     """What holds for all logs."""
