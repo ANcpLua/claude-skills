@@ -49,6 +49,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime
 from functools import cached_property, lru_cache
 from pathlib import Path
+from typing import NamedTuple
 
 PROJECTS = Path(os.environ.get("CLAUDE_CONFIG_DIR", Path.home() / ".claude")) / "projects"
 
@@ -3619,15 +3620,15 @@ def own_words(found: list[Leaf], lines: list[str], about: dict) -> dict[str, set
     return out
 
 
-def spoken_by(ran: list[Leaf], well: dict, told: dict, strict: bool, memo: dict) -> list[Speech]:
+def spoken_by(ran: tuple[Leaf, ...], bad: frozenset, told: dict, strict: bool, memo: dict) -> list[Speech]:
     """The commands and pipelines of one way, in the order in which they print."""
     out, readers, rounds, met = [], {}, [], set()
 
-    red = {resolve(x.cwd, w) for x in ran if x.writes and not well.get(id(x), True) and set(x.flow.values()) == {"held"} and any(k in ("lint", "build") for k, *_ in kinds(x)) for w in x.writes} if strict else set()  # the log of a run that failed isn't empty
+    red = {resolve(x.cwd, w) for x in ran if x.writes and id(x) in bad and set(x.flow.values()) == {"held"} and any(k in ("lint", "build") for k, *_ in kinds(x)) for w in x.writes} if strict else set()  # the log of a run that failed isn't empty
 
     def of(x: Leaf) -> Speech:
         full = bool(red) and x.argv[:1] in (["cat"], ["tail"], ["head"]) and not any(y.argv[:1] in (["tail"], ["head"]) and last_lines(y.argv) < 2 for y in (x, *x.readers)) and any(resolve(x.cwd, w) in red for w in x.argv[1:])
-        key = id(x), well.get(id(x), True), told.get(id(x)), strict, full
+        key = id(x), id(x) not in bad, told.get(id(x)), strict, full
         if key not in memo:
             memo[key] = speech(x, *key[1:4])
             if strict and (whose := memo.get("words")):
@@ -3659,7 +3660,7 @@ def spoken_by(ran: list[Leaf], well: dict, told: dict, strict: bool, memo: dict)
                     memo[key] = through(Speech([x]), x.readers[-1:] if nested else x.readers, x)
                     memo[key].leaves, memo[key].shared = whole if nested else [y for y in ran if y.readers and y.readers[0] is x.readers[0]], True
                 out.append(memo[key])
-                past = [y for y in memo[key].leaves if y.flow["2"] == "2" and y.argv and not (well.get(id(y), True) and (y.argv[0] in SURE | READERS | SEARCH | ONLY_OUT or y.argv[0] in NO_WORDS))]
+                past = [y for y in memo[key].leaves if y.flow["2"] == "2" and y.argv and not (id(y) not in bad and (y.argv[0] in SURE | READERS | SEARCH | ONLY_OUT or y.argv[0] in NO_WORDS))]
                 if past:  # what they say on stderr goes past the pipe
                     side = (key, "past", tuple(id(y) for y in past))
                     out.append(memo.setdefault(side, Speech(past, shared=True)))
@@ -3729,23 +3730,26 @@ def divided(parts: list[Speech], lines: list[str], memo: dict) -> list[tuple[int
 WORK = 400_000  # more steps than this a line isn't worth
 
 
-def dealt(choices: list[tuple], lines: list[str], loosely: bool = False, about: dict | None = None) -> list[tuple[tuple, list[tuple[Speech, tuple]]]]:
-    """The ways a line could have gone that print these lines, each with the part of every command that speaks. Nothing when none does, or it takes too long.
-    loosely: without what is only usual, such as that `git add` says nothing."""
+def dealt(choices: list[Course], lines: list[str], loosely: bool = False, about: dict | None = None) -> list[tuple[Course, list[tuple[Speech, tuple]]]]:
+    """The ways a line could have gone that print these lines, each with the part of every command that speaks; those that print the same share it. Nothing when none does, or
+    it takes too long. loosely: without what is only usual, such as that `git add` says nothing."""
     memo: dict = {}
-    words = own_words(max((way[1] for way in choices), key=len, default=[]), lines, about or {})
+    words = own_words(max((way.ran for way in choices), key=len, default=[]), lines, about or {})
+    failed_ = frozenset().union(*(way.bad for way in choices))  # in some of them
+    open_ = {id(x): x for ran in {id(way.ran): way.ran for way in choices}.values() for x in ran if id(x) in failed_}
     for strict in (True, False) if not loosely else (False,):
-        speeches, done, out, work = {"words": words}, {}, [], 0
+        speeches = {"words": words}
+        quiet = lambda x: not any(p.first or p.most or p.last for k in (True, False) for p in [speech(x, k, None, strict)])
+        same = {i for i, x in open_.items() if not x.writes and (x.repeated or (x.flow["2"] != "2" if x.mixed else not x.asks and quiet(x)))}  # nothing shows whether these went well
+        parts_of: dict[tuple, tuple] = {}  # by all that decides what a way prints
         for way in choices:
-            parts = spoken_by(way[1], way[0], way[3], strict, speeches)
-            key = tuple(id(p) for p in parts)
-            if key not in done:
-                work += (len(parts) + 1) * (len(lines) + 1)
-                if work > WORK:
-                    return []
-                done[key] = divided(parts, lines, memo)
-            if done[key] is not None:
-                out.append((way, list(zip(parts, done[key]))))
+            if (key := (id(way.ran), way.bad - same, tuple(way.told.items()))) not in parts_of:
+                parts_of[key] = tuple(spoken_by(way.ran, way.bad, way.told, strict, speeches))
+        different = {tuple(map(id, parts)): parts for parts in parts_of.values()}
+        if sum(len(parts) + 1 for parts in different.values()) * (len(lines) + 1) > WORK:
+            return []
+        dealt_ = {key: None if (at := divided(list(parts), lines, memo)) is None else list(zip(parts, at)) for key, parts in different.items()}
+        out = [(way, its) for way in choices if (its := dealt_[tuple(map(id, parts_of[id(way.ran), way.bad - same, tuple(way.told.items())]))]) is not None]
         if out:
             return out
     return []
@@ -3824,38 +3828,36 @@ MANY = 40  # with more open results than this a loop isn't read round by round
 WAYS = 6000  # a line that could go in more ways than this isn't played through
 
 
-class Stop(Exception):
-    """`exit`, or `set -e` after a command that failed."""
-
-
-class Back(Exception):
-    """`return` from a function, with what it returns."""
-
-
-class Leave(Back):
-    """`break` or `continue`: the rest of this round is not run."""
-
-
-class Unsaid(Exception):
-    """A way that doesn't fit the output: it runs an `echo` that isn't seen there, or leaves out one that is."""
+class TooMany(Exception):
+    """The line could go in more ways than it is worth."""
 
 
 STATUS_ASKED = re.compile(r"\$\?|\$\{\?\}|\$\{?PIPESTATUS\[(\d)\]\}?|\$\{?pipestatus\[(\d)\]\}?")  # bash counts from 0, zsh from 1
 COMPARED = re.compile(r"^\[?\[? ?[\"']?\$\{?(\?|\w+)\}?[\"']? (-eq|-ne|==?|!=|-gt|-lt|-le|-ge) [\"']?(\d+)[\"']?(?: \]\]?)?$")  # [ $rc -ne 0 ]
 
 
-def asked_for(text: str, goes) -> tuple[bool, bool | None]:
+class State(NamedTuple):
+    """What a command finds when it begins, as far as it or one behind it can ask for that."""
+    last: object = True     # how the one before it ended: $?
+    pipe: tuple = ()        # and each one of the last pipe: PIPESTATUS
+    kept: dict = {}         # by variable how a command had ended: rc=$?
+    numbers: dict = {}      # by variable the number that the line gave it: rc=0
+    stops: bool = False     # set -e
+    pipefail: bool = False  # set -o pipefail
+
+
+def asked_for(text: str, at: State, keepers: set[str]) -> tuple[bool, object]:
     """(does a text ask how a command ended: $?, PIPESTATUS, or a variable that kept it; what the answer was)"""
     if m := STATUS_ASKED.search(text):
         k = int(m.group(1)) if m.group(1) else int(m.group(2)) - 1 if m.group(2) else -1
-        return True, goes.last if k < 0 else goes.pipe[k] if k < len(goes.pipe) else None
-    names = [n for n in re.findall(r"\$\{?(\w+)", text) if n in goes.keepers]
-    return (True, held_by(names[0], goes)) if names else (False, None)
+        return True, at.last if k < 0 else at.pipe[k] if k < len(at.pipe) else None
+    names = [n for n in re.findall(r"\$\{?(\w+)", text) if n in keepers]
+    return (True, held_by(names[0], at)) if names else (False, None)
 
 
-def held_by(name: str, goes) -> object:
+def held_by(name: str, at: State) -> object:
     """What a variable says about how a command ended: it kept that (did it go well), or the line set it to a number, as in rc=0; X || rc=1."""
-    return goes.kept[name] if name in goes.kept else (goes.numbers[name] == 0 or goes.numbers[name]) if name in goes.numbers else "unset"
+    return at.kept[name] if name in at.kept else (at.numbers[name] == 0 or at.numbers[name]) if name in at.numbers else "unset"
 
 
 def sets_of(leaf: Leaf) -> list[tuple[str, str]]:
@@ -3894,175 +3896,221 @@ def is_plain(leaf: Leaf, keepers: set[str]) -> bool:
                 "$" in args and (STATUS_ASKED.search(args) or keepers & set(re.findall(r"\$\{?(\w+)", args))))
 
 
-def steady(node: tuple, goes) -> tuple[list[Leaf], int] | None:
-    """A part of the line that goes the same way every time, and well: (its commands, of how many PIPESTATUS tells afterwards)."""
-    if id(node) not in goes.steady:
-        kind, parts = node[0], []
+class Way(NamedTuple):
+    """One way that a part of a line can go."""
+    made: tuple   # what decided it, in this order: (a command, a loop or a branch; did it go well, begin, was it taken)
+    ran: tuple    # the commands that were reached
+    told: tuple   # what $? was where it was asked for
+    good: object  # did it end well; when it was left, what `exit` and `return` gave back
+    left: str     # what ended it before its end: exit, also for `set -e` behind a command that failed; return; break, also for continue; unsaid: it runs an `echo` that isn't seen in the output, or leaves out one that is
+    state: State  # what the next one finds
+
+
+class Play:
+    """Plays a line the way bash does, in every way it can go. What a part of it does depends only on what it finds when it begins. So it is played once for each such state, and its
+    ways are joined with those of what stands behind it: to play the whole line again for each of thousands of ways took most of the time that this program needed."""
+
+    def __init__(self, sure: dict[int, bool | None], plain: set[int], keepers: set[str], unsaid: frozenset, said: frozenset, unheard: set[int], most: int):
+        self.sure, self.plain, self.keepers, self.unsaid, self.said, self.unheard, self.most = sure, plain, keepers, unsaid, said, unheard, most
+        self.states: dict[str, State] = {}
+        self.played: dict[tuple, list[Way]] = {}
+        self.commands: dict[int, tuple] = {}
+        self.both: dict[tuple[int, int], tuple] = {}
+
+    def one(self, at: State) -> State:
+        """The one object for a state."""
+        return self.states.setdefault(repr(at), at)
+
+    def of(self, node: tuple, at: State, asked: bool = False) -> list[Way]:
+        """Every way that a part can go from here; first what goes well. asked: somebody asks for its result (&&, ||, if, !), so that `set -e` stops nothing in it."""
+        key = id(node), id(at), asked
+        if key not in self.played:
+            self.played[key] = self.play(node, at, asked)
+            if len(self.played[key]) > self.most:
+                raise TooMany
+        return self.played[key]
+
+    def behind(self, ways_: list[Way], more) -> list[Way]:
+        """Each with what comes behind it. One that was left before its end stays as it is."""
+        out = []
+        for w in ways_:
+            out += [w] if w.left else more(w)
+            if len(out) > self.most:
+                raise TooMany
+        return out
+
+    def within(self, node: tuple) -> tuple[Leaf, ...]:
+        """The commands of a part, the same object every time: whatever reaches the same shares it, so what depends on no more than that is worked out once for thousands of ways."""
+        if id(node) not in self.commands:
+            self.commands[id(node)] = tuple(leaves_of(node))
+        return self.commands[id(node)]
+
+    def reached(self, a: tuple, b: tuple) -> tuple[Leaf, ...]:
+        """First these, then those; also the same object every time."""
+        if (key := (id(a), id(b))) not in self.both:
+            self.both[key] = a + b, a, b  # the two stay alive with it, and so do their ids
+        return self.both[key][0]
+
+    def then(self, w: Way, more: list[Way]) -> list[Way]:
+        """A way with each of these behind it."""
+        ran = {i: self.reached(w.ran, x) for i, x in {id(y.ran): y.ran for y in more}.items()}
+        return [Way(w.made + y.made, ran[id(y.ran)], w.told + y.told, y.good, y.left, y.state) for y in more]
+
+    def without(self, w: Way, nodes: list[tuple]) -> Way:
+        """A way that leaves these out."""
+        return w._replace(left="unsaid") if self.said and any(id(x) in self.said for node in nodes for x in leaves_of(node)) else w
+
+    def ends(self, w: Way, good: object, pipe: tuple | None = None) -> Way:
+        """It came to its end, and that is what $? says behind it."""
+        at = w.state
+        if w.ran and id(w.ran[-1]) in self.unheard:
+            at = self.one(State(stops=at.stops, pipefail=at.pipefail))
+            return w if at is w.state and good is w.good and not w.left else Way(w.made, w.ran, w.told, good, "", at)
+        return w if good is w.good is at.last and pipe is None and not w.left else Way(w.made, w.ran, w.told, good, "", self.one(at._replace(last=good, pipe=at.pipe if pipe is None else pipe)))
+
+    def checked(self, w: Way, good: object, asked: bool, pipe: tuple | None = None) -> Way:
+        """The same, but `set -e` stops the line here when it failed and nobody asks."""
+        return Way(w.made, w.ran, w.told, False, "exit", w.state) if not good and w.state.stops and not asked else self.ends(w, good, pipe)
+
+    def apart(self, node: tuple, at: State, asked: bool, stops: bool, pipefail: bool) -> list[Way]:
+        """In a shell of its own: `exit` leaves only that one, and what `set` changes there doesn't hold here."""
+        return [w if w.left == "unsaid" else Way(w.made, w.ran, w.told, w.good is not False if w.left else w.good, "", self.one(w.state._replace(stops=at.stops, pipefail=at.pipefail)))
+                for w in self.of(node, self.one(at._replace(stops=stops, pipefail=pipefail)), asked)]
+
+    def play(self, node: tuple, at: State, asked: bool) -> list[Way]:
+        kind, begin = node[0], Way((), (), (), True, "", at)
         if kind == "cmd":
-            parts = [([node[1]], 1) if id(node[1]) in goes.plain and goes.sure[id(node[1])] else None]
-        elif kind in ("list", "chain") or kind == "pipe" and not node[2]:
-            parts = [steady(x, goes) for x in ([x for x, _ in node[1]] if kind == "list" else node[1] if kind == "pipe" else [node[1], *(x for op, x in node[2] if op == "&&")])]
-        goes.steady[id(node)] = ([x for some, _ in parts for x in some], len(parts) if kind == "pipe" else parts[-1][1]) if parts and all(parts) else None
-    return goes.steady[id(node)]
+            return self.command(node[1], self.within(node), at, asked)
+        if kind == "loop":
+            return self.behind(self.loop(node, at, asked), lambda w: [self.ends(w, w.good, ())])  # behind a loop PIPESTATUS is that of its last condition
+        if kind == "called":  # a function of the line
+            return [w if w.left in ("exit", "unsaid") else self.checked(w, w.good, asked) for w in self.of(node[1], at, asked)]
+        if kind == "shut":
+            return self.behind(self.apart(node[1], at, asked, at.stops, at.pipefail), lambda w: [self.checked(w, w.good, asked, (w.good,))])
+        if kind == "aside" and len(node) > 4:  # a script; what the caller does with its status doesn't soften its own `set -e`
+            some = self.of(node[1], self.one(at._replace(stops=False, pipefail=False)))
+            return [w if w.left == "unsaid" else self.checked(Way(w.made, w.ran, (*w.told, (id(node[4]), w.good)), w.good, "", self.one(w.state._replace(stops=at.stops, pipefail=at.pipefail))), w.good is not False, asked, (w.good is not False,)) for w in some]
+        if kind == "aside":
+            some = self.apart(node[1], at, False, False, False) if len(node) > 3 else self.apart(node[1], at, asked, False, at.pipefail)
+            return self.behind(some, lambda w: [self.checked(w, w.good, asked, (w.good,)) if node[2] else self.ends(w, w.good or True)._replace(state=self.one(w.state._replace(last=at.last, pipe=at.pipe)))])  # in echo "exit $? $(tail -1 a.log)" stands how the command before it ended
+        if kind == "pipe" and len(node[1]) > 1:
+            along = lambda w, ends: self.behind(self.then(w, self.apart(node[1][len(ends)], w.state, asked, at.stops, at.pipefail)), lambda y: along(y, (*ends, y.good))) if len(ends) < len(node[1]) else [self.piped(w, ends, node[2], asked)]
+            return along(begin, ())
+        if kind == "pipe":
+            return self.behind(self.of(node[1][0], at, True), lambda w: [self.piped(w, (w.good,), node[2], asked)])
+        if kind == "list":
+            out = self.row(node[1], at, asked) if node[1] else [begin]
+        elif kind == "chain":
+            out = self.of(node[1], at, True)
+            for n, (op, x) in enumerate(node[2], 1):
+                out = self.behind(out, lambda w: self.then(w, self.of(x, w.state, asked or n < len(node[2]))) if w.good == (op == "&&") else [self.without(w, [x])])
+        elif kind == "if":
+            bodies = [*(x for _, x in node[1]), node[2]]
+            chosen = lambda w, k: self.behind([self.without(w, [x for x in bodies if x is not bodies[k]])], lambda y: self.then(y, self.of(bodies[k], y.state, asked)))
+            tried = lambda w, k: self.behind(self.then(w, self.of(node[1][k][0], w.state, True)), lambda y: chosen(y, k) if y.good else tried(y, k + 1)) if k < len(node[1]) else chosen(w, k)
+            out = tried(begin, 0)
+        elif kind == "either":
+            out, before = [], ()
+            for x in node[1]:
+                out += [w._replace(made=(*before, (id(x), True), *w.made)) for w in self.of(x, at, asked)]
+                before = (*before, (id(x), False))
+            out.append(begin._replace(made=before))
+        else:
+            out = [begin]
+        return self.behind(out, lambda w: [self.ends(w, w.good)])
 
+    def piped(self, w: Way, ends: tuple, negated: bool, asked: bool) -> Way:
+        return self.checked(w._replace(state=self.one(w.state._replace(pipe=ends))), (all(ends) if w.state.pipefail else ends[-1]) != negated, asked or negated)
 
-def play(node: tuple, goes, ran: list[Leaf], mode: set[str], doubted: frozenset, asked: bool = False) -> bool:
-    """Walks a tree of commands the way bash does, and returns whether it ended well. goes(key) decides whether a command goes well, a loop begins, a branch is
-    taken; ran collects the commands that are reached; doubted: those of the sure ones that complained; asked: somebody asks for the result (&&, ||, if, !), so
-    that `set -e` stops nothing here."""
-    if node[0] == "cmd" and id(node[1]) in goes.plain:  # most of a long line, which is played thousands of times
-        ran.append(node[1])
-        good = goes.sure[id(node[1])]
-        good = goes(id(node[1])) if good is None else good
-        if not good and "e" in mode and not asked:
-            raise Stop(False)
-        goes.last, goes.pipe = good, [good]
-        return good
-    if same := goes.steady[id(node)] if id(node) in goes.steady else steady(node, goes):
-        ran += same[0]
-        goes.last, goes.pipe = True, [True] * same[1]
-        return True
-    before = goes.last, goes.pipe
-    goes.last = good = step(node, goes, ran, mode, doubted, asked)
-    goes.pipe = [good] if node[0] in ("cmd", "shut", "aside") else [] if node[0] == "loop" else goes.pipe  # behind a loop PIPESTATUS is that of its last condition
-    if node[0] == "aside" and not node[2]:  # in echo "exit $? $(tail -1 a.log)" stands how the command before it ended
-        goes.last, goes.pipe = before
-    return good
+    def row(self, parts: list[tuple[tuple, bool]], at: State, asked: bool) -> list[Way]:
+        """a; b; c. First from the front, what each of them can find; then from the back, how it can go on from there. What all of these ways begin with is put in front once."""
+        steps, begins, left = [], {id(at): (at, 1)}, 0  # each state, and in how many ways the line comes to it
+        for x, gone in parts:
+            steps.append({k: [w if w.left else w._replace(good=w.good or True) for w in self.apart(x, s, asked, s.stops, s.pipefail)] if gone else self.of(x, s, asked) for k, (s, _) in begins.items()})
+            before, begins = begins, {}
+            for k, (_, n) in before.items():
+                for w in steps[-1][k]:
+                    if w.left:
+                        left += n
+                    else:
+                        begins[id(w.state)] = w.state, begins.get(id(w.state), (at, 0))[1] + n
+            if left + sum(n for _, n in begins.values()) > self.most:
+                raise TooMany
+        rest: dict[int, tuple[Way | None, list[Way]]] = {k: (None, some) for k, some in steps.pop().items()}  # by state: what all the ways from there have in common, and how each goes on
+        for here in reversed(steps):
+            before, rest = rest, {}
+            for k, some in here.items():
+                begin = [(w, None) if w.left else (self.then(w, [head])[0] if head else w, more) for w in some for head, more in [before.get(id(w.state), (None, None))]]
+                rest[k] = begin[0] if len(begin) == 1 and begin[0][1] else (None, [y for w, more in begin for y in (self.then(w, more) if more else [w])])
+        head, more = rest[id(at)]
+        return self.then(head, more) if head else more
 
+    def loop(self, node: tuple, at: State, asked: bool) -> list[Way]:
+        within, out = self.within(node), []
+        exits = any(x.argv[:1] == ["exit"] for x in within)
+        for w in self.of(node[1], at, True):
+            if w.left or not w.good:
+                out.append(w if w.left else w._replace(good=True))
+                continue
+            sure_ = node[3] or node[1] != EMPTY and not w.made  # it begins
+            begun = w if sure_ else w._replace(made=(*w.made, (id(node), True)))
+            for y in self.then(begun, self.of(node[2], begun.state, asked)):
+                y = y._replace(good=True, left="") if y.left == "break" else y
+                if node[4]:  # one round stands for the last one
+                    out.append(y)
+                    continue
+                y = y._replace(ran=self.reached(y.ran, within))  # what one round leaves out another may reach
+                if y.left:
+                    out.append(y)
+                    continue
+                made = dict(y.made)
+                open_ = [id(x) for x in within if self.sure[id(x)] is None and id(x) not in made]
+                if 2 ** len(open_) > self.most:
+                    raise TooMany
+                fine = all(made.get(id(x), True) if self.sure[id(x)] is None else self.sure[id(x)] for x in within)
+                for ends in itertools.product((True, False), repeat=len(open_)):
+                    well, z = fine and all(ends), y._replace(made=(*y.made, *zip(open_, ends)))
+                    if exits or z.state.stops and not well:
+                        out.append(z._replace(made=(*z.made, ((id(node), "left"), True)), good=None, left="exit"))
+                        z = z._replace(made=(*z.made, ((id(node), "left"), False)))
+                    out += [z] if well else [z._replace(made=(*z.made, ((id(node), "last round"), k)), good=k) for k in (True, False)]
+                if len(out) > self.most:
+                    raise TooMany
+            out += [] if sure_ else [w._replace(made=(*w.made, (id(node), False)), good=True)]
+        return out
 
-def leave_out(nodes: list[tuple], goes) -> None:
-    for x in nodes:
-        if id(x) not in goes.holds:
-            goes.holds[id(x)] = any(id(y) in goes.said for y in leaves_of(x))
-        if goes.holds[id(x)]:
-            raise Unsaid
-
-
-def step(node: tuple, goes, ran: list[Leaf], mode: set[str], doubted: frozenset, asked: bool) -> bool:
-    kind = node[0]
-    walk = lambda x, more, flags, safe: play(x, goes, more, flags, doubted, safe)
-
-    def apart(x: tuple, flags: set[str], safe: bool = asked) -> bool:
-        """In a shell of its own."""
-        try:
-            return walk(x, ran, set(flags), safe)
-        except (Stop, Back) as e:
-            return e.args[0] is not False
-
-    def fine(leaf: Leaf) -> bool:
-        good = goes.sure[id(leaf)]
-        return goes(id(leaf)) if good is None else good
-
-    if kind == "cmd":
-        leaf = node[1]
-        if id(leaf) in goes.unsaid:
-            raise Unsaid
-        ran.append(leaf)
-        name, args = leaf.argv[0] if leaf.argv else "", " ".join(leaf.argv[1:])
-        asks, answer = asked_for(args, goes)
-        if asks:  # echo "exit $?"
-            goes.told[id(leaf)] = answer
-            goes.told.update({(id(leaf), n): held_by(n, goes) for n in re.findall(r"\$\{?(\w+)", args) if n in goes.keepers})  # echo "lint $a tests $b"
-        for word, value in sets_of(leaf):  # rc=$?, rc=75, or something nobody knows
-            goes.numbers.pop(word, None)
-            goes.kept.pop(word, None)
-            if value.isdigit():
-                goes.numbers[word] = int(value)
-            elif value in ("$?", "${?}"):
-                goes.kept[word] = goes.last
-        if name in ("exit", "return") and asks and answer not in (None, "unset"):
-            if name == "exit":
-                raise Stop(answer)
-            raise Back(answer)
-        if name in ("[", "[[", "test") and (m := COMPARED.match(" ".join(leaf.argv) if name != "test" else args)):
-            ok, with_, number = goes.last if m.group(1) == "?" else goes.kept.get(m.group(1)), m.group(2), int(m.group(3))
-            is_ = 0 if ok is True else goes.numbers.get(m.group(1)) if ok is None else None
-            if is_ is not None:
-                return {"-eq": is_ == number, "=": is_ == number, "==": is_ == number, "-ne": is_ != number, "!=": is_ != number, "-lt": is_ < number, "-le": is_ <= number, "-gt": is_ > number, "-ge": is_ >= number}[with_]
-            if ok is False and (number == 0 or number == 1 and with_ in ("-lt", "-ge")):  # 1 or more; which number it was is not known
-                return with_ in ("-ne", "!=", "-gt", "-ge")
-        if name == "set":
-            (mode.add if re.search(r"(?:^| )-\w*e|-o errexit", args) else mode.discard if re.search(r"(?:^| )\+\w*e", args) else len)("e")
-            (mode.add if re.search(r"-\w*o pipefail", args) else len)("pipefail")
-        if name == "exit":
-            raise Stop(args == "0" if args.isdigit() else None)
-        if name in ("break", "continue"):
-            raise Leave(True)
-        if leaf.halted:
-            raise Stop(False)
-        good = fine(leaf)
-    elif kind == "list":
-        good, known = True, goes.together.get(id(node))
-        if known is None:
-            known = goes.together[id(node)] = [("same", [x for y in some for x in steady(y[0], goes)[0]], steady(some[-1][0], goes)[1]) if fixed else y
-                                               for fixed, group in itertools.groupby(node[1], lambda y: bool(steady(y[0], goes))) for some in [list(group)] for y in (some[:1] if fixed else some)]
-        for x, *away in known:
-            if x == "same":
-                ran += away[0]
-                good, goes.last, goes.pipe = True, True, [True] * away[1]
-            else:
-                good = apart(x, mode) or True if away[0] else walk(x, ran, mode, asked)
-        return good
-    elif kind == "chain":
-        good = walk(node[1], ran, mode, True)
-        for n, (op, x) in enumerate(node[2], 1):
-            if good == (op == "&&"):
-                good = walk(x, ran, mode, asked or n < len(node[2]))
-            elif goes.said:
-                leave_out([x], goes)
-        return good
-    elif kind == "if":
-        chosen = next((x for condition, x in node[1] if walk(condition, ran, mode, True)), node[2])
-        if goes.said:
-            leave_out([x for x in (*(x for _, x in node[1]), node[2]) if x is not chosen], goes)
-        return walk(chosen, ran, mode, asked)
-    elif kind == "loop":
-        known = len(goes.made)
-        if not walk(node[1], ran, mode, True) or not (node[3] or node[1] != EMPTY and len(goes.made) == known) and not goes(id(node)):
-            return True
-        within, more = leaves_of(node), []
-        if node[4]:  # one round stands for the last one
-            try:
-                return walk(node[2], ran, mode, asked)
-            except Leave:
-                return True
-        try:
-            good = walk(node[2], more, mode, asked)
-        except Leave:
-            good = True
-        finally:
-            ran += more + within  # what one round leaves out another may reach
-        well = all([fine(x) for x in within])
-        if (any(x.argv[:1] == ["exit"] for x in within) or "e" in mode and not well) and goes((id(node), "left")):
-            raise Stop(None)
-        return good if well else goes((id(node), "last round"))
-    elif kind == "either":
-        return next((walk(x, ran, mode, asked) for x in node[1] if goes(id(x))), True)
-    elif kind == "pipe":
-        ends = [apart(x, mode) for x in node[1]] if len(node[1]) > 1 else [walk(node[1][0], ran, mode, True)]
-        goes.pipe = ends
-        good = (all(ends) if "pipefail" in mode else ends[-1]) != node[2]
-        asked = asked or node[2]
-    elif kind == "shut":
-        good = apart(node[1], mode)
-    elif kind == "called":  # a function of the line
-        try:
-            good = walk(node[1], ran, mode, asked)
-        except Back as e:
-            good = e.args[0]
-    elif kind == "aside" and len(node) > 4:  # a script
-        try:
-            ended = walk(node[1], ran, set(), False)  # what the caller does with its status doesn't soften its own `set -e`
-        except (Stop, Back) as e:
-            ended = e.args[0]
-        goes.told[id(node[4])], good = ended, ended is not False
-    elif kind == "aside":
-        good = (apart(node[1], set(), False) if len(node) > 3 else apart(node[1], mode - {"e"})) or not node[2]
-    else:
-        return True
-    if not good and "e" in mode and not asked:
-        raise Stop(False)
-    return good
+    def command(self, leaf: Leaf, ran: tuple[Leaf], at: State, asked: bool) -> list[Way]:
+        told: tuple = ()
+        if id(leaf) in self.unsaid:
+            return [Way((), (), (), None, "unsaid", at)]
+        if id(leaf) not in self.plain:
+            name, args = leaf.argv[0] if leaf.argv else "", " ".join(leaf.argv[1:])
+            asks, answer = asked_for(args, at, self.keepers)
+            if asks:  # echo "exit $?", echo "lint $a tests $b"
+                told = (id(leaf), answer), *(((id(leaf), n), held_by(n, at)) for n in re.findall(r"\$\{?(\w+)", args) if n in self.keepers)
+            for word, value in sets_of(leaf):  # rc=$?, rc=75, or something nobody knows
+                kept, numbers = ({k: v for k, v in some.items() if k != word} for some in (at.kept, at.numbers))
+                at = at._replace(kept={**kept, word: at.last} if value in ("$?", "${?}") else kept, numbers={**numbers, word: int(value)} if value.isdigit() else numbers)
+            if name == "set":
+                at = at._replace(stops=bool(re.search(r"(?:^| )-\w*e|-o errexit", args)) or at.stops and not re.search(r"(?:^| )\+\w*e", args), pipefail=at.pipefail or bool(re.search(r"-\w*o pipefail", args)))
+            at = self.one(at)
+            gone = lambda good, how: [Way((), ran, told, good, how, at)]
+            if name in ("exit", "return") and asks and answer not in (None, "unset"):
+                return gone(answer, name)
+            if name in ("[", "[[", "test") and (m := COMPARED.match(" ".join(leaf.argv) if name != "test" else args)):
+                ok, with_, number = at.last if m.group(1) == "?" else at.kept.get(m.group(1)), m.group(2), int(m.group(3))
+                is_ = 0 if ok is True else at.numbers.get(m.group(1)) if ok is None else None
+                good = None
+                if is_ is not None:
+                    good = {"-eq": is_ == number, "=": is_ == number, "==": is_ == number, "-ne": is_ != number, "!=": is_ != number, "-lt": is_ < number, "-le": is_ <= number, "-gt": is_ > number, "-ge": is_ >= number}[with_]
+                elif ok is False and (number == 0 or number == 1 and with_ in ("-lt", "-ge")):  # 1 or more; which number it was is not known
+                    good = with_ in ("-ne", "!=", "-gt", "-ge")
+                if good is not None:
+                    return [self.ends(gone(good, "")[0], good, (good,))]
+            if name == "exit" or name in ("break", "continue") or leaf.halted:
+                return gone((args == "0" if args.isdigit() else None) if name == "exit" else name in ("break", "continue"), "exit" if name not in ("break", "continue") else "break")
+        some = [((), self.sure[id(leaf)])] if self.sure[id(leaf)] is not None else [(((id(leaf), k),), k) for k in (True, False)]
+        return [self.checked(Way(made, ran, told, good, "", at), good, asked, (good,)) for made, good in some]
 
 
 def side_by_side(node: tuple) -> set[int]:
@@ -4110,47 +4158,39 @@ def all_good(node: tuple) -> set[int]:
     return {id(node[1])} if kind == "cmd" and node[1].argv and node[1].argv[0] not in ("exit", "return", "false") else set()
 
 
-def ways(node: tuple, doubted: frozenset, runs: set[int] | None = None, unsaid: frozenset = frozenset(), said: frozenset = frozenset(), good: bool = False) -> list[tuple[dict, list[Leaf], bool | None, dict]] | None:
-    """Every way the line could go: (what went well, the commands that were reached, how it ended, what $? was where it was asked for). Only what is reached is
-    decided. runs: the commands whose result somebody wants to know; without them every command is one. unsaid, said: each `echo` that can't have run, and that must have. good: the line ended well. None: too many."""
-    out, given = [], []
+class Course(NamedTuple):
+    """One way that a whole line could go."""
+    ran: tuple           # the commands that were reached, in this order
+    there: frozenset     # which ones these are: thousands of ways reach the same, and share this
+    bad: frozenset       # which of them failed; also which loops did not begin, and which branches were not taken
+    status: bool | None  # how it ended
+    told: dict           # what $? was where it was asked for
+
+
+def ways(node: tuple, doubted: frozenset, runs: set[int] | None = None, unsaid: frozenset = frozenset(), said: frozenset = frozenset(), good: bool = False) -> list[Course] | None:
+    """Every way the line could go. Only what is reached is decided. runs: the commands whose result somebody wants to know; without them every command is one. unsaid, said: each `echo` that can't have run, and that must have. good: the line ended well. None: too many."""
     every = leaves_of(node)
     keepers = keepers_of(every)
     strict = any(x.argv[:1] == ["set"] and re.search(r"-\w*e|errexit|pipefail", " ".join(x.argv)) for x in every) or any("PIPESTATUS" in x.text or "pipestatus" in x.text for x in every)
     decide = None if runs is None else deciders(node, True, strict) | runs | doubted
-    steady_, together = {}, {}
     fine_ = all_good(node) if good else set()
-    sure, plain = {id(x): True if id(x) in fine_ else settled(x, doubted, decide) for x in every}, {id(x) for x in every if is_plain(x, keepers) and id(x) not in unsaid}
-    holds: dict[int, bool] = {}
-    reach = 10 ** 6  # how far to the front the counting has come
-    for turn in range(1, WAYS * (3 if unsaid or said else 1) + 1):
-        made: dict[object, bool] = {}
-        ran: list[Leaf] = []
-
-        def goes(key: object) -> bool:
-            if key not in made:
-                made[key] = given[len(made)] if len(made) < len(given) else True
-            return made[key]
-
-        goes.last, goes.pipe, goes.told, goes.kept, goes.numbers, goes.keepers, goes.made, goes.sure, goes.plain, goes.steady, goes.together, goes.unsaid, goes.said, goes.holds = True, [], {}, {}, {}, keepers, made, sure, plain, steady_, together, unsaid, said, holds
-        try:
-            status: bool | None = play(node, goes, ran, set(), doubted)
-        except (Stop, Back) as e:
-            status = e.args[0]
-        except Unsaid:
-            ran = None
-        if ran is not None and (not said or said <= {id(x) for x in ran}):
-            out.append((made, ran, status, goes.told))
-        given = list(made.values())
-        while given and not given[-1]:
-            given.pop()
-        if not given:
-            return out
-        reach = min(reach, len(given))
-        if len(out) >= WAYS or turn in (256, 1024) and reach > 14 and len(made) - reach < 2 * turn.bit_length():
-            break  # each command doubles the ways, and there are too many
-        given[-1] = False
-    return None
+    sure, plain = {id(x): True if id(x) in fine_ else settled(x, doubted, decide) for x in every}, {id(x) for x in every if is_plain(x, keepers)}
+    asks = lambda x: "$" in (t := f"{x.text} {' '.join(x.argv)}") and (x.argv[:1] in (["["], ["[["], ["test"]) or STATUS_ASKED.search(t) or keepers & set(re.findall(r"\$\{?(\w+)", t)))
+    unheard = {id(x) for x in itertools.takewhile(lambda x: not asks(x), reversed(every))}
+    play = Play(sure, plain, keepers, unsaid, said, unheard, WAYS * (3 if unsaid or said else 1))
+    try:
+        played = play.of(node, play.one(State()))
+    except (TooMany, RecursionError):
+        return None
+    for some in (played[:n] for n in (256, 1024) if len(played) > n):
+        front = min(max((k for k, (_, yes) in enumerate(w.made, 1) if yes), default=0) for w in some)
+        if front > 14 and len(some[-1].made) - front < 2 * len(some).bit_length():
+            return None  # each command doubles the ways, and those that come first have not even been tried the other way round
+    there = {id(ran): frozenset(map(id, ran)) for ran in {id(w.ran): w.ran for w in played}.values()}
+    fit = [w for w in played if w.left != "unsaid" and said <= there[id(w.ran)]]
+    if len(fit) > WAYS or len(fit) == WAYS and fit[-1] is not played[-1]:
+        return None
+    return [Course(w.ran, there[id(w.ran)], frozenset([k for k, yes in w.made if not yes]), w.good, dict(w.told)) for w in fit]
 
 
 @dataclass
@@ -4689,7 +4729,7 @@ def endings(node: tuple, text: str, failed: bool | None, deal: bool = False, who
         """May a command that shows an old text have printed this, while the run's own summary was cut off?"""
         return any(hidden(x, found[n]) and may_say(replace(found[n], flow={"1": "1", "2": "2"}, readers=[]), s.line) for n in strange)
 
-    def own(v: tuple[str, str], up: list[Leaf], ran: list[Leaf]) -> list[Sign] | None:
+    def own(v: tuple[str, str], up: list[Leaf], ran: list[Leaf] | tuple[Leaf, ...]) -> list[Sign] | None:
         """The signs that these commands gave. None: an earlier run may have given them, in a stored log that the line shows before anything wrote it anew."""
         got, places = signs[v][-1:] if len(up) == 1 and up[0].retried else signs[v], [n for n, x in enumerate(found) if any(x is y for y in up)]
         seen = all(id(x) in loud for x in up)
@@ -4734,47 +4774,58 @@ def endings(node: tuple, text: str, failed: bool | None, deal: bool = False, who
             spoke[id(x), line] = any(s.ok is False and (red or not s.loose) for k, t, *_ in kinds(x) if k != "ci" for s in signs_of(k, t, line))
         return spoke[id(x), line]
 
-    def fits(well: dict, ran: list[Leaf], status: bool | None, told: dict, strict: float) -> bool:
-        there, settled = {id(x) for x in ran}, said_in.get(id(well), {})
-        good = lambda x: well.get(id(x), True)
-        if any((i[0] if isinstance(i, tuple) else i) in there and not agrees(told.get(i), printed_) for i, printed_ in exits.items()) and strict < 3:
-            return False
-        if failed is not None and status is not None and status == failed and (strict < 3 or strange):
-            return False
-        if strict < 2 and not seen_to_run <= there:
-            return False
-        if strict < 1 and (whole and any(not good(x) and id(x) in spoken_for for x in ran) or any(good(x) and id(x) in homeless for x in ran)) or strict < 2 and any(not ids & there for ids in heard_.values()):
-            return False
-        if strict < 1 and (any(len(ids & there) != seen for ids, seen in echoed) or
-                           whole and any(not good(x) and x.argv[0] in NOISY and id(x) not in complained and x.flow["2"] in "12" and not x.piped for x in ran if x.argv) or
-                           any(not g & there or all(well.get(i, True) for i in g & there) for g in groups)) or strict < 2 and scripts and all(good(x) for x in scripts if id(x) in there):
-            return False
+    def asked_of(ran: tuple[Leaf, ...], there: frozenset, settled: dict, strict: float) -> tuple[set, set, list[set]] | None:
+        """What has to hold for a way that reaches these commands: (which of them can't have failed, which must have, sets of which one must have). None: it can't have gone so."""
+        never, surely, one_of = set(), set(), []
+        if strict < 2 and (not seen_to_run <= there or any(not ids & there for ids in heard_.values())):
+            return None
+        if strict < 1:
+            if any(len(ids & there) != seen for ids, seen in echoed):
+                return None
+            never |= {id(x) for x in ran if id(x) in spoken_for or x.argv and x.argv[0] in NOISY and id(x) not in complained and x.flow["2"] in "12" and not x.piped} if whole else set()
+            surely |= homeless & there
+            one_of += [g & there for g in groups]
+        if strict < 2 and scripts:
+            one_of.append({id(x) for x in scripts} & there)
         for v, mine in voices.items() if strict < 3 or not strange else ():
             up = [x for x in mine if id(x) in there]
             if strict < 1 and v[0] == "test" and len(signs[v]) == len(mine) > len(up) and not strange and all(id(x) in loud | in_log for x in mine) and not any(s.loose for s in signs[v]):
-                return False  # as many summaries as runs
+                return None  # as many summaries as runs
             if any((v[0], id(x)) in settled for x in up):
-                if strict < 2 and any(settled.get((v[0], id(x)), 1) is None and good(x) and has_to_say(v[0], x) for x in up):
-                    return False
+                surely |= {id(x) for x in up if strict < 2 and settled.get((v[0], id(x)), 1) is None and has_to_say(v[0], x)}
                 continue
             if (theirs := own(v, up, ran)) is None:
                 continue
             got = [s for s in theirs if strict < 0.5 or not s.loose]
             if strict < 1 and whole and v[0] == "test" and up and len(theirs) != len(up) and all(id(x) in loud | in_log and not x.piped and program(x.argv)[0] in ("pytest", "py.test", "unittest") for x in up) and theirs:
-                return False
+                return None
             if got and not up:
                 if not deals or any(not s.loose and s.part != "compile" and not any(speaks(x, s.line) for x in ran) for s in got):
-                    return False
-                continue
-            if not got:
-                if strict < 2 and any(good(x) and has_to_say(v[0], x) for x in up):
-                    return False
+                    return None
+            elif not got:
+                surely |= {id(x) for x in up if strict < 2 and has_to_say(v[0], x)}
             elif paired(got, up):
-                if any(s.ok is False and good(x) or s.ok and not good(x) and strict < 2 and id(x) in single for s, x in zip(got, up)):
-                    return False
-            elif any(s.ok is False for s in got) and all(good(x) for x in up) or len(got) > len(up) and all(s.ok for s in got) and strict < 2 and not all(good(x) for x in up):
-                return False
-        return True
+                surely |= {id(x) for s, x in zip(got, up) if s.ok is False}
+                never |= {id(x) for s, x in zip(got, up) if s.ok and strict < 2 and id(x) in single}
+            else:
+                one_of += [{id(x) for x in up}] if any(s.ok is False for s in got) else []
+                never |= {id(x) for x in up} if len(got) > len(up) and all(s.ok for s in got) and strict < 2 else set()
+        return (never, surely, one_of) if all(one_of) else None
+
+    wanted_: dict[tuple, tuple[set, set, list[set]] | None] = {}  # thousands of ways reach the same commands
+
+    def fits(way: Course, strict: float) -> bool:
+        if strict < 3 and any((i[0] if isinstance(i, tuple) else i) in way.there and not agrees(way.told.get(i), printed_) for i, printed_ in exits.items()):
+            return False
+        if failed is not None and way.status is not None and way.status == failed and (strict < 3 or strange):
+            return False
+        settled = said_in.get(id(way), nothing_said)
+        if (key := (id(way.ran), id(settled), strict, len(deals))) not in wanted_:
+            wanted_[key] = asked_of(way.ran, way.there, settled, strict)
+        if wanted_[key] is None:
+            return False
+        never, surely, one_of = wanted_[key]
+        return not never & way.bad and surely <= way.bad and all(g & way.bad for g in one_of)
 
     git_error = GIT_ERROR.search(text)
     ends_seen = lambda x, lines_=(): x.flow["2"] in "12" and shows(x) and not x.mixed and all(y.argv and (y.argv[0] in ("tail", "cat", "tee") or lines_ and base(y.argv[0]) in SEARCH and all(lets_through(y, z) for z in lines_)) for y in x.readers)  # the last thing it says is in the log
@@ -4804,7 +4855,7 @@ def endings(node: tuple, text: str, failed: bool | None, deal: bool = False, who
         said_ = trimmed(" ".join(x.argv[1:])) if x.argv[:1] == ["echo"] and x.flow["1"] in "12" and not x.readers and not re.search(r"[$`\\*?]", " ".join(x.argv)) else ""
         if len(said_) > 1 and not any(y.strip() == said_ for y in printed) and (k := next((k for k, y in enumerate(printed) if re.search(rf"\S{re.escape(said_)}$", y.rstrip()) and y.strip() not in whole_echoes), -1)) >= 0:
             printed[k: k + 1] = [printed[k].rstrip()[: -len(said_)], said_]
-    deals = dealt([w for w in played if failed is None or w[2] is None or w[2] != failed], [x.strip() for x in printed], about=about) if played and (voices or looks_ or deal or any(kinds(x) for x in found)) and whole and (failed is not None or whole_) and not away and not beside and len(printed) <= 1500 else []
+    deals = dealt([w for w in played if failed is None or w.status is None or w.status != failed], [x.strip() for x in printed], about=about) if played and (voices or looks_ or deal or any(kinds(x) for x in found)) and whole and (failed is not None or whole_) and not away and not beside and len(printed) <= 1500 else []
     once: dict = {}
 
     def sign_at(v: tuple[str, str], x: Leaf, a: int, b: int) -> Sign | None:
@@ -4817,9 +4868,9 @@ def endings(node: tuple, text: str, failed: bool | None, deal: bool = False, who
             once[key] = telling(got[v])
         return once[key]
 
-    def own_signs(way: tuple, parts: list) -> dict[tuple[str, int], Sign | None]:
+    def own_signs(there: frozenset, parts: list) -> dict[tuple[str, int], Sign | None]:
         """What the runs of one way say in the lines that can only be theirs. None: no line of the output can be theirs, or none that tells anything."""
-        out, there = {}, {id(x) for x in way[1]}
+        out = {}
         where = {id(x): (p, at) for p, at in parts for x in p.leaves}
         for v, mine in voices.items():
             for x in mine if v[0] != "ci" and not (len(mine) == 1 and id(mine[0]) in afterwards) else ():
@@ -4840,36 +4891,49 @@ def endings(node: tuple, text: str, failed: bool | None, deal: bool = False, who
                     out[(v[0], id(x))] = None
         return out
 
-    said_in = {id(way[0]): own_signs(way, parts) for way, parts in deals}
-    clash = lambda way: any(s and (s.ok is False and way[0].get(i, True) or s.ok and not s.loose and not way[0].get(i, True) and i in single and i in loud) for (_, i), s in said_in[id(way[0])].items())
+    nothing_said: dict = {}
+    said_by: dict[tuple[int, int], dict] = {}  # what reaches the same and prints the same says the same
+    for way, parts in deals:
+        if (id(way.ran), id(parts)) not in said_by:
+            said_by[id(way.ran), id(parts)] = own_signs(way.there, parts)
+    said_in = {id(way): said_by[id(way.ran), id(parts)] for way, parts in deals}
+    clash = lambda way: any(s and (s.ok is False and i not in way.bad or s.ok and not s.loose and i in way.bad and i in single and i in loud) for (_, i), s in said_in[id(way)].items())
+    of_two = len(voices.get(("test", ""), ())) == 2 and [s.ok for s in signs.get(("test", ""), ())] == [True]
 
-    def wordless(way: tuple, parts: list) -> bool:
+    def wordless(way: Course, parts: list) -> bool:
         """Does a test runner fail in this way, all of whose words are in the log, without one about an error?"""
-        for p, at in parts:
+        for p, at in parts if of_two else ():
             for x in p.leaves if not p.shared else ():
-                if not x.struck and not way[0].get(id(x), True) and len(voices.get(("test", ""), ())) == 2 and [s.ok for s in signs.get(("test", ""), ())] == [True] and any(k == "test" and t.split()[0] in ALONE for k, t, *_ in kinds(x)) and x.flow["1"] in "12" and x.flow["2"] in "12" and not any(y.argv and (y.argv[0] not in ("tail", "cat", "tee") or y.argv[0] == "tail" and last_lines(y.argv) <= at[3] - at[0]) for y in x.readers):
+                if not x.struck and id(x) in way.bad and any(k == "test" and t.split()[0] in ALONE for k, t, *_ in kinds(x)) and x.flow["1"] in "12" and x.flow["2"] in "12" and not any(y.argv and (y.argv[0] not in ("tail", "cat", "tee") or y.argv[0] == "tail" and last_lines(y.argv) <= at[3] - at[0]) for y in x.readers):
                     return not re.search(r"error|fail|not found|No module|cannot|unknown|usage|Traceback|denied|fatal|missing|panic|abort|no tests|assert|FAILURES", "\n".join(printed[at[0]: at[3]]), re.I)
         return False
 
     every_way, level = played, 3
     if deals:
-        if against := [d[0] for d in deals if clash(d[0])]:
-            if len(against) < len(deals):
-                deals, every_way = [d for d in deals if not any(d[0] is w for w in against)], [w for w in every_way if not any(w is x for x in against)]
+        against = {id(way) for way, _ in deals if clash(way)}
+        if 0 < len(against) < len(deals):
+            deals, every_way = [d for d in deals if id(d[0]) not in against], [w for w in every_way if id(w) not in against]
         deals = [d for d in deals if not wordless(*d)] or deals
-        played = [w for w in played if any(w is d[0] for d in deals)]
+        fit = {id(way) for way, _ in deals}
+        played = [w for w in played if id(w) in fit]
     for strict in (0, 0.5, 1, 2, 3) if played else ():  # let go of the weaker evidence when nothing fits all of it, first of lines that any tool may print
-        kept = [(well, {id(x) for x in ran}, told) for well, ran, status, told in played if fits(well, ran, status, told, strict)]
-        if not kept and not strict and deals and (kept := [(well, {id(x) for x in ran}, told) for well, ran, status, told in every_way if fits(well, ran, status, told, 0)]):
+        kept = [w for w in played if fits(w, strict)]
+        if not kept and not strict and deals and (kept := [w for w in every_way if fits(w, 0)]):
             deals = []  # what tools usually print drops no way that their own words ask for
         if not kept and strict == 3 and deals:  # the lines fit, and nothing else does
-            kept = [(well, {id(x) for x in ran}, told) for (well, ran, _, told), _ in deals]
+            kept = [way for way, _ in deals]
         if kept:
-            deals, level = [d for d in deals if any(d[0][0] is well for well, *_ in kept)], strict
+            fit, level = {id(w) for w in kept}, strict
+            deals = [d for d in deals if id(d[0]) in fit]
+            bad_of: dict[frozenset, list[frozenset]] = defaultdict(list)
+            for w in kept:
+                bad_of[w.there].append(w.bad)
+            always, bad = frozenset.intersection(*bad_of), frozenset().union(*(b for some in bad_of.values() for b in some))
+            well = frozenset().union(*(there - frozenset.intersection(*some) for there, some in bad_of.items()))
             for x in found:
-                ends[id(x)].could = {"not started" if id(x) not in there else "ran well" if well.get(id(x), True) else "failed" for well, there, _ in kept}
+                ends[id(x)].could = {how for how, ids in (("ran well", well), ("failed", bad)) if id(x) in ids} | ({"not started"} if id(x) not in always else set())
             for x, _ in frames(node):
-                ends[id(x)].could = {y for *_, told in kept for y in ({"not started"} if id(x) not in told else {"failed"} if told[id(x)] is False else {"ran well"} if told[id(x)] and not x.repeated else {"ran well", "failed"})}
+                ends[id(x)].could = {y for w in kept for y in ({"not started"} if id(x) not in w.told else {"failed"} if w.told[id(x)] is False else {"ran well"} if w.told[id(x)] and not x.repeated else {"ran well", "failed"})}
             break
     surely = [x for x in found if "not started" not in ends[id(x)].could or id(x) in shows_stored]
     for v, mine in voices.items():
@@ -4893,15 +4957,24 @@ def endings(node: tuple, text: str, failed: bool | None, deal: bool = False, who
             after = any(id(y) in shows_stored for y in itertools.dropwhile(lambda y: y is not x, found))
             if same and id(x) in loud and not x.repeated and not (before and after):
                 ends[id(x)].signs.setdefault(v[0], same[-1 if before else 0])
+    groups_: dict[tuple[int, int], list] = {}  # [a way, what it prints, how many ways reach and print the same]
+    for way, parts in deals:
+        groups_.setdefault((id(way.ran), id(parts)), [way, parts, 0])[2] += 1
+    parts_of, ran_in = defaultdict(list), Counter()  # by command
+    for way, parts, n in groups_.values():
+        ran_in.update(dict.fromkeys(way.there, n))
+        for p, at in parts:
+            for i in {id(y) for y in p.leaves}:
+                parts_of[i].append((p, at, n))
     for x in found if deals else ():
-        parts = [(p, at) for _, parts in deals for p, at in parts if any(x is y for y in p.leaves)]
-        if not parts or len(parts) != sum(any(x is y for y in way[1]) for way, _ in deals) or x.fed and not kinds(x):
+        parts = [(p, at) for p, at, _ in parts_of[id(x)]]
+        if not parts or sum(n for *_, n in parts_of[id(x)]) != ran_in[id(x)] or x.fed and not kinds(x):
             continue
         sure = (max(at[1] for _, at in parts), min(at[2] for _, at in parts)) if not any(p.shared for p, _ in parts) else (0, 0)
         own_, maybe = (bare("\n".join(printed[a: b]), [x, *x.readers]) for a, b in (sure, (min(at[0] for _, at in parts), max(at[3] for _, at in parts))))
         ends[id(x)].part = own_, maybe
         for v in [v for v, mine in voices.items() if v[0] != "ci" and id(x) not in afterwards and any(x is y for y in mine)]:
-            said = [said_in[id(way[0])].get((v[0], id(x))) for way, _ in deals if any(x is y for y in way[1])]
+            said = [said_in[id(way)].get((v[0], id(x))) for way, *_ in groups_.values() if id(x) in way.there]
             if "not started" in ends[id(x)].could:  # the output is all there without it, too
                 ends[id(x)].signs.pop(v[0], None)
             elif said and all(said) and len({s.ok for s in said}) == 1:
@@ -4925,29 +4998,29 @@ def endings(node: tuple, text: str, failed: bool | None, deal: bool = False, who
                     ends[id(x)].signs[v[0]], ends[id(x)].among = s, ""
     for x, sub in frames(node) if deals else ():
         its_ = {id(y) for y in leaves_of(sub)}
-        spans = [[at for p, at in parts if all(id(y) in its_ for y in p.leaves)] for _, parts in deals]
+        spans = [[at for p, at in parts if all(id(y) in its_ for y in p.leaves)] for _, parts, _ in groups_.values()]
         if all(spans):
             sure = max(at[0][1] for at in spans), min(at[-1][2] for at in spans)
             ends[id(x)].part = tuple("\n".join(printed[a: b]) for a, b in (sure, (min(at[0][0] for at in spans), max(at[-1][3] for at in spans))))
     as_told = lambda there: all(len(ids & there) == seen for ids, seen in echoed) and all(ids & there for ids in heard_.values())  # what the line says itself is no habit
-    facts_: list[tuple[dict, set[int]]] = []  # the ways that fit what the line itself says, whatever its commands usually print
+    facts_: list[Course] = []  # the ways that fit what the line itself says, whatever its commands usually print
     if played and len(every_way) <= 500 and any(x.argv and kinds(x) and len(ends[id(x)].could) == 1 for x in found):
-        facts_ = [(well, there) for well, ran, status, told in every_way if (failed is None or status is None or status != failed) and as_told(there := {id(y) for y in ran}) and fits(well, ran, status, told, 2)]
+        facts_ = [w for w in every_way if (failed is None or w.status is None or w.status != failed) and as_told(w.there) and fits(w, 2)]
     ran_ = {id(y) for y in found if ends[id(y)].could and "not started" not in ends[id(y)].could}
     for x in found if played else ():
         if x.argv and kinds(x) and ends[id(x)].could == {"ran well"}:  # nothing behind it shows that it went well: what ran would have run anyway
-            ends[id(x)].quiet = x.flow["2"] in "12" and (len(every_way) > 500 or any(not well.get(id(x), True) and id(x) in there and ran_ <= there for well, there in facts_))
-    doubtful = [x for x in found if played and ends[id(x)].could == {"failed"} and kinds(x) and id(x) not in complained | afterwards and not any(s.ok is False for s in ends[id(x)].signs.values()) and not (failed and len(deals) == 1 and len(deals[0][0][1]) == 1) and
+            ends[id(x)].quiet = x.flow["2"] in "12" and (len(every_way) > 500 or any(id(x) in w.bad and ran_ <= w.there for w in facts_))
+    doubtful = [x for x in found if played and ends[id(x)].could == {"failed"} and kinds(x) and id(x) not in complained | afterwards and not any(s.ok is False for s in ends[id(x)].signs.values()) and not (failed and len(deals) == 1 and len(deals[0][0].ran) == 1) and
                 not (any(has_to_say(k, x) for k, *_ in kinds(x)) and not re.search(r"^\W*(?:(?:ok|done|success\w*|committed|pushed)\b|[^!\n]*\S -> \S)", ends[id(x)].part[1] if ends[id(x)].part else text, re.M | re.I))]  # a commit without git's line about it was none, unless something in between shortens what git says
     for x in found if played else ():
         if ends[id(x)].could == {"failed"} and any(has_to_say(k, x) for k, *_ in kinds(x)) and not any(x is y for y in doubtful):
-            ends[id(x)].unsaid = len(every_way) > 500 or any(well.get(id(x), True) and id(x) in there for well, there in facts_)
+            ends[id(x)].unsaid = len(every_way) > 500 or any(id(x) in w.there - w.bad for w in facts_)
     if doubtful:  # only that a run which goes well usually prints something else speaks against it
         if deals:
-            loose_ = dealt([w for w in every_way if failed is None or w[2] is None or w[2] != failed], [x.strip() for x in printed], True)
-            facts_ = [(way[0], there) for way, _ in loose_ if as_told(there := {id(y) for y in way[1]}) and fits(*way, max(level, 2))]
+            loose_ = dealt([w for w in every_way if failed is None or w.status is None or w.status != failed], [x.strip() for x in printed], True)
+            facts_ = [way for way, _ in loose_ if as_told(way.there) and fits(way, max(level, 2))]
         for x in doubtful:
-            if any(well.get(id(x), True) and id(x) in there for well, there in facts_):
+            if any(id(x) in w.there - w.bad for w in facts_):
                 ends[id(x)].could |= {"ran well"}
     for x in voices.get(("test", ""), ()):  # a summary as only this one of the runners writes it
         form = WRITTEN_BY.get(test_tool(x).split(" ")[0])

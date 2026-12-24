@@ -742,6 +742,51 @@ class Review(unittest.TestCase):
         self.assertIn("is no JSON", str(e.exception))
 
 
+def steps(what) -> int:
+    """How many functions run for it. On a busy machine these are as many as on an idle one, which can't be said of the time."""
+    n = [0]
+
+    def count(_: object, event: str, __: object) -> None:
+        n[0] += event == "call"
+    sys.setprofile(count)
+    try:
+        what()
+    finally:
+        sys.setprofile(None)
+    return n[0]
+
+
+class Speed(unittest.TestCase):
+    """What took so long that nobody waits for it. Each limit is a multiple of what it takes now and a fraction of what it took before."""
+
+    @staticmethod
+    def checks(n: int) -> tuple[str, str]:
+        """A line with n checks that print nothing, each beside commands that do. The `exit` in front forbids to cut it into pieces, so there are 2 ** n ways."""
+        parts = [(f"echo '== part {k}'\nnode --check web/p{k}.js\nwc -l web/p{k}.js\ngit log --oneline -1 -- web/p{k}.js", f"== part {k}\n     {40 + k} web/p{k}.js\n1a2b3c{k:x} Change part {k}") for k in range(n)]
+        return "cd /w || exit 1\n" + "\n".join(c for c, _ in parts), "\n".join(o for _, o in parts)
+
+    def test_a_line_is_not_played_again_for_each_of_its_ways(self):
+        command, output = self.checks(12)
+        runs = []
+        self.assertLess(steps(lambda: runs.extend(runs_of(one_call(command, output)))), 1_200_000)  # 4,300,000 before
+        self.assertEqual([("lint", "the exit status is that of another command")] * 12, [(r.kind, r.tell) for r in runs])
+        gate = "ok=1\n" + "\n".join(f"if ! ruff check p{k}; then echo 'p{k} has findings'; ok=0; fi" for k in range(16)) + "\n[ $ok -eq 1 ] && echo OK || exit 1"
+        runs = []
+        self.assertLess(steps(lambda: runs.extend(runs_of(one_call(gate, "All checks passed!\n" * 16 + "OK")))), 400_000)  # 2,200,000 before
+        self.assertEqual([("passed", "All checks passed!")] * 16, [(r.state, r.tell) for r in runs])
+
+    def test_every_way_that_a_line_can_go(self):
+        """The commands that are reached, with a - when they fail and a ! when the line ends so; the ways first in which more goes well."""
+        for line, want in (("a && b || c", "a b, a -b c, a -b -c!, -a c, -a -c!"), ("set -e; a; b && c; d", "set a b c d, set a b c -d!, set a b -c!, set a -b d, set a -b -d!, set -a!"),
+                           ("a; [ $? -eq 0 ] && b; c", "a [ b c, a [ b -c!, a [ -b c, a [ -b -c!, -a [ c, -a [ -c!"), ("n=0; a || n=2; [ $n -lt 2 ] && b", "n=0 a [ b, n=0 a [ -b!, n=0 -a n=2 [!"),
+                           ("(a; exit 1); b", "a exit b, a exit -b!, -a exit b, -a exit -b!"), ("set -o pipefail; a | b && c", "set a b c, set a b -c!, set a -b!, set -a b!, set -a -b!"), ("a | b && c", "a b c, a b -c!, a -b!, -a b c, -a b -c!, -a -b!"),
+                           ("if a; then b; elif c; then d; else e; fi", "a b, a -b!, -a c d, -a c -d!, -a -c e, -a -c -e!"), ("case $1 in x) a;; y) b;; esac; c", "a c, a -c!, -a c, -a -c!, b c, b -c!, -b c, -b -c!, c, -c!"),
+                           ("set -e; ! a; if b; then c; fi", "set a b c, set a b -c!, set a -b, set -a b c, set -a b -c!, set -a -b"), ("f() { a; return $?; }; f && b", "a return b, a return -b!, -a return!")):
+            with self.subTest(line):
+                node = px.grown(line, "/w", "Bash")
+                self.assertEqual(want.split(", "), [" ".join("-" * (id(x) in w.bad) + (x.argv[0] if x.argv else x.text) for x in w.ran) + "!" * (not w.status) for w in px.ways(node, frozenset())])
+
+
 if __name__ == "__main__":
     if "--accept" in sys.argv:
         for c in CASES:
