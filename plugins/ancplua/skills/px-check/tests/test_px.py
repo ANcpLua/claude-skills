@@ -896,7 +896,10 @@ class Memory(unittest.TestCase):
     def test_looked_at_a_step_that_may_have_been_passed_over_says_so(self):
         red = "1 failed, 4 passed in 0.12s"
         for command, output, line in (("pytest -q && git commit -qam x; git status -s", red, "commit: L2 git commit -qam x → whether it ran is not worked out (--runs)"), ("make test && git commit -qam x", "ok", "commit: L2 git commit -qam x → not worked out (--runs)"),
-                                      ("if pytest -q; then git push -q; fi", red, "push: L2 git push -q → whether it ran is not worked out (--runs)"), ("git push -q; git -C ../lib push -q", "error: failed to push some refs to 'https://x/lib.git'", "push: L2 git push -q; git -C ../lib push -q → 1 of the 2 in this line not worked out (--runs)")):
+                                      ("if pytest -q; then git push -q; fi", red, "push: L2 git push -q → whether it ran is not worked out (--runs)"), ("ruff check . && git commit -qam x && git push; gh pr checks 3", self.PUSHED, "commit: L2 git commit -qam x → not worked out (--runs)"),
+                                      ("make || git commit -qam x; git push", self.PUSHED, "commit: L2 git commit -qam x → whether it ran is not worked out (--runs)"),
+                                      ("make && git commit -m x > c.log; tail -1 c.log", "make: *** [all] Error 1\n[main 0001111] The one before", "commit: L2 git commit -m x > c.log → whether it ran is not worked out (--runs)"), ("git commit -m x > c.log; tail -1 c.log", "[main 1a2b3c4] x", "commit: L2 [main 1a2b3c4] x"),
+                                      ("git push -q; git -C ../lib push -q", "error: failed to push some refs to 'https://x/lib.git'", "push: L2 git push -q; git -C ../lib push -q → 1 of the 2 in this line not worked out (--runs)")):
             with self.subTest(command):
                 self.assertIn(line + "\n", self.recall(U, ("$", command, output), *self.NEWEST, DONE, worked_out=1).replace("; L2", "\n   push: L2"))
 

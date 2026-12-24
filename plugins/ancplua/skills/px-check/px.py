@@ -4403,22 +4403,23 @@ def all_good(node: tuple) -> set[int]:
     return {id(node[1])} if kind == "cmd" and node[1].argv and node[1].argv[0] not in ("exit", "return", "false") else set()
 
 
-def ran_anyway(node: tuple, well: bool, hangs) -> set[int]:
+def ran_anyway(node: tuple, well: bool, hangs, shown: set[int] | frozenset = frozenset()) -> set[int]:
     """The commands that ran whatever became of the others, told without playing the line. well: this part of it ended well, so each of `a && b && c` had its turn.
-    hangs(command): can it have failed without a word?"""
+    hangs(command): can it have failed without a word? shown: the commands of which the output shows that they went well; so did what stands before them."""
     kind, parts, out = node[0], inside(node), set()
     if kind == "cmd":
         return {id(node[1])}
     if kind == "chain":
         well = well and all(op == "&&" for op, _ in node[2])
+        far = max((n for n, x in enumerate(parts) if any(id(y) in shown for y in leaves_of(x))), default=0) if shown else 0
         for n, x in enumerate(parts):
-            if n and (node[2][n - 1][0] == "||" or not well and any(hangs(y) for y in leaves_of(parts[n - 1]) if id(y) in deciders(parts[n - 1], True, False))):
+            if n and (node[2][n - 1][0] == "||" or not well and n > far and any(hangs(y) for y in leaves_of(parts[n - 1]) if id(y) in deciders(parts[n - 1], True, False))):
                 break
-            out |= ran_anyway(x, well, hangs)
+            out |= ran_anyway(x, well or n < far, hangs, shown)
         return out
     for n, x in enumerate(parts[:1] if kind == "if" else () if kind == "either" or kind == "loop" and not node[3] else parts):
         last = n == len(parts) - 1 and not (kind == "list" and node[1][n][1] or kind in ("aside", "pipe") and node[2] is (kind == "pipe"))
-        out |= ran_anyway(x, well and last, hangs)
+        out |= ran_anyway(x, well and last, hangs, shown)
         if kind == "list" and any(y.argv[:1] in (["exit"], ["return"]) and (not well or y.argv[1:] in ([], ["0"])) or not well and y.argv[:1] == ["set"] and re.search(r" -\w*e", " ".join(y.argv)) for y in leaves_of(x)):
             break
     return out
@@ -7653,19 +7654,22 @@ def by_looks(log: Log, j: int, call: Ev) -> list[Run | Change]:
     parts = [x for x in leaves_of(node) if x.argv or x.writes]
     groups, dead, _ = blamed(parts, text)
     failed, doubted = {i for g in groups if len(g) == 1 for i in g} | {id(x) for x in parts if error and len(parts) < 2}, {i for g in groups for i in g}
-    ran = ran_anyway(node, bool(r) and not error and not BACKGROUND.match(text) and not MOVED.search(text), lambda x: x.argv and (x.argv[0] not in SURE | NOISY or id(x) in doubted)) if r else set()
+    mine = [(n, kind, tool, folder) for n, x in enumerate(parts) for kind, tool, _, folder in kinds(x)]
+    single = {kind for kind, many in Counter(kind for _, kind, *_ in mine).items() if many == 1 and kind != "test"}  # of two pushes in a line nobody knows here which one printed what
+    reached = lambda shown=frozenset(): ran_anyway(node, bool(r) and not error and not BACKGROUND.match(text) and not MOVED.search(text), lambda x: x.argv and (x.argv[0] not in SURE | NOISY or id(x) in doubted), shown) if r else set()
+    ran = reached()
+    good = {kind: [m.group().strip() for m in re.finditer(line, OF_OTHERS.sub("", text), re.M)] for kind, line in MADE.items() if any(x[1] == kind and (shows(parts[x[0]]) or id(parts[x[0]]) in ran) for x in mine)}  # not out of a file that an earlier commit may have filled
+    ran |= reached({id(parts[n]) for n, kind, *_ in mine if kind in single and good.get(kind)}) if any(good.values()) else set()
     for n, x in enumerate(parts):
         speaks_up = not x.argv or x.argv[0] in SURE | NOISY | {"sed"}  # when it fails; of the others nobody knows whether the error of the line is theirs
         sure, script = id(x) in ran - doubted and (speaks_up or not error) and (bool(x.writes) or not broke_off(x, text)), log.script(x, (j, n)) or "" if x.argv else ""
         out += [Change((j, n), call, tuple(g for f in files if f for g in named_files(x.cwd, f)), "output" if logs_a_run(parts, n) else how, x.text, folder=x.cwd, home=log.home, sure=sure, by=by) for files, how in (changes_of(x, text, id(x) in failed, False, script) if id(x) not in dead else ())]
-    mine = [(n, kind, tool, folder) for n, x in enumerate(parts) for kind, tool, _, folder in kinds(x)]
-    single = {kind for kind, many in Counter(kind for _, kind, *_ in mine).items() if many == 1 and kind != "test"}  # of two pushes in a line nobody knows here which one printed what
     run = lambda n, kind, tool, folder, tell, state=SEEN: Run(kind, (j, n), call, parts[n].text if kind in single else call.command, tool, folder, (), state, tell, by=by)
     stuck = min((x.strip() for x in text.splitlines() if CONFLICT.search(x)), key=lambda x: not x.startswith("CONFLICT"), default="")
     out += [run(n, "merge" if sub == "pull" else "conflict", f"git {sub}", resolve(x.cwd, at), stuck, "failed") for n, x in enumerate(parts) if stuck and x.argv[:1] == ["git"] for sub, _, at in [git_args(x.argv[1:])] if sub in ("pull", "rebase")]
     for step in dict.fromkeys(kind for _, kind, *_ in mine if kind in MADE):
         its = [x for x in mine if x[1] == step]
-        told = [run(*its[0], m.group().strip(), "passed") for m in re.finditer(MADE[step], OF_OTHERS.sub("", text), re.M)] + [run(*its[0], s.line, "failed") for s in signs_of(step, its[0][2], text) if s.ok is False and not s.loose]
+        told = [run(*its[0], line, "passed") for line in good.get(step, ())] + [run(*its[0], s.line, "failed") for s in signs_of(step, its[0][2], text) if s.ok is False and not s.loose]
         out += told or [run(*x, f"the line ended with an error, {LATER}" if error else LATER if id(parts[x[0]]) in ran else PERHAPS) for x in its]
         out += [run(*its[0], f"{len(its) - len(told)} of the {len(its)} in this line {LATER}")] if 0 < len(told) < len(its) else []
     tests, beside = [x for x in mine if x[1] == "test"], [x for x in parts if x.argv and not x.fed and x.argv[0] not in NO_WORDS | {"cd"} and shows(x) and not any(k == "test" for k, *_ in kinds(x))]
