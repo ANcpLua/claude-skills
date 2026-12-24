@@ -33,6 +33,9 @@ trained the matrix W that would give them.
 - `(in passing)`: an answer, words typed while the agent worked, or the reason for a no. `(the coordinator)`: another
   agent's words, not Alexander's. `(to agent-ID, L2 of its log)`: Alexander typed it to that subagent.
 - `test by agent-ID: L2`: line 2 of that subagent's own log, so open it with `show agent-ID 2`.
+- `recall` uses the same marks; what came after a run it looks for in the same chapter. Three marks are its own.
+  `FAILED and repeated since`: a later run there looked at everything that this one had looked at. `not worked out (--runs)`:
+  it has only looked at that command and doesn't know how it ended. `shown, not run here`: somebody opened a log of tests.
 - `ci` stands as the checks looked at that moment: `not finished`, a tally when they didn't all end alike, and `it only
   asks for what succeeded` when the query couldn't have shown a failure.
 

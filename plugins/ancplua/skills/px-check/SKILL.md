@@ -20,13 +20,17 @@ A compaction leaves a summary, and what the summary leaves out feels as if it ha
 it. Read `recall` once after a compaction or a resume, before going on with the work: it costs a few thousand tokens.
 
 ```sh
-python3 -B ${CLAUDE_SKILL_DIR}/px.py recall                   # this session in chapters: each message of Alexander's, files edited and commits until the next one, what Claude decided or left open on the way, and its last words
+python3 -B ${CLAUDE_SKILL_DIR}/px.py recall                   # this session in chapters: each message of Alexander's, what ran and how it ended, files changed and commits until the next one, what Claude decided or left open on the way, and its last words
 python3 -B ${CLAUDE_SKILL_DIR}/px.py recall --to 900          # the older part in more detail; also --from, and --size 28000, which is about what one call can show
-python3 -B ${CLAUDE_SKILL_DIR}/px.py recall --from 900 --runs # also how every test, build and push ended; slow in a big log
+python3 -B ${CLAUDE_SKILL_DIR}/px.py recall --from 900 --runs # also how the older commands ended; slow in a big log
 python3 -B ${CLAUDE_SKILL_DIR}/px.py find NU1605 restore      # the places where these texts stand together: first in Alexander's words, then in Claude's, then in commands and output
 python3 -B ${CLAUDE_SKILL_DIR}/px.py show LOG 812 845         # these lines of the log, whole
 ```
 
+- How a command ended is worked out for the newest 40, as `facts` does it, and a line on top says from which line on; one
+  that only shows a file doesn't count. Of those before them `recall` counts the test runs, names the ones that look red,
+  and gives what git or gh printed about a commit, a push or a pull request. `not worked out` doesn't mean that it went
+  well. `--to 900` works out the newest 40 up to that line, `--runs` all of them.
 - Old chapters are short. For a list of what still holds, go through `recall` once from the start (`--to`, then `--from`)
   and open with `show` what is cut off, above all orders with several steps.
 - Before a sentence such as "you said", "we decided" or "we already tried", look the words up with `find` and quote them.
