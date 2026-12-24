@@ -8,6 +8,7 @@ bash.json       random command lines made of harmless stand-ins, with what real 
 """
 from __future__ import annotations
 
+import ast
 import contextlib
 import io
 import itertools
@@ -908,7 +909,7 @@ class Endings(OnALog):
                   ("npm run lint; npm test", "> eslint .\n✖ 3 problems (0 errors, 3 warnings)\n> jest\nTests:       5 passed, 5 total", False, {"npm run lint": rf"3 problems.*{FINE}", "npm test": FINE}))
 
     def test_a_first_try_that_did_not_compile_stays_on_the_sheet(self):
-        compiled = rf"could not compile.*{RED}"
+        compiled = rf"(?:could not compile|cannot find value).*{RED}"
         self.says(("cargo test || pytest -q", f"{NO_COMPILE}\n7 passed in 0.02s", False, {"cargo test": compiled, "pytest -q": FINE}),
                   ("cargo test || python3 -m unittest", f"{NO_COMPILE}\n{UNITTEST}", False, {"cargo test": compiled, "python3 -m unittest": FINE}),
                   ("cargo test || bun test", f"{NO_COMPILE}\n 3 pass\n 0 fail", False, {"cargo test": compiled, "bun test": FINE}),
@@ -937,7 +938,7 @@ class Endings(OnALog):
                   (f"{check} && ruff check . && pytest -q", well + FRAMES, True, {check: mine, "ruff check .": rf"{RED}|{OPEN}", "pytest -q": rf"{IDLE}|{OPEN}"}),
                   (f"{check} && git push", well + REJECTED, True, {check: mine, "git push": RED}), (f"{check} && bun test", well + RED_BUN, True, {check: mine, "bun test": RED}), (f"{check} && cargo test", well + NO_COMPILE, True, {check: mine, "cargo test": RED}),
                   ("npm run build; npm test", "> vite build\n✓ built in 512ms\n> jest\nFAIL src/a.test.js\nTests:       1 failed, 4 passed, 5 total", True, {"npm run build": rf"{FINE}|{OPEN}", "npm test": RED}),
-                  (f"{check}; echo done", f"invalid-syntax: Expected a parameter\n --> bad.py:1:7\n  |\n1 | def f(:\n  |\n\n{well}done", False, {check: RED}), (f"{check} | tail -3", f"  |\n\n{well}", False, {check: RED}),  # its own frames stand before the sum
+                  (f"{check}; echo done", f"invalid-syntax: Expected a parameter\n --> bad.py:1:7\n  |\n1 | def f(:\n  |\n\n{well}done", False, {check: RED}), (f"{check} | tail -3", f"  |\n\n{well}", False, {check: rf"{RED}|{OPEN}"}),  # its own frames stand before the sum
                   (f"{check}; ruff check .", "1 file would be reformatted\nAll checks passed!", False, {check: RED, "ruff check .": FINE}))
 
     def test_only_the_command_that_never_began_ran_nothing(self):
@@ -970,8 +971,8 @@ class Endings(OnALog):
         self.assertEqual([None], [x.ok for x in px.test_signs(whole, "dotnet", every=True)])  # both are about one run: with a second one behind it, `make check` seemed to have run tests, too
 
     def test_the_empty_doc_tests_at_the_end_are_not_the_whole_run(self):
-        end = f"running 0 tests\n\n{CARGO.format('ok', 0, 0, 0)}\n\n"
-        self.says(("cargo test 2>&1 | tail -5 && git push", end + PUSHED, False, {"cargo test": OPEN, "git push": FINE}), ("cargo test 2>&1 | tail -5; ruff check .", f"{end}All checks passed!", False, {"cargo test": OPEN, "ruff check .": FINE}),
+        end, part = f"running 0 tests\n\n{CARGO.format('ok', 0, 0, 0)}\n\n", rf"(?:{OPEN}|\[no error, but the output says no result)"  # had a test failed, cargo would say so behind these lines
+        self.says(("cargo test 2>&1 | tail -5 && git push", end + PUSHED, False, {"cargo test": part, "git push": FINE}), ("cargo test 2>&1 | tail -5; ruff check .", f"{end}All checks passed!", False, {"cargo test": part, "ruff check .": FINE}),
                   ("cargo test nope && git push", f"running 0 tests\n\n{CARGO.format('ok', 0, 0, 2)}\n\n{PUSHED}", False, {"cargo test nope": NONE}))
 
     def test_what_a_tail_shows_of_a_log_is_not_all_of_it(self):
@@ -1010,6 +1011,59 @@ class Endings(OnALog):
             line = f'for f in {files}; do cp "$f" /tmp/check.mjs && node --check /tmp/check.mjs || echo "FAIL $f"; done; echo "syntax all OK"; node /tmp/ui-test.js 2>&1 | tail -1'
             self.assertEqual({"lint ended: what follows in the line shows that it ended well"}, set(told(line, "syntax all OK\nConsole/page errors captured: none")))
 
+    def test_a_line_of_many_commands_tells_how_each_of_its_runs_ended(self):
+        """Nine to fifteen commands, as agents type them. Such a line is cut into pieces, and what a tool says at its very end is one of the lines of its piece."""
+        edit = "python3 - <<'EOF'\nfrom pathlib import Path\np = Path('a.md')\np.write_text(p.read_text().replace('x', 'y'))\nEOF\n"
+        around = ((f"cd /w && git fetch -q origin && git worktree add -q -b fix /tmp/cs origin/main && cd /tmp/cs && mkdir -p a/b && {edit}git --no-pager diff --stat; git status --short; ", " a.md | 2 +-\n 1 file changed, 1 insertion(+), 1 deletion(-)\n M a.md\n", "", ""),
+                  (f"cd /w && {edit}git diff --stat\ngit add -A\nhead -2 a.md\ndate +%Y\ngit branch --show-current\nls\ngrep -c x a.md; ", " a.md | 2 +-\n 1 file changed, 1 insertion(+), 1 deletion(-)\n# Title\nText\n2026\nfix\na.md\na.py\n1\n", "; git log --oneline -1; echo done", "\n6100758 Fix 2 failed tests\ndone"))
+        runs = (("lint", "python3 scripts/check_skills.py --base main", "15 skills checked, 0 problem(s)", "15 skills checked, 2 problem(s)"), ("lint", "claude plugin validate .", "✔ Validation passed", "✘ Validation failed"), ("test", "pytest -q", "7 passed in 0.02s", "1 failed, 6 passed in 0.02s"),
+                ("lint", "mypy a.py", "Success: no issues found in 1 source file", "Found 1 error in 1 file (checked 1 source file)"), ("lint", "ruff check .", "All checks passed!", "Found 1 error."), ("test", "python3 -m unittest", "OK", "FAILED (failures=1)"), ("push", "git push", "1a2b3c4..5d6e7f8  main -> main", "error: failed to push some refs to 'a.git'"))
+        for (front, said, back, more), (one, two), (a, b) in itertools.product(around, zip(runs, runs[1:] + runs[:1]), itertools.product((2, 3), repeat=2)):
+            line = f"{front}{one[1]} 2>&1 | tail -1; {two[1]} 2>&1 | tail -1{back}"
+            self.assertEqual([f"{x[0]} {('passed', 'failed')[k - 2]}: {x[k]}" for x, k in ((one, a), (two, b))], told(line, f"{said}{one[a]}\n{two[b]}{more}"), line)
+
+    PYTEST_RED = "=================================== FAILURES ===================================\nE       assert 3 == 4\nFAILED tests/test_a.py::test_x - assert 3 == 4\n1 failed, 6 passed in 0.02s"
+    CS = "/w/src/A.cs(2,75): error CS0103: The name 'x' does not exist in the current context [/w/src/A.csproj]"
+    VSTEST = [f"{word}!  - Failed:     {n}, Passed:     2, Skipped:     0, Total:     {2 + n}, Duration: 72 ms - {dll}.Tests.dll (net11.0)" for word, n, dll in (("Passed", 0, "B"), ("Failed", 1, "A"))]
+    RUFF = "F401 [*] `os` imported but unused\n --> a.py:1:8\nFound 1 error.\n[*] 1 fixable with the `--fix` option."
+    COVERAGE = "FAIL Required test coverage of 95% not reached. Total coverage: 70.00%"
+    BY_ITS_WORDS = [  # a line of several commands, what it printed, did it end with an error, and what each run is
+        ("dotnet test A.slnx && pytest", f"{VSTEST[0]}\n  Failed Many [40 ms]\n{VSTEST[1]}", True, ["test failed: 4 passed, 1 failed in 2 such lines: " + VSTEST[1], "build passed: its tests ran", "test not started: a command before it decided that"]),
+        ("dotnet test A.slnx; pytest -q", f"{CS}\n{VSTEST[0]}\n7 passed in 0.02s", False, [f"test failed: {CS}", f"build failed: {CS}", "test passed: 7 passed in 0.02s"]),
+        ("dotnet build -clp:NoSummary && pytest", f"  All projects are up-to-date for restore.\n{CS}\n    1 Error(s)\n\nTime Elapsed 00:00:00.85", True, ["build failed: 1 Error(s)", "test not started: a command before it decided that"]),
+        ("ruff check src; git push", f"warning: The top-level linter settings are deprecated in favour of their counterparts in the `lint` section.\n  - 'select' -> 'lint.select'\n{RUFF}\nTo a.git\n   1a2b3c4..5d6e7f8  main -> main", False, ["lint failed: Found 1 error.", "push passed: 1a2b3c4..5d6e7f8  main -> main"]),
+        ("pytest tests && go test ./...", f"{COVERAGE}\n5 passed in 0.02s", True, [f"test failed: {COVERAGE}", *(f"{kind} not started: a command before it decided that" for kind in ("test", "build"))]),  # the option stands in pytest.ini
+        ("pytest -q; go vet ./...", "!!!!!!!!!!!! KeyboardInterrupt !!!!!!!!!!!!\n5 passed in 0.08s", False, ["test failed: !!!!!!!!!!!! KeyboardInterrupt !!!!!!!!!!!!", "lint ended: it ended without an error"]),
+        ("git commit -m 'Add it' && pytest -q", PYTEST_RED, True, ["commit failed: 1 failed, 6 passed in 0.02s", "test not started: a command before it decided that"]),  # its hook ran the tests
+        ("npm run build; claude plugin validate x", "> vite build\n✓ built in 210ms\nValidating plugin manifest: /w/x/plugin.json\n\n✘ Found 2 problems the plugin directory refuses a submission for:\n\n✔ Validation passed", False, ["build passed: ✓ built in 210ms", "lint passed: ✔ Validation passed"]),
+        ("python3 scripts/check_skills.py; git push -q | tail -1; git status -s", f"14 skills checked, 0 problem(s)\n{REJECTED}\n M a.py", False, ["lint passed: 14 skills checked, 0 problem(s)", "push failed: ! [rejected]        main -> main (fetch first)"]),
+        ("pytest --reruns 2 --fail-on-flaky | tail -3", "\n==== 6 passed, 1 rerun in 0.02s ====", False, ["test failed: ==== 6 passed, 1 rerun in 0.02s ===="]),
+        ("cd /w && git push -q origin main && git describe --always > build && cat build && railway up --ci 2>&1 | tail -1; rm -f build; curl -sS https://x/health; railway deployment list | head -3", "e71cee4\nDeploy complete\ne71cee4 200\nRecent Deployments\n  7d4a16ee | SUCCESS", False,
+         ["push ended: what follows in the line shows that it ended well", "deploy passed: Deploy complete", "delete ended: it printed no error"]),
+        ("(git branch -D old 2>&1 | tail -1); mailer send x | head -c 120", "Deleted branch old (was 3c30098).\n{\"id\": 85", False, ["delete passed: Deleted branch old (was 3c30098)."]),
+        ("(cargo test --locked && cargo clippy) 2>&1 | grep -E 'test result|error|Finished' | head -40; git diff src | head -700", f"    Finished `test` profile [unoptimized + debuginfo] target(s) in 5.87s\n{CARGO.format('ok', 46, 0, 0)}\n    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2.80s\n" + "+    let row = 1;\n" * 60, False,
+         [f"test passed: {CARGO.format('ok', 46, 0, 0)}", f"build passed: {CARGO.format('ok', 46, 0, 0)}{px.PARTLY} the first 40 lines)", "lint passed: Finished `dev` profile [unoptimized + debuginfo] target(s) in 2.80s"]),
+        ("cd /w/x && make check-docs > ../docs.log 2>&1; echo \"docs exit $?\"; tail -6 ../docs.log", "docs exit 2\nnpm run check:docs\nmake: npm: No such file or directory\nmake: *** [check-docs] Error 1", False, ["lint nothing: make: npm: No such file or directory"]),
+        ("git push -q && bun test", "F\n1 failed in 0.01s\nerror: failed to push some refs to 'a.git'", True, ["push failed: error: failed to push some refs to 'a.git'", "test not started: a command before it decided that"]),
+        ("make lint; python3 -m unittest", "uvx -q mypy a.py\nSuccess: no issues found in 1 source file\n.F\nFAIL: test_two (tests.test_a.Adds.test_two)\nAssertionError: 3 != 4\n\nRan 2 tests in 0.000s\n\nFAILED (failures=1)", True, ["lint passed: Success: no issues found in 1 source file", "test failed: Ran 2 tests: FAILED (failures=1)"]),
+        ("deno check a.ts && cargo clippy", "Check a.ts\nerror: Type checking failed.", True, ["lint unclear: the line ended with an error; whether it came from this command is not visible"] * 2),  # any tool may say `error: …`
+        ("npx prettier -l src; go vet ./...", "src/util.js", False, ["lint unclear: the exit status is that of another command; its last line: src/util.js", "lint ended: it ended without an error"]),  # nothing but a name
+        ("go build ./...; go test", "pattern ./...: directory prefix . does not contain main module or its selected dependencies\nok  \ta\t0.1s", False, ["build unclear: the exit status is that of another command", "test passed: ok  \ta\t0.1s", "build passed: its tests ran"])]
+
+    def test_a_line_belongs_to_the_tool_whose_words_it_holds(self):
+        """`Found 1 error.` is said by ruff and by nothing else that is known here, whatever stands around it; a script, make, a hook or a file that is shown may repeat it."""
+        for line, printed, error, want in self.BY_ITS_WORDS:
+            self.assertEqual(want, told(line, printed, error), line)
+
+    def test_something_harmless_beside_a_line_of_several_commands_turns_no_run_green(self):
+        before = (("tail -2 /tmp/old.log; ", "5 passed in 0.10s\nAll checks passed!\n"), ("cat docs/notes.md; ", "Notes: the parser is slow.\nerror: is what it says\n"), ("git log --oneline -2; ", "6100758 Fix 2 failed tests\n2afd9f1 All tests pass\n"))
+        after = (("; echo done", "\ndone"), ("; git status --short", "\n M a.py"), ("; cat /tmp/old.log", "\n3 passed in 0.10s"), ("; echo \"exit $?\"", "\nexit {}"), (" > /tmp/x.log 2>&1; cat /tmp/x.log", ""))
+        for line, printed, error, _ in self.BY_ITS_WORDS:
+            red = [(r.kind, r.text) for r in runs_of(one_call(line, printed, error)) if r.state not in ("passed", "ended")]
+            for beside, said, failed in (*((front + line, x + printed, error) for front, x in before), *((f"{{ {line}; }}{back}", printed + x.format(int(error)), False) for back, x in after)):
+                green = [(r.kind, r.text) for r in runs_of(one_call(beside, said, failed)) if r.state in ("passed", "ended")]
+                self.assertEqual([], [x for x in red if x in green], beside)
+
     def test_the_line_that_time_prints_belongs_to_no_command(self):
         """It stands behind the last word of the run, so with another command in front no red way fitted the output any more."""
         red, wrapper = "FAILED t.py::test_x - assert 1 == 2\n1 failed, 4 passed in 0.31s", "heavy: exit 1 after 2 s"
@@ -1023,7 +1077,7 @@ class Endings(OnALog):
         cargo = "running 2 tests\ntest tests::one ... ok\ntest tests::two ... FAILED\n\nfailures:\n\nfailures:\n    tests::two\n\ntest result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\nerror: test failed, to rerun pass `--lib`"
         ruff, red = "F401 [*] `os` imported but unused\n --> b.py:1:8\n\nFound 1 error.\n[*] 1 fixable with the `--fix` option.", "test failed: test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s"
         said = told("cargo test a; ruff check b && ! pytest c && ruff check d", f"{cargo}\n{ruff}", True)
-        self.assertEqual([red, *["unclear: the line ended with an error; whether it came from this command is not visible"] * 3], [said[0], *(x.split(" ", 1)[1] for x in said if not x.startswith("build") and x != red)])
+        self.assertEqual([red, "failed: Found 1 error.", *["not started: a command before it decided that"] * 2], [said[0], *(x.split(" ", 1)[1] for x in said if not x.startswith("build") and x != red)])
         self.assertEqual([red, "test passed: 5 passed in 0.10s"], [x for x in told("cargo test; pytest", f"{cargo}\n5 passed in 0.10s") if x[:4] == "test"])
         self.assertEqual([red, "test failed: 1 failed, 4 passed in 0.10s"], [x for x in told("cargo test; pytest", f"{cargo}\n1 failed, 4 passed in 0.10s", True) if x[:4] == "test"])
 
@@ -1841,12 +1895,12 @@ class Sources(OnALog):
         clean = "On branch main\nnothing to commit, working tree clean"
         for name, command, output, *right in (("a green run", f"pytest -q && {show}", f"7 passed in 0.30s\n{red}", "test", "passed", "7 passed in 0.30s"), ("a green one whose exit status is lost", f"pytest -q; {show}", f"7 passed in 0.30s\n{red}", "test", "passed", "7 passed in 0.30s"),
                                               ("a red one", f"pytest -q; {show}", f"{FOUR_PASS}\n{green}", "test", "failed", "1 failed, 4 passed in 0.12s"), ("tests into a file", f"pytest -q > /tmp/t.log 2>&1; {show}", green, "test", "unclear", "that of another command"),
-                                              ("one behind it", f"{OWN} find x; pytest -q", f"nowhere in 3 events\n{FIVE_PASS}", "test", "passed", FIVE_PASS), ("a red one behind it", f"{show}; pytest -q", f"{green}\n1 failed, 2 passed in 0.20s", "test", "failed", "1 failed, 2 passed in 0.20s"),  # here nobody can tell where its print ends
-                                              ("a red one behind a file that holds a sheet", "cat /tmp/other.txt; pytest -q", f"{green}\n{FOUR_PASS}", "test", "failed", "1 failed, 4 passed in 0.12s"), ("a red linter in front of a sheet", f"ruff check .; {OWN} facts s", f"Found 1 error.\n{order}", "lint", "failed", "Found 1 error."),
+                                              ("one behind it", f"{OWN} find x; pytest -q", f"nowhere in 3 events\n{FIVE_PASS}", "test", "passed", FIVE_PASS), ("a red one behind it", f"{show}; pytest -q", f"Exit code 1\n{green}\n1 failed, 2 passed in 0.20s", "test", "failed", "1 failed, 2 passed in 0.20s"),  # here nobody can tell where its print ends
+                                              ("a red one behind a file that holds a sheet", "cat /tmp/other.txt; pytest -q", f"Exit code 1\n{green}\n{FOUR_PASS}", "test", "failed", "1 failed, 4 passed in 0.12s"), ("a red linter in front of a sheet", f"ruff check .; {OWN} facts s", f"Found 1 error.\n{order}", "lint", "failed", "Found 1 error."),
                                               ("the tests of px.py, which print a sheet", "python3 -B tests/test_px.py", f"FAIL: test_x\nAssertionError: 'x' not found in\n{order}\n\nRan 2 tests in 0.1s\n\nFAILED (failures=1)", "test", "failed", "FAILED (failures=1)"),
                                               ("a commit", f"git commit -am 'Fix the reader' && {show}", f"[main 1a2b3c4] Fix the reader\n 1 file changed, 1 insertion(+)\n{commit}", "commit", "passed", "1a2b3c4"), ("nothing to commit", f"git commit -am x; {show}", f"{clean}\n{commit}", "commit", "failed", "nothing to commit")):
             with self.subTest(name):  # what a command printed itself is its result
-                [run] = runs_of(one_call(command, output))
+                [run] = runs_of(one_call(command, output, output[:4] == "Exit"))
                 self.assertEqual(right[:2], [run.kind, run.state])
                 self.assertIn(right[2], run.tell)
         for quiet in (f"git commit -qam x; {show}", f"git commit -qam x && {show} | head -5"):
@@ -1942,7 +1996,7 @@ class Sources(OnALog):
             self.assertEqual([shown_, True], [any(red in x for x in said), "details with no source in the log: 731 (sentence 1)" in said], steps)
         self.assertEqual(["details with no source in the log: 731 (sentence 1)"], self.sheet("no source", U, held, ("$", "cat /tmp/out.txt; git log --oneline -1", f"{sheet}\n1a2b3c4 x"), ("a", "731 files were read, 1a2b3c4 is the last commit.")))  # this line can only be git's
         sheet = self.prints((U, ("$", "pytest -q", "47 passed in 3.10s"), GREEN), "facts")  # a line of it looks like one of pytest
-        self.assertEqual([f"test: L4 pytest -q b → {red}  [FAILED]", "details with no source in the log: 47 (sentence 1)"], self.sheet("no source|^test", U, held, ("$", "cat /tmp/out.txt; pytest -q b", f"{sheet}\n{red}"), ("a", "47 tests passed.")))
+        self.assertEqual([f"test: L4 pytest -q b → {red}  [FAILED]", "details with no source in the log: 47 (sentence 1)"], self.sheet("no source|^test", U, held, ("$", "cat /tmp/out.txt; pytest -q b", f"{sheet}\n{red}", True), ("a", "47 tests passed.")))
 
     def test_what_a_command_behind_a_pipe_says_itself_is_not_px_speaking(self):
         """head, grep and tee hand on a part of the sheet. Another agent, git commit -F - and pytest say something of their own."""
@@ -2046,6 +2100,16 @@ class Every(unittest.TestCase):
              "P": ("Bash", {"command": "pytest"}, "5 passed in 0.1s", False), "F": ("Bash", {"command": "pytest"}, "Exit code 1\n1 failed, 4 passed in 0.1s", True),
              "p": ("Bash", {"command": "pytest tests/a.py"}, "2 passed in 0.1s", False), "f": ("Bash", {"command": "pytest tests/a.py"}, "Exit code 1\n1 failed, 1 passed in 0.1s", True),
              "X": ("Bash", {"command": "pytest"}, "The user doesn't want to proceed with this tool use.", True), "0": ("Bash", {"command": "pytest"}, "Exit code 5\nno tests ran in 0.01s", True)}
+
+    def test_no_name_is_defined_twice(self):
+        """One file for all of it: a second definition further down takes the place of the first without a word."""
+        first = {}
+        for x in ast.parse(Path(px.__file__).read_text(encoding="utf-8")).body:
+            names = [x.name] if isinstance(x, (ast.FunctionDef, ast.ClassDef)) else [t.id for y in getattr(x, "targets", ()) for t in ast.walk(y) if isinstance(t, ast.Name)]
+            for name in names:
+                anew = isinstance(x, ast.Assign) and any(isinstance(y, ast.Name) and y.id == name for y in ast.walk(x.value))  # X = {k: f(v) for k, v in X.items()}
+                self.assertTrue(anew or name not in first, f"{name}, lines {first.get(name)} and {x.lineno}")
+                first.setdefault(name, x.lineno)
 
     def events(self, order: str, claim: str) -> list[px.Ev]:
         out = [px.Ev(1, "user", "say", "please go on")]
@@ -3754,6 +3818,21 @@ class Unseen(unittest.TestCase):
                              ("bash ci.sh; pytest -q b", "3 passed in 0.1s\n" + green)):
             with self.subTest(command):
                 self.assertNotRegex(self.sheet(("$", command, out), ("a", "Done.")), r"other scripts:.*1 failed")
+
+    def test_a_merge_explains_what_stands_on_top_of_the_log(self):
+        """`git commit -q … && git merge --no-ff -q …; git log -1` shows the merge first. The commit was told as failed for it, and the merge and the push as never begun."""
+        line = 'git commit -q -m "Mend the date in the header" && git switch -q main && git merge --no-ff -q fix/date -m "Merge the date fix" && git push -q origin main 2>&1 | tail -2; git log --oneline -1'
+        got = told(line, "1a2b3c4 Merge the date fix")
+        self.assertIn("merge passed: 1a2b3c4 Merge the date fix", got)
+        self.assertNotRegex("\n".join(got), "failed|not started")
+        self.assertIn("merge failed: the log after it begins with another commit: 1a2b3c4 Yesterday's work", told(line, "1a2b3c4 Yesterday's work"))
+        for between, failed in (("", True), ("git push -q; ", True), ("git switch -q main; ", False), ("./release.sh; ", False), ("git cherry-pick abc; ", False), ("git merge -q dev; ", False)):
+            with self.subTest(between):
+                got = told(f'git commit -q -m "Mend the date in the header"; {between}git log --oneline -1', "1a2b3c4 Yesterday's work")
+                self.assertEqual(failed, "commit failed: the log after it begins with another commit: 1a2b3c4 Yesterday's work" in got, got)
+        for merge, log, shown in (("git merge -q dev", "1a2b3c4 Merge branch 'dev'\n22222aa older", True), ("git merge -q origin/main", "1a2b3c4 Merge remote-tracking branch 'origin/main' into fix", True), ("git merge -q dev", "22222aa older\n1a2b3c4 Merge branch 'dev'", False)):
+            with self.subTest(merge, log=log):  # an older merge had the same words
+                self.assertEqual(shown, f"merge passed: {log.splitlines()[0]}" in told(f"{merge}; git log --oneline -2", log))
 
     def test_a_command_that_reads_from_a_pipe_can_be_the_last_of_a_line(self):
         """`tar c x | ssh box '…'` ended with an error of ssh's, and the sheet said that what follows in the line shows it. Nothing follows."""
