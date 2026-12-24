@@ -912,6 +912,42 @@ class Unseen(unittest.TestCase):
         self.assertRegex(self.sheet(EDIT, ("$", "cargo build", "Exit code 101\nerror: linking failed", False), ("a", "Done.")), r"  build: L4 cargo build → .*\[FAILED\]")
         self.assertNotIn("FAILED", self.sheet(EDIT, ("$", "make docs", "Exit code 0 means that all went well", False), ("a", "Done.")))
 
+    def test_a_last_line_without_errors_is_no_failure(self):
+        for last, bad in (("NO ERRORS", False), ("0 errors", False), ("done without errors", False), ("upload failed", True)):
+            with self.subTest(last):
+                said = px.recall(write(self.path, (U, EDIT, ("$", "node smoke.mjs", f"walked to the door\n{last}"), ("a", "Done."))))
+                (self.assertIn if bad else self.assertNotIn)("tells of a failure", said)
+
+    def test_a_line_that_ended_with_an_error_is_named_among_the_earlier_runs(self):
+        run = lambda command, said, error=False: ("$", command, said, error)
+        sheet = self.sheet(EDIT, run("node validate.mjs", "ALL CHECKS PASSED\nspecies: 151"), run("node validate.mjs && node smoke.mjs", "Exit code 1\nALL CHECKS PASSED\nspecies: 151\nstart: 4 5\nthe evolution changed nothing: 2", True), run("node smoke.mjs", "start: 4 5\nNO ERRORS"), run("node validate.mjs", "ALL CHECKS PASSED\nspecies: 151"), ("a", "Done."))
+        self.assertRegex(sheet, r"(?s)  test: L8 node smoke\.mjs.*earlier, repeated since: .*L6")
+        self.assertRegex(sheet, r"the line ended with an error; whether it came from this command is not visible|in a line that ended with an error \(L6\)")
+
+    def test_a_typed_in_program_that_never_compiled_changed_nothing(self):
+        code = "const fs=require('fs'); let s=fs.readFileSync('js/maps.js','utf8'); fs.writeFileSync('js/maps.js', s.replaceAll(\\"
+        said = f"Exit code 1\n[eval]:1\n{code}\n     ^\n\nSyntaxError: Invalid or unexpected token\n    at makeContextifyScript (node:internal/vm:194:14)"
+        for output, error, changed in ((said, True, False), ("", False, True)):
+            with self.subTest(changed=changed):
+                steps = (("u", "x"), ("$", f'node -e "{code}"', output, error), ("a", "Done."))
+                (self.assertRegex if changed else self.assertNotRegex)(px.facts(write(self.path, steps)), r"files changed: js/maps\.js")
+                (self.assertIn if changed else self.assertNotIn)("changed by commands: js/maps.js", px.recall(write(self.path, steps)))
+
+    def test_show_takes_a_span_and_leaves_pictures_out(self):
+        picture = "iVBOR" * 4000
+        write(self.path, (U, ("raw", {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "p", "name": "Read", "input": {"file_path": "/w/a.png"}}]}}),
+                          ("raw", {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "p", "content": [{"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": picture}}]}]}}), ("a", "Done.")))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            px.main(["show", str(self.path), "1-3"])
+        self.assertEqual(3, out.getvalue().count("--- L"))
+        self.assertIn("(a picture)", out.getvalue())
+        self.assertLess(len(out.getvalue()), 3000)
+
+    def test_a_sentence_goes_on_behind_a_title(self):
+        self.assertEqual(["Mr. Fuji lives near Mt. Moon and gives a Lv. 5 starter.", "It works."], px.sentences("Mr. Fuji lives near Mt. Moon and gives a Lv. 5 starter. It works."))
+        self.assertEqual(2, len(px.sentences("Keep the response time under 200 ms. Delete the cache.")))
+
 
 if __name__ == "__main__":
     if "--accept" in sys.argv:

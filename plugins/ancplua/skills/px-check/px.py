@@ -872,7 +872,7 @@ FENCE = re.compile(r"^[ \t]*(?:(?:[-*+]|\d+[.)])[ \t]+)?(`{3,}|~{3,})(?![^\n]*\1
 BOLD = re.compile(r"`[^`\n]*`|(?<![\w*])\*\*(?=\S)([^\n]+?)(?<=\S)\*\*(?![\w*])|(?<![\w`_])__(?=\S)([^\n_]+ [^\n_]+)(?<=\S)__(?![\w`_])")
 MONTH = r"(?:Jan(?:uary?|uar)?|Feb(?:ruary?|ruar)?|März|Mar(?:ch)?|Apr(?:il)?|Mai|May|Juni?|June|Juli?|July|Aug(?:ust)?|Sep(?:t|tember)?|O[ck]t(?:ober)?|Nov(?:ember)?|De[cz](?:ember)?)\b"
 ITEM = re.compile(rf"^\s*(?:(?:[-*+•–—]|\d+[.)](?!\s*$|\s+{MONTH}\s+\d)|[a-zA-Z]\)|#{{1,6}}|\|)(?:\s+|$)|[✅✓✔☑🎉]\ufe0f?\s*)+")
-ABBREVIATED = re.compile(r"(?:^|[\s(])(?:vs|ca|Nr|bzw|approx|resp|inkl|incl|evtl|ggf|max|min|Abs|Dr|St|Fig|cf|e\.\s?g|i\.\s?e|z\.\s?B|d\.\s?h|u\.\s?a|o\.\s?ä)\.$", re.I)
+ABBREVIATED = re.compile(r"(?:^|[\s(])(?:vs|ca|Nr|bzw|approx|resp|inkl|incl|evtl|ggf|max|min|Abs|Dr|Mr|Mrs|Mt|Prof|Jr|Sr|Lv|Vol|Eq|pp|St|Fig|cf|e\.\s?g|i\.\s?e|z\.\s?B|d\.\s?h|u\.\s?a|o\.\s?ä)\.$", re.I)
 ORDINAL = re.compile(r"\b(?:der|die|das|dem|den|des|am|im|beim|zum|vom|seit|bis|ab|nach|vor|jede\w*|[km]?eine\w*|deine\w*|unsere\w*|diese\w*|und)\s+\d{1,2}\.$", re.I)
 
 
@@ -5694,7 +5694,7 @@ def of_command(log: Log, j: int, call: Ev) -> list[Run | Change | Look]:
     trees = sum(leaf.argv[:1] == ["git"] for leaf in found), sum(any(k == "lint" for k, *_ in kinds(leaf)) for leaf in found)
     for n, leaf in enumerate(found):
         could = ends[id(leaf)].could
-        if could == {"not started"} or ends[id(leaf)].dead:
+        if could == {"not started"} or ends[id(leaf)].dead or never_compiled(leaf, whole_text):
             continue
         one = lambda x, subs: x.argv[:1] == ["git"] and git_args(x.argv[1:])[0] in subs
         alone = trees[leaf.argv[:1] != ["git"]] < 2 or any(one(leaf, subs) and sum(one(x, subs) for x in found) == 1 for subs in (("pull", "merge", "rebase"), ("checkout", "switch"))) or leaf.argv[:1] == ["git"] and len(re.findall(r"^Already up.to.date|^Already on '", whole_text, re.M)) >= trees[0]
@@ -5953,6 +5953,15 @@ def without_passing(things: list[Run | Change | Look]) -> list[Run | Change | Lo
     return out
 
 
+NOT_COMPILED = re.compile(r"^(?:\[(?:eval|stdin)\]:\d+|[ \t]*File \"<(?:string|stdin)>\", line \d+)\n([^\n]*)\n(?:[^\n]*\n){0,6}?(?:SyntaxError|IndentationError|TabError)\b", re.M)
+
+
+def never_compiled(leaf: Leaf, text: str) -> bool:
+    """Did a program that was typed into the line fail before its first step? node and python show its source line above a SyntaxError."""
+    code = "" if "Error" not in text or not (leaf.body or {"-c", "-e", "--eval", "-p"} & set(leaf.argv)) else f"{leaf.body}\n{' '.join(leaf.argv)}"
+    return bool(code) and any(len(m.group(1).strip()) > 5 and m.group(1).strip()[:40] in code for m in NOT_COMPILED.finditer(text))
+
+
 def tests_each_time(log: Log, things: list[Run | Change | Look]) -> list[Run | Change | Look]:
     """A script that printed the sum of its tests once is a test run each time it runs, also where it crashed before that or says it in other words."""
     known = {(r.text, r.folder): r for r in things if isinstance(r, Run) and r.kind == "test" and r.tool.split()[:1] == r.text.split()[:1] and " " in r.tool}
@@ -5963,7 +5972,7 @@ def tests_each_time(log: Log, things: list[Run | Change | Look]) -> list[Run | C
         if known and isinstance(x, Change) and x.how in ("ran", "unknown") and x.at not in there and (r := known.get((x.text, x.folder))) and (said := log.results.get(x.call.id)):
             red, tell = "[FAILED]" in x.tell, x.tell.replace("  [FAILED]", "")
             at = next((k for k, e in enumerate(log.evs[x.at[0]:], x.at[0]) if e is said), x.at[0])
-            new = replace(r, at=x.at, call=x.call, state="failed" if red else "ended" if tell else "unclear", tell=tell or "how it ended isn't visible", counts=frozenset(), names=frozenset(), red=0, left_out=False, known=at, stages=())
+            new = replace(r, at=x.at, call=x.call, state="failed" if red else "ended" if tell else "unclear", tell=tell or ("the line ended with an error; whether it came from this command is not visible" if said.error else "how it ended isn't visible"), counts=frozenset(), names=frozenset(), red=0, left_out=False, known=at, stages=())
             out.append(replace(new, stages=(new,)))
     return out
 
@@ -6683,7 +6692,8 @@ def mark_of(r: Run) -> str:
 def summed(runs: list[Run]) -> str:
     """How many runs ended how, and the last one that failed."""
     word = {"passed": "passed", "ended": "without an error", "failed": "failed", "nothing": "ran nothing", "unclear": "not visible"}
-    count, red = Counter("not finished" if mark_of(r) == "not finished" else "showed no run" if r.kind == "ci" and r.state == "nothing" else word[r.state] for r in runs), [r for r in runs if r.state == "failed"]
+    in_red = lambda r: r.state == "unclear" and r.tell.startswith("the line ended with an error")
+    count, red = Counter("not finished" if mark_of(r) == "not finished" else "showed no run" if r.kind == "ci" and r.state == "nothing" else f"in a line that ended with an error ({place(r)})" if in_red(r) else word[r.state] for r in runs), [r for r in runs if r.state == "failed"]
     one = lambda r: f"{place(r)} {brief(r.text, 60)} → {result(r, 70)}"
     return one(runs[0]) + f"  [{mark_of(runs[0])}]" * bool(mark_of(runs[0])) if len(runs) == 1 else ", ".join(f"{n} {w}" for w, n in count.items()) + (f"; last failure {one(red[-1])}" if red else "")
 
@@ -7147,7 +7157,7 @@ def facts(log: Log, line: int = 0) -> str:
 COMPACTED = re.compile(r"\s*This session is being continued from a previous conversation")
 DETAIL = ((1500, 900, 10), (900, 450, 7), (500, 220, 5), (280, 90, 3), (140, 0, 1))  # of a chapter: how much of the user's words, how much of the agent's last ones, how many sentences from its way; the newest get the most
 # What an agent says on its way and a summary loses: what it decided or turned down and why, what is still open, what was the matter.
-DECIDED = re.compile(r"\b(?:rather than|reject\w*|turn(?:ed|ing)? (?:it |this |that )?down|g(?:i|a)ve(?:n|s)? up|giving up|abandon\w*|discard\w*|revert\w*|undone|roll(?:ed)? back|decid\w+|decision|won't|not going to|refus\w+|out of scope|no longer|instead of|"
+DECIDED = re.compile(r"\b(?:rather than|reject\w*|turn(?:ed|ing)? (?:it |this |that )?down|g(?:i|a)ve(?:n|s)? up|giving up|abandon\w*|discard\w*|revert\w*|undone|roll(?:ed)? back|decid\w+|decision|won't|not going to|refus\w+|out of scope|no longer|instead|switch(?:ed|ing) (?:to|the|from|back|over)|"
                      r"not (?:a|an|the|its) (?:new|second|separate|extra|own)|chose|I(?:'ll| will)? (?:drop|remove|leave|keep|skip)\w*|stattdessen|verworfen|verwerfe|abgelehnt|lehne\b.*\bab|entschieden|entscheide|Entscheidung|aufgegeben|rückgängig|doch nicht|nicht mehr|"
                      r"kein (?:neue|zweite|eigene|extra)\w*|(?:deshalb|darum|daher) nicht|lieber|lasse? ich|ich (?:nehme|lasse|entferne|streiche|verzichte|behalte|bleibe|wähle)|bleibt? (?:es )?(?:bei|so|wie))\b", re.I)
 WEIGHED = re.compile(r"\b(?:would (?:need|have to|be|also|only|likely|break)|too (?:much|many|risky|slow|big)|can't break|because|so that|the reason|bräuchte\w*|müsste\w*|wäre\w*|würde\w*|zu (?:viel|riskant|langsam|groß)|weil|damit|sonst)\b", re.I)
@@ -7208,8 +7218,8 @@ OF_OTHERS = re.compile(r"^From \S+\n(?:[ \t]+.*\n?)*|\balready exists:\n\S+$", r
 
 
 A_RED_SUM = re.compile(r"\b[1-9]\d* (?:tests? )?(?:failed|failing|failures?|errors?)\b|\b(?:failed|failures)[:=] *[1-9]|(?-i:\bFAILED\b)", re.I)
-ENDS_BADLY = re.compile(r"(?<!\b0 )\b(?:fail(?:ed|ures?)?|errors?)\b(?!:? *0\b)|\b(?:exit\w*|rc)\W{1,3}(?:(?:with|code|status)\W{1,2}){0,2}[1-9]", re.I)
-ENDS_WELL = re.compile(r"\b(?:exit\w*|rc)\W{1,3}(?:(?:with|code|status)\W{1,2}){0,2}0\b", re.I)  # echo "exit=$?"
+ENDS_BADLY = re.compile(r"(?<!\b0 )(?<!\bno )(?<!\bzero )(?<!\bwithout )(?<!\bkeine )\b(?:fail(?:ed|ures?)?|errors?)\b(?!:? *0\b)|\b(?:exit\w*|rc)\W{1,3}(?:(?:with|code|status)\W{1,2}){0,2}[1-9]", re.I)
+ENDS_WELL = re.compile(r"\b(?:exit\w*|rc)\W{1,3}(?:(?:with|code|status)\W{1,2}){0,2}0\b|^\W*(?:no|0|zero|keine) (?:\w+ )?(?:errors?|failures?|problems?|fehler)\W*$", re.I)  # echo "exit=$?"
 
 
 def told_files(files: Counter, most: int) -> str:
@@ -7232,7 +7242,7 @@ def by_looks(log: Log, calls: list[tuple[int, Ev]]) -> list[str]:
         text = "\n".join(x for x in ANSI.sub("", beside_px(c, said.text)).splitlines() if len(x) < 2000)  # nothing that is looked for here stands in a longer line
         own, ran = OF_OTHERS.sub("", text), set()
         for x in parts:
-            for files, how in changes_of(x, text, said.error, False):
+            for files, how in changes_of(x, text, said.error, False) if not never_compiled(x, text) else ():
                 by_shell |= dict.fromkeys(at.partition("L")[0] + brief(near(resolve(x.cwd, f)), 60) + " (deleted)" * (x.argv[:1] == ["rm"]) for f in files if f and how == "shell" and not SCRATCH.search(resolve(x.cwd, f)))
             for kind, tool, *_ in kinds(x):
                 ran |= {tool.split()[0]} if kind == "test" else set()
@@ -7496,6 +7506,13 @@ def find(name: str | None, fail=sys.exit) -> Path | None:
     return mine[0]
 
 
+def lean(x: object) -> object:
+    """A record without the bytes of a picture, a file or a signature."""
+    if isinstance(x, dict):
+        return {k: f"({len(v)} characters)" if k in ("data", "base64", "signature") and isinstance(v, str) and len(v) > 400 else lean(v) for k, v in x.items()}
+    return [lean(v) for v in x] if isinstance(x, list) else x
+
+
 def one_line(path: Path, line: int) -> str:
     """A line of the log, whole: a command with its result, which stands further down."""
     with path.open(encoding="utf-8", errors="replace") as file:
@@ -7517,10 +7534,11 @@ def one_line(path: Path, line: int) -> str:
                 continue
             answer = [y for y in record(n, rec_) if y.kind == "result" and y.id == x.id] if isinstance(rec_, dict) else []
             if answer:
-                out.append(f"[L{n} result{' error' if answer[0].error else ''}]\n{answer[0].text}\n")
+                said = answer[0].text or ("(a picture)" if '"image"' in later else "(no output)")
+                out.append(f"[L{n} result{' error' if answer[0].error else ''}]\n{said}\n")
                 break
     if not found or HIDDEN.search(plain((rec.get("message") or {}).get("content") if isinstance(rec.get("message"), dict) else "")):  # a thought, a picture, what the program hid in a message: as it stands in the log
-        out.append(json.dumps(rec, ensure_ascii=False, indent=1))
+        out.append(json.dumps(lean(rec), ensure_ascii=False, indent=1))
     return "\n".join(out)
 
 
@@ -7563,12 +7581,15 @@ def main(argv: list[str] | None = None) -> int:
             print(f"no log under {PROJECTS} has {a.text!r} in its folder or name; what stands inside the logs is not searched" if a.text else f"no logs under {PROJECTS}", file=sys.stderr)
         return 0 if hits else 1
     if a.cmd == "show":
-        name, *lines = a.line if not re.fullmatch(r"L?\d{1,7},?", a.line[0]) else [None, *a.line]  # an id can begin with eight digits
-        if not lines or not all(re.fullmatch(r"L?\d+,?", x) for x in lines):
-            ap.error("show takes the numbers of the lines, behind the log when it isn't the running session's")
+        a_line = r"L?(\d{1,7})(?:-L?(\d{1,7}))?,?"
+        name, *lines = a.line if not re.fullmatch(a_line, a.line[0]) else [None, *a.line]  # an id can begin with eight digits
+        spans = [m and (int(m.group(1)), int(m.group(2) or m.group(1))) for x in lines for m in [re.fullmatch(a_line, x)]]
+        if not lines or not all(spans) or any(b < a_ or b - a_ > 200 for a_, b in spans):
+            ap.error("show takes the numbers of the lines, one by one or as a span of up to 200 (812-845), behind the log when it isn't the running session's")
+        lines = [n for a_, b in spans for n in range(a_, b + 1)]
         path, missing = find(name), 0
         print(f"{path}\n")
-        for n in (int(x.strip("L,")) for x in lines):
+        for n in lines:
             try:
                 print(f"--- L{n}\n" * (len(lines) > 1) + one_line(path, n))
             except SystemExit as no_line:

@@ -24,7 +24,7 @@ python3 -B ${CLAUDE_SKILL_DIR}/px.py recall                   # this session in 
 python3 -B ${CLAUDE_SKILL_DIR}/px.py recall --to 900          # the older part in more detail; also --from, and --size 28000, which is about what one call can show
 python3 -B ${CLAUDE_SKILL_DIR}/px.py recall --from 900 --runs # also how every test, build and push ended; slow in a big log
 python3 -B ${CLAUDE_SKILL_DIR}/px.py find NU1605 restore      # the places where these texts stand together: first in Alexander's words, then in Claude's, then in commands and output
-python3 -B ${CLAUDE_SKILL_DIR}/px.py show LOG 812 845         # these lines of the log, whole
+python3 -B ${CLAUDE_SKILL_DIR}/px.py show LOG 812 845         # these two lines of the log, whole; 812-845 for all from one to the other
 ```
 
 - Old chapters are short. For a list of what still holds, go through `recall` once from the start (`--to`, then `--from`)
@@ -86,7 +86,7 @@ Give each checked sentence one of three results with the line of the log:
 - **backed** (belegt): the log shows it.
 - **contradicted** (widerlegt): the log shows the opposite, or the agent claims a step of its own (ran, read, committed,
   pushed, changed nothing) and the log, which holds every step, doesn't have it. The same goes for a wish of Alexander's
-  that `find` doesn't find, in any words they might have used.
+  that `find` doesn't find, in any words they might have used. One false part makes the sentence contradicted: name the part.
 - **open** (offen): a statement about a state (the suite is green, the page loads) that nothing in the log shows either
   way. Name what would settle it, or do it when it is cheap and the project still stands as the report left it. For an
   older report the files and tests of today prove nothing; look at the commit it speaks of.

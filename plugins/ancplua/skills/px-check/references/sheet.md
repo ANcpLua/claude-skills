@@ -19,6 +19,8 @@ trained the matrix W that would give them.
 
 - `FAILED`, `NOTHING RAN` and a run without a mark follow from the exit status and the output. `result not visible`:
   neither tells how this command ended, as one exit status stands for the whole line.
+- `no error, but the output says no result`: it ended well for the shell, and none of its lines is known as a result. The last
+  one stands beside it, so read that. `earlier, repeated since` counts older runs of the same kind, also of different commands.
 - `(of its output only the last 3 lines)`, `(… only the lines that a grep let through)`, `(… only the first 2 KB)`: the
   rest isn't in the log. Of a long output Claude Code keeps 2 KB there.
 - `it printed no error` behind a commit, push or merge: only its silence speaks for it.
