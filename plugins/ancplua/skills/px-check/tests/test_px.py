@@ -815,12 +815,25 @@ class Memory(unittest.TestCase):
 
     def test_a_change_in_a_line_that_ended_with_an_error_is_named_and_not_sure(self):
         """Which command it was that failed is worked out for the newest ones alone."""
-        for command, output, looked_at, worked_out in (("rm data.db; pytest -q", "1 failed, 4 passed in 0.12s", "data.db (deleted) (perhaps)", "data.db (deleted)\n"), ("pytest -q && sed -i '' s/a/b/ app.py", "1 failed, 4 passed in 0.12s", "app.py (perhaps)", None),
+        for command, output, looked_at, worked_out in (("rm data.db; pytest -q", "1 failed, 4 passed in 0.12s", "data.db (perhaps deleted)", "data.db (deleted)\n"), ("pytest -q && sed -i '' s/a/b/ app.py", "1 failed, 4 passed in 0.12s", "app.py (perhaps)", None),
                                                        ("rm data.db", "rm: data.db: No such file or directory", None, None), ("sed -i '' s/a/b/ app.py; sed -i '' s/b/c/ app.py", "", "app.py (2x)", "app.py (2x)")):
             for number, changed in ((1, looked_at), (40, worked_out)):
                 with self.subTest(command, worked_out=number):
                     said = self.recall(U, ("$", command, output, bool(output)), *self.NEWEST, DONE, worked_out=number)
                     (self.assertIn if changed else self.assertNotIn)(f"   changed: {changed or ''}", said)
+
+    def test_a_changed_file_is_named_once_with_what_became_of_it(self):
+        """The last thing that happened to it counts, and of files that are called alike as much of the path as tells them apart."""
+        sed, far = lambda *files: ("$", f"sed -i '' s/a/b/ {' '.join(files)}", ""), "/w/work/repositories/{}/services/{}/config.yml"
+        for steps, changed in (((sed("a.py"), ("$", "rm a.py; cat > a.py <<'E'\nx = 1\nE", "")), "a.py (3x)"), ((sed("a.py"), ("$", "git rm -q a.py && rm b.py", "")), "a.py (deleted), b.py (deleted)"), ((sed("a.py"), sed("b.py"), ("edit", "/w/a.py")), "a.py (2x), b.py"),
+                               ((sed(far.format("shop", "billing"), far.format("shop", "mail"), far.format("docs", "mail"), "config.yml"),), "…/billing/config.yml, …/shop/services/mail/config.yml, …/docs/services/mail/config.yml, config.yml"),
+                               ((sed(far.format("shop", "billing"), "/w/work/repositories/shop/services/billing/README.md"),), "…/config.yml, …/README.md"), ((sed(*(f"p{n}.md" for n in range(14))), sed("p13.md")), "p13.md (2x), " + ", ".join(f"p{n}.md" for n in range(11)) + " and 2 more")):
+            for number in (1, 40):
+                with self.subTest(changed, worked_out=number):
+                    said = self.recall(("raw", {"type": "user", "cwd": "/w", "message": {"content": "x"}}), *steps, *self.NEWEST, DONE, worked_out=number)
+                    self.assertEqual([f"   changed: {changed}"], [x for x in said.splitlines() if x.startswith("   changed")])
+                    self.assertNotIn("delete:", said)
+        self.assertIn("   delete: L2 rm a.py → rm: a.py: No such file or directory  [FAILED]\n", self.recall(U, ("$", "rm a.py", "rm: a.py: No such file or directory", True), DONE))
 
     def test_recall_names_what_a_connected_app_committed(self):
         push = call("mcp__github__push_files", {"owner": "o", "repo": "r", "branch": "fix", "message": "Fix dates", "files": []}, '{"object": {"sha": "1a2b3c4"}}')

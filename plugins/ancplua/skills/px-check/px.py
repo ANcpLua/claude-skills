@@ -7551,10 +7551,13 @@ HANDS = {"user": "the user", "hook": "a hook"}
 SYSTEM = (PLAIN | SURE) - {"docker", "podman", "kubectl", "ssh"}  # these four may run the tests somewhere else
 
 
-def told_files(files: Counter, most: int) -> str:
-    """Files with how often each was changed, the long paths cut to their end; two that would look the same then are written out."""
-    alike = Counter(brief(f, 60) for f in files)
-    return ", ".join((brief(f, 60) if alike[brief(f, 60)] < 2 else f) + f" ({n}x)" * (n > 1) for f, n in files.most_common(most)) + f" and {len(files) - most} more" * (len(files) > most)
+def told_files(files: dict[str, str], most: int) -> str:
+    """Files with what is said about each, the long paths cut to their end, as much of it as tells them apart."""
+    names = {f: brief(f, 60) for f in files}
+    for k in range(2, 20):
+        alike = Counter(names.values())
+        names = {f: name if alike[name] < 2 else f if f.count("/") < k else "…/" + "/".join(f.split("/")[-k:]) for f, name in names.items()}
+    return ", ".join(names[f] + f" ({mark})" * bool(mark) for f, mark in itertools.islice(files.items(), most)) + f" and {len(files) - most} more" * (len(files) > most)
 
 
 def looks_red(parts: tuple[Leaf, ...], tools: list[str], text: str, error: bool, signs: list[Sign]) -> str:
@@ -7615,9 +7618,9 @@ def by_runs(log: Log, much: bool) -> list[str]:
                  newer_push(log, r, len(log.evs)) if r.kind == "ci" else f"code changed after it ({place(x)})" if r.kind in CHECKED and (x := log.code_change(len(log.evs), r)) else ""]
         return f"{place(r)} {brief(r.text, 60)}{where(r)} → {result(r, 90)}" + f"  [{'; '.join(filter(None, notes))}]" * any(notes)
 
-    pushes = [x for x in things if isinstance(x, Run) and x.kind == "push"]
+    pushes, named_ = [x for x in things if isinstance(x, Run) and x.kind == "push"], {x.at for x in things if isinstance(x, Change) and x.files}
     for kind in dict.fromkeys(("test", SHOWN, "build", "lint", "ci", *(x.kind for x in things if isinstance(x, Run)))):
-        runs = [x for x in things if isinstance(x, Run) and x.kind == kind and not (kind == "build" and x.at in tested)]
+        runs = [x for x in things if isinstance(x, Run) and x.kind == kind and not (kind == "build" and x.at in tested or kind == "delete" and x.at in named_)]  # what rm removed stands among the files
         if kind not in (*CHECKED, "ci"):
             out += [f"   {kind}: {last_ones(list(dict.fromkeys(map(one, runs))), 5)}"] * bool(runs)
             continue
@@ -7632,10 +7635,20 @@ def by_runs(log: Log, much: bool) -> list[str]:
             told.append(f"{len(runs)} runs ({', '.join(f'{n} {w}' for w, n in count.items())}); " * (len(runs) > len(named)) + "; ".join(dict.fromkeys(map(one, named))))
         out += [f"   {kind}: {'; then '.join(told)}"] * bool(told)
     out += [f"   did not start: {last_ones(list(dict.fromkeys(f'{place(x)} {brief(x.text, 60)}' for x in idle)), 4)}"] * bool(idle)
-    changed = [x for x in things if isinstance(x, Change) and x.how not in ("ran", "unknown", "sync", "output")]
-    sure, gone = {f for x in changed if x.sure for f in x.files}, lambda x: " (deleted)" * bool(re.match(r"(?:\w+=\S*\s+)*(?:(?:git )?rm|trash|unlink)\b", x.text))
-    names = Counter(near(f) + gone(x) + " (perhaps)" * (f not in sure) for x in changed for f in x.files if not x.outside(f))
-    return out + [f"   changed: {told_files(names, 12)}"] * bool(names)
+    changes: dict[str, list[Change]] = defaultdict(list)
+    for x in things:
+        for f in x.files if isinstance(x, Change) and x.how not in ("ran", "unknown", "sync", "output") else ():
+            changes[near(f)] += [x] * (not x.outside(f))
+    often = sorted((f for f, its in changes.items() if its), key=lambda f: -len(changes[f]))
+    return out + [f"   changed: {told_files({f: became(changes[f]) for f in often}, 12)}"] * bool(often)
+
+
+def became(changes: list[Change]) -> str:
+    """What came of a file: that it is gone, how often it was changed, that nobody knows whether it was. One that was removed and written again is there."""
+    last, sure = changes[-1], any(x.sure for x in changes)
+    if re.match(r"(?:\w+=\S*\s+)*(?:(?:git )?rm|trash|unlink)\b", last.text):
+        return "perhaps " * (not last.sure) + "deleted"
+    return ", ".join([f"{len(changes)}x"] * (len(changes) > 1) + ["perhaps"] * (not sure))
 
 
 POLITE = re.compile(r"\b(?:let me know|feel free|happy to|glad to|hope (?:this|that)|anything else|(?:sag|gib)t? (?:mir )?(?:einfach |gern )?Bescheid|melde dich|viel (?:Spaß|Erfolg))\b", re.I)
