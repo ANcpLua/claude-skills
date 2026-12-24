@@ -923,6 +923,218 @@ class Review(unittest.TestCase):
         self.assertIn("is no JSON", str(e.exception))
 
 
+def steps(what) -> int:
+    """How many functions run for it. On a busy machine these are as many as on an idle one, which can't be said of the time."""
+    n = [0]
+
+    def count(_: object, event: str, __: object) -> None:
+        n[0] += event == "call"
+    sys.setprofile(count)
+    try:
+        what()
+    finally:
+        sys.setprofile(None)
+    return n[0]
+
+
+def seconds(what) -> float:
+    """The time of the processor, for a pattern: that is one step however long it takes."""
+    begin = time.process_time()
+    what()
+    return time.process_time() - begin
+
+
+class Speed(unittest.TestCase):
+    """What took so long that nobody waits for it. Each limit is a multiple of what it takes now and a fraction of what it took before."""
+    GATE = "ok=1\n" + "\n".join(f"if ! ruff check p{k}; then echo 'p{k} has findings'; ok=0; fi" for k in range(16)) + "\n[ $ok -eq 1 ] && echo OK || exit 1", "All checks passed!\n" * 16 + "OK"
+
+    @staticmethod
+    def checks(n: int) -> tuple[str, str]:
+        """A line with n checks that print nothing, each beside commands that do. The `exit` in front forbids to cut it into pieces, so there are 2 ** n ways."""
+        parts = [(f"echo '== part {k}'\nnode --check web/p{k}.js\nwc -l web/p{k}.js\ngit log --oneline -1 -- web/p{k}.js", f"== part {k}\n     {40 + k} web/p{k}.js\n1a2b3c{k:x} Change part {k}") for k in range(n)]
+        return "cd /w || exit 1\n" + "\n".join(c for c, _ in parts), "\n".join(o for _, o in parts)
+
+    def test_a_line_is_not_played_again_for_each_of_its_ways(self):
+        command, output = self.checks(12)
+        runs = []
+        self.assertLess(steps(lambda: runs.extend(runs_of(one_call(command, output)))), 1_200_000)  # 4,300,000 before
+        self.assertEqual([("lint", "the exit status is that of another command")] * 12, [(r.kind, r.tell) for r in runs])
+        runs = []
+        self.assertLess(steps(lambda: runs.extend(runs_of(one_call(*self.GATE)))), 400_000)  # 2,200,000 before
+        self.assertEqual([("passed", "All checks passed!")] * 16, [(r.state, r.tell) for r in runs])
+
+    def test_what_thousands_of_ways_print_alike_is_dealt_out_once(self):
+        self.assertLess(steps(lambda: runs_of(one_call(*self.checks(12)))), 300_000)  # 560,000 before
+        command, output = "cd /w || exit 1\n" + "\n".join(f"ruff check p{k}; grep -c TODO p{k}.txt" for k in range(9)), "\n".join(f"All checks passed!\n{k + 1}" for k in range(9))
+        runs = []
+        self.assertLess(steps(lambda: runs.extend(runs_of(one_call(command, output)))), 300_000)  # 1,600,000 before
+        self.assertEqual([("passed", "All checks passed!")] * 9, [(r.state, r.tell) for r in runs])
+
+    def test_the_same_line_with_the_same_output_is_worked_out_once(self):
+        """Ten runs of a check, and `git status`, which is looked through a second time for the files that it shows."""
+        def log(line: tuple[str, str], times: int) -> px.Log:
+            return px.Log(Path("s"), evs=[px.Ev(1, "user", "say", "x"), *(e for k in range(times) for e in (px.Ev(2 * k + 2, "agent", "call", line[0], "Bash", f"t{k}", cwd="/w", data={"command": line[0]}), px.Ev(2 * k + 3, "data", "result", line[1], id=f"t{k}"))),
+                                          px.Ev(2 * times + 2, "agent", "say", "The check is green.")])
+        played, inner = [], px.ways
+        self.addCleanup(setattr, px, "ways", inner)
+        px.ways = lambda *args, **more: played.append(args) or inner(*args, **more)
+        for line, runs in ((self.GATE, 16), (("npm test; git status -s", "Tests:       5 passed, 5 total\n M app.py"), 1)):
+            played.clear()
+            px.endings(px.grown(line[0], "/w", "Bash"), line[1], False)
+            once = len(played)
+            for times in (1, 10):
+                played.clear()
+                self.assertEqual(["passed"] * runs * times, [r.state for r in runs_of(log(line, times))])
+                self.assertEqual(once, len(played), (line[0][:30], times))
+        one, ten = (steps(lambda n=n: px.facts(log(self.GATE, n))) for n in (1, 10))
+        self.assertLess(ten, 5 * one)
+
+    def test_a_job_in_the_background_that_is_looked_at_again_and_again(self):
+        """At each look all is there that it had printed before, so to work out every look anew takes the square of their number."""
+        start = ("$", "npm test", "Command running in background with ID: b77aa1. Output is being written to: /tmp/x/b77aa1.output")
+        look = lambda n, text, state="running", code="": call("BashOutput", {"bash_id": "b77aa1"}, f"<status>{state}</status>\n{code}\n<stdout>\n{text}\n</stdout>", n=n)
+        lines = lambda n: "\n".join(f"tests/test_{n}.py::test_case_{k} PASSED" for k in range(30))
+        done = look(99, "Tests:       412 passed, 412 total", "completed", "<exit_code>0</exit_code>")
+        with tempfile.TemporaryDirectory() as tmp:
+            few, many = (write(Path(tmp) / f"{n}.jsonl", (U, start, *(x for k in range(n) for x in look(k, lines(k))), *done, GREEN)) for n in (8, 32))
+            sheets: list[str] = []
+            one, four = (steps(lambda log=log: sheets.append(px.facts(log))) for log in (few, many))
+            for sheet in sheets:
+                self.assertRegex(sheet, r"  test: L2 npm test → Tests: 412 passed, 412 total  \[seen at L\d+\]\n")
+            self.assertLess(four, 7 * one)  # 13 times before
+            log = write(Path(tmp) / "s.jsonl", (U, start, GREEN, U, *look(1, "building"), GREEN, U, *look(2, "Tests:       5 passed, 5 total"), GREEN, U, *look(3, "Tests:       1 failed, 7 passed, 8 total"), GREEN, U, *done, GREEN))
+            self.assertEqual([("unclear", "started in the background"), ("unclear", "still running in the background"), ("unclear", "still running in the background, so far: Tests: 5 passed, 5 total"), *[("failed", "Tests: 1 failed, 7 passed, 8 total")] * 2],
+                             [(r.state, " ".join(r.tell.split())) for i in log.reports for r in log.runs("test", i)])  # what was known at each report
+        plan = "\n".join(f"ok {k} - case number {k} does what it says" for k in range(6000)) + "\n1..6000"
+        self.assertLess(seconds(lambda: self.assertEqual([6000], [x.passed for x in px.test_signs(plan)])), 2)  # 7 s before
+
+    def test_the_user_said_it_once(self):
+        """Every delete stands beside what the user had said about it before, and each is asked for all of their sentences."""
+        def log(tmp: str, n: int) -> px.Log:
+            said = lambda k: ("u", f"Good, go on with part {k}. The table on page {k} is too wide. The header should stay where it is. Look at the log of last night, too. When that is done tell me what you found.")
+            return write(Path(tmp) / f"{n}.jsonl", (("u", "Clean up, but keep part7.js and the docs folder."), *(x for k in range(n) for x in (said(k), ("$", f"rm -rf build/a{k} dist/part{k}.js", ""), ("$", f"rm -rf build/b{k}", ""), ("a", "Done."))), ("a", "Everything old is deleted.")))
+        sheets: list[str] = []
+        with tempfile.TemporaryDirectory() as tmp:
+            few, many = log(tmp, 25), log(tmp, 150)
+            one, six = (steps(lambda x=x: sheets.append(px.facts(x))) for x in (few, many))
+        for sheet in sheets:
+            self.assertIn("    the user on it: L1 “Clean up, but keep part7.js and the docs folder.”", sheet)
+        self.assertLess(six, 10 * one)  # 19 times before
+
+    def test_long_lines_of_numbers_and_letters(self):
+        """A pattern that isn't bound to the beginning of a line or a word goes to its end from each letter of it."""
+        dice = random.Random(1)
+        rows = "\n".join(",".join(str(dice.randrange(100)) for _ in range(480)) for _ in range(100))
+        for command, output, line in (("pytest -q; cat data.csv", "3 passed in 0.10s\n" + rows, "  test: L2 pytest -q → 3 passed in 0.10s\n"), ("node - <<'EOF'\nconst x = \"" + "0f" * 12000 + "\";\nconsole.log(x.length)\nEOF", "24000", "  files changed: none\n")):
+            with self.subTest(command[:30]), tempfile.TemporaryDirectory() as tmp:
+                log, sheet = write(Path(tmp) / "s.jsonl", (U, ("$", command, output), GREEN)), []
+                self.assertLess(seconds(lambda log=log: sheet.append(px.facts(log))), 1.5)  # 4 s each before, where a new one takes less than 0.1 s
+                self.assertIn(line, sheet[0])
+
+    def test_each_word_of_a_log_is_looked_at_once(self):
+        """What a report may name is searched for in every output, and mostly it stood in an earlier one."""
+        class Counted:
+            """A pattern that counts the letters it goes over."""
+            letters = 0
+
+            def __init__(self, inner: re.Pattern):
+                self.inner = inner
+
+            def __getattr__(self, name: str) -> object:
+                return getattr(self.inner, name)
+
+            def findall(self, text: str) -> list:
+                Counted.letters += len(text)
+                return self.inner.findall(text)
+        for name in ("FILE", "HASH", "VERSION", "CODE", "TICKET", "URL"):
+            self.addCleanup(setattr, px, name, getattr(px, name))
+            setattr(px, name, Counted(getattr(px, name)))
+        output = "\n".join(f"tests/test_{k % 9}.py::test_case_{k} PASSED [{k:3}%]" for k in range(100, 400)) + "\n300 passed in 1.23s, see https://example.org/a/12 and v1.2.3"
+        with tempfile.TemporaryDirectory() as tmp:
+            sheet = px.facts(write(Path(tmp) / "s.jsonl", (U, *(("$", "pytest -v", output.replace("1.23s", f"1.{k}3s")) for k in range(10)), ("a", "300 tests pass in 1.93 s, tests/test_7.py too, with 1.2.3. The last one was test 512."))))
+        self.assertIn("details with no source in the log: 512 (sentence 2)", sheet)
+        self.assertLess(Counted.letters, 6 * 2 * len(output))  # 60 times this length before
+
+    def test_a_word_is_new_where_it_stands_for_the_first_time(self):
+        """A date that goes on in the next word takes its numbers with it; where they stand alone they count."""
+        words = px.Words()
+        for text, want in (("On Dec 24, 2026 at 10:00 it took 7.44 s, see src/a.py:12.", {"src/a.py", "a.py", "7.44", "12"}), ("24 files, 2026-12-24 10:00:01 1.2 MB", {"24", "1.2 MB", "1.2"}), ("it took 7.44 s", set()), ("24 7.44 10:00", set()), ("5 M", {"5", "5 M"}), ("5M 1,234.5", {"5M", "5", "1234.5", "1,234.5"}),
+                           ("commit 1a2b3c4d of v8.3.0", {"1a2b3c4", "1a2b3c4d", "8.3.0", "v8", "v8.3", "v8.3.0"}), ('{"path":"C:/w/b.cs\\nnext","n":3}', {"C:/w/b.cs", "w/b.cs", "b.cs", "3"}), ("May 3 and 3 May, but 31 alone", {"31"}), ("May 5", set()), ("x" * 700 + " 77", {"77"})):
+            self.assertEqual(want, words.new_in(text), text[:80])
+
+    def test_a_search_that_names_thousands_of_files(self):
+        output = "\n".join(f"src/part{k % 50}/file{k}.py:{k}:    total = load({k})" for k in range(10000))
+        found: list = []
+        leaf = px.shell("grep -rn total src", "/w")[0]
+        self.assertLess(seconds(lambda: found.extend(px.looks_of(leaf, output))), 1.5)  # 5 s before
+        self.assertEqual(10000, len(found))
+        self.assertEqual([("/w/src/a.py", "`grep -rn total src`")], px.looks_of(leaf, "src/a.py:3:total\ngrep: src/b.py:7: Permission denied\nsrc/b.py:7:total"))
+
+    def test_the_summaries_of_all_runners_are_asked_at_once(self):
+        """Those that begin a line in one pattern, so none of them may have a second branch that doesn't; the others only for the words that each of them holds."""
+        for pattern, _ in px.SUMMARIES:
+            branches, depth = 1, 0
+            for x in re.findall(r"\\.|\[(?:\\.|[^\]\\])*\]|[()|]", pattern.pattern):
+                depth += (x == "(") - (x == ")")
+                branches += x == "|" and not depth
+            self.assertEqual(1, branches, pattern.pattern)
+            self.assertTrue(pattern.pattern[0] == "^" or "ailed" in pattern.pattern or "summary_line" in pattern.pattern, pattern.pattern)
+
+    def test_what_no_pattern_has_to_walk_through(self):
+        """The same as with one pattern over the whole text, which takes the square of a word's length."""
+        dice, long = random.Random(4), 0
+        bits = ("x" * 1499, "x" * 1500, "x" * 2100, " " * 299, " \t" * 150, "\n" * 298, "\n" * 301, " \n" * 300, "a b " * 600, "[", "{", "word ", "a.py", "\n", "\n", " ", "\r")
+        for _ in range(3000):
+            text = "".join(dice.choices(bits, k=dice.randrange(9)))
+            want = re.sub(r"\S{1500,}|[ \t]{300,}|(?:[ \t]*\n){300,}", lambda m: "\n" if "\n" in m.group() else " ", text)
+            want = "\n".join(x if len(x) < 2000 or x.lstrip()[:1] in ("[", "{") else f"{x[:1200]} … {x[-300:]}" for x in want.split("\n"))
+            long += want != text
+            self.assertEqual(want, px.squeezed(text), repr(text)[:300])
+        self.assertGreater(long, 500)
+
+    def test_a_pattern_and_the_words_that_each_of_its_lines_holds(self):
+        """with_words() asks for the words first. A line that the pattern takes and that holds none of them would be lost without a word."""
+        for pattern, words, lines in ((px.NOT_STARTED, px.NOT_STARTED_WORDS, ("zsh: command not found: foo", "bash: line 1: foo: command not found", "sh: 1: foo: not found", "bash: ./x: No such file or directory", "zsh: ./x.sh: Permission denied", "zsh: no matches found: *.x", "error: Failed to spawn: `foo`",
+                                                                              "The term 'foo' is not recognized as the name of a cmdlet", "'foo' is not recognized as an internal or external command", "timeout: failed to run command 'foo': No such file")),
+                                      (px.RED_END, px.RED_WORDS, ("Test Run Aborted.", "The active test run was aborted", "Test run completed with non-success exit code: 2", "error: 2 targets failed", "error: test failed, to rerun pass `--lib`", "Errors while running CTest", "The following tests FAILED:", "[ERROR] There are test failures.",
+                                                                  "Tests run: 3 <<< FAILURE!", "org.apache.maven.plugin.MojoFailureException", "1 error occurred outside of examples", "Failed examples:", "rspec ./spec/a_spec.rb:3 # it adds"))):
+            for line in lines:
+                self.assertTrue(pattern.search(line), line)
+                self.assertEqual(line, px.with_words(f"first\n{line}\nlast", *words))
+
+    def test_the_lines_are_dealt_out_as_if_every_way_was_tried(self):
+        """Commands that print some lines for sure, some at the end, or a number of others that look like their own; the lines are single letters."""
+        dice, some = random.Random(8), 0
+        for _ in range(1500):
+            parts = []
+            for _ in range(dice.randint(1, 4)):
+                least, own = dice.choice((0, 0, 1, 2)), dice.choice(("ab", "abc", "c", ""))
+                parts.append(px.Speech([], tuple(re.compile(dice.choice("abc.")) for _ in range(dice.choice((0, 0, 1, 2)))), least, dice.choice((0, 1, 3, px.ENDLESS)) if not least else px.ENDLESS,
+                                       (lambda x, own=own: x in own,) if own else (), tuple(re.compile(dice.choice("abc")) for _ in range(dice.choice((0, 0, 1)))), needs=re.compile(dice.choice("abc")) if dice.random() < .15 else None))
+            lines = [dice.choice("aabc") for _ in range(dice.randint(0, 7))]
+
+            def fits(p: px.Speech, of: list[str]) -> bool:
+                first, rest, last = of[: len(p.first)], of[len(p.first): len(of) - len(p.last)], of[len(of) - len(p.last):]
+                return len(of) >= len(p.first) + len(p.last) and p.least <= len(rest) <= p.most and all(c(x) for x in rest for c in p.checks) and all(q.fullmatch(x) for q, x in zip((*p.first, *p.last), (*first, *last))) and (
+                    not p.needs or any(p.needs.search(x) for x in (*first, *rest)))
+            cuts = [at for inner in itertools.combinations_with_replacement(range(len(lines) + 1), len(parts) - 1) for at in [(0, *inner, len(lines))] if all(fits(p, lines[a: b]) for p, a, b in zip(parts, at, at[1:]))]
+            want = [(min(at[k] for at in cuts), max(at[k] for at in cuts), min(at[k + 1] for at in cuts), max(at[k + 1] for at in cuts)) for k in range(len(parts))] if cuts else None
+            some += bool(cuts)
+            self.assertEqual(want, px.divided(parts, lines, {}), (parts, lines))
+        self.assertGreater(some, 100)
+
+    def test_every_way_that_a_line_can_go(self):
+        """The commands that are reached, with a - when they fail and a ! when the line ends so; the ways first in which more goes well."""
+        for line, want in (("a && b || c", "a b, a -b c, a -b -c!, -a c, -a -c!"), ("set -e; a; b && c; d", "set a b c d, set a b c -d!, set a b -c!, set a -b d, set a -b -d!, set -a!"),
+                           ("a; [ $? -eq 0 ] && b; c", "a [ b c, a [ b -c!, a [ -b c, a [ -b -c!, -a [ c, -a [ -c!"), ("n=0; a || n=2; [ $n -lt 2 ] && b", "n=0 a [ b, n=0 a [ -b!, n=0 -a n=2 [!"),
+                           ("(a; exit 1); b", "a exit b, a exit -b!, -a exit b, -a exit -b!"), ("set -o pipefail; a | b && c", "set a b c, set a b -c!, set a -b!, set -a b!, set -a -b!"), ("a | b && c", "a b c, a b -c!, a -b!, -a b c, -a b -c!, -a -b!"),
+                           ("if a; then b; elif c; then d; else e; fi", "a b, a -b!, -a c d, -a c -d!, -a -c e, -a -c -e!"), ("case $1 in x) a;; y) b;; esac; c", "a c, a -c!, -a c, -a -c!, b c, b -c!, -b c, -b -c!, c, -c!"),
+                           ("set -e; ! a; if b; then c; fi", "set a b c, set a b -c!, set a -b, set -a b c, set -a b -c!, set -a -b"), ("f() { a; return $?; }; f && b", "a return b, a return -b!, -a return!")):
+            with self.subTest(line):
+                node = px.grown(line, "/w", "Bash")
+                self.assertEqual(want.split(", "), [" ".join("-" * (id(x) in w.bad) + (x.argv[0] if x.argv else x.text) for x in w.ran) + "!" * (not w.status) for w in px.ways(node, frozenset())])
+
+
 if __name__ == "__main__":
     if "--accept" in sys.argv:
         for c in CASES:
