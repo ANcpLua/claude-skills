@@ -825,6 +825,8 @@ class Speed(unittest.TestCase):
             log = write(Path(tmp) / "s.jsonl", (U, start, GREEN, U, *look(1, "building"), GREEN, U, *look(2, "Tests:       5 passed, 5 total"), GREEN, U, *look(3, "Tests:       1 failed, 7 passed, 8 total"), GREEN, U, *done, GREEN))
             self.assertEqual([("unclear", "started in the background"), ("unclear", "still running in the background"), ("unclear", "still running in the background, so far: Tests: 5 passed, 5 total"), *[("failed", "Tests: 1 failed, 7 passed, 8 total")] * 2],
                              [(r.state, " ".join(r.tell.split())) for i in log.reports for r in log.runs("test", i)])  # what was known at each report
+            log = write(Path(tmp) / "two.jsonl", (U, ("$", "./a.sh; ./b.sh", start[2]), *look(1, "1 failed, 4 passed in 0.2s"), *look(2, "done", "completed", "<exit_code>0</exit_code>"), GREEN))
+            self.assertIn("  test: L2 ./b.sh → 1 failed, 4 passed in 0.2s  [FAILED; seen at L5]", px.facts(log))  # it ended well, so the last look alone can't tell whose summary that was, but the red run had been seen
         plan = "\n".join(f"ok {k} - case number {k} does what it says" for k in range(6000)) + "\n1..6000"
         self.assertLess(seconds(lambda: self.assertEqual([6000], [x.passed for x in px.test_signs(plan)])), 2)  # 7 s before
 

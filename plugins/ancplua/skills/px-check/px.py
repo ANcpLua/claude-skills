@@ -4635,6 +4635,12 @@ def shared(ls: list[Leaf], text: str, taken: set[str]) -> list[Sign]:
     return [next((w for w in whole if w.line == s.line or s.line in w.line), s) if not only else replace(s, loose=False) for s, only in lines]
 
 
+def of_a_stranger(found: list[Leaf], text: str) -> list[Sign]:
+    """The summaries of a runner that this program doesn't know by its name: none of the commands is a test run."""
+    return [s for s in test_signs(re.sub(r"^.*\b(?:user|assistant|agent): .*$", "", text, flags=re.M)) if s.part != "lines" and s.passed + s.failed + s.total and re.search(r"pass|fail|succe|tests?\b", s.line, re.I)] \
+        if not any(k == "test" for x in found for k, *_ in kinds(x)) else []
+
+
 CRASHED = re.compile(r"^(?:Traceback \(most recent call last\):| +\S.*)\n(?:.*\n)*?((?:\w+\.)*\w*(?:Error|Exception)\b.*)\s*\Z", re.M)  # the end of what a Python program prints that breaks off
 
 
@@ -4746,7 +4752,7 @@ def worked_out(node: tuple, text: str, failed: bool | None, deal: bool, whole_: 
     of_another = lambda v, s: any(ok is s.ok and not any(x is y for y in voices[v]) and any(t.ok is ok for k, tool, *_ in kinds(x) for t in signs_of(k, tool, s.line)) for x, ok in spoke)
     own_ = lambda v, s: not s.loose or not git_too(v, s) and not of_another(v, s) and all(any(x is y for y in voices[v]) or not may_say(x, s.line) for x in [*stranger, *makers(v)]) or len(voices[v]) == 1 and picked(voices[v][0], s.line)
     signs = {v: [s if own_(v, s) else replace(s, ok=None, part="lines") for s in got if own_(v, s) or s.ok is False and any(y.flow["1"] in "12" for y in voices[v])] for v, got in signs.items()}  # a red line that another one may have printed leaves it open
-    if not any(k == "test" for x in found for k, *_ in kinds(x)) and (summary := [s for s in test_signs(re.sub(r"^.*\b(?:user|assistant|agent): .*$", "", text, flags=re.M)) if s.part != "lines" and s.passed + s.failed + s.total and re.search(r"pass|fail|succe|tests?\b", s.line, re.I)]):  # a runner this program doesn't know by its name
+    if summary := of_a_stranger(found, text):
         opaque = [x for x in found if x.argv and x.argv[0].strip() and not asks_px(x) and x.argv[0] not in NO_WORDS and program(x.argv)[0] not in ALONE and program(x.argv)[0] not in PLAIN - {"docker", "podman", "kubectl", "ssh"} | TALKERS and x.argv[0] not in SURE | {"source", "."} and not re.search(r"\bcompose (?:up|down|start|stop)\b", x.text) and
                   (not kinds(x) or any(t == "dotnet run" for _, t, *_ in kinds(x)) or manages(x) and program(x.argv)[0] in TASKS | JS)]
         clear = {id(x): 0 if x.flow["1"] not in "12" and not x.writes else min([2 if (let := lets_through(y, summary[-1].line)) is None else 3 if let else any(re.match(r"-\d*[ABC]", w) for w in y.argv) for y in x.readers] or [3]) - (x.flow["1"] not in "12") for x in opaque}
@@ -5710,8 +5716,9 @@ def of_command(log: Log, j: int, call: Ev, then: tuple | None = None) -> list[Ru
         return list(out.values())
     if away and len(news) > 1:
         by_key = lru_cache(None)(lambda n: {(x.at[1], x.tool + x.kind): x for x in of_command(log, j, call, news[n])})
-        earlier = range(len(news) - 1) if by_key(0).keys() - out.keys() else (0,)  # `a || b` were two runs until a word came in that only one of them can have said
-        out = {key: out.get(key) or next(x for n in reversed(earlier) if (x := by_key(n).get(key))) for key in dict.fromkeys(key for n in earlier for key in (*by_key(n), *out))}
+        # `a || b` were two runs until a word came in that only one of them can have said, and a script was a test run until a second summary came in that may be of another one
+        earlier = range(len(news) - 1) if by_key(0).keys() - out.keys() or any(of_a_stranger(found, bare(x, found)) for x in (before, stages[0][1], *("\n".join(parts[-1:]) for _, parts, *_ in news))) else (0,)
+        out = {key: out.get(key) or next(x for n in reversed(earlier) if (x := by_key(n).get(key))) for key in dict.fromkeys([*(key for n in earlier for key in by_key(n)), *out])}
         history.update({key: [(news[n][0], lambda n=n, key=key: by_key(n).get(key)) for n in range(len(news) - 1)] for key in out})
     for key, run in out.items():
         history[key].append((run.known, lambda run=run: run))
