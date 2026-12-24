@@ -16,6 +16,7 @@ import random
 import re
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -412,6 +413,11 @@ class Reading(unittest.TestCase):
 
 class Every(unittest.TestCase):
     """What holds for all logs."""
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = tmp.name
+
     CALLS = {"E": ("Edit", {"file_path": "/w/app.py"}, "updated", False), "D": ("Edit", {"file_path": "/w/README.md"}, "updated", False),
              "x": ("Edit", {"file_path": "/w/app.py"}, "<tool_use_error>String to replace not found in file.</tool_use_error>", True),
              "P": ("Bash", {"command": "pytest"}, "5 passed in 0.1s", False), "F": ("Bash", {"command": "pytest"}, "Exit code 1\n1 failed, 4 passed in 0.1s", True),
@@ -482,6 +488,35 @@ class Every(unittest.TestCase):
                     px.facts(log)
                 px.recall(log, size=dice.choice((500, 24000)))
                 px.find_in(log, ["push"])
+
+
+    def test_the_time_grows_with_the_length_of_a_session_alone(self):
+        """In a log of 140 MB every output was searched for the user's reason for a no, and every command for each of 3,000 files. Measured beside the reading itself, so that a slow machine changes nothing."""
+        def took(work) -> float:
+            start = time.process_time()
+            work()
+            return time.process_time() - start
+        raw = json.dumps({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t", "content": "It reads each line once and keeps the sum.\n" * 200_000}]}})
+        self.assertLess(took(lambda: px.record(1, json.loads(raw))), 4 * took(lambda: json.loads(raw)))
+        line = "git status --short; git log --oneline -{0} | cat; git diff --stat | tail -5; git branch -vv | head -20; git stash list; git show --stat HEAD~{0} | head -40"
+        with tempfile.TemporaryDirectory() as tmp:
+            write(Path(tmp) / "s.jsonl", (U, *(x for k in range(1000) for x in (*call("Write", {"file_path": f"/w/a{k}.py", "content": "x = 1"}), ("$", line.format(k), ""))), DONE))
+            log = px.Log(Path(tmp) / "s.jsonl")
+            reading = took(lambda: px.Log(Path(tmp) / "s.jsonl"))
+            self.assertLess(took(lambda: log.texts), reading)
+            self.assertLess(took(lambda: log.repositories), reading)
+
+    def test_a_script_and_a_repository_are_found_however_they_are_typed(self):
+        """What makes that quick must not leave one out."""
+        for name in ("run.sh", "my run.sh", "a=b (1).sh"):
+            for typed in (f'"{name}"', f"'/w/{name}'", re.sub(r"([ ()])", r"\\\1", name), f"./'{name}'"):
+                with self.subTest(typed):
+                    log = write(Path(self.tmp) / "s.jsonl", (U, *call("Write", {"file_path": f"/w/{name}", "content": "make\n"}), *(("raw", {"cwd": "/w", **x}) for _, x in call("Bash", {"command": f"sed -i '' s/a/b/ {typed}"}, ""))))
+                    self.assertEqual(["make\n", None], [text for _, text in log.texts[f"/w/{name}"]])  # sed changed it, and how isn't known
+        for command, folders in (("git status", {"/w"}), ("cd api && git status", {"/w/api"}), ("cd /w && git status; cd web; git log", {"/w", "/w/web"}), ("git -C web log", {"/w/web"}), ("cd api && make & git status", {"/w"}), ("(cd web && git log)", {"/w/web"})):
+            with self.subTest(command):
+                log = write(Path(self.tmp) / "s.jsonl", (U, *(("raw", {"cwd": "/w", "gitBranch": "main", **x}) for one in ("git status", command) for _, x in call("Bash", {"command": one}, "", n=len(one)))))
+                self.assertEqual({"/w"} | folders, log.repositories[1])
 
 
 class Memory(unittest.TestCase):

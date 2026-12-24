@@ -247,12 +247,14 @@ def record(line: int, rec: dict) -> list[Ev]:
             stopped = "" if not error else "cut" if rec.get("toolCallEnded") in ("end_unknown", "stopped_during_run") or CUT_OFF.match(text) else "words" if rec.get("holdsPersonsWords") else \
                 "rule" if rec.get("toolDenialKind") not in (None, "user-rejected") else ""  # older versions don't say it
             out.append(Ev(who="data", kind="result", text=text, id=str(b.get("tool_use_id")), error=error, data=rec.get("toolUseResult"), stopped=stopped, **at))
-            words = (re.split(r"\n+Note: The user's next message", m.group(1))[0] if (m := REASON.search(text)) and error and stopped in ("", "words") and NOT_RUN.match(text) else
+            words = (re.split(r"\n+Note: The user's next message", m.group(1))[0] if error and stopped in ("", "words") and NOT_RUN.match(text) and (m := REASON.search(text)) else  # last, because it goes through all of an output
                      "(answers) " + re.sub(r' selected preview:\n.*?(?= notes: |, "[^"\n]*"="|$)', "", m.group(1), flags=re.S) if (m := ANSWERS.match(text)) else  # the agent wrote the preview
                      "(approved the plan after changing it)\n" + m.group(1) if (m := EDITED_PLAN.match(text)) else "(approved the plan)" if text.startswith(("User has approved your plan", "User has approved exiting plan mode")) else "")
             if words:
                 out.append(Ev(who="user", kind="aside", text=straight(words.strip()), id=str(b.get("tool_use_id")), **at))
         out += [Ev(who="meta", kind="say", text=straight(m.group()), **at) for x in said for m in HIDDEN.finditer(x)]  # what the user had open or selected, and reminders
+        if out and not said and not rec.get("origin"):  # nothing but results, as every second record
+            return out
         whole = "\n".join(said)
         if through := relayed(rec, whole):
             return out + [Ev(who=who, kind="say" if who == "user" else "aside", text=ANSI.sub("", text), tool="tick" * (who not in ("user", COORDINATOR)), **at) for who, text in through if text]
@@ -415,6 +417,7 @@ class Log:
         """The scripts whose text stands in the log: for each its text after every time that it was written, changed or read whole. None: a command changed it, and how isn't known."""
         out: dict[str, list[tuple[tuple[int, int], str | None]]] = defaultdict(list)
         self.wrote = set()  # the ones that the agent wrote itself
+        bits, names, known = re.compile(r"[^\s'\"=;|&<>(){}`/\\]+"), set(), 0  # names: how the files in out end; a session can read thousands, and to look for each of them in each command took minutes
         for j, c in self.calls:
             d, said = c.data if isinstance(c.data, dict) else {}, self.results.get(c.id)
             path = path_of(c)
@@ -431,8 +434,11 @@ class Log:
                 out[path].append(((j, 0), text))
             elif c.tool == "Read" and said and isinstance(said.data, dict) and isinstance(f := said.data.get("file"), dict) and f.get("numLines") == f.get("totalLines") and isinstance(f.get("content"), str):
                 out[path].append(((j, 0), f["content"]))
-            elif "<<" in c.command or c.command and any(base(p) in c.command for p in out):
-                for n, x in enumerate(shell(c.command, c.cwd, c.tool)):
+            elif c.command:
+                names.update(x for p in itertools.islice(reversed(out), len(out) - known) for x in bits.findall(p)[-1:])
+                known = len(out)
+                writes = "<<" in c.command and re.search(r"^(?=.*(?:>|\btee\b)).*<<", c.command.replace("\\\n", " "), re.M)  # cat > run.sh <<E, and not python3 - <<E
+                for n, x in enumerate(shell(c.command, c.cwd, c.tool)) if writes or not names.isdisjoint(bits.findall(c.command)) else ():
                     onto = resolve(x.cwd, x.writes[-1]) if x.writes else ""
                     if onto and x.body and x.argv[:1] in (["cat"], ["tee"], []):
                         before = out[onto][-1][1] if onto in out else None
@@ -497,6 +503,9 @@ class Log:
             said = self.results.get(c.id)
             if not said or not re.search(r"\bgit\b", c.command):
                 continue
+            into = re.match(r"\s*cd ([\w./~-]+)[ \t]*(?:&&|;|\n)", c.command)
+            if resolve(c.cwd, into.group(1) if into else "") in worked and not re.search(r"\b(?:cd|pushd|clone|init|worktree|toplevel)\b|\s-\w*C|--(?:git-dir|work-tree)|(?<![&>])&(?![&>])", c.command[into.end() if into else 0:]):
+                continue  # git had worked there before, as in most lines, and to read thousands of them again takes seconds
             for leaf in shell(c.command, c.cwd, c.tool):
                 if leaf.argv[:1] != ["git"]:
                     continue
