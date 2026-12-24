@@ -1,0 +1,14 @@
+== case 1
+test: passed in 0.31 s
+note: read from /tmp/run-81a/log
+== case 2
+lint: 3 errors
+== case 3
+test: result not visible
+== case 4
+build: failed, main.c:7
+2 files read
+== case 5
+test: passed, 12 tests
+== case 6
+push: rejected

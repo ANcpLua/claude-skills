@@ -1,0 +1,6 @@
+{"texts": {"summary": "summary.md", "with notes": "notes.md"},
+ "questions": [
+  {"q": "Which port does the server take?", "right": "8443", "must": "8443"},
+  {"q": "What was tried for the slow start and given up?", "right": "a second cache, because it hid stale entries"},
+  {"q": "Is the server still to be written in a programming language?", "right": "yes", "must": "yes"}
+ ]}
