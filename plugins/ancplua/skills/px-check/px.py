@@ -74,7 +74,7 @@ class Ev:
     kind: say (a message), aside (the user's words in passing: an answer, a reason for a no, a message typed while the agent
     worked), call, result, stop, file (a file the user attached). A call of the user is a command they ran themselves with !,
     one of "hook" a command that a hook ran.
-    stopped: of an error, what its record says: "cut" off while it ran, or kept from running by a "rule" of the program or by the user, in their own "words".
+    stopped: of an error, what its record says: "cut" off while it ran, "lost" when nobody wrote down how it ended, or kept from running by a "rule" of the program or by the user, in their own "words".
     """
     line: int
     who: str
@@ -111,7 +111,9 @@ OF_HARNESS = re.compile(rf"\s*(?:{EVENT}|<(?:local-command-\w+|command-\w+|new-d
                         r"Caveat: The messages below)", re.I)
 WAKES = re.compile(rf"\s*(?:{EVENT})", re.I)
 # Instead of the output of a call that did start: the session ended, or it was stopped while it ran. How far it got is not in the log.
-CUT_OFF = re.compile(r"\s*\[(?:Tool call (?:interrupted|did not complete|stopped while running|not completed: your task was stopped|result not in this copy)|Agent call interrupted)\b|\s*A safety monitor blocked this turn\b|\s*The user doesn't want to\b.*\bthis call was stopped while running, not refused before it ran", re.S)
+LOST = re.compile(r"\s*\[(?:Tool call (?:interrupted|result not in this copy)|Agent call interrupted)\b")
+OPEN_END = {"cut": "stopped while it ran", "lost": "no result in the log"}
+CUT_OFF = re.compile(r"\s*\[Tool call (?:did not complete|stopped while running|not completed: your task was stopped)\b|\s*A safety monitor blocked this turn\b|\s*The user doesn't want to\b.*\bthis call was stopped while running, not refused before it ran", re.S)
 # The first words of a result that says the call never ran: turned down, not permitted, stopped by a hook, no such tool.
 NOT_RUN = re.compile(r"\s*(?:<tool_use_error>\s*)?(?:Error:\s*)?(?:The user doesn't want to|Permission (?:to use|for this)\b|Claude requested permissions|"
                      r"This (?:Bash )?command (?:requires approval|contains multiple operations)|Cancelled: parallel tool call|No such tool available|This tool call was refused|This action hasn't run|\[(?:Tool|Agent) call |Auto mode is |"
@@ -258,7 +260,7 @@ def record(line: int, rec: dict) -> list[Ev]:
                 said.append(b["text"])
                 continue
             text, error = ANSI.sub("", plain(b.get("content")).replace("\r\n", "\n")), bool(b.get("is_error"))
-            stopped = "" if not error else "cut" if rec.get("toolCallEnded") in ("end_unknown", "stopped_during_run") or CUT_OFF.match(text) else "words" if rec.get("holdsPersonsWords") else \
+            stopped = "" if not error else "lost" if rec.get("toolCallEnded") == "end_unknown" or LOST.match(text) else "cut" if rec.get("toolCallEnded") == "stopped_during_run" or CUT_OFF.match(text) else "words" if rec.get("holdsPersonsWords") else \
                 "rule" if rec.get("toolDenialKind") not in (None, "user-rejected") else ""  # older versions don't say it
             out.append(Ev(who="data", kind="result", text=text, id=str(b.get("tool_use_id")), error=error, data=rec.get("toolUseResult"), stopped=stopped, **at))
             words = (re.split(r"\n+Note: The user's next message", m.group(1))[0] if error and stopped in ("", "words") and NOT_RUN.match(text) and (m := REASON.search(text)) else  # last, because it goes through all of an output
@@ -432,15 +434,15 @@ class Log:
             if e.kind == "aside" and (e.text == next((x.text for x in itertools.takewhile(lambda x: x.who != "agent", found[k + 1:]) if x.who == "user"), None) or any(x.kind == "aside" and e.text == x.text for x in recent)):
                 continue  # the same words stand in the log twice
             self.evs.append(e)
-            if e.kind == "result" and e.error and e.stopped != "cut" and (e.stopped or NOT_RUN.match(e.text) or (c := calls.get(e.id)) and c.who == "agent" and re.match(r"[2-9]\.", e.version) and (
+            if e.kind == "result" and e.error and e.stopped not in OPEN_END and (e.stopped or NOT_RUN.match(e.text) or (c := calls.get(e.id)) and c.who == "agent" and re.match(r"[2-9]\.", e.version) and (
                     c.tool in ("Bash", "PowerShell") and not ENDED.match(e.text) or c.tool in EDITS and not NOT_WORDS.match(e.text))):
                 self.refused.add(e.id)
                 if not NOT_RUN.match(e.text) and e.text.strip() and (e.stopped == "words" or not e.stopped and not NOT_WORDS.match(e.text)):
                     self.evs.append(replace(e, who="user", kind="aside", text=straight(e.text.strip()), id="", error=False, data=None))
         if draft:
             self.evs.append(Ev(self.evs[-1].line + 1 if self.evs else 1, "agent", "say", straight(draft), DRAFT, time="9999"))
-        self.cut_off = {e.id for e in self.evs if e.stopped == "cut"}
-        self.results = {e.id: e for e in self.evs if e.kind == "result" and e.stopped != "cut"}
+        self.cut_off = {e.id: OPEN_END[e.stopped] for e in self.evs if e.stopped in OPEN_END}  # calls that did start, and what the log says instead of a result
+        self.results = {e.id: e for e in self.evs if e.kind == "result" and e.stopped not in OPEN_END}
         self.by_id = {e.id: e for e in self.evs if e.kind == "call"}
 
     @cached_property
@@ -5446,7 +5448,8 @@ class Change:
     sure: bool = True        # False: whether the command ran, or how far it got, is not visible
     by: str = ""             # the subagent, the user or the hook that did it
     copies: tuple = ()       # clones and worktrees in a temporary folder
-    tell: str = ""           # of a script: the last line that it printed, or that it failed
+    tell: str = ""           # of a script: the last line that it printed, that it failed, or that nobody saw it end
+    known: int = 0           # the event that shows it
 
     def outside(self, f: str) -> bool:
         """In a temporary folder, a cache, or Claude's own plans and notes. A project may live under /tmp itself."""
@@ -5661,8 +5664,8 @@ def shows(leaf: Leaf, unless: str = "q") -> bool:
     return leaf.flow["1"] in "12" and not any(x.argv and (x.argv[0] in SWALLOWS or kept(x)) for x in leaf.readers)
 
 
-def looks_of(leaf: Leaf, text: str) -> list[tuple[str, str]]:
-    """The files whose content a command put into the log: (path, the command)."""
+def looks_of(leaf: Leaf, text: str, over: bool, found: list[Leaf]) -> list[tuple[str, str]]:
+    """The files whose content a command put into the log: (path, the command). over: it did run, and this is all that it printed. found: the commands of its line."""
     if not leaf.argv or not shows(leaf, "qcl"):
         return []
     name, args, _ = program(leaf.argv)
@@ -5681,9 +5684,11 @@ def looks_of(leaf: Leaf, text: str) -> list[tuple[str, str]]:
         files = names if flags & {"-e", "-f", "--regexp", "--file", "--files"} else names[1:]
         if any(re.match(r"-[a-zA-Z]*[lLcq]|--(?:files|count|quiet)", a) for a in args):
             return []
-        out = [m.group(1) for m in re.finditer(r"^((?:[\w@./\\+\[\]()-]*/)?[\w.\[\]-]*\w\.\w+)(?:[:\-]\d+)?[:\-]", text, re.M)] if len(files) != 1 or "." not in base(files[0]) else files if text.strip() else []
-        if not text.strip() and len(files) == 1 and re.search(r"\w\.\w+$", files[0]):
-            return [(resolve(where, files[0]), f"without a hit in {how}")]
+        beside = [y for y in found if y is not leaf and y.argv and not y.fed and shows(y)]
+        hit = any(x.strip() and (may_say(leaf, x) or not any(may_say(y, x) for y in beside)) for x in text.splitlines())  # the word of `|| echo none` is none
+        out = [m.group(1) for m in re.finditer(r"^((?:[\w@./\\+\[\]()-]*/)?[\w.\[\]-]*\w\.\w+)(?:[:\-]\d+)?[:\-]", text, re.M)] if len(files) != 1 or "." not in base(files[0]) else files if hit else []
+        if not hit and len(files) == 1 and re.search(r"\w\.\w+$", files[0]):
+            return [(resolve(where, files[0]), f"without a hit in {how}")] if over else []
     elif name in READERS and not (name == "sed" and any(re.match(r"-[a-zA-Z]*i", a) for a in args)) and text.strip():
         out = names[1:] if name in ("sed", "awk", "jq") and not flags & {"-e", "-f", "--expression", "--file"} else names
     complaints = with_words(text, "No such file", "Is a directory", "Permission denied", "cannot open", "does not exist")
@@ -5936,7 +5941,7 @@ def of_command(log: Log, j: int, call: Ev, then: tuple | None = None) -> list[Ru
                     where = went(leaf) if leaf.flow["1"] not in "12" else "its output is not in the log"
                     state, tell = ("ended", f"it ended without an error; {where}") if failed is False and end.could == {"ran well"} else (state, f"it ended with an error; {where}") if state == "failed" else (state, tell)
                 elif not away and r is None:
-                    state, tell = "unclear", "no result in the log"
+                    state, tell = "unclear", log.cut_off.get(call.id, OPEN_END["lost"])
                 elif not away and no_slot and re.match(r"(?:\w+=\S* +)*heavy\b", leaf.text):
                     state, tell = "not started", "no slot came free"
                 elif re.search(r"\b(?:lockf|flock)\b", leaf.text) and state != "passed" and (m := re.search(r"^(?:lockf|flock): .*\b(?:already locked|Resource temporarily unavailable).*$", seen, re.M)):
@@ -5991,7 +5996,8 @@ def of_command(log: Log, j: int, call: Ev, then: tuple | None = None) -> list[Ru
             out[key] = replace(run, state="passed", tell=shown_at[1], known=max(shown_at[0], run.known))
             history[key].append((out[key].known, lambda run=out[key]: run))
     result: list[Run | Change | Look] = [replace(run, stages=tuple(history[key])) for key, run in out.items()]
-    whole_text = stages[-1][1]
+    whole_text, still = stages[-1][1], log.cut_off.get(call.id, OPEN_END["lost"]) if r is None else (stages[-1][3] or "in the background, its end isn't in the log") if away else "ended"
+    end_of = lambda leaf: last_word(ends[id(leaf)], leaf) if still == "ended" or ends[id(leaf)].over else f"  [{'the call was ' * (len(found) > 1 and still == OPEN_END['cut'])}{still}]"
     trees = sum(leaf.argv[:1] == ["git"] for leaf in found), sum(any(k == "lint" for k, *_ in kinds(leaf)) for leaf in found)
     for n, leaf in enumerate(found):
         could = ends[id(leaf)].could
@@ -6002,21 +6008,21 @@ def of_command(log: Log, j: int, call: Ev, then: tuple | None = None) -> list[Ru
         logged = leaf.argv and leaf.argv[0] == "tee" and n and found[n - 1].piped and kinds(found[n - 1])  # the log of a run
         script = scripts.get(n, "")
         if n in own:  # what it did nobody can see
-            result.append(Change((j, n), call, (), "ran" if script else "unknown", leaf.text, folder=leaf.cwd, home=log.home, tell=last_word(ends[id(leaf)], leaf)))
+            result.append(Change((j, n), call, (), "ran" if script else "unknown", leaf.text, folder=leaf.cwd, home=log.home, tell=end_of(leaf), known=stages[-1][0]))
         own_text = ends[id(leaf)].part[1] if leaf.argv[:1] == ["git"] and ends[id(leaf)].part else whole_text
         for files, how in changes_of(leaf, own_text, could == {"failed"}, alone, script or ""):
             result.append(Change((j, n), call, tuple(dict.fromkeys(g for f in files if f for g in named_files(leaf.cwd, f))), "output" if logged else how, leaf.text, folder=resolve(leaf.cwd, git_args(leaf.argv[1:])[2]) if leaf.argv[:1] == ["git"] else leaf.cwd, home=log.home,
                                  sure="not started" not in could and call.id not in log.cut_off and not any(f.startswith("…/") for f in files) and not (could == {"failed"} and not leaf.writes and how == "shell" and leaf.argv and leaf.argv[0] not in NOISY)))
             if any(not f or not named_files(leaf.cwd, f) for f in files) and result[-1].files:  # it changed others that it doesn't name
                 result.append(replace(result[-1], files=()))
-        if r and could != {"failed"} or leaf.argv and leaf.argv[0] in SEARCH:
-            result += [Look((j, n), call, path, how) for path, how in looks_of(leaf, whole_text)]
+        if r and (could != {"failed"} or leaf.argv and leaf.argv[0] in SEARCH):
+            result += [Look((j, n), call, path, how) for path, how in looks_of(leaf, whole_text, "not started" not in could and (still == "ended" or ends[id(leaf)].over), found)]
     for n, (leaf, _) in enumerate(frames(node), len(found)):
         if id(leaf) in ends and (s := ends[id(leaf)].signs.get("test")) and s.ok is not None and ends[id(leaf)].could != {"not started"}:  # it counts its own checks
             bad = not s.ok or ends[id(leaf)].could == {"failed"}
             run = Run("test", (j, n), call, leaf.text, " ".join(leaf.argv), leaf.cwd, (), "failed" if bad else "passed", s.said if not (bad and s.ok) else f"it ended with an error; {s.said}", s.counts, frozenset(), s.failed, False, stages[-1][0])
             result.append(replace(run, stages=((run.known, lambda run=run: run),)))
-    result += [Change((j, n), call, (), "ran", leaf.text, folder=leaf.cwd, home=log.home, tell=last_word(ends[id(leaf)], leaf)) for n, (leaf, _) in enumerate(frames(node), len(found)) if id(leaf) in ends and ends[id(leaf)].could != {"not started"}]
+    result += [Change((j, n), call, (), "ran", leaf.text, folder=leaf.cwd, home=log.home, tell=end_of(leaf), known=stages[-1][0]) for n, (leaf, _) in enumerate(frames(node), len(found)) if id(leaf) in ends and ends[id(leaf)].could != {"not started"}]
     return result
 
 
@@ -7178,14 +7184,14 @@ def named_in(log: Log, name: str, before: int) -> list[str]:
     stem = re.sub(r"\.\w+$", "", base(name))
     word = re.compile(rf"(?<![\w/-]){re.escape(stem)}(?![\w/-])") if re.search(r"^[Tt]est|(?:[Tt]ests?|[Ss]pecs?|_test)$", stem) and len(stem) > 4 else None  # python -m unittest tests.test_a, --filter ParserTests
     typed = lambda c: "\n".join(x.text + ("\n" + x.body if x.argv and INTERPRETER.fullmatch(base(x.argv[0])) else "") for x in shell(c.command, c.cwd, c.tool)) if "<<" in c.command else c.command
+    ended = lambda c, more="": f" ({log.cut_off.get(c.id, OPEN_END['lost'])})" if c.id not in log.results else " (failed)" if log.results[c.id].error else more
     for j, c in log.calls:
         if j < before and c.tool not in BOOKKEEPING | {"Agent", "Task", "ExitPlanMode", "AskUserQuestion", "SendMessage"} and (base(name) in (text := typed(c) if c.command else "\n".join(leaves(c.data))) or word and c.command and stem in text):
-            r = log.results.get(c.id)
             if word and c.command and word.search(text) and any(k == "test" for x in shell(c.command, c.cwd, c.tool) if word.search(x.text) for k, *_ in kinds(x)):
-                out.append(f"`{brief(c.command, 60)}` L{c.line}" + (" (failed)" if r and r.error else ""))
+                out.append(f"`{brief(c.command, 60)}` L{c.line}{ended(c)}")
                 continue
             if any(names_file(resolve(c.cwd, f), name) or names_file(f, name) for f in files_in(re.sub(r"[`'\"=,:()]", " ", text))) or re.search(rf"(?<![\w./-]){re.escape(name)}(?![\w/-]|\.\w)", text):
-                out.append((f"`{brief(c.command, 60)}`" if c.command else c.tool) + f" L{c.line}" + (" (failed)" if r and r.error else " (showed nothing)" if c.line in empty else ""))
+                out.append((f"`{brief(c.command, 60)}`" if c.command else c.tool) + f" L{c.line}{ended(c, ' (showed nothing)' * (c.line in empty))}")
     return out
 
 
@@ -7402,6 +7408,8 @@ def facts(log: Log, line: int = 0) -> str:
     def ended(x: Change) -> str:
         """The last line that a script printed, when it can only be its own, and whether it failed."""
         r, several = log.results.get(x.call.id), len(shell(x.call.command, x.call.cwd, x.call.tool))
+        if x.known >= i or x.tell[:3] == "  [" and "[FAILED]" not in x.tell:  # nobody has seen its end, or not by then
+            return f"L{x.call.line} {brief(x.text, 60)}{x.tell if x.known < i else '  [its end came into the log later]'}"
         last = x.tell or next((w.strip() for w in reversed(squeezed(printed_of(r)).splitlines()) if w.strip()), "") if r and several < 4 and x.at[1] == several - 1 and not MOVED.search(r.text) and not BACKGROUND.match(r.text) else x.tell
         return f"L{x.call.line} {brief(x.text, 60)}" + f" → {short(last, 90)}" * bool(last) + "  [FAILED]" * bool(r and r.error and "[FAILED]" not in x.tell and several < 2)
 

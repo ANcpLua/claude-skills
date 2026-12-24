@@ -546,6 +546,27 @@ class Facts(unittest.TestCase):
         self.assertEqual(["commit: L2 git commit -q --allow-empty -m one in /tmp/t"], self.sheet("^commit", ("raw", {"type": "user", "cwd": "/w/shop", "message": {"content": "x"}}), *at("git init -q /tmp/t && cd /tmp/t && git commit -q --allow-empty -m one"), DONE))
         self.assertEqual(["commit: L2 git commit -qm one"], self.sheet("^commit", ("raw", {"type": "user", "cwd": "/w/shop", "message": {"content": "x"}}), *at("git commit -qm one"), DONE))
 
+    def test_a_call_that_nobody_saw_end_looks_neither_done_nor_empty(self):
+        """It was stopped while it ran, the session ended first, or it went to the background."""
+        no = "The user doesn't want to proceed with this tool use. The tool use was rejected."
+        stopped = f"{no} STOP what you are doing and wait. Correction to the text above: this call was stopped while running, not refused before it ran."
+        lost, away = "[Tool call interrupted: the session ended before this call's result was recorded, so its outcome is unknown.]", "Command running in background with ID: b77aa1. Output is being written to: /tmp/x/b77aa1.output"
+        ended = ("u", "<task-notification>\n<task-id>b77aa1</task-id>\n<status>completed</status>\n<summary>Background command \"python3 migrate.py\" completed (exit code 0)</summary>\n</task-notification>")
+        by_field = lambda command, how: (call("Bash", {"command": command})[0], ("raw", {"type": "user", "toolCallEnded": how, "message": {"content": [{"type": "tool_result", "tool_use_id": f'Bash{json.dumps({"command": command})}0', "is_error": True, "content": no}]}}))
+        script = "other scripts: L2 python3 migrate.py"
+        for mark, steps in (("  [stopped while it ran]", [("$", "python3 migrate.py", stopped, True)]), ("  [no result in the log]", [("$", "python3 migrate.py", lost, True)]), ("  [no result in the log]", call("Bash", {"command": "python3 migrate.py"})[:1]),
+                            ("  [stopped while it ran]", by_field("python3 migrate.py", "stopped_during_run")), ("  [no result in the log]", by_field("python3 migrate.py", "end_unknown")), ("", [("$", "python3 migrate.py", "")]),
+                            ("  [in the background, its end isn't in the log]", [("$", "python3 migrate.py", away)]), ("", [("$", "python3 migrate.py", away), ended])):
+            self.assertEqual([script + mark], self.sheet("other scripts", U, *steps, DONE), steps)
+        self.assertIn(f"{script}  [its end came into the log later]", px.facts(write(self.path, (U, ("$", "python3 migrate.py", away), GREEN, ended, DONE)), 4))
+        self.assertEqual(["other scripts: L2 ./publish.sh  [the call was stopped while it ran]"], self.sheet("other scripts", U, ("$", "sleep 60; ./publish.sh", stopped, True), DONE))
+        self.assertEqual(["test: L2 pytest -q → stopped while it ran  [result not visible]"], self.sheet("^test", U, ("$", "pytest -q", stopped, True), DONE))
+        look, claim = "grep -n retry src/api.py", ("a", "`src/api.py` has no retry anywhere.")
+        for want, command, output, error in ((f"named in `{look}` L2 (stopped while it ran)", look, stopped, True), (f"named in `{look}` L2 (no result in the log)", look, lost, True), (f"named in `{look}` L2", look, away, False),
+                                             (f"named in `pytest > /dev/null && {look}` L2 (failed)", f"pytest > /dev/null && {look}", "", True), (f"searched without a hit in `{look}` L2", look, "", True),
+                                             (f"searched without a hit in `{look}` L2", f"{look} || echo none", "none", False), (f"seen in `{look}` L2", f"{look} || echo none", "12:def retry(n):", False)):
+            self.assertEqual([f"src/api.py: {want}"], self.sheet("^src/api.py", U, ("$", command, output, error), claim), command)
+
 
 class Results(unittest.TestCase):
     """How single runs ended, by the line that they stand in and what it printed."""
