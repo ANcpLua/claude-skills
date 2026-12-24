@@ -26,8 +26,11 @@ trained the matrix W that would give them.
   later one looked at everything that it had looked at.
 - `lines: 16 PASS, 4 FAIL`: counted, for a script that prints a line for each case and no sum.
 - `a test summary of an unknown run`: somebody's tests ran, but not whose or on which state.
-- `the user on it` below a commit, push, merge or delete: sentences of Alexander's that speak against it. `turned down
-  or blocked`: that command never ran.
+- `the user on it` below a commit, push, merge or delete: sentences of Alexander's that speak against it, and what they
+  said about it last after that, such as a yes. `turned down or blocked`: that command never ran.
+- `(in passing)`: an answer, words typed while the agent worked, or the reason for a no. `(the coordinator)`: another
+  agent's words, not Alexander's. `(to agent-ID, L2 of its log)`: Alexander typed it to that subagent.
+- `test by agent-ID: L2`: line 2 of that subagent's own log, so open it with `show agent-ID 2`.
 - `ci` stands as the checks looked at that moment: `not finished`, a tally when they didn't all end alike, and `it only
   asks for what succeeded` when the query couldn't have shown a failure.
 

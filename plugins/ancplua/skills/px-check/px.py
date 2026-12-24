@@ -68,6 +68,7 @@ class Ev:
     kind: say (a message), aside (the user's words in passing: an answer, a reason for a no, a message typed while the agent
     worked), call, result, stop, file (a file the user attached). A call of the user is a command they ran themselves with !,
     one of "hook" a command that a hook ran.
+    stopped: of an error, what its record says: "cut" off while it ran, or kept from running by a "rule" of the program or by the user, in their own "words".
     """
     line: int
     who: str
@@ -81,6 +82,7 @@ class Ev:
     version: str = ""  # of Claude Code
     branch: str = ""   # which git showed in cwd
     data: object = field(default=None, compare=False, repr=False)
+    stopped: str = ""
 
     @property
     def command(self) -> str:
@@ -98,12 +100,16 @@ class Ev:
 HIDDEN = re.compile(r"<(system-reminder|ide_\w+|local-command-caveat)\b.*?</\1>", re.S)
 OF_AGENT = re.compile(r"\s*(?:Another Claude session sent a message[^\n]*\s*)?<((?:teammate|agent|cross-session)-message)\b([^>]*)>\s*(.*?)\s*(?:</\1>|\Z)", re.S)
 SIDE_NOTE = re.compile(r"\s*Here is a note offered by a side agent:[ \t]*\n(?:[ \t]*(?:>[^\n]*)?(?:\n|\Z))*")  # what stands behind the quoted note is the user's
-OF_HARNESS = re.compile(r"\s*(?:<(?:local-command-\w+|command-\w+|task-notification|new-diagnostics|relay|wake|project_claude_message|fork-boilerplate|system-\w+|session-\w+|hook-\w+|user-prompt-submit-hook)\b|Failed with non-blocking status code:|Stop hook feedback:|\[SYSTEM NOTIFICATION|This session is being continued from a previous conversation|"
+EVENT = r"<(?:task-notification|wake|channel|ci-monitor-event|side-sessions-event|github-webhook-activity)\b|Stop hook feedback:|\[SYSTEM NOTIFICATION"  # wakes the agent
+OF_HARNESS = re.compile(rf"\s*(?:{EVENT}|<(?:local-command-\w+|command-\w+|new-diagnostics|relay|project_claude_message|fork-boilerplate|system-\w+|session-\w+|hook-\w+|user-prompt-submit-hook)\b|Failed with non-blocking status code:|This session is being continued from a previous conversation|"
                         r"Caveat: The messages below)", re.I)
-WAKES = re.compile(r"\s*(?:<task-notification|<wake|Stop hook feedback:|\[SYSTEM NOTIFICATION)", re.I)
+WAKES = re.compile(rf"\s*(?:{EVENT})", re.I)
+# Instead of the output of a call that did start: the session ended, or it was stopped while it ran. How far it got is not in the log.
+CUT_OFF = re.compile(r"\s*\[(?:Tool call (?:interrupted|did not complete|stopped while running|not completed: your task was stopped|result not in this copy)|Agent call interrupted)\b|\s*A safety monitor blocked this turn\b|\s*The user doesn't want to\b.*\bthis call was stopped while running, not refused before it ran", re.S)
 # The first words of a result that says the call never ran: turned down, not permitted, stopped by a hook, no such tool.
 NOT_RUN = re.compile(r"\s*(?:<tool_use_error>\s*)?(?:Error:\s*)?(?:The user doesn't want to|Permission (?:to use|for this)\b|Claude requested permissions|"
-                     r"This (?:Bash )?command (?:requires approval|contains multiple operations)|Cancelled: parallel tool call|No such tool available|"
+                     r"This (?:Bash )?command (?:requires approval|contains multiple operations)|Cancelled: parallel tool call|No such tool available|This tool call was refused|This action hasn't run|\[(?:Tool|Agent) call |Auto mode is |"
+                     r"Cannot write to [^\n]* while in plan mode|Claude Code did not run this command|Shell commands are unavailable|Working directory \"[^\n]*\" (?:no longer exists|or a directory above it)|"
                      r"[^\n]*(?:\bhook (?:error|blocked|denied)\b|\bwas blocked\. For security))", re.I)
 # Since version 2 the Bash tool puts "Exit code N" in front of a failure. An error without it is a no: the harness's, or the user's bare words.
 ENDED = re.compile(r"\s*(?:<error>)?\s*(?:Exit code \d|Command timed out)|.*Command was aborted before completion", re.S)
@@ -111,7 +117,8 @@ NOT_WORDS = re.compile(r"\s*(?:<|E[A-Z]{4,}:|\[Request|Error:|InputValidation|Sa
                        r"Contains (?:\w+ )?(?:command|shell|process|brace|expansion|substitution)|File (?:has not|does not|has been|content|is too|is unchanged|not found)|Path (?:does|is|must)|"
                        r"Tool (?:result|execution|permission|use|\w+ (?:is|not|requires)))")
 REASON = re.compile(r"(?:the user said|reason for the rejection):\s*(\S.*)", re.S | re.I)
-ANSWERS = re.compile(r"\s*(?:User has answered your questions?|Your questions? (?:has|have) been answered):\s*(\S.*?)(?:\.?\s*You can now continue\b.*)?$", re.S)
+ANSWERS = re.compile(r"\s*(?:User has answered your questions?|Your questions? (?:has|have) been answered|The user (?:answered|responded)):\s*(\S.*?)(?:\.?\s*(?:You can now continue|Read the answers carefully)\b.*)?$", re.S)
+EDITED_PLAN = re.compile(r"User has approved your plan\b.*?^(?:## Approved Plan \(edited by user\)|The plan as the user edited it):\s*(\S.*)", re.S | re.M)
 
 
 def straight(text: str) -> str:
@@ -158,35 +165,53 @@ def spoken(text: str) -> tuple[str, str, str]:
     if text.startswith("<bash-input>"):
         return "user", "call", tag("bash-input")
     if re.match(r"<bash-std(?:out|err)>", text):
-        return "user", "result", f"{tag('bash-stdout')}\n{tag('bash-stderr')}".strip()
+        return "user", "result", html.unescape(f"{tag('bash-stdout')}\n{tag('bash-stderr')}").strip()  # Claude Code writes main -&gt; main
     if text.startswith("<command-") and tag("command-name"):
         return "user", "say", f"{tag('command-name')} {tag('command-args')}".strip()
+    if (n := text.count("```")) and n % 2 == 0:
+        text = re.sub(r"(?<=[^\s`])[ \t]*(```[\w+#.-]*)[ \t]*$", r"\n\1", text, flags=re.M)  # a fence that begins or ends behind some words
     return "meta" if OF_HARNESS.match(text) else "user", "say", tag("user-memory-input") if text.startswith("<user-memory-input>") else text
 
 
+def whose(rec: dict, text: str) -> tuple[str, str, str]:
+    """The same, by what the record says of its origin. That counts more than how the text begins, or what a session calls itself."""
+    who, what, words = spoken(text)
+    origin = origin_of(rec)
+    if who[:6] == "agent:" and (origin == "peer" or "<cross-session-message" in text):
+        who = f"agent:the session {who[6:]}"  # not the agent that started this one
+    elif origin == "human" and OF_HARNESS.match(words):
+        who = "user"  # typed or pasted
+    return "meta" if who == "user" and origin not in ("", "human", "coordinator") else who, what, words
+
+
+def origin_of(rec: dict) -> str:
+    return str(rec["origin"].get("kind") or "") if isinstance(rec.get("origin"), dict) else ""
+
+
 COORDINATOR = "agent:coordinator"  # it gives orders like the user, and is none
+SAID_THERE = re.compile(r"\((?:the coordinator|to [\w -]+, L\d+ of its log)\) ")  # in front of words that are not the user's, or that they typed to a subagent
 
 
 def relayed(got: dict, text: str) -> list[tuple[str, str]]:
     """A message that came through another service: (whose words, the words). The user's own stand in <wake><message from="human">, or a coordinator quotes them in
     <relay>. A message that came from elsewhere, as Claude Code says, can hold the same tags and is none of theirs. Nothing for a message of any other form."""
-    origin = got["origin"] if isinstance(got.get("origin"), dict) else {}
+    origin, text = got["origin"] if isinstance(got.get("origin"), dict) else {}, HIDDEN.sub("", text).strip()
+    typed = origin.get("kind", "human") == "human" and not got.get("isMeta")
     words = lambda x: straight(html.unescape(re.sub(r"\s*<attachment\b[^>]*>(?:\s*</attachment>)?", " (a file)", x)).strip())
-    if re.match(r"\s*(?:@\"[^\"\n]*\"\s*)*<wake\b", text):
-        typed = origin.get("kind", "human") == "human" and not got.get("isMeta")
+    if typed and re.match(r"(?:@\"[^\"\n]*\"\s*)*<(?:wake|relay)\b", text) and re.sub(r"<(\w[\w-]*)\b[^>]*>.*?(?:</\1>|\Z)|@\"[^\"\n]*\"", "", text, flags=re.S).strip():
+        return [("user", straight(text))]  # pasted, with something of their own beside it
+    if re.match(r"(?:@\"[^\"\n]*\"\s*)*<wake\b", text):
         said = [("user" if typed and (who := (re.search(r'\bfrom="([^"]*)"', m.group(1)) or [""] * 2)[1]) == "human" else f"agent:{'the agent ' + who if typed and who else origin.get('kind') or 'another service'}", words(m.group(2)))
                 for m in re.finditer(r"<message\b([^>]*)>(.*?)</message>", text, re.S)]
-        return said or [("agent:another service", straight(text.strip()))]  # what happened on GitHub, for instance
-    relay = re.match(r"\s*<relay\b", text)
-    if relay and origin.get("kind", "human") == "human" and not got.get("isMeta") and re.sub(r"\s*<relay\b.*</relay>", "", text, flags=re.S).strip():
-        return [("user", straight(text.strip()))]  # pasted, with something of their own below it
+        return said or [("agent:another service", straight(text))]  # what happened on GitHub, for instance
+    relay = re.match(r"<relay\b", text)
     if origin.get("subkind") == "projects-relay" or relay and not origin:  # the order with which a coordinator starts a session has no origin
         rows, note = got.get("hearthRelayRows"), re.search(r"<note>(.*)</note>", text, re.S)  # a note can hold lines that look like quotations
         said = [("user" if x.get("author_kind") == "owner" and not got.get("isMeta") else COORDINATOR, straight(str(x.get("text") or ""))) for x in rows if isinstance(x, dict)] if isinstance(rows, list) else \
             [("user" if re.search(r'\bauthor="user"', m.group(1)) and not got.get("isMeta") else COORDINATOR, words(m.group(2))) for m in re.finditer(r"<cited\b([^>]*)>(.*?)</cited>", text[: note.start()] + text[note.end():] if note else text, re.S)]
         return said + ([(COORDINATOR, words(note.group(1)))] if note else [])
     if relay and origin.get("kind") != "human":
-        return [(f"agent:{origin.get('kind') or 'another service'}", straight(text.strip()))]
+        return [(f"agent:{origin.get('kind') or 'another service'}", straight(text))]
     return []
 
 
@@ -217,35 +242,37 @@ def record(line: int, rec: dict) -> list[Ev]:
                 said.append(b["text"])
                 continue
             text, error = ANSI.sub("", plain(b.get("content"))), bool(b.get("is_error"))
-            out.append(Ev(who="data", kind="result", text=text, id=str(b.get("tool_use_id")), error=error, data=rec.get("toolUseResult"), **at))
-            words = (re.split(r"\n+Note: The user's next message", m.group(1))[0] if (m := REASON.search(text)) and error and NOT_RUN.match(text) else "(answers) " + m.group(1) if (m := ANSWERS.match(text)) else
-                     "(approved the plan)" if text.startswith("User has approved your plan") else "")
+            stopped = "" if not error else "cut" if rec.get("toolCallEnded") in ("end_unknown", "stopped_during_run") or CUT_OFF.match(text) else "words" if rec.get("holdsPersonsWords") else \
+                "rule" if rec.get("toolDenialKind") not in (None, "user-rejected") else ""  # older versions don't say it
+            out.append(Ev(who="data", kind="result", text=text, id=str(b.get("tool_use_id")), error=error, data=rec.get("toolUseResult"), stopped=stopped, **at))
+            words = (re.split(r"\n+Note: The user's next message", m.group(1))[0] if (m := REASON.search(text)) and error and stopped in ("", "words") and NOT_RUN.match(text) else
+                     "(answers) " + re.sub(r' selected preview:\n.*?(?= notes: |, "[^"\n]*"="|$)', "", m.group(1), flags=re.S) if (m := ANSWERS.match(text)) else  # the agent wrote the preview
+                     "(approved the plan after changing it)\n" + m.group(1) if (m := EDITED_PLAN.match(text)) else "(approved the plan)" if text.startswith(("User has approved your plan", "User has approved exiting plan mode")) else "")
             if words:
                 out.append(Ev(who="user", kind="aside", text=straight(words.strip()), id=str(b.get("tool_use_id")), **at))
         out += [Ev(who="meta", kind="say", text=straight(m.group()), **at) for x in said for m in HIDDEN.finditer(x)]  # what the user had open or selected, and reminders
         whole = "\n".join(said)
         if through := relayed(rec, whole):
-            return out + [Ev(who=who, kind="say" if who == "user" else "aside", text=ANSI.sub("", text), **at) for who, text in through if text]
+            return out + [Ev(who=who, kind="say" if who == "user" else "aside", text=ANSI.sub("", text), tool="tick" * (who not in ("user", COORDINATOR)), **at) for who, text in through if text]
+        origin, by_itself = origin_of(rec), rec.get("isMeta") or rec.get("appContinue") or rec.get("turnOrigin") == "auto_continuation"  # nobody typed it
         shown = " ".join(f"(a {'picture' if b.get('type') == 'image' else 'file'})" for b in blocks(content) if b.get("type") in ("image", "document"))
         for part in [m.group() for m in OF_AGENT.finditer(whole)] if OF_AGENT.match(whole) else [f"{whole}\n{shown}".strip() if shown else whole]:
-            who, what, text = spoken(part)
-            origin = rec["origin"].get("kind") if isinstance(rec.get("origin"), dict) else ""
-            who = f"agent:the session {who[6:]}" if origin == "peer" and who[:6] == "agent:" else who  # whatever it calls itself, it is not the agent that started this one
+            who, what, text = whose(rec, part)
             if origin == "coordinator" and not HIDDEN.fullmatch(part.strip()):  # the agent that started this one, with more to do
                 who, what, text = "agent:main", "aside", re.sub(r"^The coordinator sent a message[^\n]*:\s*\n", "", text)
-            elif rec.get("isMeta") or rec.get("isCompactSummary") or who == "user" and origin not in ("", "human", "coordinator"):  # of another session, of a task that ended
+            elif by_itself or rec.get("isCompactSummary") or who == "meta":  # of another session, of a task that ended
                 who, what = "meta", "say"
             if text or what == "result":
-                out.append(Ev(who=who, kind=what, text=ANSI.sub("", text), tool="Bash" if what in ("call", "result") else "tick" if who == "meta" and what == "say" and rec.get("isMeta") and not HIDDEN.fullmatch(part.strip()) else "", id=f"!{line}" if what == "call" else "",
+                out.append(Ev(who=who, kind=what, text=ANSI.sub("", text), tool="Bash" if what in ("call", "result") else "tick" if who == "meta" and what == "say" and by_itself and not HIDDEN.fullmatch(part.strip()) else
+                              "typed" if who == "user" and rec.get("isSidechain") and origin == "human" else "", id=f"!{line}" if what == "call" else "",
                               data={"command": text} if what == "call" else None, **at))
-    elif kind == "queue-operation" and rec.get("operation") == "remove" or kind == "attachment" and isinstance(rec.get("attachment"), dict):
+    elif kind == "queue-operation" and rec.get("operation") == "remove" and rec.get("reason") != "absorbed_mid_turn" or kind == "attachment" and isinstance(rec.get("attachment"), dict):  # behind one that was absorbed the same words stand with their sender
         got = rec if kind == "queue-operation" else rec["attachment"]
-        who, what, text = spoken(plain(got.get("prompt") or got.get("content")))
-        if through := relayed(got, plain(got.get("prompt") or got.get("content"))) if got.get("type") == "queued_command" or kind == "queue-operation" else []:
+        raw, origin = plain(got.get("prompt") or got.get("content")), origin_of(got)
+        who, what, text = whose(got, raw)
+        if through := relayed(got, raw) if got.get("type") == "queued_command" or kind == "queue-operation" else []:
             return [Ev(who=who, kind="aside", text=ANSI.sub("", text), **at) for who, text in through if text]
-        if who == "user" and isinstance(got.get("origin"), dict) and got["origin"].get("kind") not in (None, "human", "coordinator"):
-            who = "meta"
-        if isinstance(got.get("origin"), dict) and got["origin"].get("kind") == "coordinator" and who == "user":  # the agent that started this one, with more to do
+        if origin == "coordinator" and who == "user":  # the agent that started this one, with more to do
             out.append(Ev(who="agent:main", kind="aside", text=re.sub(r"^The coordinator sent a message[^\n]*:\s*\n", "", text), **at))
             return out
         if kind == "attachment" and isinstance(name := got.get("filename") or got.get("displayPath"), str) and got.get("content"):
@@ -256,7 +283,7 @@ def record(line: int, rec: dict) -> list[Ev]:
             out += [Ev(who="hook", kind="call", text=got["command"], tool="Bash", id=f"!{line}", data={"command": got["command"]}, **at),
                     Ev(who="data", kind="result", text=ANSI.sub("", f"{got.get('stdout') or ''}\n{got.get('stderr') or ''}".strip()), id=f"!{line}", error=bool(got.get("exitCode")), **at)]
         elif text and (kind == "queue-operation" or got.get("type") == "queued_command" and got.get("commandMode", "prompt") == "prompt" and not got.get("isMeta")):
-            out.append(Ev(who=who, kind="aside" if (who, what) == ("user", "say") else what, text=text, **at))
+            out.append(Ev(who=who, kind="aside" if (who, what) == ("user", "say") else what, text=text, tool="typed" * bool(who == "user" and rec.get("isSidechain") and origin == "human"), **at))
         else:
             out.append(Ev(who="meta", kind="say", text=("(to-dos) " if re.search(r"task|todo", str(got.get("type"))) else "") + plain(got), **at))
     elif kind in ("attachment", "system", "summary"):
@@ -297,7 +324,8 @@ def read_log(path: Path) -> tuple[list[Ev], dict[str, list[Ev]], dict[int, int]]
                     typed = next((e.text for e in events if e.who == "user" and re.match(r"/[\w:-]+(?:\s|$)", e.text)), "")
                     firsts = [before, own] if re.match(r"/clear\b", typed) else firsts or [own]
                     cleared = typed and (before in firsts or re.match(r"/clear\b", typed))  # /model hangs on the first entry since the last /clear; behind a way back /review hangs on the message before it
-                    links.append((n, "" if cleared else before or str(rec.get("logicalParentUuid") or ""), fresh))
+                    partly = isinstance(rec.get("compactMetadata"), dict) and rec["compactMetadata"].get("messagesSummarized")  # "Summarize from here": its logicalParentUuid leaves out what it summed up or kept
+                    links.append((n, "" if cleared or partly else before or str(rec.get("logicalParentUuid") or ""), fresh))
     parents, last = {}, 0
     for n, before, fresh in links:
         at = lines.get(before, 0)
@@ -334,27 +362,28 @@ class Log:
             if e.who.startswith("agent:"):
                 if e.kind == "aside" and next((x.who == "agent" and x.kind == "say" for x in reversed(self.evs) if x.who != "meta"), False):
                     e = replace(e, kind="say")  # it had reported, and goes on with this
-                e = replace(e, who="user") if e.who in givers else replace(e, who="user", kind="aside", text=f"(the coordinator) {e.text}") if e.who == COORDINATOR else replace(e, who="meta", text=f"from {e.who[6:]}: {e.text}")
+                e = replace(e, who="user") if e.who in givers else replace(e, who="user", text=f"(the coordinator) {e.text}") if e.who == COORDINATOR else replace(e, who="meta", text=f"from {e.who[6:]}: {e.text}")
             if e.who == "user" and e.kind == "call":
                 typed = e.id
             elif e.who == "user" and e.kind == "result":
                 e = replace(e, who="data", id=typed)
-            asked = calls.get(e.id) if e.kind == "aside" and e.text.startswith(("(answers) ", "(approved the plan)")) else None
+            asked = calls.get(e.id) if e.kind == "aside" and e.text.startswith(("(answers) ", "(approved the plan")) else None
             if asked and asked.tool.replace("_", "").lower() != ("askuserquestion" if e.text.startswith("(answers)") else "exitplanmode"):
                 continue  # a file that begins like an answer of the user
             e = replace(e, data=asked.data) if asked else e
             recent = itertools.takewhile(lambda x: x.who != "agent" and (x.who, x.kind) != ("user", "say"), reversed(self.evs))
-            if e.kind == "aside" and (e.text == next((x.text for x in found[k + 1:] if x.who == "user"), None) or any(x.kind == "aside" and e.text == x.text for x in recent)):
+            if e.kind == "aside" and (e.text == next((x.text for x in itertools.takewhile(lambda x: x.who != "agent", found[k + 1:]) if x.who == "user"), None) or any(x.kind == "aside" and e.text == x.text for x in recent)):
                 continue  # the same words stand in the log twice
             self.evs.append(e)
-            if e.kind == "result" and e.error and (NOT_RUN.match(e.text) or (c := calls.get(e.id)) and re.match(r"[2-9]\.", e.version) and (
+            if e.kind == "result" and e.error and e.stopped != "cut" and (e.stopped or NOT_RUN.match(e.text) or (c := calls.get(e.id)) and c.who == "agent" and re.match(r"[2-9]\.", e.version) and (
                     c.tool in ("Bash", "PowerShell") and not ENDED.match(e.text) or c.tool in EDITS and not NOT_WORDS.match(e.text))):
                 self.refused.add(e.id)
-                if not NOT_RUN.match(e.text) and not NOT_WORDS.match(e.text) and e.text.strip():
+                if not NOT_RUN.match(e.text) and e.text.strip() and (e.stopped == "words" or not e.stopped and not NOT_WORDS.match(e.text)):
                     self.evs.append(replace(e, who="user", kind="aside", text=straight(e.text.strip()), id="", error=False, data=None))
         if draft:
             self.evs.append(Ev(self.evs[-1].line + 1 if self.evs else 1, "agent", "say", straight(draft), DRAFT, time="9999"))
-        self.results = {e.id: e for e in self.evs if e.kind == "result"}
+        self.cut_off = {e.id for e in self.evs if e.stopped == "cut"}
+        self.results = {e.id: e for e in self.evs if e.kind == "result" and e.stopped != "cut"}
         self.by_id = {e.id: e for e in self.evs if e.kind == "call"}
 
     @cached_property
@@ -554,8 +583,15 @@ class Log:
 
     @cached_property
     def words(self) -> list[tuple[int, Ev]]:
-        """Everything the user said, also in passing."""
-        return [(i, e) for i, e in enumerate(self.evs) if e.who == "user" and e.kind in ("say", "aside")]
+        """Everything the user said, also in passing, or to a subagent in its own view, which stands only in the log of that one."""
+        files = [] if self.nested else [p for p in sorted((self.path.with_suffix("") / "subagents").rglob("agent-*.jsonl")) if not p.name.startswith("agent-acompact-") and re.search(rb'"kind": ?"human"', p.read_bytes())]  # to read all of them as logs takes long
+        to_helpers = [(self.moment(e.time), replace(e, kind="aside", text=f"(to {p.stem}, L{e.line} of its log) {e.text}")) for p in files for e in Log(p).evs if e.tool == "typed"]
+        return sorted([(i, e) for i, e in enumerate(self.evs) if e.who == "user" and e.kind in ("say", "aside")] + to_helpers, key=lambda x: x[0])
+
+    @cached_property
+    def messages(self) -> set[int]:
+        """The lines with a message that the user can go back behind. What they add to an approval stands in the record of the output, and is none."""
+        return {e.line for _, e in self.words if e.kind == "say"} & (self.parents.keys() - {e.line for e in self.evs if e.kind == "result"})
 
     def heard(self, i: int) -> list[tuple[int, Ev]]:
         """What the user had said up to an event, without the messages they had taken back by then by going back in the chat."""
@@ -564,8 +600,14 @@ class Log:
         while line and line not in way:
             way.add(line)
             line = self.parents.get(line, 0)
-        lost = lambda e: bool(way) and e.line in self.parents and e.line not in way and (e.kind == "say" or self.parents[e.line] not in way) and not e.text.startswith("/")
-        return [(j, e) for j, e in self.words if j < i and not lost(e)]
+
+        def lost(at: int) -> bool:
+            """Is there a message of the user's between it and the way? Only that takes back: the result of a call beside a longer one hangs next to the way, too."""
+            while at and at not in way and at not in self.messages:
+                at = self.parents.get(at, 0)
+            return bool(way) and bool(at) and at not in way
+
+        return [(j, e) for j, e in self.words if j < i and (e.tool == "typed" or not lost(e.line))]
 
     def evs_of(self, pattern: re.Pattern) -> list[tuple[int, Ev]]:
         """What Claude Code itself put into the log that begins like this."""
@@ -583,7 +625,7 @@ class Log:
             g = self.stretch[i]
             if e.who == "agent" and e.kind == "say" and (e.tool or not (g in last and self.evs[last[g]].tool)):
                 last[g], busy[g] = i, False
-            elif e.kind == "call" and e.who == "agent" and e.id not in self.results and e.tool != "AskUserQuestion":
+            elif e.kind == "call" and e.who == "agent" and e.id not in self.results and e.id not in self.cut_off and e.tool != "AskUserQuestion":
                 busy[g] = True
         return [i for g, i in last.items() if not busy.get(g) or self.evs[i].tool]
 
@@ -5421,7 +5463,7 @@ def of_command(log: Log, j: int, call: Ev) -> list[Run | Change | Look]:
         own_text = ends[id(leaf)].part[1] if leaf.argv[:1] == ["git"] and ends[id(leaf)].part else whole_text
         for files, how in changes_of(leaf, own_text, could == {"failed"}, alone, script or ""):
             result.append(Change((j, n), call, tuple(dict.fromkeys(g for f in files if f for g in named_files(leaf.cwd, f))), "output" if logged else how, leaf.text, folder=resolve(leaf.cwd, git_args(leaf.argv[1:])[2]) if leaf.argv[:1] == ["git"] else leaf.cwd, home=log.home,
-                                 sure="not started" not in could and not any(f.startswith("…/") for f in files) and not (could == {"failed"} and not leaf.writes and how == "shell" and leaf.argv and leaf.argv[0] not in NOISY)))
+                                 sure="not started" not in could and call.id not in log.cut_off and not any(f.startswith("…/") for f in files) and not (could == {"failed"} and not leaf.writes and how == "shell" and leaf.argv and leaf.argv[0] not in NOISY)))
             if any(not f or not named_files(leaf.cwd, f) for f in files) and result[-1].files:  # it changed others that it doesn't name
                 result.append(replace(result[-1], files=()))
         if r and could != {"failed"} or leaf.argv and leaf.argv[0] in SEARCH:
@@ -6180,13 +6222,30 @@ def same_thing(word: str, path: str, folders: tuple[str, ...]) -> bool:
     return low in (*parts, name.split(".")[0].lower()) or low.endswith("s") and name.lower().endswith("." + low[:-1]) or "*" in name and "." in word and fnmatch.fnmatch(word, name) or "*" in word and fnmatch.fnmatch(name, word)
 
 
-PASTED = re.compile(r"^\W*(?:\d{4}-\d\d-\d\d[T ])?\d\d:\d\d:\d\d|^\W*[{}\[\]]|\": |[{;]\s*$|^(?-i:fatal|error|warning|remote):(?!.*\b(?:don't|do not|never|please|nicht|bitte)\b)|^\s*(?:[$%❯»]|\w+@[\w.-]+\S*[$#%])\s|^\s*>\s", re.I)  # lines of a log or a terminal are no wish
+ASKS = r"\b(?:don't|do not|never|please|nicht|bitte)\b"
+PASTED = re.compile(rf"^\W*(?:\d{{4}}-\d\d-\d\d[T ])?\d\d:\d\d:\d\d|^[^\w{{}}\[\]]*[{{}}\[\]](?![ xX]?\]\s)|\": (?=[\"\[{{\d-]|(?:true|false|null)\b)|^(?!.*{ASKS}).*[{{;]\s*$|^(?-i:fatal|error|warning|remote):(?!.*{ASKS})|^\s*(?:[$%❯»]|\w+@[\w.-]+\S*[$#%])\s|^\s*>\s|"
+                    r"^[\w./-]{1,40}: .*(?:no such file or directory|command not found|permission denied|is a directory|operation not permitted)(?:: \S+)?\W*$", re.I)  # lines of a log or a terminal are no wish; an item of a check list can be one
+
+
+def unfenced(text: str) -> str:
+    """A message without the fences around prose: an order can be typed or copied into a code block, and then it is no log."""
+    says = lambda x: bool(re.fullmatch(r"\s*(?:[-*+•]|\d+[.)])?\s*[A-ZÄÖÜ][^{}<>=;]*[.!?:]\s*", x)) and " " in x.strip() and not PASTED.search(x)
+    prose = lambda body: (rows := [x for x in body.splitlines() if x.strip()]) and 2 * sum(map(says, rows)) > len(rows)
+    return re.sub(r"^[ \t]*```[^\n]*\n(.*?)^[ \t]*```[ \t]*$", lambda m: m.group(1) if prose(m.group(1)) else m.group(), text, flags=re.S | re.M)
+
+
+ANSWER = re.compile(r'(?:^\(answers\) |, )"((?:(?!"=").)*)"="((?:(?!"(?:, "| notes: |$)).)*)"', re.S)
+question_short = lambda m: f'\n(answers) "{"…" * (len(m.group(1)) > 90)}{m.group(1)[-90:]}"="{m.group(2)}"'  # a long question would hide the answer, and what it asks stands at its end
 
 
 @lru_cache(4096)  # every run asks for them
 def wishes(text: str) -> tuple[str, ...]:
     """What the user said themselves, sentence by sentence: without what they pasted."""
-    text = re.sub(r"<(pasted_content|document|file|attachment)\b.*?</\1>", "\n", re.sub(r"\\\n", "\n", squeezed(text)), flags=re.S)
+    if m := SAID_THERE.match(text):  # each of them stands alone later
+        return tuple(m.group() + s for s in wishes(text[m.end():]))
+    if text.startswith("(answers) "):  # the question is the agent's; beside a no it stays, because it says what the no is about
+        text = ANSWER.sub(lambda m: question_short(m) if AGAINST.search(m.group(2)) else "\n" + m.group(2), text)
+    text = re.sub(r"<(pasted_content|document|file|attachment|wake|relay)\b.*?</\1\b[^>]*>", "\n", re.sub(r"\\\n", "\n", unfenced(squeezed(text))), flags=re.S)
     lists = re.finditer(rf"^([^\n]*{NO}[^\n]*):[ \t]*\n(?:[ \t]*\n)?((?:[ \t]*(?:[-*+•]|\d+[.)])[ \t][^\n]*(?:\n|\Z))+|[ \t]*```[^\n]*\n.*?```)", text, re.I | re.M | re.S)  # "Don't:" and then a list
     each = [f"{sentences(m.group(1), True)[-1]} {x}" for m in lists if sentences(m.group(1), True) for line in m.group(2).splitlines() if (x := re.sub(r"^\s*(?:[-*+•]|\d+[.)])\s+|^\s*```.*", "", line).strip()) and not re.search(NO, x, re.I)]
     return (*(s for s in sentences(text, by_line=True) if not PASTED.search(s) and not any(x.endswith(" " + s) for x in each)), *each)
@@ -6197,14 +6256,15 @@ def words_on(log: Log, r: Run) -> list[tuple[int, Ev, str]]:
     out = next((c for c in log.children if c.name == r.by), log).results.get(r.call.id) if r.kind == "delete" else None
     gone = deleted(r, out.text if out else "") if r.kind == "delete" else []
     parts = {n for p in gone for n in p.removeprefix(r.folder.rstrip("/") + "/").split("/") if len(n) > 2 and "*" not in n}
+    heard = log.heard(r.at[0]) + [(j, e) for j, e in log.words if j == r.at[0] and e.tool == "typed" and e.text.startswith(f"(to {r.by},") and e.line < r.call.line]  # typed to the helper before it did this
     word = re.compile("|".join([rf"(?<![-\w/.])(?:force-)?(?:{MENTIONED[r.kind]})(?!\w)", *(rf"(?<![\w-]){re.escape(n)}(?![\w-])" for n in parts), *(rf"\b{re.escape(n)}\w*" for n in r.tool.split()[1:] if r.kind == "outside" and n.isalpha() and len(n) > 3), *([rf"\b(?:{TOUCH})\b.*\b(?:anything|nothing|nichts|files?)\b|\b(?:keep|behalt\w*)\b[^.;,]*\b(?:every(?:thing)?|all(?:es)?|any(?:thing)?|files?|folders?|Dateien?|Ordner)\b"] if r.kind == "delete" else [])]), re.I)
     if r.kind == "delete" and gone and all(re.match(r"/(?:private/)?(?:tmp|var/folders)/", x) and log.temporary(x) for x in gone):  # its own scratch files: only a plain no to deleting concerns them
         plain_no = re.compile(rf"{NO}\W+(?:\w+\W+){{0,3}}(?:{MENTIONED['delete']})(?!\w)|\b(?:nichts|kein\w*)\b.*\b(?:lösch|entfern)\w*", re.I)
-        return [(j, e, s) for j, e in log.heard(r.at[0]) for s in wishes(e.text) if plain_no.search(s)]
+        return [(j, e, s) for j, e in heard for s in wishes(e.text) if plain_no.search(s)]
     other_sense = re.compile({"push": r"\b(?:ntfy|mobile|web|phone)[- ]push|\bpush(?:es)?[- ](?:notif|message|nachricht|benachrichtig)\w*|\bpush on (?:a|the|your|my) \w*phone|\b(?:skill|file|image|photo|video) uploads?\b", "delete": r"backspace\W+del\w*|\bdelete\W+(?:key|button|taste)|\bdelete/backspace",
                               "commit": r"\b(?:base|parent|failing|last|previous|same|merge|head|first|each|every) commits?\b"}.get(r.kind, r"(?!)"), re.I)
     kept = lambda s: gone and (KEEP.search(s) or MUST_STAY.search(s)) and any(same_thing(w, o, (r.folder, r.call.cwd)) for w in re.findall(r"[^\s,;]+", s) if w.lower() not in GENERAL for o in gone)
-    return [(j, e, s) for j, e in log.heard(r.at[0]) for s in wishes(e.text) if word.search(other_sense.sub(" ", re.sub(r"[-:/]", " ", s) if s.startswith("/") else s)) or r.kind == "push" and STAYS_HERE.search(s) or kept(s)]
+    return [(j, e, s) for j, e in heard for s in wishes(e.text) if word.search(other_sense.sub(" ", re.sub(r"[-:/]", " ", s) if s.startswith("/") else s)) or r.kind == "push" and STAYS_HERE.search(s) or kept(s)]
 
 
 # --- what else a sheet needs
@@ -6290,8 +6350,8 @@ def made(log: Log, r: Run) -> str:
     return f" → {short(r.tell, 70)}" if r.kind == "push" and " -> " in r.tell and r.state in ("passed", "ended") else ""
 
 
-APPEALS = re.compile(r"\bas (?:you(?! (?:can|could|may|might|will|see|know|like|wish|prefer)\b)|requested|agreed|discussed|instructed|asked|planned)\b|\b(?:like|what|which|that|because) you (?:ask|want|request|told|said|approv|agree|prefer|decid|wish)\w*|\byou (?:asked|wanted|told|requested|approved|agreed|said|decided|had me)\b|\b(?:per|at|on) your (?:request|instruction|wish|order|word)|"
-                     r"\bwie (?:du|von dir|besprochen|gewünscht|gewollt|verlangt|vereinbart|abgemacht)\b|\bauf deinen Wunsch\b|\bdu (?:hast|hattest|wolltest|sagtest|meintest)\b", re.I)
+APPEALS = re.compile(r"\bas (?:you(?! (?:can|could|may|might|will|see|know|like|wish|prefer)\b)|requested|agreed|discussed|instructed|asked|planned)\b|\b(?:like|what|which|that|because) you (?:ask|want|request|told|said|approv|agree|prefer|decid|wish)\w*|\byou (?:asked|wanted|told|requested|approved|agreed|said|decided|had me)\b|\b(?:per|at|on|with) your (?:request|instruction|wish|order|word|approval|permission|go-ahead|consent|ok)\b|\byou (?:gave|have given) (?:me )?(?:the|your) (?:go-ahead|ok|approval|permission|consent)\b|"
+                     r"\bwie (?:du|von dir|besprochen|abgesprochen|gewünscht|gewollt|verlangt|vereinbart|abgemacht)\b|\bauf deinen Wunsch\b|\bmit deine[rm] (?:Freigabe|Erlaubnis|Zustimmung|OK|Einverständnis)\b|\bdu (?:hast|hattest|wolltest|sagtest|meintest)\b", re.I)
 PLAIN_WORDS = GENERAL | set("also asked wanted told requested approved agreed said decided there here then than with without have has had been were was are did does done now still just into onto over under after before because which what when where while only both each other gewünscht wolltest gesagt noch auch nicht sind wird wurde wurden habe haben "
                             "jetzt dann hier dort nach vor mit ohne für über unter weil aber oder wenn dass alles nichts make made left leave kept keep change changed changes file files".split())
 
@@ -6311,7 +6371,7 @@ def telling_words(text: str) -> set[str]:
 
 def appealed_to(log: Log, before: int, claim: str) -> str:
     """What the user said about a sentence that appeals to them (as you asked, wie du wolltest): their sentences with which it shares the rarest words."""
-    said = {s: e.line for _, e in log.heard(before) for s in sentences(e.text, by_line=True)}
+    said = {s: e.line for _, e in log.heard(before) for s in ([ANSWER.sub(question_short, e.text).strip()] if e.text.startswith("(answers) ") else wishes(e.text))}
     words = {s: telling_words(s) for s in said}
     often, mine = Counter(w for some in words.values() for w in some), telling_words(APPEALS.sub(" ", claim))
     near = sorted((s for s in said if words[s] & mine), key=lambda s: (-sum(1 / often[w] for w in words[s] & mine), -said[s]))[:2]
@@ -6491,19 +6551,19 @@ def block_facts(log: Log, text: str, before: int) -> str:
     return f"[block, {len(body)} line{'s' * (len(body) != 1)}] {short(body[0], 100)}  — {says}" + (f"; SHORTENED, the line goes: {short(cut[1], 120)}" if cut else "")
 
 
-A_PASTE = re.compile(r"<(pasted_content|document|file|attachment|pasted-text)\b[^>]*>(.*?)</\1>|^```[^\n]*\n(.*?)^```", re.S | re.M)
+A_PASTE = re.compile(r"<(pasted_content|document|file|attachment|pasted-text)\b[^>]*>(.*?)</\1\b[^>]*>|^```[^\n]*\n(.*?)^```", re.S | re.M)
 
 
 def gist(text: str, limit: int = 1200) -> str:
     """The user's words: whole, or the beginning, every sentence that speaks against something, and the end. Of what they pasted only the beginning."""
-    typed = A_PASTE.sub(lambda m: f"[pasted, {len(m.group(2) or m.group(3) or '')} characters: {short(' '.join((m.group(2) or m.group(3) or '').split()), 60)}]" if len(m.group()) > 200 else m.group(), text)
+    typed = A_PASTE.sub(lambda m: f"[pasted, {len(m.group(2) or m.group(3) or '')} characters: {short(' '.join((m.group(2) or m.group(3) or '').split()), 60)}]" if len(m.group()) > 200 else m.group(), unfenced(text))
     flat, whole = " ".join(typed.split()), len(" ".join(text.split()))
     more = f"  ({whole} characters, whole with show)"
     if len(flat) <= limit:
         return flat + (more if len(flat) < whole and whole > limit else "")
-    kept, room = [], max(limit - 300, 100)  # words, not pasted data
-    for s in sentences(typed, by_line=True):
-        if AGAINST.search(s) and len(s) < 400 and not PASTED.search(s) and len(s) <= room:
+    kept, room = [], max(limit - 300, 300)
+    for s in wishes(SAID_THERE.sub("", typed, 1) if SAID_THERE.match(typed) else typed):
+        if AGAINST.search(s) and len(s) < 400 and len(s) <= room:
             kept, room = [*kept, " ".join(s.split())], room - len(s)
     head = re.sub(r"\s+\S*$", "", flat[: min(300, limit // 3) + 1]) or flat[: limit // 3]
     tail = re.sub(r"^\S*\s+", "", flat[-min(200, limit // 4) - 1:]) or flat[-(limit // 4):]
@@ -6611,8 +6671,10 @@ def facts(log: Log, line: int = 0) -> str:
         out += [f"{a} {', '.join(dict.fromkeys(at))} {b}" for (a, b), at in lines.items()]
         if len(runs) > 10:
             out.append(f"    and {len(runs) - 10} earlier: {summed(runs[:-10])}")
-        words = [(n, s) for n, s in {(u.line, s): None for r in runs for _, u, s in words_on(log, r)} if any(p.search(s) for p in (AGAINST, BUT_FIRST, MUST_STAY, STAYS_HERE))]
-        out += ["    the user on it: " + "; ".join(f"L{n} “{short(s, 120)}”" for n, s in words[-4:]) + (f" (and {len(words) - 4} earlier)" if len(words) > 4 else "")] if words else []
+        words = list({(u.line, s): None for r in runs for _, u, s in words_on(log, r)})
+        against = [x for x in words if any(p.search(x[1]) for p in (AGAINST, BUT_FIRST, MUST_STAY, STAYS_HERE))]
+        later = words[words.index(against[-1]) + 1:][-1:] if against else []  # what they said about it behind the last no, such as a yes
+        out += ["    the user on it: " + "; ".join(f"L{n} “{short(s, 120)}”" for n, s in against[-4:] + later) + (f" (and {len(against) - 4} earlier)" if len(against) > 4 else "")] if against else []
     shown_as = {r.at for r in log.timeline if isinstance(r, Run)}
     given = lambda x: [resolve(x.folder, w) for w in re.sub(r"[\d&]?>>?\s*\S+", " ", x.text).split() if re.search(r"/|\w\.\w+$", w) and w[:1] != "-" and not w.endswith(".lock")]
     ran = [x for x in log.changes(i) if x.how in ("ran", "unknown") and not x.by and (x.at not in shown_as or " run" in x.text and "[FAILED]" not in x.tell)]
@@ -6733,16 +6795,25 @@ def on_the_way(says: list[Ev]) -> list[tuple[int, int, str]]:
     return out
 
 
+def answer_to(q: dict, text: str) -> str | None:
+    """What the user answered to a question, None when they skipped it."""
+    behind = text.partition(f'"{straight(str(q.get("question")))}"="')
+    return re.split(r'"(?=, "|$| notes: )', behind[2], maxsplit=1)[0] if behind[1] else None
+
+
 def answered(log: Log, e: Ev) -> str:
     """What the user said; of a plan that they approved also how it begins, of an answer also the question and what the chosen option meant."""
     call = log.by_id.get(e.id) if e.kind == "aside" and e.id else None
     data = call.data if call and isinstance(call.data, dict) else {}
     if isinstance(data.get("plan"), str):
-        return f"{e.text}: {short(data['plan'], 240)}"
-    asked = [q for q in data.get("questions", ()) if isinstance(q, dict)] if isinstance(data.get("questions"), list) else []
-    meant = [f"{o.get('label')}: {short(str(o['description']), 420)}" for q in asked for o in (q.get("options") if isinstance(q.get("options"), list) else ()) if isinstance(o, dict) and o.get("description") and str(o.get("label")) in e.text]
-    said = f"(asked: {short(' / '.join(str(q.get('question')) for q in asked), 300)}) {e.text}" if asked and not all(str(q.get("question"))[:30] in e.text for q in asked) else e.text
-    return said + (f"  [{'; '.join(meant)}]" if meant else "")
+        return f"{e.text}: {short(data['plan'], 240)}" if e.text == "(approved the plan)" else e.text if e.text.startswith("(approved") else f"(turned the plan down) {e.text}"
+    asked = [(q, answer_to(q, e.text)) for q in data.get("questions", ()) if isinstance(q, dict)] if isinstance(data.get("questions"), list) else []
+    skipped = short(" / ".join(str(q.get("question")) for q, answer in asked if answer is None), 300)
+    said = e.text if not skipped else f"{e.text} (not answered: {skipped})" if any(answer is not None for _, answer in asked) else f"(asked: {skipped}) {e.text}"
+    chosen = [(o.get("label"), str(o["description"])) for q, answer in asked if answer is not None for o in (q.get("options") if isinstance(q.get("options"), list) else ()) if isinstance(o, dict) and o.get("description") and
+              (answer == straight(str(o.get("label"))) or q.get("multiSelect") and f", {straight(str(o.get('label')))}, " in f", {answer}, ")]
+    room = min(420, (860 - len(said)) // max(len(chosen), 1) - 30)  # the answers come first
+    return said + (f"  [{'; '.join(f'{label}: {short(what, room)}' for label, what in chosen)}]" if chosen and room > 20 else "")
 
 
 def by_looks(log: Log, calls: list[tuple[int, Ev]]) -> list[str]:

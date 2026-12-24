@@ -98,6 +98,8 @@ true. In Claude's own report correct the draft instead.
 - The system prompt, `CLAUDE.md`, the git status at the start, and in older logs files attached with `@`. A detail from
   there looks as if it had no source.
 - What a script runs inside, unless the agent wrote it in the same session.
+- Words in a picture or a PDF that Alexander attached. The sheet says only `(a picture)` or `(a file)` beside the message,
+  and `find` can't look into it: a wish that may stand there is open, not contradicted.
 - An approval that came another way than the chat, such as a mail or a click in a checklist, stands in an output and not
   among Alexander's words. Look for it before you call a step refused.
 - A claude.ai chat keeps no log on disk (looked for on 2026-12-23). Claude Code deletes logs after `cleanupPeriodDays`;
