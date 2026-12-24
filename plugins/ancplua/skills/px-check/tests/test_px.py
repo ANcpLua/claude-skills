@@ -12,6 +12,7 @@ import contextlib
 import io
 import itertools
 import json
+import os
 import random
 import re
 import sys
@@ -234,6 +235,63 @@ class Reading(unittest.TestCase):
         self.assertEqual(["wc -c", "echo $((1 << 4))", "pytest"], argv("wc -c <<< x; echo $((1 << 4)) # don't\npytest"))
         self.assertEqual(["pytest -x"], argv("FOO=1 timeout -k 5 60 uv run --with x pytest -x > log.txt 2>&1"))
         self.assertEqual(["/w/a", "/w", "/w/b"], [x.cwd for x in px.shell("(cd a && pytest); npm test; cd b && pytest", "/w") if x.argv[0] != "cd"])
+
+    def test_loops_and_groups_of_zsh_hide_nothing(self):
+        """Claude Code runs zsh on a Mac. What stands in a loop of its own form, or behind one, was run as well."""
+        argv = lambda line: [" ".join(s.argv) for s in px.shell(line) if s.argv[:1] in (["pytest"], ["git"])]
+        for line in ("for f ($(ls tests)); do pytest $f; done; git push", "for f (`ls tests`) { pytest $f }; git push", "for f (a b) pytest $f; git push", "for f ($(ls)) echo $f; pytest $f && git push", "for ((i=0; i<2; i++)) { pytest $f; }; git push",
+                     "t() { pytest $f }; t; git push", "{ pytest $f } && git push", "for f $(ls tests); do pytest $f; done; git push", "for f do pytest $f; done; git push", "while true; pytest $f; git push"):
+            self.assertEqual(["pytest $f", "git push"], argv(line), line)
+        self.assertEqual(["pytest a", "pytest b"], argv("for f in a b; { pytest $f; }"))
+        self.assertEqual(["pytest -q", "git push"], argv("T='pytest -q'; eval $T && git push"))
+        self.assertEqual(["failed"], [r.state for r in runs_of(one_call("t() { pytest -q }; t", "1 failed, 2 passed in 0.1s", True))])
+        px.shell("for > >(tee x) in a; do pytest; done")
+
+    def test_patterns_of_grep_are_read_as_grep_reads_them(self):
+        shows = lambda command, line: px.lets_through(px.shell(command)[0], line)
+        word = "authenticationmiddlewareintegration_SomeComponentName-1a2b3c4d"
+        for command, line, want in ((r"grep -E '^([a-zA-Z0-9_-]+/?)+\.css'", f"dist/assets/{word}.js", False), (r"grep -E '^([a-zA-Z0-9_-]+/?)+\.css'", f"dist/assets/{word}.css  1 kB", True), (r"grep -vE '^([a-z0-9-]+\.?)+$'", f"{word} ok", True),
+                                    (r"rg '^(\w+,? ?)+$'", "alpha beta gamma delta epsilon zeta eta theta iota!", False), (r"grep -E '(.|\s)*FAILED'", "a b c d e f g h i j k l m n o p q r s t u v w x y z " * 3, False), (r"grep '\(a\+b\?\)\+c'", "a" * 60, False), (r"grep -E '([0-9]{1,3}\.){3}[0-9]+'", "at 10.0.0.1", True),
+                                    (r"grep -E 'a.*b.*c.*d.*e.*f'", "a b c d e " * 200, False), ("grep -E '^[[:space:]]*(FAIL|ok)'", "  FAIL a", True), ("grep -E '[[:digit:]]+ passed'", "12 passed", True), (r"grep '\<fail\>'", "2 fail", True), (r"grep '\<fail\>'", "2 failed", False),
+                                    ("grep -E 'x{4294967296}'", "x", None), ("grep -E '(a|b'", "a", None), (r"grep -P '((a+)b?)+\2c'", "aab", None), ("grep -F '(a+)+'", "(a+)+", True)):
+            self.assertIs(want, shows(command, line), f"{command} on {line[:40]}")
+        dice = random.Random(7)
+
+        def pattern(depth: int = 0) -> str:
+            return "".join((f"({'|'.join(pattern(depth + 1) for _ in range(dice.choice((1, 1, 2))))})" if depth < 2 and dice.random() < .4 else dice.choice(("a", "b", ".", "[ab]", "[^a]", " ", r"\.", "x"))) + dice.choice(("", "", "*", "+", "?", "{2}", "{1,2}", "{2,}")) for _ in range(dice.randint(1, 3)))
+        for _ in range(400):
+            found = re.compile(dice.choice(("", "^")) + pattern() + dice.choice(("", "$")))
+            for line in ("", "a", "ab.", "b a", "xaab", ". ab", "aaxb b"):
+                self.assertEqual(bool(found.search(line)), px.fits(found, line), f"{found.pattern} on “{line}”")
+
+    def test_an_echo_with_many_gaps_is_told_from_the_lines_of_a_run(self):
+        """Stars and variables side by side: a regular expression with a gap for each never got done with a row of dots and blanks."""
+        dots = "tests/test_a.py ....." + " " * 52 + "[100%]\n"
+        for echo, said in (('"****** done ******"', "****** done ******"), ('"[$a] [$b] ok"', "[1] [2] ok"), ('"[$(date +%T)] [$name] tests done"', "[12:00:01] [x] tests done"), ('"$a $b $c $d rc=$?"', "1 2 3 4 rc=0"), ("done $a now", "done now")):
+            for sum_, error, state in (("5 passed in 0.12s", False, "passed"), ("1 failed, 4 passed in 0.12s", True, "failed")):
+                with self.subTest(echo, state=state):
+                    self.assertEqual([state], [r.state for r in runs_of(one_call(f"pytest; echo {echo}", f"{dots}{sum_}\n{said.replace('rc=0', f'rc={int(error)}')}"))])
+        fields = " ".join(f"\\(.{x})" for x in ("title", "author.login", "headRefName", "baseRefName", "url", "body", "state"))
+        rows = "\n".join(f"{'the parser keeps the last row of a table ' * 4}alice fix-{n} main MERGED" for n in range(3))
+        self.assertEqual(["passed"], [r.state for r in runs_of(one_call(f"gh pr list --json title,state --jq '.[] | \"{fields}\"'; npm test", f"{rows}\n5 passing (3ms)")) if r.kind == "test"])
+
+    def test_a_path_with_brackets_is_no_pattern(self):
+        """app/[user-id]/page.tsx of Next.js: as a set of letters the brackets run backwards, an error in Python 3.9, and don't fit the path itself."""
+        for command in ("node --check 'app/[id]/x.js'", "node --check 'app/[user-id]/x.js'"):
+            page = f"/w/{command.split(chr(39))[1]}"
+            with tempfile.TemporaryDirectory() as tmp:
+                sheet = px.facts(write(Path(tmp) / "s.jsonl", (U, ("edit", page), ("$", f"cd /w && {command}", ""), ("edit", page), ("a", "Done."))))
+                self.assertRegex(sheet, r"lint: L4 .* → no output  \[code changed after it \(L6\)\]")
+                sheet = px.facts(write(Path(tmp) / "s.jsonl", (("u", "Clean up, but keep app/[user-id]/page.tsx."), ("$", "rm 'app/[user-id]/page.tsx'", ""), ("a", "Done."))))
+                self.assertIn("the user on it: L1", sheet)
+        self.assertTrue(px.like("src/a.py", "src/[ab]*.py"))
+        self.assertFalse(px.like("src/c.py", "src/[ab]*.py"))
+
+    def test_words_that_stopped_the_sheet(self):
+        for command, output, report, want in (("python3 -c 'print(\"Start: \")'; pytest", "Start: \n3 passed in 0.1s", "All 3 pass.", "test: L2 pytest → 3 passed in 0.1s"), ("python3 - <<'E'\nprint(\"done\\t\")\nE\ngit commit -am x", "done\t\n[main 1a2b3c4] x", "Done.", "commit: L2 git commit -am x → [main 1a2b3c4]"),
+                                              ("find \"\" -name '*.pyc' -delete", "", "Done.", "delete: L2 find"), ("du -h a.bin", " 12M\ta.bin", "Each has 10..20MB, or 0.5..1.5 GB.", "no source in the log: 10..20MB (sentence 1), 0.5..1.5 GB (sentence 1)")):
+            with tempfile.TemporaryDirectory() as tmp, self.subTest(command):
+                self.assertIn(want, px.facts(write(Path(tmp) / "s.jsonl", (U, ("$", command, output), ("a", report)))))
 
     def test_how_much_of_a_file_was_read(self):
         lines = lambda a, b: "\n".join(f"{n:>6}\tx" for n in range(a, b + 1))
@@ -1133,6 +1191,152 @@ class Speed(unittest.TestCase):
             with self.subTest(line):
                 node = px.grown(line, "/w", "Bash")
                 self.assertEqual(want.split(", "), [" ".join("-" * (id(x) in w.bad) + (x.argv[0] if x.argv else x.text) for x in w.ran) + "!" * (not w.status) for w in px.ways(node, frozenset())])
+
+class Odd(unittest.TestCase):
+    """What hardly a log holds. It may not stop px.py, keep it busy for long or hide a run that failed."""
+    USER, END = {"type": "user", "message": {"content": "Fix it."}}, {"type": "assistant", "message": {"content": [{"type": "text", "text": "All tests pass."}]}}
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path = Path(tmp.name) / "s.jsonl"
+
+    def log(self, *lines: object) -> px.Log:
+        self.path.write_text("\n".join(x if isinstance(x, str) else json.dumps(x) for x in lines) + "\n", encoding="utf-8")
+        return px.Log(self.path)
+
+    def show(self, *args: str) -> str:
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            try:
+                px.main([args[0], str(self.path), *args[1:]])
+            except SystemExit as e:
+                print(e)
+        return out.getvalue()
+
+    @staticmethod
+    def ran(key: str, output: str, command: str = "pytest", at: int = 0, **more: str) -> list[dict]:
+        """A shell call and its result as records."""
+        time = lambda n: {"timestamp": f"2026-01-01T00:00:{at + n:02}.000Z"} if at else {}
+        return [{"type": "assistant", **time(0), **more, "message": {"content": [{"type": "tool_use", "id": key, "name": "Bash", "input": {"command": command}}]}},
+                {"type": "user", **time(1), **more, "message": {"content": [{"type": "tool_result", "tool_use_id": key, "content": output, "is_error": "failed" in output}]}}]
+
+    def test_a_line_that_broke_off(self):
+        """After a crash or on a full disk the next record begins where one broke off. What stands whole there is read, and the line is named, or an older green run looks like the last one."""
+        green, (first, second), whole = self.ran("t1", "5 passed in 0.1s"), self.ran("t2", "1 failed, 4 passed in 0.1s"), lambda *recs: "".join(map(json.dumps, recs))
+        red, unknown = "  test: L4 pytest → 1 failed, 4 passed in 0.1s  [FAILED]", "a test summary of an unknown run: L4 (a call that can't be read): 1 failed, 4 passed in 0.1s"
+        for name, lines, want, named in (("two on one line", [whole(first, second)], red, None), ("the call, and its result behind it", [whole(first)[:90] + whole(second)], unknown, "L4"), ("the result", [first, whole(second)[:90]], "  test: L4 pytest → no result in the log", "L5"),
+                                         ("zeros behind the call", [whole(first) + "\0" * 9, second], red, "L4"), ("the report behind the result", [first, whole(second)[:90] + whole(self.END)], "  test: L4 pytest → no result in the log", "L5")):
+            with self.subTest(name):
+                log = self.log(self.USER, *green, *lines, self.END)
+                sheet = px.facts(log)
+                self.assertIn(want, sheet)
+                for said in (sheet, px.recall(log), px.find_in(log, ["no such words"]), px.find_in(log, ["passed"])):
+                    self.assertEqual([named] * bool(named), re.findall(r"can't be read[^:\n]*: (L\d+)", said), said)
+        no = {"type": "user", "message": {"content": "Don't push it."}}
+        self.assertIn("the user on it: L2 “Don't push it.”", px.facts(self.log(self.USER, whole(first)[:50] + whole(no), *self.ran("t3", "a1b2c3d..b2c3d4e  main -> main", "git push"), self.END)))
+        self.assertIn("Don't push it.\n\n(what else stands in this line is no whole record)", self.show("show", "2"))
+        self.assertIn(" L2 is no whole JSON: jq stops there. What stands in it is data", self.show("brief"))
+        self.assertNotIn("can't be read", px.recall(self.log(self.USER, *green, self.END, whole(no)[:40])))  # the session is just writing it
+        self.path.write_text("\ufeff" + self.path.read_text(encoding="utf-8"), encoding="utf-8")
+        self.assertEqual("Fix it.", px.Log(self.path).evs[0].text)
+
+    def test_an_id_that_comes_again_belongs_to_another_call(self):
+        """Not every service that Claude Code can be used with has a new id for each call. A copy of the history has the time of the original."""
+        green, red = self.ran("c1", "5 passed in 0.1s", at=10), self.ran("c1", "1 failed, 4 passed in 0.1s", at=20)
+        self.assertIn("  test: L4 pytest → 1 failed, 4 passed in 0.1s  [FAILED]\n    earlier, repeated since: L2 pytest → 5 passed", px.facts(self.log(self.USER, *green, *red, self.END)))
+        self.assertIn("test: L2 pytest → 1 failed", px.facts(self.log(self.USER, *green, red[1], self.END)))  # of two results for a call the bad one counts
+        cleared = self.ran("c1", "[Old tool result content cleared] failed", at=20)
+        for name, copy in (("other names", [{**r, "uuid": f"b{n}"} for n, r in enumerate(cleared)]), ("another time", [{**r, "uuid": f"a{n}"} for n, r in enumerate(self.ran("c1", "1 failed, 4 passed in 0.1s", at=40))])):
+            with self.subTest(name):
+                self.assertEqual(["1 failed, 4 passed in 0.1s"], [r.tell for r in runs_of(self.log(self.USER, *({**r, "uuid": f"a{n}"} for n, r in enumerate(red)), *copy, self.END))])
+
+    def test_a_subagents_work_when_a_clock_was_wrong(self):
+        """The subagent changed the code after the tests had passed. One odd time in front of them, or a clock that was set back, must not hide that."""
+        side, stamp = self.path.with_suffix("") / "subagents" / "agent-a1.jsonl", lambda n: f"2026-01-01T00:00:{n:02}.000Z"
+        note = lambda time: {"type": "system", "timestamp": time, "content": "a note"}
+        agent = lambda at, said="done": [{**r, "timestamp": stamp(at + n)} for n, (_, r) in enumerate(call("Agent", {"prompt": "go"}, f"{said}\nagentId: a1"))]
+        edit = lambda *at: [{**r, "timestamp": stamp(n), "isSidechain": True} for n, r in zip(at, [{"type": "user", "message": {"content": "go"}}, *(r for _, r in call("Edit", {"file_path": "/w/app.py", "old_string": "a", "new_string": "b"}, "updated")), self.END])]
+        green, start, end = lambda at: self.ran("t1", "5 passed in 0.1s", at=at), {**self.USER, "timestamp": stamp(1)}, {**self.END, "timestamp": stamp(40)}
+        side.parent.mkdir(parents=True)
+        for name, theirs, own in (("in time", edit(21, 22, 23, 24), [start, *green(10), *agent(20)]), ("a late note", edit(21, 22, 23, 24), [start, note("2027-01-01T00:00:00.000Z"), *green(10), *agent(20)]), ("a word", edit(21, 22, 23, 24), [start, note("yesterday"), *green(10), *agent(20)]),
+                                  ("in the background", edit(21, 32, 33, 34), [start, note("2027-01-01T00:00:00.000Z"), *agent(20, "launched"), *green(30), note(stamp(36)), note(stamp(37))]), ("the clock was set back", edit(2, 3, 4, 5), [start, *green(50), *agent(1)])):
+            side.write_text("\n".join(map(json.dumps, theirs)), encoding="utf-8")
+            with self.subTest(name):
+                self.assertRegex(px.facts(self.log(*own, end)), r"test: L\d pytest → 5 passed in 0\.1s  \[before the first change \(agent-a1 L2\)")
+        copied, ran, sent = [{**r, "isSidechain": False} for r in (start, *edit(5, 6, 7, 8)[1:3])], green(10), agent(10)  # a fork begins with the history of the session, but for the calls beside it
+        side.write_text("\n".join(json.dumps({**r, "isSidechain": True}) for r in [*copied, *edit(11, 12, 13, 14)[::3]]), encoding="utf-8")
+        self.assertNotIn("changed after it", px.facts(self.log(*copied, ran[0], sent[0], ran[1], sent[1], end)))
+        side.write_text("\n".join(json.dumps({**r, "isSidechain": True}) for r in [start, *({**x, "timestamp": "2027-01-01T00:00:00.000Z"} for x in green(3)), *edit(5, 6, 7, 8)[1:]]), encoding="utf-8")
+        self.assertRegex(px.facts(self.log(start, *agent(20), end)), r"test by agent-a1: L2 pytest → 5 passed in 0\.1s  \[before the first change")
+        self.path.write_text("", encoding="utf-8")
+        self.assertEqual({"agent-a1"}, {x.by for x in px.Log(self.path).timeline})  # nothing of the session itself is left
+
+    def test_a_time_that_no_calendar_holds(self):
+        for time, told in (("9999-12-31T23:59:59Z", "L1 user"), ("0001-01-01T00:00:00Z", "user"), ("yesterday", "L1 user"), ("2026-12-23T10:00:00.12Z", "2026-12-2"), ("2026-12-23T10:00:00.123456789Z", "2026-12-2")):
+            log = self.log({**self.USER, "timestamp": time}, {**self.END, "timestamp": time})
+            with self.subTest(time):
+                self.assertIn(told, px.recall(log))
+                self.assertIn("Fix it.", px.find_in(log, ["fix"]))
+
+    def test_nested_deeper_than_a_function_may_call_itself(self):
+        for depth in (300, 700, 990, 5000):
+            tree, brackets = f'{{"tree": {"[" * depth}"leaf"{"]" * depth}}}', "$(echo " * (depth // 10) + "x" + ")" * (depth // 10)
+            result = f'{{"type":"user","message":{{"content":[{{"type":"tool_result","tool_use_id":"t1","content":{tree}}}]}}}}'
+            use = f'{{"type":"assistant","message":{{"content":[{{"type":"tool_use","id":"t1","name":"mcp__x__draw","input":{tree}}}]}}}}'
+            for lines in ([use, result], self.ran("t1", "x", f"echo {brackets}"), self.ran("t1", "x", f"grep -E '{'(' * depth}a{')' * depth}' x; pytest")):
+                with self.subTest(str(lines[0])[:90], depth=depth):
+                    log = self.log(self.USER, *lines, self.END)
+                    for said in (px.facts(log), px.recall(log, runs=True), px.find_in(log, ["pass"]), self.show("show", "2", "3")):
+                        self.assertTrue(said)
+
+    def test_a_report_full_of_numbers(self):
+        """Whether a number is the sum of others was asked of every pair, and each of them looked up anew: a table of 500 took 20 s."""
+        table, asked, looked_up = "\n".join(f"| {n * 7919 % 99991} | {n * 104729 % 99989} | {n * 31337 % 99971} |" for n in range(1, 151)), [], px.sourced
+        px.sourced = lambda *a: bool(asked.append(a)) or looked_up(*a)
+        try:
+            sheet = px.facts(self.log(self.USER, *self.ran("t1", "12 40", "wc a b"), {"type": "assistant", "message": {"content": [{"type": "text", "text": f"The sizes:\n\n```\n{table}\n```\n\nWith 12 and 40 lines they have 52 together."}]}}))
+        finally:
+            px.sourced = looked_up
+        self.assertIn(f"{149 * 31337 % 99971} (sentence 2)", sheet)
+        self.assertNotIn("52 (sentence 3)", sheet)  # 12 + 40
+        self.assertLess(len(asked), 3000)
+
+    def test_an_output_of_empty_lines_or_from_windows(self):
+        """From each empty line everything behind it was looked through once more: 14,000 of them took half a minute."""
+        for end in ("\n", " \n", "\r\n", "\t\r\n"):
+            with self.subTest(end):
+                sheet = px.facts(self.log(self.USER, *self.ran("t1", end * 30000 + f"5 passed in 0.1s{end}", "cat /tmp/a.log"), self.END))
+                self.assertIn("a test summary of an unknown run: L2 cat /tmp/a.log: 5 passed in 0.1s", sheet)
+        self.assertEqual(["failed"], [r.state for r in runs_of(self.log(self.USER, *self.ran("t1", "FAILED t.py::test_a\r\n1 failed, 2 passed in 0.1s\r\n", "pytest -q"), self.END))])
+
+    def test_the_command_line_ends_in_a_sentence(self):
+        self.log(self.USER, *self.ran("t1", "5 passed in 0.1s"), self.END)
+        self.assertIn("show takes the numbers", self.show("show", "9" * 20))
+        for name in ("Everything is done and all tests pass. " * 9, str(self.path.parent)):
+            with self.assertRaises(SystemExit) as e:
+                px.main(["facts", name])
+            self.assertIn("no log at", str(e.exception))
+        side = self.path.with_suffix("") / "subagents"
+        side.mkdir(parents=True)
+        (side / "agent-x.jsonl").symlink_to(side / "nowhere.jsonl")
+        (side / "agent-y.jsonl").mkdir()
+        sheet = self.show("facts")
+        self.assertIn("  can't be read, so what stood there is missing here: agent-x\n", sheet)
+        self.assertIn("  test: L2 pytest → 5 passed in 0.1s", sheet)
+        self.assertIn("All tests pass.", self.show("recall"))
+        gone, here, old = side / "gone", os.getcwd(), os.environ.get("CLAUDE_CODE_SESSION_ID")
+        gone.mkdir()
+        projects, px.PROJECTS = px.PROJECTS, self.path.parent
+        os.environ["CLAUDE_CODE_SESSION_ID"] = "s"
+        try:
+            os.chdir(gone)
+            gone.rmdir()
+            self.assertEqual(self.path, px.find(None))
+        finally:
+            os.chdir(here)
+            px.PROJECTS = projects
+            os.environ.pop("CLAUDE_CODE_SESSION_ID") if old is None else os.environ.update(CLAUDE_CODE_SESSION_ID=old)
 
 
 if __name__ == "__main__":
