@@ -117,10 +117,11 @@ Something on a sheet is wrong. Then:
 
 | Check | What it finds | Takes | On 2026-12-24 |
 | --- | --- | --- | --- |
-| `python3 -B plugins/ancplua/skills/px-check/tests/test_px.py`, also with `/usr/bin/python3` | old mistakes that come back | 28 s, 46 s with 3.9 | 276 tests, one of them with 1,042 sessions whose answers are known |
+| `python3 -B plugins/ancplua/skills/px-check/tests/test_px.py`, also with `/usr/bin/python3` | old mistakes that come back | 28 s, 46 s with 3.9 | 277 tests, one of them with 1,042 sessions whose answers are known |
 | `python3 -B scripts/px-check/invariants.py` | what breaks a rule that holds for every log | 2 minutes | nothing but what is known; the version of that morning broke 474 more |
 | `python3 -B scripts/px-check/pairs.py` (`--show 20` prints wrong ones whole) | a result given to the wrong command of a line | 13 s | 64,891 claims: 62,528 right, 2,361 open, 2 wrong (`bun run test \|\| bun test`, see below). As pull request 164 left it: 756 wrong, 148 of them towards passed, 3,928 open |
 | the same with `--three 40000` | what no pair shows, such as a run in the middle of `x && a \|\| b` that never began | 18 s | 112,812 claims about lines of three: 108,311 right, 4,443 open, 58 wrong, 27 of them towards passed. The px.py of pull request 170: 4,862 open, 90 wrong, 51 towards passed |
+| the same with `--later cat`, also `'tail -1'`, `'tail -3'`, `'head -2'`, `'tail -20'` | a file that several commands of a line wrote into, and that only the next call shows. `cat` alone doesn't find everything | 15 to 40 s each | wrong claims of 64,891, in brackets those towards passed: `cat` 0, `tail -1` 49 (7), `tail -3` 109 (0), `head -2` 73 (0), `tail -20` 12 (0). Pull request 171: 3,131 (379), 2,432 (374), 3,008 (382), 1,305 (39), 3,240 (398). On 60 real logs no line changed |
 | `python3 -B scripts/px-check/recorded_tools.py` (Linux) | the output of a real tool misread, behind `\| tail -3`, `> log; tail log` and 28 more | 4 minutes | 1,128 recorded runs in 33,128 lines: 106 wrong: 53 only as this check counts (`pylint --exit-zero` that found something, `make` with nothing to do, a program that started and then failed), 19 where `timeout` killed the run and the exit status is lost, 34 others, such as a green package at the end of a `tail -5` |
 | `python3 -B scripts/px-check/neighbours.py` | a verdict that changes with what stands beside the command | 1 minute | 22,802 changes: 54 made a result greener and 11 redder, each looked at |
 | `python3 -B scripts/px-check/real_bash.py --seed N` | a way of a line that was ruled out too early | 20 seconds | five seeds of 2,000 random lines each in a real bash: none told wrong |
@@ -214,6 +215,8 @@ on 2026-12-24 and left on purpose:
   says `[run] silent = true`, and where a file `test.ts` runs because `package.json` has no script `test`. One `bun run` that ran without the
   line switches it off for the whole log. Where `test -f package.json && bun run test || make test` is the only one, the sheet says
   `did not start` of a run that ran.
+- **A look at the checks that shares its file.** In `(pytest -q; gh pr checks 12) > a.log`, shown by the next call, the look at the checks is not on the
+  sheet at all: these are the 7,547 missing ones of `pairs.py --later cat`. What the file says about them can be read at the call that shows it.
 - **What a command left behind.** Whether git had a file that a command wrote, and what a tool that is just called `execute` did, nothing in
   the log tells. The sheet says "may still be there" and shows the statement. The names of the fields in the tools for artifacts are partly
   guessed.

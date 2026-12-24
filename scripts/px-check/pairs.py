@@ -4,6 +4,7 @@
   python3 -B scripts/px-check/pairs.py                      the px.py of this checkout
   python3 -B scripts/px-check/pairs.py --px OTHER/px.py     another one
   python3 -B scripts/px-check/pairs.py --three 40000        lines of three in place of the pairs, about that many and always the same ones
+  python3 -B scripts/px-check/pairs.py --later 'tail -1'    each line writes into a file, and only the next call shows it: with cat, tail -N or head -N
   options: --show 20 (that many wrong claims, whole)  --only 'cargo test' (the lines with this command)  --most 60 (exit 1 when more claims are wrong)
 
 recordings.json holds what pytest, unittest, cargo, dotnet, bun, make, ruff, mypy, git, gh and others printed in small made-up projects on
@@ -71,11 +72,12 @@ def threes(only: str, n: int) -> list[tuple]:
     return [x for x in some if apart(only, *x[1:])]
 
 
-px = None
+px, later = None, ""
 
 
-def load(path: str) -> None:
-    global px
+def load(path: str, how: str) -> None:
+    global px, later
+    later = how
     spec = importlib.util.spec_from_file_location("px_paired", path)
     px = importlib.util.module_from_spec(spec)
     sys.modules["px_paired"], sys.dont_write_bytecode = px, True
@@ -94,9 +96,13 @@ def judge(joined: tuple) -> list[tuple]:
     began = [True, *JOINED[how](*(x["exit"] == 0 for x in each[:-1]))]
     ran = [x for x, yes in zip(each, began) if yes]
     line = how.format(*(RECORDED[n]["typed"] for n, *_ in runs))
-    text, error = logged("".join(x["output"] for x in ran), ran[-1]["exit"])
-    log = px.Log(Path("s"), evs=[px.Ev(1, "user", "say", "x"), px.Ev(2, "agent", "call", line, "Bash", "t", cwd="/w", data={"command": line}, version="2.1.90"),
-                                 px.Ev(3, "data", "result", text, id="t", error=error, cwd="/w", version="2.1.90")])
+    whole, code = "".join(x["output"] for x in ran), ran[-1]["exit"]
+    calls = [(line, *logged(whole, code))]
+    if later:
+        seen, (by, n) = whole.splitlines(), (*later.split(" -"), "")[:2]
+        calls = [(f"({line}) > /tmp/a.log 2>&1", *logged("", code)), (f"{later} /tmp/a.log", "\n".join(seen[-int(n):] if by == "tail" else seen[:int(n)] if by == "head" else seen), False)]
+    log = px.Log(Path("s"), evs=[px.Ev(1, "user", "say", "x"), *(e for k, (typed, text, error) in enumerate(calls) for e in (
+        px.Ev(2 * k + 2, "agent", "call", typed, "Bash", f"t{k}", cwd="/w", data={"command": typed}, version="2.1.90"), px.Ev(2 * k + 3, "data", "result", text, id=f"t{k}", error=error, cwd="/w", version="2.1.90")))])
     said, out = [r for r in log.timeline if isinstance(r, px.Run)], []
     for (n, state, _), started in zip(runs, began):
         typed, kinds = RECORDED[n]["typed"], RECORDED[n]["kinds"]
@@ -119,11 +125,12 @@ def main() -> int:
     p.add_argument("--only", default="")
     p.add_argument("--show", type=int, default=0)
     p.add_argument("--three", type=int, default=0)
+    p.add_argument("--later", default="")
     p.add_argument("--most", type=int)
     p.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) - 2))
     a = p.parse_args()
     todo = threes(a.only, a.three) if a.three else pairs(a.only)
-    with ProcessPoolExecutor(a.jobs, initializer=load, initargs=(str(Path(a.px).resolve()),)) as pool:
+    with ProcessPoolExecutor(a.jobs, initializer=load, initargs=(str(Path(a.px).resolve()), a.later)) as pool:
         got = [x for some in pool.map(judge, todo, chunksize=100) for x in some]
     count = Counter(x[4] for x in got)
     wrong = [x for x in got if x[4] not in ("right", "open", "missing")]

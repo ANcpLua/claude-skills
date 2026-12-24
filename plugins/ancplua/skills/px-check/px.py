@@ -6632,6 +6632,13 @@ def logs_a_run(found: list[Leaf], n: int) -> bool:
     return bool(n and found[n].argv[:1] == ["tee"] and found[n - 1].piped and kinds(found[n - 1]))
 
 
+def shown_whole(path: str, found: list[Leaf], eyes: list[Leaf], seen: str) -> bool:
+    """Did a line write all that it printed into one new file, `{ a; b; } > log 2>&1`, and does this look show all of it?"""
+    anew = [x for x in found if not x.argv and {resolve(x.cwd, w) for w in x.writes} == {path}]
+    return len(anew) == 1 and ">>" not in anew[0].text and all(set(x.flow.values()) == {"held"} and x.into and resolve(x.cwd, x.into) == path and not x.writes and not x.readers for x in found if x is not anew[0]) and \
+        len(eyes) == 1 and not eyes[0].readers and (eyes[0].argv[:1] == ["cat"] or eyes[0].argv[:1] == ["tail"] and last_lines(eyes[0].argv) > len(seen.splitlines()) + 3)  # empty lines at the edge of an output are not in the log
+
+
 def of_command(log: Log, j: int, call: Ev, then: tuple | None = None) -> list[Run | Change | Look]:
     """then: one of the looks at a command in the background, an earlier one than the last: only its runs, as they were known then."""
     r = log.results.get(call.id)
@@ -6757,6 +6764,17 @@ def of_command(log: Log, j: int, call: Ev, then: tuple | None = None) -> list[Ru
                 could = ends[id(leaf)].could if not away or stages[-1][3] == "ended" or ends[id(leaf)].over else {"ran well", "failed"}
                 if len(could) > 1 and any(x.argv[:1] == ["echo"] and path in {resolve(x.cwd, w) for w in (*x.writes, x.into) if w} for x in found):  # echo "exit $?" >> log
                     could = endings(node, stages[-1][1], stages[-1][2], kept={path: seen}, unseen=bool(away) and not stages[-1][1].strip())[id(leaf)].could
+                partly = False
+                if several := any(x is not leaf and x.argv and path in {resolve(x.cwd, w) for w in (*x.writes, x.into) if w} and (kinds(x) or program(x.argv)[0] not in PLAIN | SURE | {"echo", "printf"}) for x in found):
+                    # Several wrote into it: `(pytest a; pytest b) > log`. Shown whole, it is what the line would have printed without the file; else whose words these are is asked as if the line had shown it
+                    bare_, eyes = copy.deepcopy(node), eyes or shell(f"cat '{path}'", leaf.cwd)
+                    if not (partly := bool(stages[-1][1].strip()) or stages[-1][3] not in ("", "ended") or not shown_whole(path, found, eyes, seen)):
+                        for x in leaves_of(bare_):
+                            x.flow, x.into, x.writes = {"1": "1", "2": "1"}, "", []
+                        shown = endings(bare_, seen, stages[-1][2])[id(leaves_of(bare_)[key[0]])]
+                    else:
+                        shown = endings(("list", [(node, False), *((("cmd", x), False) for x in eyes)]), "\n".join(x for x in (stages[-1][1], seen) if x.strip()), None, whole_=True)[id(leaf)]
+                    sign, could = None if shown.instead else shown.signs.get(run.kind), could & shown.could or could
                 if run.state == "passed" and not (sign and sign.ok and sign.counts) or out[key].state == "failed" and sign and sign.ok is not False:  # what was seen red stays red
                     continue
                 if run.kind == "ci" and not sign and NO_LOOK.match(seen.strip()):
@@ -6768,7 +6786,7 @@ def of_command(log: Log, j: int, call: Ev, then: tuple | None = None) -> list[Ru
                 elif sign and PARTLY in sign.line and could != {"failed"} and out[key].state in ("unclear", "ended"):  # dotnet test > a.log; and later tail -3 a.log
                     out[key] = replace(run, state="passed" if could == {"ran well"} else "unclear", tell=sign.line.split(PARTLY)[0] if could == {"ran well"} else sign.line, counts=sign.counts, known=known)
                     history[key].append((known, lambda run=out[key]: run))
-                elif could in ({"failed"}, {"ran well"}) and run.state == "unclear":
+                elif (could == {"failed"} and not partly and not (run.kind == "build" and any(k == "test" for k, *_ in kinds(leaf))) or could == {"ran well"} and not several) and run.state == "unclear":  # a red test run was built; and the last line may be that of another who wrote into the file
                     out[key] = replace(run, state="failed" if could == {"failed"} else "ended", tell=f"{brief(path, 60)} shows how it ended: {next((x.strip() for x in reversed(seen.splitlines()) if x.strip()), '')}", known=known)
                     history[key].append((known, lambda run=out[key]: run))
         if run.kind == "merge" and run.tool == "gh pr merge" and run.state in ("ended", "unclear") and (shown_at := merge_shown(log, j, leaf, stages[-1][1]))[1]:
