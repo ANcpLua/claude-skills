@@ -743,6 +743,15 @@ class Results(unittest.TestCase):
                 self.assertEqual(["test failed: 1 failed, 2 passed in 0.10s"], [x for x in told(f"{front}ls test_*.py | xargs -n1 pytest -q; cd ..", f"{stat}{red}\n{green}") if x.startswith("test")])
 
 
+    def test_a_coverage_that_is_too_low_fails_the_green_tests_above_it(self):
+        """nyc and c8 run the tests of others and say at the very end that the coverage is too low, where a pipe hides their status."""
+        low = "ERROR: Coverage for lines (71.2%) does not meet global threshold (90%)"
+        for command in ("npx nyc --check-coverage --lines 90 npm test", "npx nyc --check-coverage --lines 90 mocha", "nyc mocha", "npx c8@10 --lines 90 mocha"):
+            with self.subTest(command):
+                self.assertEqual([f"test failed: {low}"], told(f"{command} 2>&1 | tail -3", f"  12 passing (20ms)\n\n{low}"))
+                self.assertEqual(["test passed: 12 passing (20ms)"], told(f"{command} 2>&1 | tail -6", "  12 passing (20ms)\n\n----|----|\nAll files | 95.10 |\n----|----|"))
+
+
 
 class Every(unittest.TestCase):
     """What holds for all logs."""
