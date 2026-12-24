@@ -429,6 +429,12 @@ class Results(unittest.TestCase):
                                       ("python3 app.py --self-test 2>&1 | tail -1", "app self-test: ok", "test passed: app self-test: ok"), ("python3 app.py --self-test 2>&1 | tail -1", "app self-test: FAILED (2 of 9)", "test failed: app self-test: FAILED (2 of 9)")):
             self.assertEqual([want], told(command, output))
 
+    def test_a_program_whose_name_an_empty_variable_holds_never_ran(self):
+        line = 'ruff check . && RUFF=/x/ruff; "$RUFF" check . | tail -1; "$RUFF" format --check . | tail -1; pytest -q 2>&1 | tail -1'
+        for complaint in ("/bin/bash: line 1: : command not found", "(eval):1: permission denied:"):
+            self.assertEqual(["lint failed: Found 1 error.", *[f"lint nothing: {complaint}"] * 2, "test passed: 7 passed in 0.02s"], told(line, f"calc.py:1:8: F401 `os` imported but unused\nFound 1 error.\n{complaint}\n{complaint}\n7 passed in 0.02s"))
+        self.assertEqual(["lint failed: Found 1 error.", "lint nothing: bash: check: command not found"], told("ruff check . && RUFF=/x/ruff; $RUFF check src", "Found 1 error.\nbash: check: command not found", True))
+
     def test_the_last_line_is_not_that_of_a_loop_in_front(self):
         """A line of many commands is read in pieces, and in its own piece each one is the last."""
         for files in ("a.js b.js c.js", "a.js b.js c.js d.js e.js"):

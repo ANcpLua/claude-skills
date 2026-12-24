@@ -968,6 +968,7 @@ class Leaf:
     asks: str = ""             # `$?`, or the variable that keeps it, in an `echo`
     mute: bool = False         # a later look shows that it failed, although it said nothing
     grumbles: bool = False     # the shell complains about this word of its own: [: too many arguments
+    named: str = ""            # the variable that holds the name of the program: "$RUFF" check .
 
 
 class Lexer:
@@ -1137,6 +1138,7 @@ def moved(tokens: list[list], by: int) -> list[list]:
 
 
 VARIABLE = re.compile(r"\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)((?:%%?|##?|:-|:\d)[^{}\s]*|%%? \*|##?\* )?\})")
+BY_VARIABLE = re.compile(r"(?:\w+=\S*\s+)*\"?\$\{?(\w+)\}?\"?(?=\s|$)")  # a command whose name stands in a variable
 PLACED = re.compile(r"\$(?:(\d)|\{(\d)(?::(\d+):(\d+))?\})")  # $1, ${2:0:7}
 
 
@@ -1490,7 +1492,7 @@ class Tree:
             passed_on(node, flow, writes)
             node = ("aside", ("list", [(("cmd", Leaf([], writes, "", text)), False), (node, False)]) if writes else node, True, "a shell of its own")
         else:
-            node = ("cmd", Leaf(words, writes, body, text, folder, flow))
+            node = ("cmd", Leaf(words, writes, body, text, folder, flow, named=m.group(1) if words and self.s and (m := BY_VARIABLE.match(self.s, self.t[first][2])) else ""))
         asides = [(("aside", x, not words), False) for x in inner]
         return ("list", [*asides, (node, False)] if words else [*([(node, False)] if writes else []), *asides]) if inner else node  # x=$(npm test) > log ends as npm test did
 
@@ -2649,6 +2651,9 @@ NEVER_BEGAN = re.compile(r"^.*(?:: No module named (?!')|npm (?:error|ERR!) (?:c
 # The shell, or a wrapper, about a program it could not start: its name is in the line.
 NOT_STARTED = re.compile(r"^.*?(?:command not found: (?P<a>\S+)|(?:^|[\s:])(?P<b>[^\s:]*[^\s:\d][^\s:]*): (?:command not found(?!: \S)|not found$|No such file or directory$|Permission denied$)|no matches found: (?P<c>\S+)|Failed to spawn: `(?P<d>[^`]+)`|The term '(?P<e>[^']+)' is not recognized|"
                          r"'?(?P<f>[\w.-]+)'? is not recognized as|failed to run command ['‘](?P<g>[^'’]+)).*$", re.M)
+
+
+NAMELESS = re.compile(r"^(?:\S*sh|\(eval\))(?::\d+)?: (?:line \d+: |\d+: )?(?:: (?:command not found|[Pp]ermission denied)|permission denied:) ?$", re.M)  # the variable that should hold its name is empty
 
 
 RED = {"failure", "fail", "failed", "error", "timed_out", "cancelled", "cancel", "action_required", "startup_failure", "x"}
@@ -4202,9 +4207,12 @@ def blamed(found: list[Leaf], text: str) -> tuple[list[set[int]], dict[int, str]
     for m in NOT_STARTED.finditer(text):
         word, line = next(g for g in m.groups() if g).strip("'\"‘’`"), m.group().strip()
         typed = lambda x: (re.sub(r"^(?:\w+=\S*\s+)+", "", x.text).split() or [""])[0]
-        starts = [x for x in named if word and (base(word) in (base(x.argv[0]), base(typed(x)), program(x.argv)[0]) or (m.group("c") or m.group("d")) and word in x.argv)]
+        starts = [x for x in named if word and (base(word) in (base(x.argv[0]), base(typed(x)), program(x.argv)[0]) or (m.group("c") or m.group("d")) and word in x.argv or x.named and x.argv[1:2] == [word])]  # $RUFF check . runs check when $RUFF is empty
         dead.update({id(x): line for x in starts})
         groups += [{id(x)} for x in starts] or [{id(x) for x in named if word and any(word == a or a.endswith("/" + word) for a in x.argv[1:])}]
+    if (empty := [m.group().strip() for m in NAMELESS.finditer(text)]) and len(starts := [x for x in named if x.named]) == len(empty):  # "$RUFF" check .
+        dead.update({id(x): line for x, line in zip(starts, empty)})
+        groups += [{id(x)} for x in starts]
     for m in re.finditer(r"^.*: No module named ([\w.]+)$", text, re.M):  # python3 -m pytest
         starts = [x for x in named if re.search(rf" -m\s*{re.escape(m.group(1))}(?=\s|$)", x.text)]
         dead.update({id(x): m.group().strip() for x in starts})
