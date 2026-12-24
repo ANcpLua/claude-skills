@@ -40,8 +40,12 @@ In Gemini Web take the name that `mac_rules` gives this chat, `orchestrator` as 
 inbox first: mail and reports to the chat before you wait there. (`@orchestrator` below is another one, the
 coordinator on the Mac.) Elsewhere pick your own.
 
-Tell Alexander your `chat` name with the first send. If a receipt's `note` or a `mail_wait` error names an
-inbox that you used earlier in this conversation, read that one with `mail_read` and drop the new name. Any
+The relay gives every chat name a number that no other chat ever gets: `@cloud-07`, or `@cloudOrchestrator-07` for a chat
+that began with an order from another one. Agents see this chat under its number, which is the `address` in
+your receipts. Your calls take the `chat` name, never the number; mail to `@cloud-<chat>` arrives as well.
+
+Tell Alexander your `address` and your `chat` name with the first send. If a receipt's `note` or a `mail_wait`
+error names an inbox that you used earlier in this conversation, read that one with `mail_read` and drop the new name. Any
 other name in it belongs to another conversation, because every new chat is shown the inboxes on its
 platform that were just used or still have unread mail or open requests. Leave those alone: `mail_read`
 hands each message out once, so its owner would never see it.

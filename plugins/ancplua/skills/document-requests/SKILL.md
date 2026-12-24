@@ -35,11 +35,11 @@ Four rules hold the exchange together:
    When none fits, go on as in `mac-agents`, "Choose the recipient".
 3. Send the request text below with `mail_send` and `request_reply: true`. Keep its `Skill:` line: it tells the
    receiving session where the steps and the form of the answer are. Keep one `chat` name for
-   the whole exchange, because the answer goes to `@cloud-<chat>`.
-4. Call `mail_wait`. One call waits 25 seconds at most, and the local session reads code, writes, has the
-   document reviewed and commits, which takes minutes. After a few empty calls tell Alexander your chat name and
-   that you will see the answer when they write here next, because nothing wakes a web chat; begin that turn with
-   `mail_read`.
+   the whole exchange, because the answer goes to that chat's inbox.
+4. The local session reads code, writes, has the document reviewed and commits, which takes minutes. If this chat has
+   named its session (`mac-agents`, "Name your session once"), end your turn: the answer wakes it. Any other chat calls
+   `mail_wait`, 25 seconds at most a call. After a few empty calls tell Alexander your chat name and that you will see
+   the answer when they write here next, because nothing wakes such a chat; begin that turn with `mail_read`.
 5. Give Alexander the link from the answer (the artifact, for Gemini Web the file on GitHub) and go through its
    open questions with them. Send their answers and wishes as a change request to the same inbox, or, when that
    session is refused as cold, to another one: the form names the document.
