@@ -2498,9 +2498,10 @@ def json_told(m: re.Match) -> str:
     return {"pass": f"ok  \t{where}\t{took}s", "fail": f"FAIL\t{where}\t{took}s", "skip": f"?   \t{where}\t[no test files]"}.get(what, "")
 
 
-def test_signs(text: str, runner: str = "", split: bool = False, every: bool = False) -> list[Sign]:
+def test_signs(text: str, runner: str = "", split: bool = False, every: bool = False, words: bool = False) -> list[Sign]:
     """The summaries of test runners in the order they were printed, one per run as far as the output tells runs apart. split: jest and vitest print one
-    summary per run, so each is one of its own, although in a workspace a single command prints several. every: also what may only be a count."""
+    summary per run, so each is one of its own, although in a workspace a single command prints several. every: also what may only be a count.
+    words: also a script that says without a number that all its tests passed; a linter says so, too."""
     text = re.sub(r"(Test run summary:[^\n]*)((?:\n[ \t]+[^\n]*)*)", one_summary, ANSI.sub("", text))
     text = re.sub(r"Ran (\d+) tests? in (?:[^\n]*\n\s*|[\d.]+\s*m?s\s+)(OK|FAILED|NO TESTS RAN)\b([^\n]*)", r"\nunittest \1 \2\3", text)
     text = re.sub(r"^::notice title=[^:\n]*Run Summary::(.*)$", lambda m: m.group(1).replace("%0A", "\n"), text, flags=re.M)  # playwright --reporter=github
@@ -2594,7 +2595,7 @@ def test_signs(text: str, runner: str = "", split: bool = False, every: bool = F
             add(False if own[1] else True if own[0] else None, x, *own)
         elif m := IN_WORDS.fullmatch(x):
             said.append(Sign(bool(m.group("all")), x, loose=True, part="said"))
-    if not out:  # a sum says more
+    if not out and words:  # a sum says more
         out = said
     if out and out[-1].part == "vstest" and out[-1].ok and not any(s.ok is False for s in out) and (m := re.search(r"^[ \t]*Failed \S.* \[[<\d][^\]]*\]$", text, re.M)) or out and out[-1].part == "cargo" and out[-1].ok and (m := re.search(r"^test \S+ \.\.\. FAILED$", text, re.M)):
         out[-1].ok, out[-1].line, out[-1].lines = False, m.group().strip(), 1  # one of several projects is red
@@ -3015,12 +3016,13 @@ def signs_of(kind: str, tool: str, text: str, watched: bool = False, runs: str =
             return [Sign(False if red else None, short(re.sub(r"^.*?\d{4}-\d\d-\d\dT[\d:.]+Z ", "", red.group()), 90) if red else "a log, which names no result")] if text.strip() else []
         return [Sign(False, first or short(text, 90))] if tool == "ci log" and text.strip() else [s for s in [ci_sign(text, watched, runs)] if s]
     if kind == "test":
-        found = test_signs(text, tool.split()[0])
+        known_ = tool.split()[0] in (ALONE | SUBCOMMANDS.keys() | JVM) - {"unittest"} and not tool.startswith("nx")
+        found = test_signs(text, tool.split()[0], words=not known_)
         if (not found or found[0].ok is None or found[0].ok is False and not found[0].passed + found[0].failed) and tool.split()[0] in COMPILES and (m := COMPILING.search(text)):
             return [Sign(False, m.group().strip(), part="compile")]  # it did not compile
         if tool.split()[0] == "dotnet" and not (found and found[-1].ok and found[-1].line.startswith("Test run summary: ")) and (m := OF_MSBUILD.search(text)):  # one project of several; Microsoft.Testing.Platform starts nothing when one is broken
             return [Sign(False, m.group().strip(), sum(s.passed for s in found), sum(s.failed for s in found), sum(s.total for s in found), part="compile")]
-        if found or tool.split()[0] in (ALONE | SUBCOMMANDS.keys() | JVM) - {"unittest"} and not tool.startswith("nx"):  # python3 trigger_test.py may print anything
+        if found or known_:  # python3 trigger_test.py may print anything
             return found
     pair, loose = (SIGNS.get(tool) or SIGNS.get(tool.split()[0]) or SIGNS.get(kind)) if kind != "test" else None, False
     if not pair:
@@ -4726,7 +4728,7 @@ def endings(node: tuple, text: str, failed: bool | None, deal: bool = False, who
     of_another = lambda v, s: any(ok is s.ok and not any(x is y for y in voices[v]) and any(t.ok is ok for k, tool, *_ in kinds(x) for t in signs_of(k, tool, s.line)) for x, ok in spoke)
     own_ = lambda v, s: not s.loose or not git_too(v, s) and not of_another(v, s) and all(any(x is y for y in voices[v]) or not may_say(x, s.line) for x in [*stranger, *makers(v)]) or len(voices[v]) == 1 and picked(voices[v][0], s.line)
     signs = {v: [s if own_(v, s) else replace(s, ok=None, part="lines") for s in got if own_(v, s) or s.ok is False and any(y.flow["1"] in "12" for y in voices[v])] for v, got in signs.items()}  # a red line that another one may have printed leaves it open
-    if not any(k == "test" for x in found for k, *_ in kinds(x)) and (summary := [s for s in test_signs(re.sub(r"^.*\b(?:user|assistant|agent): .*$", "", text, flags=re.M)) if s.part == "said" and not any(signs_of(k, tool, s.line) for x in found for k, tool, *_ in kinds(x)) or s.part not in ("lines", "said") and s.passed + s.failed + s.total and re.search(r"pass|fail|succe|tests?\b", s.line, re.I)]):  # a runner this program doesn't know by its name
+    if not any(k == "test" for x in found for k, *_ in kinds(x)) and (summary := [s for s in test_signs(re.sub(r"^.*\b(?:user|assistant|agent): .*$", "", text, flags=re.M), words=True) if s.part == "said" and not any(signs_of(k, tool, s.line) for x in found for k, tool, *_ in kinds(x)) or s.part not in ("lines", "said") and s.passed + s.failed + s.total and re.search(r"pass|fail|succe|tests?\b", s.line, re.I)]):  # a runner this program doesn't know by its name
         opaque = [x for x in found if x.argv and x.argv[0].strip() and not asks_px(x) and x.argv[0] not in NO_WORDS and program(x.argv)[0] not in ALONE and program(x.argv)[0] not in PLAIN - {"docker", "podman", "kubectl", "ssh"} | TALKERS and x.argv[0] not in SURE | {"source", "."} and not re.search(r"\bcompose (?:up|down|start|stop)\b", x.text) and
                   (not kinds(x) or any(t == "dotnet run" for _, t, *_ in kinds(x)) or manages(x) and program(x.argv)[0] in TASKS | JS)]
         clear = {id(x): 0 if x.flow["1"] not in "12" and not x.writes else min([2 if (let := lets_through(y, summary[-1].line)) is None else 3 if let else any(re.match(r"-\d*[ABC]", w) for w in y.argv) for y in x.readers] or [3]) - (x.flow["1"] not in "12") for x in opaque}

@@ -889,6 +889,12 @@ class Unseen(unittest.TestCase):
                 sheet = self.sheet(EDIT, ("$", "python heap.py", f"building\n{line}"), ("a", "Done."))
                 self.assertRegex(sheet, rf"  test: L4 python heap\.py .*{state}") if state else self.assertIn("  test: no run\n", sheet)
 
+    def test_the_words_of_a_linter_are_no_result_of_the_tests_beside_it(self):
+        said = "All checks passed!\nerror[E0425]: cannot find value `x` in this scope\nerror: could not compile `a` (lib test) due to 1 previous error"
+        sheet = self.sheet(EDIT, ("$", "ruff check src; { cargo test | grep -A5 'test result'; }", said), ("a", "Done."))
+        self.assertNotRegex(sheet, r"cargo test .*→ All checks passed")
+        self.assertRegex(sheet, r"  lint: L4 ruff check src → All checks passed!")
+
     def test_a_script_that_summed_up_its_tests_once_is_a_test_each_time(self):
         run = lambda said, error=False: ("$", "python heap.py", said, error)
         sheet = self.sheet(EDIT, run("Traceback (most recent call last):\nAssertionError", True), run("All tests passed."), ("a", "Done."))
