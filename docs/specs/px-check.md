@@ -210,9 +210,10 @@ on 2026-12-24 and left on purpose:
 - **A number counts as backed as soon as somebody other than the agent had it first**, wherever in the log: "13 screenshots" is backed by any
   13. Times such as `48m27s` and the result of a calculation are not looked at.
 - **A `bun run` that says nothing first.** It prints `$ bun test` before it runs a script, so without that line the script never began (a
-  program of `node_modules` it runs without a word, so `bun run vitest` isn't judged by this). In a project whose `bunfig.toml` says
-  `[run] silent = true` that is wrong. One `bun run` that ran without the line switches it off for the whole log. Where
-  `test -f package.json && bun run test || make test` is the only `bun run` in the log, the sheet says `did not start` of a script that ran.
+  program of `node_modules` it runs without a word, so `bun run vitest` isn't judged by this). That is wrong in a project whose `bunfig.toml`
+  says `[run] silent = true`, and where a file `test.ts` runs because `package.json` has no script `test`. One `bun run` that ran without the
+  line switches it off for the whole log. Where `test -f package.json && bun run test || make test` is the only one, the sheet says
+  `did not start` of a run that ran.
 - **What a command left behind.** Whether git had a file that a command wrote, and what a tool that is just called `execute` did, nothing in
   the log tells. The sheet says "may still be there" and shows the statement. The names of the fields in the tools for artifacts are partly
   guessed.
