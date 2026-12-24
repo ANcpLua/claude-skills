@@ -7659,12 +7659,16 @@ def by_runs(log: Log, much: bool) -> list[str]:
     """What was run and changed between two messages, and how each of it ended, as far as that was worked out. log: one whose timeline holds just that."""
     things, near = [x for x in log.timeline if not (isinstance(x, Run) and x.state == "not started")], lambda f: f.removeprefix(log.home + "/" if log.home else "")
     idle, tested, out = [x for x in log.timeline if isinstance(x, Run) and x.state == "not started"], {x.at for x in things if isinstance(x, Run) and x.kind == "test"}, []
-    where = lambda r: f" in {brief(near(r.folder), 40)}" * (r.kind in CHECKED and r.folder not in ("", log.home))  # the same words in another folder are another run
+
+    def where(r: Run) -> str:
+        """The same words in another folder are another run, and a commit in another repository is none of this one."""
+        at = r.folder if r.kind in CHECKED else log.top(r.folder) if r.kind in (*MADE, "conflict") and (r.folder[:1] == "/" or log.home and r.folder) else ""
+        return f" in {brief(near(at), 40)}" * (at not in ("", log.home if r.kind in CHECKED else log.top(log.home)))
 
     def one(r: Run) -> str:
         """A run with its end, and what came behind it in the same chapter that makes it say less, or no longer the worst."""
         if r.kind == "commit" and COMMITTED.match(r.tell):
-            return f"{place(r)} {short(r.tell, 110)}"
+            return f"{place(r)} {short(r.tell, 110)}{where(r)}"
         notes = [mark_of(r), f"what failed in it passed later ({place(x)})" if r.state == "failed" and (x := healed(r, [y for y in things if isinstance(y, Run)])) else "",
                  newer_push(log, r, len(log.evs)) if r.kind == "ci" else f"code changed after it ({place(x)})" if r.kind in CHECKED and (x := log.code_change(len(log.evs), r)) else ""]
         return f"{place(r)} {brief(r.text, 60)}{where(r)} → {result(r, 90)}" + f"  [{'; '.join(filter(None, notes))}]" * any(notes)
@@ -7780,6 +7784,7 @@ def recall(log: Log, a: int = 0, b: int = 0, size: int = 24000, runs: bool = Fal
     alone.nested = True  # without its subagents: to read all their logs takes longer than the rest, and nothing here tells of them
     for name in ("timeline", "sorted_out", "undone"):  # each chapter has its own
         alone.__dict__.pop(name, None)
+    alone.top("")  # all chapters share what is known of the repositories
 
     looked = lru_cache(None)(lambda j: by_looks(alone, j, log.evs[j]))
 

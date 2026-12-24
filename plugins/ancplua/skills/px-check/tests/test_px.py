@@ -868,6 +868,18 @@ class Memory(unittest.TestCase):
                     self.assertNotIn("delete:", said)
         self.assertIn("   delete: L2 rm a.py → rm: a.py: No such file or directory  [FAILED]\n", self.recall(U, ("$", "rm a.py", "rm: a.py: No such file or directory", True), DONE))
 
+    def test_a_step_in_another_repository_says_where(self):
+        """Else a try in a temporary folder reads like a commit of the project."""
+        home = ("raw", {"type": "user", "cwd": "/w/shop", "message": {"content": "x"}})
+        ran = lambda command, output="", folder="/w/shop": [("raw", {"cwd": folder, **x}) for _, x in call("Bash", {"command": command}, output)]
+        for steps, lines in ((ran("git init -q /tmp/t && cd /tmp/t && git commit -qm one && git push -q"), ("commit: L2 git commit -qm one in /tmp/t → ", "push: L2 git push -q in /tmp/t → ")), (ran("cd ../docs && git commit -am one", "[main 1a2b3c4] one"), ("commit: L2 [main 1a2b3c4] one in /w/docs\n",)),
+                             (ran("git -C .claude/worktrees/a commit -qm one"), ("commit: L2 git -C .claude/worktrees/a commit -qm one in .claude/worktrees/a → ",)), (ran("git status -s") + ran("cd web && git commit -qm one") + ran("git push -q", folder="/w/shop/web"), ("commit: L4 git commit -qm one → ", "push: L6 git push -q → "))):
+            for number in (1, 40):
+                with self.subTest(lines, worked_out=number):
+                    said = self.recall(home, *steps, *self.NEWEST, DONE, worked_out=number)
+                    for line in lines:
+                        self.assertIn(f"   {line}", said)
+
     def test_recall_names_what_a_connected_app_committed(self):
         push = call("mcp__github__push_files", {"owner": "o", "repo": "r", "branch": "fix", "message": "Fix dates", "files": []}, '{"object": {"sha": "1a2b3c4"}}')
         self.assertRegex(self.recall(U, *push, *self.NEWEST, DONE, worked_out=1), r"commit: L2 mcp__github__push_files")
