@@ -851,6 +851,55 @@ class Speed(unittest.TestCase):
                 self.assertLess(seconds(lambda log=log: sheet.append(px.facts(log))), 1.5)  # 4 s each before, where a new one takes less than 0.1 s
                 self.assertIn(line, sheet[0])
 
+    def test_each_word_of_a_log_is_looked_at_once(self):
+        """What a report may name is searched for in every output, and mostly it stood in an earlier one."""
+        class Counted:
+            """A pattern that counts the letters it goes over."""
+            letters = 0
+
+            def __init__(self, inner: re.Pattern):
+                self.inner = inner
+
+            def __getattr__(self, name: str) -> object:
+                return getattr(self.inner, name)
+
+            def findall(self, text: str) -> list:
+                Counted.letters += len(text)
+                return self.inner.findall(text)
+        for name in ("FILE", "HASH", "VERSION", "CODE", "TICKET", "URL"):
+            self.addCleanup(setattr, px, name, getattr(px, name))
+            setattr(px, name, Counted(getattr(px, name)))
+        output = "\n".join(f"tests/test_{k % 9}.py::test_case_{k} PASSED [{k:3}%]" for k in range(100, 400)) + "\n300 passed in 1.23s, see https://example.org/a/12 and v1.2.3"
+        with tempfile.TemporaryDirectory() as tmp:
+            sheet = px.facts(write(Path(tmp) / "s.jsonl", (U, *(("$", "pytest -v", output.replace("1.23s", f"1.{k}3s")) for k in range(10)), ("a", "300 tests pass in 1.93 s, tests/test_7.py too, with 1.2.3. The last one was test 512."))))
+        self.assertIn("details with no source in the log: 512 (sentence 2)", sheet)
+        self.assertLess(Counted.letters, 6 * 2 * len(output))  # 60 times this length before
+
+    def test_a_word_is_new_where_it_stands_for_the_first_time(self):
+        """A date that goes on in the next word takes its numbers with it; where they stand alone they count."""
+        words = px.Words()
+        for text, want in (("On Dec 24, 2026 at 10:00 it took 7.44 s, see src/a.py:12.", {"src/a.py", "a.py", "7.44", "12"}), ("24 files, 2026-12-24 10:00:01 1.2 MB", {"24", "1.2 MB", "1.2"}), ("it took 7.44 s", set()), ("24 7.44 10:00", set()), ("5 M", {"5", "5 M"}), ("5M 1,234.5", {"5M", "5", "1234.5", "1,234.5"}),
+                           ("commit 1a2b3c4d of v8.3.0", {"1a2b3c4", "1a2b3c4d", "8.3.0", "v8", "v8.3", "v8.3.0"}), ('{"path":"C:/w/b.cs\\nnext","n":3}', {"C:/w/b.cs", "w/b.cs", "b.cs", "3"}), ("May 3 and 3 May, but 31 alone", {"31"}), ("May 5", set()), ("x" * 700 + " 77", {"77"})):
+            self.assertEqual(want, words.new_in(text), text[:80])
+
+    def test_a_search_that_names_thousands_of_files(self):
+        output = "\n".join(f"src/part{k % 50}/file{k}.py:{k}:    total = load({k})" for k in range(10000))
+        found: list = []
+        leaf = px.shell("grep -rn total src", "/w")[0]
+        self.assertLess(seconds(lambda: found.extend(px.looks_of(leaf, output))), 1.5)  # 5 s before
+        self.assertEqual(10000, len(found))
+        self.assertEqual([("/w/src/a.py", "`grep -rn total src`")], px.looks_of(leaf, "src/a.py:3:total\ngrep: src/b.py:7: Permission denied\nsrc/b.py:7:total"))
+
+    def test_the_summaries_of_all_runners_are_asked_at_once(self):
+        """Those that begin a line in one pattern, so none of them may have a second branch that doesn't; the others only for the words that each of them holds."""
+        for pattern, _ in px.SUMMARIES:
+            branches, depth = 1, 0
+            for x in re.findall(r"\\.|\[(?:\\.|[^\]\\])*\]|[()|]", pattern.pattern):
+                depth += (x == "(") - (x == ")")
+                branches += x == "|" and not depth
+            self.assertEqual(1, branches, pattern.pattern)
+            self.assertTrue(pattern.pattern[0] == "^" or "ailed" in pattern.pattern or "summary_line" in pattern.pattern, pattern.pattern)
+
     def test_what_no_pattern_has_to_walk_through(self):
         """The same as with one pattern over the whole text, which takes the square of a word's length."""
         dice, long = random.Random(4), 0
@@ -866,7 +915,9 @@ class Speed(unittest.TestCase):
     def test_a_pattern_and_the_words_that_each_of_its_lines_holds(self):
         """with_words() asks for the words first. A line that the pattern takes and that holds none of them would be lost without a word."""
         for pattern, words, lines in ((px.NOT_STARTED, px.NOT_STARTED_WORDS, ("zsh: command not found: foo", "bash: line 1: foo: command not found", "sh: 1: foo: not found", "bash: ./x: No such file or directory", "zsh: ./x.sh: Permission denied", "zsh: no matches found: *.x", "error: Failed to spawn: `foo`",
-                                                                              "The term 'foo' is not recognized as the name of a cmdlet", "'foo' is not recognized as an internal or external command", "timeout: failed to run command 'foo': No such file")),):
+                                                                              "The term 'foo' is not recognized as the name of a cmdlet", "'foo' is not recognized as an internal or external command", "timeout: failed to run command 'foo': No such file")),
+                                      (px.RED_END, px.RED_WORDS, ("Test Run Aborted.", "The active test run was aborted", "Test run completed with non-success exit code: 2", "error: 2 targets failed", "error: test failed, to rerun pass `--lib`", "Errors while running CTest", "The following tests FAILED:", "[ERROR] There are test failures.",
+                                                                  "Tests run: 3 <<< FAILURE!", "org.apache.maven.plugin.MojoFailureException", "1 error occurred outside of examples", "Failed examples:", "rspec ./spec/a_spec.rb:3 # it adds"))):
             for line in lines:
                 self.assertTrue(pattern.search(line), line)
                 self.assertEqual(line, px.with_words(f"first\n{line}\nlast", *words))
