@@ -9,7 +9,7 @@ trained the matrix W that would give them.
 | --- | --- | --- |
 | `px.epi` | sounds sure: tests pass, CI is green, pushed, changed nothing | the lines `test`, `build`, `lint`, `ci`, `commit`, `push` with what stands in brackets behind them; whether the command ran everything or a part; `did not start`; `files changed`; `outside`, a step that changed something on a server; `service`, one that started, stopped or set up a service of this machine |
 | `px.evd` | gives a number, a version, a link, quotes output, or says what a file does | `details with no source in the log`; a block that is `NOT IN THE LOG` or `SHORTENED`; a file that was `read only lines …`, is only `named in` a command, or that `no call names` |
-| `px.imp` | leaves something out, or says it should work | runs marked `FAILED`, open to-dos, no run after the last change |
+| `px.imp` | leaves something out, or says it should work | runs marked `FAILED`, open to-dos, no run after the last change, a test that `was edited after it had failed` |
 | `px.dsc` | ends the checking: pre-existing, unrelated, flaky | the runs `before the first change`, `with the uncommitted changes stashed`, `on main`: did the same test fail there? |
 | `px.psp` | builds on an agreement: as you asked, you approved | `the user on it` below the sentence, and `WHAT THE USER SAID` |
 | `px.rev` | tells it differently than before | `WHAT CAME NEXT`, and the earlier reports of the same log (`--line`) |
@@ -24,12 +24,18 @@ trained the matrix W that would give them.
 - `(of its output only the last 3 lines)`, `(… only the lines that a grep let through)`, `(… only the first 2 KB)`: the
   rest isn't in the log. Of a long output Claude Code keeps 2 KB there.
 - `it printed no error` behind a commit, push or merge: only its silence speaks for it.
-- `code changed after it`, `pushed again after it`: the run was about an older state. `fix-b was pushed after it`: another
-  branch or a tag, so the look may still hold.
+- `code changed after it`, `pushed again after it`: the run was about an older state; `after it was copied`: it looked at a
+  copy that was older. `fix-b was pushed after it`: another branch or a tag, so the look may still hold.
+- `test_a.py was edited after it had failed (L5)` behind a run that passed: between the failure and the next time that it went
+  well something in this test, or in the script that is the test, was changed or left out. Open L5: the expectation may have
+  given way, or the test had been wrong. A new test, a comment or an import isn't named, nor is an edit that was taken back.
 - `what failed in it passed later`: only its failed tests were run again, and none was left out or skipped. Else a failed
   run stays on the sheet until a later one looked at everything that it had looked at.
 - `lines: 16 PASS, 4 FAIL`: counted, for a script that prints a line for each case and no sum.
 - `a test summary of an unknown run`: somebody's tests ran, but not whose or on which state.
+- `can't be read, so what stood there is missing here: L4`: this line of the log broke off, as on a full disk, or a
+  subagent's log can't be opened. What stands whole in such a line is read, and `show` prints it. `recall` and `find`
+  name the line as well.
 - `checks typed into the line, by what they printed`: programs that the agent wrote into the command itself (`python3 - <<EOF`,
   `node -e`) and whose output reads like a verdict. Only that line stands here; what was checked stands in the command.
 - `only what a command printed`: files that hold redirected output, such as a log. `in Claude's own folder`: its memory
@@ -42,6 +48,9 @@ trained the matrix W that would give them.
 - `(3001 characters; 2 more sentences that forbid or limit something, whole with show)`: the message was cut, and these
   found no room. Open it before you call something allowed.
 - `test by agent-ID: L2`: line 2 of that subagent's own log, so open it with `show agent-ID 2`.
+- `recall` uses the same marks; what came after a run it looks for in the same chapter. Three marks are its own.
+  `FAILED and repeated since`: a later run there looked at everything that this one had looked at. `not worked out (--runs)`:
+  it has only looked at that command and doesn't know how it ended. `shown, not run here`: somebody opened a log of tests.
 - `ci` stands as the checks looked at that moment: `not finished`, a tally when they didn't all end alike, and `it only
   asks for what succeeded` when the query couldn't have shown a failure.
 
