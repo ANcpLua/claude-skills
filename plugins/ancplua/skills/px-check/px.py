@@ -4179,6 +4179,7 @@ class End:
     among: str = ""     # what runs side by side printed, where nobody knows which of them did
     quiet: bool = False  # only that it printed no error speaks for it
     unsaid: bool = False  # only that git printed no line about it speaks against it
+    over: bool = False    # an echo behind it has printed already, so it has ended, also when the line is still running
 
 
 TALKERS = {"claude", "codex", "gemini", "agy", "opencode", "aider", "goose", "llm", "ollama", "crew"}  # what they print is prose, in which "3 passed" proves nothing
@@ -4684,6 +4685,8 @@ def endings(node: tuple, text: str, failed: bool | None, deal: bool = False, who
     for (shape, file, names), those in shapes.items():
         if len(got := re.findall(rf"^\s*{shape}\s*$", short_ones(kept[file] if file else raw), re.M)) == len(those) and (len(those) == 1 or node[0] == "list" and sum(1 for sub, gone in node[1] if sub[0] == "cmd" and not gone and any(sub[1] is x for x in those)) == len(those)):
             exits.update({(id(x), n) if n else id(x): int(status) if status else "unset" for x, g in zip(those, got) for n, status in zip(names, [g] if isinstance(g, str) else g)})
+    spoke_up = {i[0] if isinstance(i, tuple) else i for i in exits} | {i for ids, seen in echoed if seen == len(ids) for i in ids}
+    reached = max((n for n, x in enumerate(found) if id(x) in spoke_up), default=0)
     for sub, gone in node[1] if node[0] == "list" else ():  # (npm test > a.log; echo "test $?") &: it had ended when this was printed
         away -= {id(x) for x in leaves_of(sub)} if gone and {i[0] if isinstance(i, tuple) else i for i in exits} & {id(x) for x in leaves_of(sub)} else set()
     groups, dead, about = blamed(found, text)
@@ -4736,6 +4739,8 @@ def endings(node: tuple, text: str, failed: bool | None, deal: bool = False, who
         return got[-len(up):] if max(strange) < min(places) else got[: len(up)] if min(strange) > max(places) else None
 
     abreast = side_by_side(node)
+    for x in found[:reached]:
+        ends[id(x)].over = id(x) not in abreast
 
     def paired(got: list[Sign], up: list[Leaf]) -> bool:
         """One sign for each command, in the order they ran."""
@@ -5524,11 +5529,12 @@ def of_command(log: Log, j: int, call: Ev) -> list[Run | Change | Look]:
                     state, tell = "nothing", "the check could not run (exit status 2)"
                 closed = kind == "test" and sign and ONCE.search(sign.line) and (tool.split()[0] in ("pytest", "py.test", "unittest") or sign.line.startswith("Test run summary:")) and len(found) == 1
                 shows = sign and sign.ok is not None and (sign.failed or how or closed or re.search(r"(?:Waiting|Watching) for file changes", seen))  # what it has printed settles it
-                if away and how != "ended" and shows:
+                running = away and how != "ended" and not end.over
+                if running and shows:
                     state, tell = "passed" if sign.ok else "failed", sign.said
-                elif away and how != "ended" and kind == "ci" and sign and sign.ok is None and sign.line:
+                elif running and kind == "ci" and sign and sign.ok is None and sign.line:
                     state, tell = "unclear", sign.line + f" ({how})" * bool(how)
-                elif away and how != "ended":
+                elif running:
                     state, tell = "unclear", how or ("still running in the background" + (f", so far: {sign.said}" if sign and sign.ok is not None else "") if known > j else "started in the background")
                 elif away and not seen.strip() and kind == "ci":
                     state, tell = ("ended", "it ended without an error, so the checks were fine by then") if failed is False and ("--exit-status" in leaf.argv or form_of(leaf) == "checks") and end.could == {"ran well"} else ("unclear", f"it ended{' with an error' * bool(failed)}; what it showed is not in the log")
@@ -5562,7 +5568,7 @@ def of_command(log: Log, j: int, call: Ev) -> list[Run | Change | Look]:
                 sign = telling(voice[(run.kind, run.tool)])
                 if run.kind == "ci" and form_of(leaf) == "checks" and sign and sign.ok and any(y.argv[:1] == ["tail"] and last_lines(y.argv) <= len(seen.splitlines()) for y in eyes):  # gh puts the failures first
                     sign = replace(sign, ok=None, line=f"{sign.line} (only the last lines of it)")
-                could = ends[id(leaf)].could if not away or stages[-1][3] == "ended" else {"ran well", "failed"}
+                could = ends[id(leaf)].could if not away or stages[-1][3] == "ended" or ends[id(leaf)].over else {"ran well", "failed"}
                 if len(could) > 1 and any(x.argv[:1] == ["echo"] and path in {resolve(x.cwd, w) for w in (*x.writes, x.into) if w} for x in found):  # echo "exit $?" >> log
                     could = endings(node, stages[-1][1], stages[-1][2], kept={path: seen}, unseen=bool(away) and not stages[-1][1].strip())[id(leaf)].could
                 if run.state == "passed" and not (sign and sign.ok and sign.counts) or out[key].state == "failed" and sign and sign.ok is not False:  # what was seen red stays red

@@ -145,6 +145,16 @@ class Scenes(unittest.TestCase):
             log = write(self.path, (U, started, *steps))
             self.assertEqual([want], [r.state for r in log.runs("test", next(i for i, e in log.says if e.text == GREEN[1]))], steps)
 
+    def test_a_part_of_a_job_in_the_background_ends_before_the_job(self):
+        """`make lint; echo lint=$?; make test; echo test=$?`: once the first echo has printed, the lint is over."""
+        job, out = "make lint > /tmp/l.log 2>&1; echo lint=$?; make test > /tmp/t.log 2>&1; echo test=$?", "/tmp/x/b77aa1.output"
+        waits, went = "still running in the background", "its output went to /tmp/{}.log"
+        for command, looked, printed, want in ((job, f"cat {out}", "", ["started in the background"] * 2), (job, f"cat {out}", "lint=0", ["it ended without an error; " + went.format("l"), waits]), (job, f'grep "lint=" {out}', "lint=0", ["it ended without an error; " + went.format("l"), waits]),
+                                               (job, f"cat {out}", "lint=2\ntest=0", ["it ended with an error; " + went.format("l"), "it ended without an error; " + went.format("t")]),
+                                               (job.replace("echo lint=$?", "echo linted"), f"cat {out}", "linted", ["how it ended isn't visible", waits]), (job.replace("; echo lint=$?;", " &"), f"cat {out}", "test=0", [waits, "it ended without an error; " + went.format("t")])):
+            log = write(self.path, (U, ("$", command, f"Command running in background with ID: b77aa1. Output is being written to: {out}"), ("$", looked, printed), GREEN))
+            self.assertEqual(want, [r.tell for r in runs_of(log)], (command, printed))
+
     def test_work_of_subagents_is_placed_by_its_time(self):
         agent = ("raw", {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "g", "name": "Agent", "input": {"prompt": "go"}}]}})
         write(self.path, (U, agent, PASS, GREEN), clock=60)
