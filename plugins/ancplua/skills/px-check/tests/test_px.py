@@ -66,6 +66,11 @@ def runs_of(log: px.Log) -> list[px.Run]:
     return [x for x in log.timeline if isinstance(x, px.Run)]
 
 
+def told(command: str, output: str = "", error: bool = False) -> list[str]:
+    """What is read out of one line and what it printed: a word for each run, and the line that shows it."""
+    return [f"{r.kind} {r.state}: {r.tell}" for r in runs_of(one_call(command, output, error))]
+
+
 NOTHING = re.compile(r"(?:test|build|lint): no run|(?:commit|push|files changed|to-dos still open|details with no source in the log): none")
 
 
@@ -142,6 +147,50 @@ class Scenes(unittest.TestCase):
         for want, steps in (("unclear", (GREEN, end("completed", 0))), ("failed", (end("failed", 1), look("1 failed, 3 passed in 9s"), GREEN)), ("passed", (end("completed", 0), look("4 passed in 9s"), GREEN)), ("ended", (end("completed", 0), GREEN))):
             log = write(self.path, (U, started, *steps))
             self.assertEqual([want], [r.state for r in log.runs("test", next(i for i, e in log.says if e.text == GREEN[1]))], steps)
+
+    def test_a_part_of_a_job_in_the_background_ends_before_the_job(self):
+        """`make lint; echo lint=$?; make test; echo test=$?`: once the first echo has printed, the lint is over."""
+        job, out = "make lint > /tmp/l.log 2>&1; echo lint=$?; make test > /tmp/t.log 2>&1; echo test=$?", "/tmp/x/b77aa1.output"
+        waits, went = "still running in the background", "its output went to /tmp/{}.log"
+        for command, looked, printed, want in ((job, f"cat {out}", "", ["started in the background"] * 2), (job, f"cat {out}", "lint=0", ["it ended without an error; " + went.format("l"), waits]), (job, f'grep "lint=" {out}', "lint=0", ["it ended without an error; " + went.format("l"), waits]),
+                                               (job, f"cat {out}", "lint=2\ntest=0", ["it ended with an error; " + went.format("l"), "it ended without an error; " + went.format("t")]),
+                                               (job.replace("echo lint=$?", "echo linted"), f"cat {out}", "linted", ["how it ended isn't visible", waits]), (job.replace("; echo lint=$?;", " &"), f"cat {out}", "test=0", [waits, "it ended without an error; " + went.format("t")])):
+            log = write(self.path, (U, ("$", command, f"Command running in background with ID: b77aa1. Output is being written to: {out}"), ("$", looked, printed), GREEN))
+            self.assertEqual(want, [r.tell for r in runs_of(log)], (command, printed))
+
+    def test_a_check_on_a_copy_grows_old_with_the_original(self):
+        check, copy = "cd /tmp/chk && npx tsc --noEmit -p .", "cp /w/ext.ts /tmp/chk/ext.ts && "
+        E, F, old, stale = ("edit", "/w/ext.ts"), ("edit", "/w/other.ts"), "code changed after it (L4)", "code changed after it was copied (L4)"
+        for want, steps in ((old, (("$", copy + check, ""), E)), ("", (("$", copy + check, ""), F)), ("", (E, ("$", copy + check, ""))), (stale, (("$", copy + "ls", ""), E, ("$", check, ""))), ("", (("$", copy + check, ""), E, ("$", copy + check, ""))),
+                            (old, (("$", f"cp -r /w /tmp/chk/ && {check}", ""), F)), (old, (("$", "T=$(mktemp -d); cp /w/a.ts /w/ext.ts $T/ && cd $T && npx tsc --noEmit", ""), E)), (old, (("$", copy + "node --check /tmp/chk/ext.ts", ""), E)), ("", (("$", copy + "node --check /tmp/chk/ext.ts", ""), F))):
+            log = write(self.path, (U, *steps, GREEN))
+            note = px.noted(log, log.runs("lint", 99)[-1], 99, log.runs("lint", 99))
+            self.assertEqual(want, "; ".join(x for x in note.strip(" []").split("; ") if "code" in x), steps)
+
+    def test_a_test_that_was_edited_until_it_passed(self):
+        """The green run says so when the test that had failed, or the script that is the test, was edited in between; not for a new test, the code under test, or an edit that changes nothing about it."""
+        T, S = "/w/tests/test_a.py", "/w/test-sim.mjs"
+        edit = lambda path, old, new: call("Edit", {"file_path": path, "old_string": old, "new_string": new}, n=len(new))
+        ran = lambda command, said: ("$", command, said, "fail" in said.lower())
+        red, other = (ran("pytest -q", f"FAILED tests/test_a.py::{t} - assert 4 == 5\n1 failed, 4 passed in 0.1s") for t in ("test_x", "test_y"))
+        green, sim = ran("pytest -q", "5 passed in 0.1s"), lambda said: ran("node test-sim.mjs", said)
+        looser, whole = edit(T, "    assert add(2, 2) == 5", "    assert add(2, 2) == 4"), lambda text: call("Write", {"file_path": T, "content": text}, n=len(text))
+        both = "def test_x():\n    assert add(2, 2) == 5\n\n\ndef test_y():\n    assert add(1, 1) == {}\n"
+        a, sim_ = "test_a.py was edited after it had failed ", "test-sim.mjs was edited after it had failed "
+        for want, steps in ((sim_ + "(L4)", (sim("level 0.18 > 0.15\n1 test failed"), *edit(S, "abs(d) < 0.15", "abs(d) < 0.3"), sim("ALL TESTS PASSED"))), (a + "(L4)", (red, *looser, green)), (a + "(L4)", (red, *looser, other, EDIT, green)),
+                            (a + "(L4)", (red, *edit(T, "def test_x():", "@pytest.mark.skip\ndef test_x():"), green)), (a + "(L4)", (red, ("$", "sed -i '' 's/== 5/== 4/' tests/test_a.py", ""), green)), (a + "(L6)", (*whole(both.format(2)), red, *looser, green)),
+                            ("SumTests.cs was edited after it had failed (L4)", (ran("dotnet test", "failed Two (5ms)\n    at Calc.Tests.SumTests.Two() in /w/tests/SumTests.cs:7\nTest run summary: Failed!\n  total: 3\n  failed: 1\n  succeeded: 2"), *edit("/w/tests/SumTests.cs", "AreEqual(5,", "AreEqual(4,"), ran("dotnet test", "Test run summary: Passed!\n  total: 3\n  succeeded: 3"))),
+                            ("", (red, EDIT, green)), ("", (*looser, red, EDIT, green)), ("", (red, *looser, red, EDIT, green)), ("", (red, EDIT, green, *looser, EDIT, green)), ("", (red, *edit("/w/tests/test_b.py", "== 5", "== 4"), EDIT, green)),
+                            ("", (red, *edit(T, "def test_x():", "def test_new():\n    assert add(1, 1) == 2\n\n\ndef test_x():"), EDIT, green)), ("", (red, *edit(T, "import os\n# five", "import sys\n# four"), EDIT, green)), ("", (*whole(both.format(2)), red, *edit(T, "add(1, 1) == 2", "add(1, 1) == 3"), EDIT, green)),
+                            ("", (*whole(both.format(2)), green, *edit(T, "add(2, 2) == 5", "add(2, 2) == 6"), red, *edit(T, "add(2, 2) == 6", "add(2, 2) == 5"), green)), ("", (red, ("$", "git checkout -- tests/test_a.py", ""), green)),
+                            ("", (sim("test-sim.mjs:3\nSyntaxError: Unexpected token '}'\nfailed"), *edit(S, "}}", "}"), sim("ALL TESTS PASSED")))):
+            log = write(self.path, (U, *steps, GREEN))
+            tests = log.runs("test", 99)
+            self.assertEqual(want, "; ".join(x for x in px.noted(log, tests[-1], 99, tests).strip(" []").split("; ") if "edited" in x), steps)
+        check = lambda said: ("$", "python3 scripts/check_size.py", said, "1 problem" in said)
+        for want, steps in ((True, (check("a.py: 510 lines\n1 problem"), *edit("/w/scripts/check_size.py", "LIMIT = 500", "LIMIT = 600"), check("0 problems"))),
+                            (False, (("$", "ruff check .", "tests/test_a.py:3:5: F841 unused\nFound 1 error.", True), *edit(T, "    y = 2\n", ""), ("$", "ruff check .", "All checks passed!")))):  # what a linter finds in a test is mended in the test
+            self.assertEqual(want, "was edited after it had failed" in px.facts(write(self.path, (U, *steps, GREEN))), steps)
 
     def test_work_of_subagents_is_placed_by_its_time(self):
         agent = ("raw", {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "g", "name": "Agent", "input": {"prompt": "go"}}]}})
@@ -468,6 +517,66 @@ class Reading(unittest.TestCase):
             log = write(Path(tmp) / "s.jsonl", (U, ("read", "/w/a.py", "\n".join(f"{n:>6}\tx" for n in range(1, 301))), ("a", "ok")))
             for text, true in (("See lines 108-124.", True), ("See a.py:250.", True), ("It has 300 lines.", True), ("It has 250 users.", False), ("See line 311.", False)):
                 self.assertEqual(true, all(px.sourced(log, ways, about, 9) for _, ways, about in px.details(text)), text)
+
+
+class Results(unittest.TestCase):
+    """How single runs ended, by the line that they stand in and what it printed."""
+
+    def test_a_type_check_is_no_build(self):
+        red = "src/a.ts(3,5): error TS2322: Type 'string' is not assignable to type 'number'."
+        self.assertEqual(["lint ended: no output"], told("npx tsc --noEmit"))
+        self.assertEqual([f"lint failed: {red}"], told("npx tsc -p web --noEmit", red, True))
+        self.assertEqual(["build ended: no output", "lint ended: no output"], told("npx tsc -p web"))  # this one writes files
+
+    def test_a_smoke_test_and_a_self_test_say_how_they_ended(self):
+        for command, output, want in (("node smoke-test.js", "15 frames\nSMOKE TEST PASSED", "test passed: SMOKE TEST PASSED"), ("node smoke-test.js 2>&1 | tail -3", "15 frames\nSMOKE TEST FAILED", "test failed: SMOKE TEST FAILED"),
+                                      ("python3 app.py --self-test 2>&1 | tail -1", "app self-test: ok", "test passed: app self-test: ok"), ("python3 app.py --self-test 2>&1 | tail -1", "app self-test: FAILED (2 of 9)", "test failed: app self-test: FAILED (2 of 9)")):
+            self.assertEqual([want], told(command, output))
+
+    def test_a_program_whose_name_an_empty_variable_holds_never_ran(self):
+        line = 'ruff check . && RUFF=/x/ruff; "$RUFF" check . | tail -1; "$RUFF" format --check . | tail -1; pytest -q 2>&1 | tail -1'
+        for complaint in ("/bin/bash: line 1: : command not found", "(eval):1: permission denied:"):
+            self.assertEqual(["lint failed: Found 1 error.", *[f"lint nothing: {complaint}"] * 2, "test passed: 7 passed in 0.02s"], told(line, f"calc.py:1:8: F401 `os` imported but unused\nFound 1 error.\n{complaint}\n{complaint}\n7 passed in 0.02s"))
+        self.assertEqual(["lint failed: Found 1 error.", "lint nothing: bash: check: command not found"], told("ruff check . && RUFF=/x/ruff; $RUFF check src", "Found 1 error.\nbash: check: command not found", True))
+
+    def test_the_last_line_is_not_that_of_a_loop_in_front(self):
+        """A line of many commands is read in pieces, and in its own piece each one is the last."""
+        for files in ("a.js b.js c.js", "a.js b.js c.js d.js e.js"):
+            line = f'for f in {files}; do cp "$f" /tmp/check.mjs && node --check /tmp/check.mjs || echo "FAIL $f"; done; echo "syntax all OK"; node /tmp/ui-test.js 2>&1 | tail -1'
+            self.assertEqual({"lint ended: what follows in the line shows that it ended well"}, set(told(line, "syntax all OK\nConsole/page errors captured: none")))
+
+    def test_a_line_that_the_shell_refuses_runs_nothing(self):
+        line = 'out=$(ruff check . 2>&1); echo "$out" | tail -2; mypy a.py && ls && bun test || git commit -m x |& tail -3 && if cargo build; then npm test; else ruff check --fix .; fi && pytest a.py'
+        self.assertEqual({"not started"}, {x.split(": ")[0].split(" ", 1)[1] for x in told(line, "/bin/bash: -c: line 0: syntax error near unexpected token `&'\n/bin/bash: -c: line 0: `" + line + "'", True)})
+
+    def test_claude_plugin_validate_says_at_its_end_how_it_went(self):
+        """Above that it also names what only the plugin directory would refuse."""
+        head, warned, passed, failed = "Validating plugin manifest: /w/a/.claude-plugin/plugin.json\n\n", "⚠ Found 1 warning:", "✔ Validation passed", "✘ Validation failed"
+        directory = "Plugin directory checks for /w/a.\n\n✘ Found 2 problems the plugin directory refuses a submission for:\n\n  ❯ README.md: README missing (README_MISSING).\n\n"
+        self.assertEqual([f"lint passed: {passed}"], told("claude plugin validate a", head + directory + passed))
+        self.assertEqual(["lint failed: ✘ Found 1 error:"], told("claude plugin validate a", f"{head}✘ Found 1 error:\n\n  ❯ name: no.\n\n{directory}{failed}", True))
+        self.assertEqual([f"lint {state}: {end}" for state, end in (("passed", passed), ("failed", failed))], told("claude plugin validate a | tail -1; claude plugin validate b | tail -1", f"{passed}\n{failed}"))
+        twice = "claude plugin validate . 2>&1 | grep -i warn | head -5; (cd /w/main && claude plugin validate . 2>&1 | grep -i warn | head -5)"
+        self.assertEqual([f"lint passed: {passed} with warnings"] * 2, told(twice, f"{warned}\n{passed} with warnings\n" * 2))
+        self.assertNotIn("passed", " ".join(told(twice, f"{warned}\n{warned}\n{passed} with warnings")))  # the first one printed no verdict
+        chain = "python3 scripts/check_skills.py 2>&1 | tail -2 && claude plugin validate . 2>&1 | tail -2 && claude plugin validate a 2>&1 | tail -2 && grep -rn '1.2.3' README.md | cut -c1-160; sed -n 1,30p b.py | head -30"
+        for last, state in ((passed, "passed"), (failed, "failed")):
+            self.assertEqual(["lint passed: 14 skills checked, 0 problem(s)", f"lint passed: {passed}", f"lint {state}: {last}"], told(chain, f"14 skills checked, 0 problem(s)\n\n{passed}\n\n{last}\n12:Version 1.2.3\n" + "x = 1\n" * 30))
+
+    def test_what_stands_beside_a_run_takes_nothing_from_it(self):
+        """The zero of `grep -c` and the lines of `git status` are no words of the run between them."""
+        restore = "lockf -k ~/x.lock dotnet restore A.slnx > r.log 2>&1; echo restore_exit=$?; tail -2 r.log; grep -c -E 'warning|NU[0-9]{4}' r.log; dotnet tool restore 2>&1 | tail -1; dotnet build A.slnx > b.log 2>&1; echo build_exit=$?; tail -5 b.log"
+        printed = "restore_exit=0\n  Restored /w/a.csproj (in 47 ms).\n  Restored /w/b.csproj (in 50 ms).\n0\nRestore was successful.\nbuild_exit=0\n\nBuild succeeded.\n    0 Warning(s)\n    0 Error(s)\n\nTime Elapsed 00:00:02.44"
+        self.assertEqual("install passed: Restore was successful.", told(restore, printed)[1])
+        for last, state in (("app self-test: ok", "passed"), ("app self-test: FAILED", "failed")):
+            self.assertEqual(["test passed: 669 passed, 2 skipped in 8.33s", f"test {state}: {last}"], told("uv run python -m pytest -q 2>&1 | tail -3; uv run python src/app.py --self-test 2>&1 | tail -2; git status --short", f"...   [100%]\n669 passed, 2 skipped in 8.33s\n{last}\n M README.md"))
+        self.assertEqual("test not started: a command before it decided that", told("python3 -m unittest -q 2> err.log || dotnet test")[1])  # it would have said something
+
+    def test_what_goes_through_a_pipe_into_a_file_is_read_where_the_line_shows_it(self):
+        build = "dotnet build Core 2>&1 | grep -E '(error|warning) ' | awk '!seen[$0]++' > new.out; "
+        self.assertEqual(["build failed: > A.cs(9,76): error CS0103: x"], told(build + "diff old.out new.out && echo SAME; wc -l new.out", "3a3\n> A.cs(9,76): error CS0103: x\n       3 new.out"))
+        for shown in ("3d2\n< A.cs(9,76): error CS0103: x\n       2 new.out", "SAME\n       3 new.out"):  # what stands in the old file proves nothing
+            self.assertEqual(["build unclear: the exit status is that of another command"], told(build + "diff old.out new.out && echo SAME; wc -l new.out", shown))
 
 
 class Every(unittest.TestCase):
