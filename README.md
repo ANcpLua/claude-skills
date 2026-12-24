@@ -50,7 +50,7 @@ misleads, and what it said on a case where it had to say no.
   skills folder of Claude Code.
 - `references/ways.md`: thirteen ways of working that need no tool. `references/for-pr-stage.md`: what the review tool `pr-stage` could take over.
 - `examples/`: small made-up inputs, so that every example runs as it stands.
-- `python3 -m unittest discover -s tests` tries each tool on a yes and on a no, and runs every example in every text here: about 15 seconds, no network.
+- `python3 -m unittest discover -s tests` tries each tool on a yes and on a no, and runs every example in every text here: about 20 seconds, no network.
 
 ## A new one
 
