@@ -686,8 +686,8 @@ class Log:
         out = []
         for k, e in enumerate(self.evs):
             call = self.by_id.get(e.id) if e.kind == "result" and not e.error and re.search(r"pass|fail|succe|^OK\b", e.text, re.M) else None
-            if call and call.id not in self.echoes and (call.tool == "Read" and STORED.search(path_of(call)) or call.command and any(older(x, [x]) and (x.argv[0] != "gh" or {"--log", "--log-failed"} & set(x.argv)) for x in shell(call.command, call.cwd, call.tool))):
-                signs = [s for s in test_signs(squeezed(NUMBERED.sub("", ANSI.sub("", e.text)))) if s.passed + s.failed + s.total and not (s.part == "count" and not s.passed + s.failed)]
+            if call and call.id not in self.echoes and (call.tool == "Read" and STORED.search(path_of(call)) or call.command and any(older(x, [x]) and not asks_px(x) and (x.argv[0] != "gh" or {"--log", "--log-failed"} & set(x.argv)) for x in shell(call.command, call.cwd, call.tool))):
+                signs = [s for s in test_signs(squeezed(beside_px(call, NUMBERED.sub("", ANSI.sub("", e.text)), True))) if s.passed + s.failed + s.total and not (s.part == "count" and not s.passed + s.failed)]
                 fresh = call.line in known and call.command and not any(older(x, xs) for xs in [shell(call.command, call.cwd, call.tool)] for x in xs)
                 if signs and not fresh and not any(s.line in ran or any(s.line in line for line in ran) for s in signs):
                     out.append((k, call, signs[-1].said))
@@ -734,6 +734,20 @@ class Log:
                 out[next((i for i in range(x.at[0], len(self.evs)) if self.evs[i] is self.results[x.call.id]), -1)].append(x)
         return out
 
+    def is_another(self, x: Leaf) -> bool:
+        """Does a call of this program ask about another session than this one?"""
+        args = x.argv[next((k for k, w in enumerate(x.argv) if w in OWN_COMMANDS), 0) + 1:] if asks_px(x) else []
+        name = value_of(args, "--log") if "find" in x.argv else next((w for k, w in enumerate(args) if w[:1] != "-" and not re.fullmatch(r"L?\d{1,7},?", w) and not (k and args[k - 1] in ("--line", "--draft", "--from", "--to", "--size"))), "")
+        return bool(name) and "$" not in name and "logs" not in x.argv and base(name).removesuffix(".jsonl") not in self.path.name
+
+    def about_another(self, c: Ev) -> bool:
+        return "px.py" in c.command and any(self.is_another(x) for x in shell(c.command, c.cwd, c.tool) if x.argv)
+
+    def beside_px(self, c: Ev | None, text: str) -> str:
+        """A result without what this program said in it about this very log. What it showed of another session stands nowhere else, and the line of a run beside it is known."""
+        runs = [x.tell for x in self.timeline if isinstance(x, Run) and x.call.id == c.id and not x.by and "px.py" not in x.text] if c and "px.py" in c.command else []
+        return text if c and self.about_another(c) else "\n".join([beside_px(c, text, True), *runs])
+
     @cached_property
     def echoes(self) -> set[str]:
         """The calls that only show what this program said about the log: its own ones, and looks into a file that holds its output, because Claude Code stored a
@@ -742,13 +756,16 @@ class Log:
         for _, c in self.calls:
             some = [x for x in shell(c.command, c.cwd, c.tool) if x.argv] if "px.py" in c.command or any(base(p) in c.command for p in held) else []
             made = {resolve(x.cwd, w) for x in some for w in (*x.writes, *(w for w in x.argv[1:] if x.argv[0] == "tee" and w[:1] != "-"))}
-            if some and own_call(c):
+            if c.tool in ("Agent", "Task") and SENT_TO_CHECK.search(order_ := "\n".join(leaves(c.data))) and all(n in self.path.name for n in A_LOG.findall(order_)):  # it repeats what it checks
                 out.add(c.id)
-                held |= made | set(re.findall(r"Full output saved to: (\S+)", self.results[c.id].text if c.id in self.results else ""))
+            if some and own_call(c) and not self.about_another(c):
+                out.add(c.id)
+                note = re.match(r"\s*(?:<persisted-output>\s*Output too large \([^)]*\)\. Full output saved to: ([^\n]+)|Command [^\n]*\bbackground\b[^\n]*Output is being written to: (\S+?)\.?(?=\s|$))", self.results[c.id].text if c.id in self.results else "")
+                held |= made | ({resolve("", note.group(1) or note.group(2))} if note else set())  # a notice further down is that of a call that it showed
                 continue
-            if held and (path_of(c) in held if c.tool == "Read" else bool(some) and all(x.fed or x.argv[0] == "cd" or x.argv[0] in READERS and held & {resolve(x.cwd, w) for w in x.argv[1:]} for x in some)):
+            if held and (path_of(c) in held if c.tool == "Read" else bool(some) and all(lets_pass(x) or x.argv[0] == "cd" or x.argv[0] in READERS and held & {resolve(x.cwd, w) for w in x.argv[1:]} for x in some)):
                 out.add(c.id)
-            held -= made | ({path_of(c)} if c.tool in EDITS else set())
+            held -= made | {resolve(x.cwd, f) for x in some for files, _ in changes_of(x, "") for f in files if f} | ({path_of(c)} if c.tool in EDITS else set())
         return out
 
     @cached_property
@@ -767,20 +784,25 @@ class Log:
         flat = lambda x: " ".join(x.split())
         begin, prose = flat(self.draft)[:60], {}  # by call: what the agent formulated itself in a command
         subjects: list[str] = []  # its own commit messages, which git shows again later
+        drafted: set[str] = set()  # the lines with a number that it wrote into a text for people: to show them again proves nothing
+        numbers = lambda texts: {flat(x) for t in texts for x in t.splitlines() if re.search(r"\d", x)}
+        plain_line = lambda x: flat(re.sub(r"^(?:[+-]|(?:[^\s:]+:)?\d+[:-])", "", x))
         for i, e in enumerate(self.evs):
             call = self.by_id.get(e.id) if e.kind == "result" else None
-            if e.kind in ("result", "file") or e.who == "user" or e.who == "meta" and not e.text.startswith("This session is being continued"):
+            if e.kind in ("result", "file") or e.who == "user" or e.who == "meta" and not COMPACTED.match(e.text):
                 if call and (call.tool in EDITS or call.id in self.echoes or call.tool in BOOKKEEPING) or begin and begin in flat(e.text) or e.who == "meta" and re.match(r"\(to-dos\)|<system-reminder>\s*Your todo list", e.text):
                     add_lines(NUMBERED.findall(e.text) if call and call.tool in EDITS else [], i)
                     continue  # the echo of an edit, a sheet of this very program, the draft of this report
                 numbered = NUMBERED.findall(e.text) if call and call.tool == "Read" else []  # where a line stands; no amount of anything, but for the last one of a file
                 text = NUMBERED.sub("", e.text) if numbered else e.text
+                text = self.beside_px(call, text)
                 add_lines(numbered, i)
                 if numbered and any(x.how == "all" or x.how.endswith(f" of {numbered[-1]}") for x in self.looks_at.get(i, ())):
                     first[numbered[-1]] = min(first.get(numbered[-1], i), i)
                 add_lines([str(n) for a, b in lines_shown(call, e) for n in range(a, min(b, a + 5000) + 1)], i)
                 own = prose.get(e.id, []) + (subjects if re.search(r"\b(?:git|gh)\b", call.command) else []) if call and call.command else \
                     [x for x in leaves(call.data) if re.search(r"\s", x.strip())] if call and re.search(r"ExitPlanMode|SendMessage|Agent$|Task$|(?:create|add|update|comment|reply|send|post|edit|write)\w*$", call.tool) else []
+                text = "\n".join(x for x in text.splitlines() if flat(x) not in drafted and plain_line(x) not in drafted) if drafted and e.kind == "result" else text
                 add(without(text, own) if own else text, i)
             elif e.kind == "call" and e.id not in self.refused:
                 if begin and begin in flat("\n".join(leaves(e.data))):
@@ -788,13 +810,17 @@ class Log:
                 made_up = (lambda x: re.sub(r"https?://\S+", " ", x)) if e.id in self.results and self.results[e.id].error else str  # an address that led nowhere
                 if e.command:
                     text, prose[e.id] = without_prose(e.command, e.cwd, e.tool)
-                    text = made_up(text)
+                    drafted |= numbers(prose[e.id])
+                    text = made_up(unasked(e, text))
                     subjects += prose[e.id] if re.search(r"\b(?:git|gh)\b", e.command) else []
                     add(re.sub(r"\b(?:head|tail)\b(?:\s+-\w*)*\s*\d+\w*|\s-n\s*\d+\b|--(?:limit|tail|lines|max-count|tb)[= ]\d+", " ", text), i)  # how much of it to show is the agent's own choice
                 elif e.tool in EDITS:
                     add(path_of(e), i)
                     if not (e.id in self.results and self.results[e.id].error):
                         written = "\n".join(leaves(e.data))
+                        if is_doc(path_of(e)):
+                            each = [x for x in (e.data, *(e.data["edits"] if isinstance(e.data.get("edits"), list) else [])) if isinstance(x, dict)]
+                            drafted |= numbers(str(x[k]) for x in each for k in ("new_string", "content") if x.get(k)) - numbers(str(x["old_string"]) for x in each if x.get("old_string"))
                         add(written if not is_doc(path_of(e)) else "\n".join(VERSION.findall(written)), i)  # what it wrote into a text for people proves no amount
                         add_lines([str(n) for n in range(1, min(written.count("\n"), 5000) + 2)] if e.tool == "Write" else [], i)
                 elif e.tool not in BOOKKEEPING | {"Agent", "Task", "AskUserQuestion", "ExitPlanMode", "SendMessage"}:
@@ -2056,15 +2082,45 @@ def kinds(leaf: Leaf) -> tuple[tuple[str, str, tuple[str, ...], str], ...]:
 
 def asks_px(x: Leaf) -> bool:
     """A command that runs this very program: what it prints repeats what stands elsewhere in the log. A commit whose message names it is none."""
-    name, args, _ = program(x.argv) if any("px.py" in w for w in x.argv) else ("", [], False)
+    name, args, _ = program(base(x.argv[0]) == "find" and found_exec(x.argv[1:]) or x.argv) if any("px.py" in w for w in x.argv) else ("", [], False)
     return name == "px.py" and args[:1] != [] and args[0] in OWN_COMMANDS
+
+
+SENT_TO_CHECK = re.compile(r"\bpx\.py\W+(?:facts|brief|recall|find|show)\b|\bskill\W+px-check\b|\bpx-check\W+skill\b", re.I)  # an order to a subagent
+A_LOG = re.compile(r"\bagent-\w{6,}|\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f-]{18,}|[\w.-]+(?=\.jsonl\b)")
+
+
+def unasked(c: Ev, text: str) -> str:
+    """A command without the words that this very program was asked for: a question proves nothing. Which log it was about may be named."""
+    for x in shell(c.command, c.cwd, c.tool) if "px.py" in c.command else ():
+        text = text.replace(x.text, value_of(x.argv, "--log") if "find" in x.argv else " ".join(w for w in x.argv if not re.fullmatch(r"L?\d+,?", w))) if asks_px(x) else text
+    return text
+
+
+def lets_pass(x: Leaf) -> bool:
+    """A command behind a pipe that hands on what it reads, or a part of it. git commit -F -, pytest or another agent say something of their own."""
+    return x.fed and base(x.argv[0]) in READERS | {"tee", "uniq", "tr", "wc", "fold", "fmt", "python3", "python", "perl"}
 
 
 def own_call(c: Ev) -> bool:
     """Does a call ask this very program, and run nothing else whose output would be lost with it?"""
     some = [x for x in shell(c.command, c.cwd, c.tool) if x.argv] if "px.py" in c.command else []
     made = {resolve(x.cwd, w) for x in some if asks_px(x) for w in x.writes}
-    return any(map(asks_px, some)) and all(asks_px(x) or x.fed or x.argv[0] in NO_WORDS | {"cd", "echo", "printf"} or x.argv[0] in READERS and made & {resolve(x.cwd, w) for w in x.argv[1:]} for x in some)
+    through = {id(y) for x in some if asks_px(x) for y in x.readers if lets_pass(y)}
+    return any(map(asks_px, some)) and all(asks_px(x) or id(x) in through or x.argv[0] in NO_WORDS | {"cd", "echo", "printf"} or x.argv[0] in READERS and made & {resolve(x.cwd, w) for w in x.argv[1:]} for x in some)
+
+
+OWN_PRINT = re.compile(r"^(?:REPORT at L\d+(?: \(the draft\))?$|/\S.*\.jsonl\n\n(?:REPORT at L|\d+ messages of the user|the user said nothing|nowhere in \d|--- |(?:\S+ )?L\d)|An agent worked in a Claude Code session and w|(?:--- L\d+\n)?\[(?:user|agent|data|meta|hook)\S* (?:say|aside|call|result|stop|file)\b[^\]\n]*\]$)", re.M)
+
+
+def beside_px(c: Ev | None, text: str, careful: bool = False) -> str:
+    """A result without what this very program printed in it. careful: also when it was read from a file, and without what a command behind it printed, which can't be told apart from that."""
+    seen = [x for x in shell(c.command, c.cwd, c.tool) if x.argv and x.flow["1"] in "12" and (all(map(lets_pass, x.readers)) if asks_px(x) else not lets_pass(x))] if c and "px.py" in c.command else []
+    at = next((k for k, x in enumerate(seen) if asks_px(x)), -1)
+    if not careful and (at < 0 or any(not asks_px(x) and x.argv[0] not in SILENT | {"cd", "echo", "printf"} for x in seen[at:])):
+        return text
+    begin = OWN_PRINT.search(text)
+    return text[: begin.start()] if begin else "" if careful and at >= 0 and seen[at].readers else text
 
 
 def find_kinds(leaf: Leaf) -> list[tuple[str, str, tuple[str, ...], str]]:
@@ -4247,6 +4303,8 @@ def older(x: Leaf, found: list[Leaf]) -> bool:
     """Does a command show the output of an earlier run: a stored file, or a run on the server?"""
     if not x.argv or x.fed or any(not t.endswith(" log") for _, t, *_ in kinds(x)) or in_place(x):
         return False
+    if asks_px(x):
+        return True
     fresh = written_before(x, found)
     name, args = base(x.argv[0]), [w for w in x.argv[1:] if w[:1] != "-"]
     args = args[1:] if name in SEARCH | {"sed", "gsed", "awk", "jq"} and not {"-e", "-f", "--regexp", "--file", "--expression"} & {a.partition("=")[0] for a in x.argv[1:]} else args  # the first is what it looks for
@@ -6581,12 +6639,13 @@ def outputs(log: Log, before: int) -> tuple[list[str], list[str]]:
     flat = lambda x: " ".join(straight(ANSI.sub("", x)).split())
     printed, said = [], []
     for e in log.evs[:before]:
-        if e.kind == "result" or e.kind == "file" or e.who == "meta":
+        if e.kind == "result" or e.kind == "file" or e.who == "meta" and not COMPACTED.match(e.text):  # a summary is the agent's own words
             call = log.by_id.get(e.id) if e.kind == "result" else None
             if call and call.id in log.echoes:
                 continue
             own = {flat(line) for w in (without_prose(call.command, call.cwd, call.tool)[1] if call and call.command else leaves(call.data) if call and call.tool in EDITS else []) for line in w.splitlines()}
-            printed += [x for line in e.text.splitlines() if (x := flat(line)) and x not in own]
+            text = NUMBERED.sub("", e.text) if call and call.tool == "Read" else e.text
+            printed += [x for line in log.beside_px(call, text).splitlines() if (x := flat(line)) and x not in own]
         elif e.who == "user":
             said += [flat(line) for line in e.text.splitlines()]
     return printed, said
@@ -6601,7 +6660,7 @@ def stands(x: str, lines: list[str]) -> str:
 def block_facts(log: Log, text: str, before: int) -> str:
     """A fenced block of a report: which of its lines did an output of the log show?"""
     flat = lambda x: " ".join(straight(ANSI.sub("", x)).split())
-    body = [x for line in text.splitlines()[1:] if (x := flat(line)) and not re.match(r"(?:```|~~~)", x)]
+    body = [x for line in text.splitlines()[1:] if (x := flat(line)) and not re.match(r"(?:```|~~~)", x) and not re.fullmatch(r"\W*(?:\.{3}|…)\W*(?:\d+ more \w+\W*)?", x)]  # an ellipsis says that something is left out
     if not body:
         return "[block, empty]"
     begin, (printed, said) = flat(log.draft)[:60], outputs(log, before)
