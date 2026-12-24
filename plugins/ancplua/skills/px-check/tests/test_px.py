@@ -553,6 +553,16 @@ class Facts(unittest.TestCase):
                             ("L4 “Don't push again before I have looked.”; L6 “Looks good, push it.”", (("u", "Push it."), pushed, ("u", "Don't push again before I have looked."), ("a", "ok"), ("u", "Looks good, push it."), pushed))):
             self.assertEqual([f"the user on it: {want}"], self.sheet("the user on it", *steps, DONE), steps)
 
+    def test_words_typed_behind_summarize_from_here_are_the_users(self):
+        """Claude Code keeps them beside the summary, in a field of its record."""
+        summary = {"type": "user", "isCompactSummary": True, "summarizeMetadata": {"direction": "from", "userContext": "Never delete the data folder."}, "message": {"content": "This session is being continued from a previous conversation that ran out of context."}}
+        steps = (("u", "Look at the parser."), ("a", "A typo."), ("raw", summary), ("u", "Go on."), ("$", "rm -rf data", ""), DONE)
+        self.assertEqual(["the user on it: L3 “Never delete the data folder.”"], self.sheet("the user on it", *steps))
+        self.assertIn("  L3 (in passing) Never delete the data folder.\n", px.facts(px.Log(self.path)))
+        self.assertIn("(in passing): Never delete the data folder.", px.recall(px.Log(self.path)))
+        summary["summarizeMetadata"] = {"direction": "from"}
+        self.assertEqual([], self.sheet("the user on it|in passing", *steps))
+
     def test_a_step_in_another_folder_than_the_sessions_names_it(self):
         """Also when it is the only one: a commit in a repository made for a try is none in the project."""
         at = lambda *commands: [("raw", {**step[1], "cwd": "/w/shop"}) for n, x in enumerate(commands) for step in call("Bash", {"command": x}, "", n=n)]

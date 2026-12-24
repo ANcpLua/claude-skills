@@ -274,6 +274,8 @@ def record(line: int, rec: dict) -> list[Ev]:
         whole = "\n".join(said)
         if through := relayed(rec, whole):
             return out + [Ev(who=who, kind="say" if who == "user" else "aside", text=ANSI.sub("", text), tool="tick" * (who not in ("user", COORDINATOR)), **at) for who, text in through if text]
+        if isinstance(asked := rec.get("summarizeMetadata"), dict) and isinstance(typed := asked.get("userContext"), str) and typed.strip():
+            out.append(Ev(who="user", kind="aside", text=straight(typed.strip()), **at))  # what they typed behind "Summarize from here"
         origin, by_itself = origin_of(rec), rec.get("isMeta") or rec.get("appContinue") or rec.get("turnOrigin") == "auto_continuation"  # nobody typed it
         shown = " ".join(f"(a {'picture' if b.get('type') == 'image' else 'file'})" for b in blocks(content) if b.get("type") in ("image", "document"))
         for part in [m.group() for m in OF_AGENT.finditer(whole)] if OF_AGENT.match(whole) else [f"{whole}\n{shown}".strip() if shown else whole]:
