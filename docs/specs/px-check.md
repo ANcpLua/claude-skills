@@ -91,11 +91,11 @@ Something on a sheet is wrong. Then:
 
 | Check | What it finds | Takes | On 2026-12-24 |
 | --- | --- | --- | --- |
-| `python3 -B plugins/ancplua/skills/px-check/tests/test_px.py`, also with `/usr/bin/python3` | old mistakes that come back | 28 s, 46 s with 3.9 | 273 tests, one of them over 1,040 sessions with known answers |
+| `python3 -B plugins/ancplua/skills/px-check/tests/test_px.py`, also with `/usr/bin/python3` | old mistakes that come back | 28 s, 46 s with 3.9 | 273 tests, one of them with 1,041 sessions whose answers are known |
 | `python3 -B scripts/px-check/invariants.py` | what breaks a rule that holds for every log | 2 minutes | nothing but what is known; the version of that morning broke 474 more |
 | `python3 -B scripts/px-check/pairs.py` (`--show 20` prints wrong ones whole) | a result given to the wrong command of a line | 13 s | 64,891 claims: 62,411 right, 2,478 open, 2 wrong (`bun run test \|\| bun test`, see below). As pull request 164 left it: 756 wrong, 148 of them towards passed, 3,928 open |
 | `python3 -B scripts/px-check/recorded_tools.py` (Linux) | the output of a real tool misread, behind `\| tail -3`, `> log; tail log` and 28 more | 4 minutes | 1,128 recorded runs in 33,128 lines: 106 wrong: 53 only as this check counts (`pylint --exit-zero` that found something, `make` with nothing to do, a program that started and then failed), 19 where `timeout` killed the run and the exit status is lost, 34 others, such as a green package at the end of a `tail -5` |
-| `python3 -B scripts/px-check/neighbours.py` | a verdict that changes with what stands beside the command | 1 minute | 22,706 changes: 54 made a result greener and 11 redder, each looked at |
+| `python3 -B scripts/px-check/neighbours.py` | a verdict that changes with what stands beside the command | 1 minute | 22,802 changes: 54 made a result greener and 11 redder, each looked at |
 | `python3 -B scripts/px-check/real_bash.py --seed N` | a way of a line that was ruled out too early | 20 seconds | five seeds of 2,000 random lines each in a real bash: none told wrong |
 | `python3 -B scripts/px-check/public.py get`, then `score`, `run`, `bans`; then `invariants.py real` | what it misses in sessions that aren't Alexander's; crashes; what the user forbade and recall lost; broken rules | 15 minutes | 21 sessions, 202 runs: 83 right, 60 as a script, 34 not visible, 24 missing, 1 with another result, none wrong; 1,321 sessions, 484 MB: no crash, `facts` 128 s of processor time, the slowest 15 s for 14 MB, `recall` 49 s; of 223 sentences that rule something out `recall` keeps 217, the sheet 209; no rule broken in 1,211 sessions |
 | `python3 -B scripts/px-check/handnotes.py score` (Alexander's Mac only) | what a person reads in 41 real logs and px.py doesn't | 12 s | on 1a4791f, the last state from there: 764 runs: 656 right, 0 wrong green, 0 wrong red; 69 listed as a script, 33 too careful, 4 missing, 2 with another result |
@@ -129,7 +129,9 @@ record first: `origin`, `turnOrigin`, `promptSource`, `toolDenialKind`, `holdsPe
 **Ask what has to hold.** On 2026-12-24 three agents that had never seen px.py wrote down what must be true of every log, each for one part of it, and
 let made-up and public sessions try to break that. 1,000 made-up sessions, 65,000 recorded pairs and three rounds of readers had found nothing more; this
 brought 50 mistakes in a morning, 22 of rank 1: a green run with another configuration covered a red one, two notices in one message made the
-wrong job green, of a cut output the word of another command counted as the run's. Those rules are `invariants.py`.
+wrong job green, of a cut output the word of another command counted as the run's. Those rules are `invariants.py`. A rule only finds what it asks:
+reading one sheet against its log then showed that it named the wrong run as the one in which a red test had passed later. The rule had asked whether
+the test passed, not whether it did in that run.
 
 **Run every check after every join, and ask what a check leaves out.** The last join of two halves let 23 lines of the recorded tools look green that
 hadn't been before. The tests of both sides and the pairs were green; `recorded_tools.py` saw it, and nobody had run it. So CI runs it now. And

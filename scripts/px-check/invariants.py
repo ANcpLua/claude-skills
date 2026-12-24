@@ -332,8 +332,11 @@ def select(a: argparse.Namespace) -> int:
                     bad.append(("repeated since", command, "→", green[0][0], "not run again: " + ", ".join(sorted(ran - green[0][2]))))
             if red and (h := px.healed(r, runs)):
                 claims += 1
-                if missed := [t for t in red if not any(t in x[2] and t not in x[3] for x in truth[m + 1:])]:
-                    bad.append(("passed later", command, "→", h.text, "never ran again: " + ", ".join(missed)))
+                upto = next(n for n, x in enumerate(runs) if x is h) + 1
+                if missed := [t for t in red if not any(t in x[2] and t not in x[3] for x in truth[m + 1: upto])]:
+                    bad.append(("passed later", command, "→", h.text, "never ran again by then: " + ", ".join(missed)))
+                elif not red & (truth[upto - 1][2] - truth[upto - 1][3]):
+                    bad.append(("passed later", command, "→", h.text, "the run that it names ran none of them"))
     return report("select", f"{n} runs with {claims} such claims", bad)
 
 

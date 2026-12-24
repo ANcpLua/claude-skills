@@ -7235,12 +7235,14 @@ def ran_again(x: Run, r: Run, n: str) -> bool:
 
 
 def healed(r: Run, later: list[Run]) -> Run | None:
-    """The run in which everything that had failed in r passed, when none looked at all of it again."""
+    """The run by which everything that had failed in r had passed, when none looked at all of it again."""
     if r.kind == "ci" or not r.names or len(r.names) < r.red:
         return None
     skipped = lambda x: max([int(a or b) for a, b in re.findall(r"(\d+) (?:skipped|ignored)\b|\bskipped[=:]\s*(\d+)", x.tell, re.I)], default=0)
     good = [x for x in later if x.at > r.at and x.kind == r.kind and x.tool == r.tool and x.state in ("passed", "ended") and worktree_of(x.folder) == worktree_of(r.folder) and not other_project(x, r) and area(x)[2] == area(r)[2] and skipped(x) <= skipped(r)]  # one more that it skipped may be the one that failed
-    return good[-1] if good and all(any(ran_again(x, r, n) for x in good) for n in r.names) else None
+    off_the_list = lambda x, n: "--lf" in area(x)[1] and any(r.at < y.at < x.at and y.kind == r.kind and y.tool == r.tool and n not in y.names and any(within(stands_at(r, n), p) for p in area(y)[0]) for y in later)  # a run between them may have seen it pass, and then --lf leaves it out
+    first = [next((x for x in good if ran_again(x, r, n) and not off_the_list(x, n)), None) for n in r.names]  # one for each: not simply the last green run, which may have looked at something else
+    return max(first, key=lambda x: x.at) if None not in first else None
 
 
 IN_A_TEST = re.compile(r"(?:Tests?|Specs?)\.\w+$")  # SumTests.cs
