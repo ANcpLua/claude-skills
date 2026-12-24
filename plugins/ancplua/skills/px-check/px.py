@@ -7685,11 +7685,14 @@ def by_looks(log: Log, j: int, call: Ev) -> list[Run | Change]:
 WITHOUT_A_WORD = re.compile(r"no output$|it (?:ended without an|printed no) error$|what follows in the line shows that it ended well$")
 
 
-def by_runs(log: Log, much: int) -> list[str]:
-    """What was run and changed between two messages, and how each of it ended, as far as that was worked out. log: one whose timeline holds just that. much: 2, 1 or 0, in how much detail."""
+def by_runs(log: Log, much: int, so_far: Log | None = None) -> list[str]:
+    """What was run and changed between two messages, and how each of it ended, as far as that was worked out. log: one whose timeline holds just that. much: 2, 1 or 0, in how much detail.
+    so_far: the log with all that is worked out up to there. A test that had failed in an earlier chapter may have been changed until it passed."""
     things, near = [x for x in log.timeline if not (isinstance(x, Run) and x.state == "not started")], lambda f: f.removeprefix(log.home + "/" if log.home else "")
     idle, tested, out = [x for x in log.timeline if isinstance(x, Run) and x.state == "not started"], {x.at for x in things if isinstance(x, Run) and x.kind == "test"}, []
     tells = lambda r: not (r.tell in (LATER, PERHAPS) or r.state == "ended" and WITHOUT_A_WORD.match(r.tell))
+    before = [x for x in (so_far or log).timeline if isinstance(x, Run)]
+    changed_until = lru_cache(None)(lambda r: eased(so_far or log, r, before) if r.kind in ("test", "lint") and r.state in ("passed", "ended") else "")
 
     def where(r: Run) -> str:
         """The same words in another folder are another run, and a commit in another repository is none of this one."""
@@ -7700,7 +7703,7 @@ def by_runs(log: Log, much: int) -> list[str]:
         """(the line of a run, its words, its folder, its end), the end with what came behind it in the same chapter that makes it say less, or no longer the worst."""
         if r.kind == "commit" and COMMITTED.match(r.tell):
             return place(r), short(r.tell, 110), where(r), ""
-        notes = [mark_of(r), f"what failed in it passed later ({place(x)})" if r.state == "failed" and (x := healed(r, [y for y in things if isinstance(y, Run)])) else "",
+        notes = [mark_of(r), changed_until(r), f"what failed in it passed later ({place(x)})" if r.state == "failed" and (x := healed(r, [y for y in things if isinstance(y, Run)])) else "",
                  newer_push(log, r, len(log.evs)) if r.kind == "ci" else f"code changed after it ({place(x)})" if r.kind in CHECKED and (x := log.code_change(len(log.evs), r)) else ""]
         return place(r), brief(r.text, 60), where(r), result(r, 90) + f"  [{'; '.join(filter(None, notes))}]" * any(notes)
 
@@ -7738,7 +7741,7 @@ def by_runs(log: Log, much: int) -> list[str]:
             stands = {id(r) for r in standing(runs, pushes)}  # no later run speaks for these
             count = Counter(mark_of(r) + " and repeated since" * (id(r) not in stands) if mark_of(r) else "showed no run" if r.state == "nothing" else "fine" for r in runs)
             bad = sorted((r for r in runs if mark_of(r) and id(r) in stands), key=lambda r: (r.state == "failed", r.at))[-6 if much > 1 else -3:]
-            named = [r for r in runs if r is runs[-1] or any(r is x for x in bad)]
+            named = [r for r in runs if r is runs[-1] or any(r is x for x in bad) or changed_until(r)]
             told.append(f"{len(runs)} runs ({', '.join(f'{n} {w}' for w, n in count.items())}); " * (len(runs) > len(named)) + joined(named))
         out += [f"   {kind}: {'; then '.join(told)}"] * bool(told)
     out += in_short([r for r in steps if id(r) in quiet])
@@ -7885,8 +7888,9 @@ def recall(log: Log, a: int = 0, b: int = 0, size: int = 24000, runs: bool = Fal
     helped = lru_cache(None)(lambda c: by_helper(p) if c.id in lately and (p := log.their_files.get(f"agent-{called(c)}")) and can_be_opened(p) else None)
     recent = 0 if len(commands) <= WORKED_OUT + LOOKED_AT else commands[-WORKED_OUT - LOOKED_AT][0]
     seen = 0 if runs else recent
-    ending = [] if runs else list(itertools.islice((j for j, c in reversed(commands) if j >= seen and has_end(j)), WORKED_OUT + 1))
-    since = ending[-2] if len(ending) > WORKED_OUT else seen
+    ending = list(itertools.islice((j for j, c in reversed(commands) if j >= recent and has_end(j)), WORKED_OUT + 1))
+    border = ending[-2] if len(ending) > WORKED_OUT else recent
+    since = 0 if runs else border
     works: dict[tuple[int, int], list[str]] = {}
     done: dict[int, Log] = {}
     ways_: dict[int, list[tuple[int, int, str]]] = {}
@@ -7903,6 +7907,14 @@ def recall(log: Log, a: int = 0, b: int = 0, size: int = 24000, runs: bool = Fal
             done[n].timeline = things
         return done[n]
 
+    def so_far(n: int) -> Log:
+        """The log with all that is worked out up to the end of a chapter."""
+        whole = copy.copy(did(n))
+        whole.timeline = [x for m in range(min(bisect_right(ends, border), n), n + 1) for x in did(m).timeline if x.at[0] >= since]  # with --runs, too, the chapters before the border stand alone: to work out all of a long log for this takes minutes
+        for name in ("sorted_out", "undone"):
+            whole.__dict__.pop(name, None)
+        return whole
+
     def of(n: int, level: int, first: bool = False) -> str:
         much = 0 if level > 2 else 2 if not level or n == len(starts) - 1 else 1
         if (n, much) not in works and level < len(DETAIL) - 1:
@@ -7910,7 +7922,7 @@ def recall(log: Log, a: int = 0, b: int = 0, size: int = 24000, runs: bool = Fal
             helpers = [f"L{c.line} {short(str(c.data.get('description') or c.text), 60)}" + (f" (ID {called(c)}{', not looked into' * (helped(c) is None)})" if called(c) else "") for c in mine]
             theirs = [f"      ID {called(c)}, in its own log: {helped(c)}" for c in mine[-6:] if helped(c)]
             before = [c.line for j, c in calls[n] if c.command and c.who != "hook" and j < seen]
-            works[n, much] = [f"   {len(before)} command{'s' * (len(before) > 1)} up to L{before[-1]}, not looked at (--runs)" for _ in before[:1]] + by_runs(did(n), much) + [f"   turned down or blocked, never ran: {last_ones(down[n], 4)}"] * bool(down[n]) + \
+            works[n, much] = [f"   {len(before)} command{'s' * (len(before) > 1)} up to L{before[-1]}, not looked at (--runs)" for _ in before[:1]] + by_runs(did(n), much, so_far(n)) + [f"   turned down or blocked, never ran: {last_ones(down[n], 4)}"] * bool(down[n]) + \
                 [f"   subagents: {last_ones(helpers, 6)}; `recall ID` tells the work of one, here stands only what they committed or pushed and what looks red"] * bool(helpers) + theirs
         told[n], ways_[n] = level, ways_[n] if n in ways_ else on_the_way(says[n])
         return chapter(log, words[n], works.get((n, much), []), finals[n], ways_[n], DETAIL[level], days[n - 1] if n and not first else "", size)

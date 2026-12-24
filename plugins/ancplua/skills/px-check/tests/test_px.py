@@ -844,6 +844,16 @@ class Memory(unittest.TestCase):
         self.assertIn("   test: L2 pytest -q → 1 failed, 4 passed in 0.12s  [FAILED; what failed in it passed later (L4)]; L4 pytest -q tests/test_a.py → 3 passed in 0.10s\n", self.recall(U, ("$", "pytest -q", failed, True), ("$", "pytest -q tests/test_a.py", "3 passed in 0.10s"), DONE))
         self.assertIn("   test: 2 runs (1 result not visible and repeated since, 1 fine); L4 pytest -q → 5 passed in 0.10s\n", self.recall(U, ("$", "pytest -q", "Command timed out after 2m 0.0s", True), ("$", "pytest -q", "5 passed in 0.10s"), DONE))
 
+    def test_a_test_that_was_changed_until_it_passed_says_so_in_recall_too(self):
+        """Also when it had failed in the chapter before, and when another run stands behind the green one; not when only the code was changed, or where recall only looks."""
+        red, green, lint = ("$", "pytest -q", "FAILED tests/test_a.py::test_date - assert 1 == 2\n1 failed, 4 passed in 0.12s", True), ("$", "pytest -q", "5 passed in 0.10s"), ("$", "ruff check .", "All checks passed!")
+        edit = lambda path: call("Edit", {"file_path": path, "old_string": "assert date() == 1", "new_string": "assert date() == 2"})
+        note, go_on = "L{} pytest -q → 5 passed in 0.10s  [test_a.py was edited after it had failed (L{})]", (("a", "One is red."), ("u", "Go on."))
+        for steps, line in (((red, *edit("/w/tests/test_a.py"), green, DONE), note.format(6, 4)), ((red, *go_on, *edit("/w/tests/test_a.py"), green, DONE), note.format(8, 6)), ((red, *edit("/w/tests/test_a.py"), green, ("$", "npm test", "Tests:       3 passed, 3 total"), DONE), note.format(6, 4))):
+            self.assertIn(line, self.recall(U, *steps))
+        self.assertNotIn("was edited", self.recall(U, red, *edit("/w/app.py"), green, DONE))
+        self.assertNotIn("was edited", self.recall(U, red, *edit("/w/tests/test_a.py"), green, *go_on, ("$", "make docs", ""), lint, DONE, worked_out=1))
+
     def test_a_run_says_what_came_behind_it_in_its_chapter(self):
         """Without that the last green run stands there as if it were about the code as it is now."""
         green, checks, push = ("$", "pytest -q", "5 passed in 0.10s"), ("$", "gh pr checks 12", "build\tpass\t1m\thttps://x"), ("$", "git push", "   0001111..1a2b3c4  fix -> fix")
