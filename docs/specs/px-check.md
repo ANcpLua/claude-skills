@@ -91,11 +91,11 @@ Something on a sheet is wrong. Then:
 
 | Check | What it finds | Takes | On 2026-12-24 |
 | --- | --- | --- | --- |
-| `python3 -B plugins/ancplua/skills/px-check/tests/test_px.py`, also with `/usr/bin/python3` | old mistakes that come back | «» | «» tests |
-| `python3 -B scripts/px-check/pairs.py` (`--every 1` for all) | a result given to the wrong command of a line | «» | «» |
-| `python3 -B scripts/px-check/handnotes.py score` (Alexander's Mac only) | what a person reads in 41 real logs and px.py doesn't | 3 minutes | 764 runs: «» right, 0 wrong green, 0 wrong red |
+| `python3 -B plugins/ancplua/skills/px-check/tests/test_px.py`, also with `/usr/bin/python3` | old mistakes that come back | 28 s, 46 s with 3.9 | 220 tests |
+| `python3 -B scripts/px-check/pairs.py` (`--show 20` prints wrong ones whole) | a result given to the wrong command of a line | 13 s | 64,891 claims: 2 wrong, 2,478 open. As pull request 164 left it: 756 wrong, 148 of them towards passed, 3,928 open |
+| `python3 -B scripts/px-check/handnotes.py score` (Alexander's Mac only) | what a person reads in 41 real logs and px.py doesn't | 12 s | 764 runs: 656 right, 0 wrong green, 0 wrong red; 69 listed as a script, 33 too careful, 4 missing, 2 with another result |
 | `python3 -B scripts/px-check/compare.py OLD/px.py NEW/px.py` (a machine with logs) | what nobody thought of, crashes, time | «» | «» |
-| fresh reviewers, then a second agent that rebuilds each finding | whole kinds of mistakes | hours | «» |
+| fresh reviewers, then a second agent that rebuilds each finding | whole kinds of mistakes | hours | 147 findings, 139 of them held, 51 of rank 1 |
 
 The tests say that nothing old came back. Whether px.py is right about sessions that nobody has looked at, only the lower half of the
 table says. It was built with the logs in the hand notes: on five logs that nobody had seen before it found 43 of 66 runs where it
@@ -104,7 +104,7 @@ found 75 to 90 % on the known ones, and said nothing wrong about either (2026-12
 **Fresh reviewers** pay when much has changed. What worked: one agent for each subject (who said what; several commands in a line; recall; crashes and
 time; the texts), a brief with the ranks, made-up logs only, a generator of random sessions whose truth it knows, and the
 smallest steps for each finding. Then another agent that gets the findings and tries to refute them from the steps alone. It threw out
-«» of 147, and its tested change came with nearly every one that held.
+8 of 147, and with each of the 139 others came a change that it had tried.
 
 ## What was decided, and why
 
@@ -113,7 +113,9 @@ smallest steps for each finding. Then another agent that gets the findings and t
 | `brief` hands the question "what does it leave out" to a fresh reader with the raw log | Ten reports had left out 32 things that mattered. A reader of the sheet alone found 4 of them, one of the raw log 22 (SKILL.md has the numbers) |
 | No smaller model reads first | With one in front, 12 of the 32 were found |
 | A run without a summary of its own is shown with its last line | A tool that px.py doesn't know is the normal case. The reader can judge the line |
-| `recall` works out the newest chapters as `facts` does and older ones only by looks | «» |
+| `recall` works out the newest 40 commands as `facts` does, only looks at the 200 before them, and counts the rest | Read off the words alone, "5 passed" stood behind a line in which it was the summary of another command. Worked out as a whole, a log of 140 MB took 29 s. What is only looked at never looks green. The limit is a number of commands and no clock, so the same log gives the same text |
+| What a tool prints is recorded, never remembered | Made-up outputs agreed with px.py because both came from the same memory. `recordings.json` holds what 62 commands really printed, with their exit status |
+| Of two runs with one suite the line is told as one | `bun run test` runs `bun test`, so `bun run test \|\| bun test` with a green summary is one run that passed. `pairs.py` counts that as its 2 wrong claims |
 | Red counts more than green in the same output | One failed package among four that passed is what the reader has to know |
 | What a subagent did stands under its name with a line of its own log | The session's log holds only its last words |
 | The skill's description names no slash command and no file format | It is what makes the skill load; `scripts/trigger_test.py px-check` checks it |
@@ -121,7 +123,25 @@ smallest steps for each finding. Then another agent that gets the findings and t
 
 ## What it can't do, and why it stays so
 
-«»
+What Claude Code itself doesn't write down stands in `SKILL.md` ("What the log doesn't show"). These are limits of px.py, each looked at
+on 2026-12-24 and left on purpose:
+
+- **Who said a line when two commands of one call could have.** Then the sheet says `result not visible`: 2,478 of the 64,891 claims about
+  pairs. A guess would make most of them right and a few of them wrong, and a wrong one costs the trust in all the others.
+- **A check that prints no summary px.py knows** stands below `other scripts` with its last line: 69 of the 764 runs in the hand notes,
+  most of them programs of a repository's own (`dotnet run`, an eval, a `test-version.sh`). What that line means the reader can say.
+  Words such as "ok" or "pass" alone make no test of it: `show_answers.py`, which printed another agent's "All 377 tests pass.", once
+  counted as a passed run, and so one agent's claim backed the next one's.
+- **A linter with `--exit-zero`** that found something is `FAILED`, although it ended well by its own option: beside it stands a sentence
+  such as "lint is clean", and what it found is the answer to that.
+- **What a command left behind.** Whether git had a file that a command wrote, and what a tool that is just called `execute` did, nothing in
+  the log tells. The sheet says "may still be there" and shows the statement. The names of the fields in the tools for artifacts are partly
+  guessed.
+- **What `recall` only looks at.** Behind the newest 40 commands a quiet step is `not worked out (--runs)`. Held against `facts` on 2,838
+  test runs, 7 were missing from its count, and nothing green or done was claimed that `facts` doesn't know.
+- **A line of thousands of commands** is slow, because what each of them did is worked out. The longest in 120 real logs has 123.
+- **A line that begins with px.py itself**, such as `px.py show s 3; pytest -q`: nobody can tell where its print ends, so the words of the old
+  run may stand behind the new one, `pytest -q → 5 passed in 0.10s [FAILED]` when it broke off without a word. The mark is right.
 
 ## Where things are
 
