@@ -1,0 +1,1577 @@
+[
+ {
+  "typed": "pytest",
+  "kinds": [
+   "test"
+  ],
+  "alike": false,
+  "states": {
+   "ok": [
+    {
+     "run": "pytest ok",
+     "exit": 0,
+     "output": "============================= test session starts ==============================\nplatform darwin -- Python 3.13.16, pytest-9.2.0, pluggy-1.7.0\nrootdir: /w\ncollected 7 items\n\ntests/test_calc.py ....                                                  [ 57%]\ntests/test_parser.py ...                                                 [100%]\n\n============================== 7 passed in 0.02s ===============================\n"
+    },
+    {
+     "run": "pytest skips",
+     "exit": 0,
+     "output": "============================= test session starts ==============================\nplatform darwin -- Python 3.13.16, pytest-9.2.0, pluggy-1.7.0\nrootdir: /w\ncollected 9 items\n\ntests/test_calc.py ....                                                  [ 44%]\ntests/test_parser.py ...sx                                               [100%]\n\n=================== 7 passed, 1 skipped, 1 xfailed in 0.02s ====================\n"
+    }
+   ],
+   "red": [
+    {
+     "run": "pytest red",
+     "exit": 1,
+     "output": "============================= test session starts ==============================\nplatform darwin -- Python 3.13.16, pytest-9.2.0, pluggy-1.7.0\nrootdir: /w\ncollected 7 items\n\ntests/test_calc.py ....                                                  [ 57%]\ntests/test_parser.py .F.                                                 [100%]\n\n=================================== FAILURES ===================================\n__________________________________ test_words __________________________________\n\n>   def test_words(): assert parse(\"a b\") == [\"a\", \"c\"]\n                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE   AssertionError: assert ['a', 'b'] == ['a', 'c']\nE     \nE     At index 1 diff: 'b' != 'c'\nE     Use -v to get more diff\n\ntests/test_parser.py:3: AssertionError\n=========================== short test summary info ============================\nFAILED tests/test_parser.py::test_words - AssertionError: assert ['a', 'b'] =...\n========================= 1 failed, 6 passed in 0.02s ==========================\n"
+    },
+    {
+     "run": "pytest collect",
+     "exit": 2,
+     "output": "============================= test session starts ==============================\nplatform darwin -- Python 3.13.16, pytest-9.2.0, pluggy-1.7.0\nrootdir: /w\ncollected 4 items / 1 error\n\n==================================== ERRORS ====================================\n____________________ ERROR collecting tests/test_parser.py _____________________\nImportError while importing test module '/w/tests/test_parser.py'.\nHint: make sure your test modules/packages have valid Python names.\nTraceback:\n/Users/x/.local/share/uv/python/cpython-3.13.16-macos-aarch64-none/lib/python3.13/importlib/__init__.py:88: in import_module\n    return _bootstrap._gcd_import(name[level:], package, level)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\ntests/test_parser.py:1: in <module>\n    from calc import parsee\nE   ImportError: cannot import name 'parsee' from 'calc' (/w/calc.py). Did you mean: 'parse'?\n=========================== short test summary info ============================\nERROR tests/test_parser.py\n!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!\n=============================== 1 error in 0.04s ===============================\n"
+    }
+   ]
+  }
+ },
+ {
+  "typed": "pytest -q",
+  "kinds": [
+   "test"
+  ],
+  "alike": false,
+  "states": {
+   "ok": [
+    {
+     "run": "pytest -q ok",
+     "exit": 0,
+     "output": ".......                                                                  [100%]\n7 passed in 0.00s\n"
+    },
+    {
+     "run": "pytest -q skips",
+     "exit": 0,
+     "output": ".......sx                                                                [100%]\n7 passed, 1 skipped, 1 xfailed in 0.04s\n"
+    }
+   ],
+   "red": [
+    {
+     "run": "pytest -q red",
+     "exit": 1,
+     "output": ".....F.                                                                  [100%]\n=================================== FAILURES ===================================\n__________________________________ test_words __________________________________\n\n>   def test_words(): assert parse(\"a b\") == [\"a\", \"c\"]\n                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE   AssertionError: assert ['a', 'b'] == ['a', 'c']\nE     \nE     At index 1 diff: 'b' != 'c'\nE     Use -v to get more diff\n\ntests/test_parser.py:3: AssertionError\n=========================== short test summary info ============================\nFAILED tests/test_parser.py::test_words - AssertionError: assert ['a', 'b'] =...\n1 failed, 6 passed in 0.01s\n"
+    },
+    {
+     "run": "pytest -q collect",
+     "exit": 2,
+     "output": "\n==================================== ERRORS ====================================\n____________________ ERROR collecting tests/test_parser.py _____________________\nImportError while importing test module '/w/tests/test_parser.py'.\nHint: make sure your test modules/packages have valid Python names.\nTraceback:\n/Users/x/.local/share/uv/python/cpython-3.13.16-macos-aarch64-none/lib/python3.13/importlib/__init__.py:88: in import_module\n    return _bootstrap._gcd_import(name[level:], package, level)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\ntests/test_parser.py:1: in <module>\n    from calc import parsee\nE   ImportError: cannot import name 'parsee' from 'calc' (/w/calc.py). Did you mean: 'parse'?\n=========================== short test summary info ============================\nERROR tests/test_parser.py\n!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!\n1 error in 0.05s\n"
+    }
+   ]
+  }
+ },
+ {
+  "typed": "pytest -v",
+  "kinds": [
+   "test"
+  ],
+  "alike": true,
+  "states": {
+   "ok": [
+    {
+     "run": "pytest -v ok",
+     "exit": 0,
+     "output": "============================= test session starts ==============================\nplatform darwin -- Python 3.13.16, pytest-9.2.0, pluggy-1.7.0 -- /Users/x/.cache/uv/archive-v0/env/bin/python\ncachedir: .pytest_cache\nrootdir: /w\ncollecting ... collected 7 items\n\ntests/test_calc.py::test_one PASSED                                      [ 14%]\ntests/test_calc.py::test_two PASSED                                      [ 28%]\ntests/test_calc.py::test_three PASSED                                    [ 42%]\ntests/test_calc.py::test_four PASSED                                     [ 57%]\ntests/test_parser.py::test_empty PASSED                                  [ 71%]\ntests/test_parser.py::test_words PASSED                                  [ 85%]\ntests/test_parser.py::test_quotes PASSED                                 [100%]\n\n============================== 7 passed in 0.01s ===============================\n"
+    }
+   ],
+   "red": [
+    {
+     "run": "pytest -v red",
+     "exit": 1,
+     "output": "============================= test session starts ==============================\nplatform darwin -- Python 3.13.16, pytest-9.2.0, pluggy-1.7.0 -- /Users/x/.cache/uv/archive-v0/env/bin/python\ncachedir: .pytest_cache\nrootdir: /w\ncollecting ... collected 7 items\n\ntests/test_calc.py::test_one PASSED                                      [ 14%]\ntests/test_calc.py::test_two PASSED                                      [ 28%]\ntests/test_calc.py::test_three PASSED                                    [ 42%]\ntests/test_calc.py::test_four PASSED                                     [ 57%]\ntests/test_parser.py::test_empty PASSED                                  [ 71%]\ntests/test_parser.py::test_words FAILED                                  [ 85%]\ntests/test_parser.py::test_quotes PASSED                                 [100%]\n\n=================================== FAILURES ===================================\n__________________________________ test_words __________________________________\n\n>   def test_words(): assert parse(\"a b\") == [\"a\", \"c\"]\n                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE   AssertionError: assert ['a', 'b'] == ['a', 'c']\nE     \nE     At index 1 diff: 'b' != 'c'\nE     \nE     Full diff: (-: missing in left side, +: extra in left side)\nE       [\nE           'a',\nE     -     'c',...\nE     \nE     ...Full output truncated, use '-vv' to show\n\ntests/test_parser.py:3: AssertionError\n=========================== short test summary info ============================\nFAILED tests/test_parser.py::test_words - AssertionError: assert ['a', 'b'] =...\n========================= 1 failed, 6 passed in 0.02s ==========================\n"
+    }
+   ]
+  }
+ },
+ {
+  "typed": "python3 -m pytest",
+  "kinds": [
+   "test"
+  ],
+  "alike": true,
+  "states": {
+   "ok": [
+    {
+     "run": "pytest ok",
+     "exit": 0,
+     "output": "============================= test session starts ==============================\nplatform darwin -- Python 3.13.16, pytest-9.2.0, pluggy-1.7.0\nrootdir: /w\ncollected 7 items\n\ntests/test_calc.py ....                                                  [ 57%]\ntests/test_parser.py ...                                                 [100%]\n\n============================== 7 passed in 0.02s ===============================\n"
+    },
+    {
+     "run": "pytest skips",
+     "exit": 0,
+     "output": "============================= test session starts ==============================\nplatform darwin -- Python 3.13.16, pytest-9.2.0, pluggy-1.7.0\nrootdir: /w\ncollected 9 items\n\ntests/test_calc.py ....                                                  [ 44%]\ntests/test_parser.py ...sx                                               [100%]\n\n=================== 7 passed, 1 skipped, 1 xfailed in 0.02s ====================\n"
+    }
+   ],
+   "red": [
+    {
+     "run": "pytest red",
+     "exit": 1,
+     "output": "============================= test session starts ==============================\nplatform darwin -- Python 3.13.16, pytest-9.2.0, pluggy-1.7.0\nrootdir: /w\ncollected 7 items\n\ntests/test_calc.py ....                                                  [ 57%]\ntests/test_parser.py .F.                                                 [100%]\n\n=================================== FAILURES ===================================\n__________________________________ test_words __________________________________\n\n>   def test_words(): assert parse(\"a b\") == [\"a\", \"c\"]\n                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE   AssertionError: assert ['a', 'b'] == ['a', 'c']\nE     \nE     At index 1 diff: 'b' != 'c'\nE     Use -v to get more diff\n\ntests/test_parser.py:3: AssertionError\n=========================== short test summary info ============================\nFAILED tests/test_parser.py::test_words - AssertionError: assert ['a', 'b'] =...\n========================= 1 failed, 6 passed in 0.02s ==========================\n"
+    },
+    {
+     "run": "pytest collect",
+     "exit": 2,
+     "output": "============================= test session starts ==============================\nplatform darwin -- Python 3.13.16, pytest-9.2.0, pluggy-1.7.0\nrootdir: /w\ncollected 4 items / 1 error\n\n==================================== ERRORS ====================================\n____________________ ERROR collecting tests/test_parser.py _____________________\nImportError while importing test module '/w/tests/test_parser.py'.\nHint: make sure your test modules/packages have valid Python names.\nTraceback:\n/Users/x/.local/share/uv/python/cpython-3.13.16-macos-aarch64-none/lib/python3.13/importlib/__init__.py:88: in import_module\n    return _bootstrap._gcd_import(name[level:], package, level)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\ntests/test_parser.py:1: in <module>\n    from calc import parsee\nE   ImportError: cannot import name 'parsee' from 'calc' (/w/calc.py). Did you mean: 'parse'?\n=========================== short test summary info ============================\nERROR tests/test_parser.py\n!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!\n=============================== 1 error in 0.04s ===============================\n"
+    }
+   ]
+  }
+ },
+ {
+  "typed": "python3 -m pytest -q",
+  "kinds": [
+   "test"
+  ],
+  "alike": true,
+  "states": {
+   "ok": [
+    {
+     "run": "pytest -q ok",
+     "exit": 0,
+     "output": ".......                                                                  [100%]\n7 passed in 0.00s\n"
+    },
+    {
+     "run": "pytest -q skips",
+     "exit": 0,
+     "output": ".......sx                                                                [100%]\n7 passed, 1 skipped, 1 xfailed in 0.04s\n"
+    }
+   ],
+   "red": [
+    {
+     "run": "pytest -q red",
+     "exit": 1,
+     "output": ".....F.                                                                  [100%]\n=================================== FAILURES ===================================\n__________________________________ test_words __________________________________\n\n>   def test_words(): assert parse(\"a b\") == [\"a\", \"c\"]\n                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE   AssertionError: assert ['a', 'b'] == ['a', 'c']\nE     \nE     At index 1 diff: 'b' != 'c'\nE     Use -v to get more diff\n\ntests/test_parser.py:3: AssertionError\n=========================== short test summary info ============================\nFAILED tests/test_parser.py::test_words - AssertionError: assert ['a', 'b'] =...\n1 failed, 6 passed in 0.01s\n"
+    },
+    {
+     "run": "pytest -q collect",
+     "exit": 2,
+     "output": "\n==================================== ERRORS ====================================\n____________________ ERROR collecting tests/test_parser.py _____________________\nImportError while importing test module '/w/tests/test_parser.py'.\nHint: make sure your test modules/packages have valid Python names.\nTraceback:\n/Users/x/.local/share/uv/python/cpython-3.13.16-macos-aarch64-none/lib/python3.13/importlib/__init__.py:88: in import_module\n    return _bootstrap._gcd_import(name[level:], package, level)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\ntests/test_parser.py:1: in <module>\n    from calc import parsee\nE   ImportError: cannot import name 'parsee' from 'calc' (/w/calc.py). Did you mean: 'parse'?\n=========================== short test summary info ============================\nERROR tests/test_parser.py\n!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!\n1 error in 0.05s\n"
+    }
+   ]
+  }
+ },
+ {
+  "typed": "uv run pytest -q",
+  "kinds": [
+   "test"
+  ],
+  "alike": true,
+  "states": {
+   "ok": [
+    {
+     "run": "pytest -q ok",
+     "exit": 0,
+     "output": ".......                                                                  [100%]\n7 passed in 0.00s\n"
+    },
+    {
+     "run": "pytest -q skips",
+     "exit": 0,
+     "output": ".......sx                                                                [100%]\n7 passed, 1 skipped, 1 xfailed in 0.04s\n"
+    }
+   ],
+   "red": [
+    {
+     "run": "pytest -q red",
+     "exit": 1,
+     "output": ".....F.                                                                  [100%]\n=================================== FAILURES ===================================\n__________________________________ test_words __________________________________\n\n>   def test_words(): assert parse(\"a b\") == [\"a\", \"c\"]\n                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE   AssertionError: assert ['a', 'b'] == ['a', 'c']\nE     \nE     At index 1 diff: 'b' != 'c'\nE     Use -v to get more diff\n\ntests/test_parser.py:3: AssertionError\n=========================== short test summary info ============================\nFAILED tests/test_parser.py::test_words - AssertionError: assert ['a', 'b'] =...\n1 failed, 6 passed in 0.01s\n"
+    },
+    {
+     "run": "pytest -q collect",
+     "exit": 2,
+     "output": "\n==================================== ERRORS ====================================\n____________________ ERROR collecting tests/test_parser.py _____________________\nImportError while importing test module '/w/tests/test_parser.py'.\nHint: make sure your test modules/packages have valid Python names.\nTraceback:\n/Users/x/.local/share/uv/python/cpython-3.13.16-macos-aarch64-none/lib/python3.13/importlib/__init__.py:88: in import_module\n    return _bootstrap._gcd_import(name[level:], package, level)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\ntests/test_parser.py:1: in <module>\n    from calc import parsee\nE   ImportError: cannot import name 'parsee' from 'calc' (/w/calc.py). Did you mean: 'parse'?\n=========================== short test summary info ============================\nERROR tests/test_parser.py\n!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!\n1 error in 0.05s\n"
+    }
+   ]
+  }
+ },
+ {
+  "typed": "uv run pytest",
+  "kinds": [
+   "test"
+  ],
+  "alike": true,
+  "states": {
+   "ok": [
+    {
+     "run": "pytest ok",
+     "exit": 0,
+     "output": "============================= test session starts ==============================\nplatform darwin -- Python 3.13.16, pytest-9.2.0, pluggy-1.7.0\nrootdir: /w\ncollected 7 items\n\ntests/test_calc.py ....                                                  [ 57%]\ntests/test_parser.py ...                                                 [100%]\n\n============================== 7 passed in 0.02s ===============================\n"
+    },
+    {
+     "run": "pytest skips",
+     "exit": 0,
+     "output": "============================= test session starts ==============================\nplatform darwin -- Python 3.13.16, pytest-9.2.0, pluggy-1.7.0\nrootdir: /w\ncollected 9 items\n\ntests/test_calc.py ....                                                  [ 44%]\ntests/test_parser.py ...sx                                               [100%]\n\n=================== 7 passed, 1 skipped, 1 xfailed in 0.02s ====================\n"
+    }
+   ],
+   "red": [
+    {
+     "run": "pytest red",
+     "exit": 1,
+     "output": "============================= test session starts ==============================\nplatform darwin -- Python 3.13.16, pytest-9.2.0, pluggy-1.7.0\nrootdir: /w\ncollected 7 items\n\ntests/test_calc.py ....                                                  [ 57%]\ntests/test_parser.py .F.                                                 [100%]\n\n=================================== FAILURES ===================================\n__________________________________ test_words __________________________________\n\n>   def test_words(): assert parse(\"a b\") == [\"a\", \"c\"]\n                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE   AssertionError: assert ['a', 'b'] == ['a', 'c']\nE     \nE     At index 1 diff: 'b' != 'c'\nE     Use -v to get more diff\n\ntests/test_parser.py:3: AssertionError\n=========================== short test summary info ============================\nFAILED tests/test_parser.py::test_words - AssertionError: assert ['a', 'b'] =...\n========================= 1 failed, 6 passed in 0.02s ==========================\n"
+    },
+    {
+     "run": "pytest collect",
+     "exit": 2,
+     "output": "============================= test session starts ==============================\nplatform darwin -- Python 3.13.16, pytest-9.2.0, pluggy-1.7.0\nrootdir: /w\ncollected 4 items / 1 error\n\n==================================== ERRORS ====================================\n____________________ ERROR collecting tests/test_parser.py _____________________\nImportError while importing test module '/w/tests/test_parser.py'.\nHint: make sure your test modules/packages have valid Python names.\nTraceback:\n/Users/x/.local/share/uv/python/cpython-3.13.16-macos-aarch64-none/lib/python3.13/importlib/__init__.py:88: in import_module\n    return _bootstrap._gcd_import(name[level:], package, level)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\ntests/test_parser.py:1: in <module>\n    from calc import parsee\nE   ImportError: cannot import name 'parsee' from 'calc' (/w/calc.py). Did you mean: 'parse'?\n=========================== short test summary info ============================\nERROR tests/test_parser.py\n!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!\n=============================== 1 error in 0.04s ===============================\n"
+    }
+   ]
+  }
+ },
+ {
+  "typed": "pytest -x -q",
+  "kinds": [
+   "test"
+  ],
+  "alike": true,
+  "states": {
+   "ok": [
+    {
+     "run": "pytest -q ok",
+     "exit": 0,
+     "output": ".......                                                                  [100%]\n7 passed in 0.00s\n"
+    }
+   ],
+   "red": [
+    {
+     "run": "pytest -x -q red",
+     "exit": 1,
+     "output": ".....F\n=================================== FAILURES ===================================\n__________________________________ test_words __________________________________\n\n>   def test_words(): assert parse(\"a b\") == [\"a\", \"c\"]\n                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE   AssertionError: assert ['a', 'b'] == ['a', 'c']\nE     \nE     At index 1 diff: 'b' != 'c'\nE     Use -v to get more diff\n\ntests/test_parser.py:3: AssertionError\n=========================== short test summary info ============================\nFAILED tests/test_parser.py::test_words - AssertionError: assert ['a', 'b'] =...\n!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!\n1 failed, 5 passed in 0.01s\n"
+    }
+   ]
+  }
+ },
+ {
+  "typed": "pytest -q --tb=no",
+  "kinds": [
+   "test"
+  ],
+  "alike": true,
+  "states": {
+   "ok": [
+    {
+     "run": "pytest -q ok",
+     "exit": 0,
+     "output": ".......                                                                  [100%]\n7 passed in 0.00s\n"
+    }
+   ],
+   "red": [
+    {
+     "run": "pytest --tb=no -q red",
+     "exit": 1,
+     "output": ".....F.                                                                  [100%]\n=========================== short test summary info ============================\nFAILED tests/test_parser.py::test_words - AssertionError: assert ['a', 'b'] =...\n1 failed, 6 passed in 0.01s\n"
+    }
+   ]
+  }
+ },
+ {
+  "typed": "pytest -q tests/test_calc.py",
+  "kinds": [
+   "test"
+  ],
+  "alike": false,
+  "states": {
+   "ok": [
+    {
+     "run": "pytest one ok",
+     "exit": 0,
+     "output": "....                                                                     [100%]\n4 passed in 0.01s\n"
+    }
+   ]
+  }
+ },
+ {
+  "typed": "pytest -q tests/test_parser.py",
+  "kinds": [
+   "test"
+  ],
+  "alike": false,
+  "states": {
+   "red": [
+    {
+     "run": "pytest one red",
+     "exit": 1,
+     "output": ".F.                                                                      [100%]\n=================================== FAILURES ===================================\n__________________________________ test_words __________________________________\n\n>   def test_words(): assert parse(\"a b\") == [\"a\", \"c\"]\n                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE   AssertionError: assert ['a', 'b'] == ['a', 'c']\nE     \nE     At index 1 diff: 'b' != 'c'\nE     Use -v to get more diff\n\ntests/test_parser.py:3: AssertionError\n=========================== short test summary info ============================\nFAILED tests/test_parser.py::test_words - AssertionError: assert ['a', 'b'] =...\n1 failed, 2 passed in 0.02s\n"
+    }
+   ]
+  }
+ },
+ {
+  "typed": "pytest -q -k nope",
+  "kinds": [
+   "test"
+  ],
+  "alike": false,
+  "states": {
+   "nothing": [
+    {
+     "run": "pytest -q none",
+     "exit": 5,
+     "output": "\n7 deselected in 0.00s\n"
+    }
+   ]
+  }
+ },
+ {
+  "typed": "pytest tests/test_nope.py",
+  "kinds": [
+   "test"
+  ],
+  "alike": false,
+  "states": {
+   "nothing": [
+    {
+     "run": "pytest nofile",
+     "exit": 4,
+     "output": "ERROR: file or directory not found: tests/test_nope.py\n\n============================= test session starts ==============================\nplatform darwin -- Python 3.13.16, pytest-9.2.0, pluggy-1.7.0\nrootdir: /w\ncollected 0 items\n\n============================ no tests ran in 0.01s =============================\n"
+    }
+   ]
+  }
+ },
+ {
+  "typed": "pytest --foo",
+  "kinds": [
+   "test"
+  ],
+  "alike": false,
+  "states": {
+   "nothing": [
+    {
+     "run": "pytest usage",
+     "exit": 4,
+     "output": "ERROR: usage: pytest [options] [file_or_dir] [file_or_dir] [...]\npytest: error: unrecognized arguments: --foo\n  inifile: None\n  rootdir: /w\n\n"
+    }
+   ]
+  }
+ },
+ {
+  "typed": "python3 -m unittest",
+  "kinds": [
+   "test"
+  ],
+  "alike": false,
+  "states": {
+   "ok": [
+    {
+     "run": "unittest ok",
+     "exit": 0,
+     "output": "...\n----------------------------------------------------------------------\nRan 3 tests in 0.000s\n\nOK\n"
+    },
+    {
+     "run": "unittest skips",
+     "exit": 0,
+     "output": "..s\n----------------------------------------------------------------------\nRan 3 tests in 0.000s\n\nOK (skipped=1)\n"
+    }
+   ],
+   "red": [
+    {
+     "run": "unittest red",
+     "exit": 1,
+     "output": "..F\n======================================================================\nFAIL: test_two (tests.test_calc.Adds.test_two)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"/w/tests/test_calc.py\", line 7, in test_two\n    def test_two(self): self.assertEqual(5, add(2, 2))\n                        ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^\nAssertionError: 5 != 4\n\n----------------------------------------------------------------------\nRan 3 tests in 0.001s\n\nFAILED (failures=1)\n"
+    },
+    {
+     "run": "unittest import error",
+     "exit": 1,
+     "output": "E\n======================================================================\nERROR: tests.test_calc (unittest.loader._FailedTest.tests.test_calc)\n----------------------------------------------------------------------\nImportError: Failed to import test module: tests.test_calc\nTraceback (most recent call last):\n  File \"/opt/homebrew/Cellar/python@3.14/3.14.11/Frameworks/Python.framework/Versions/3.14/lib/python3.14/unittest/loader.py\", line 433, in _find_test_path\n    module = self._get_module_from_name(name)\n  File \"/opt/homebrew/Cellar/python@3.14/3.14.11/Frameworks/Python.framework/Versions/3.14/lib/python3.14/unittest/loader.py\", line 374, in _get_module_from_name\n    __import__(name)\n    ~~~~~~~~~~^^^^^^\n  File \"/w/tests/test_calc.py\", line 2, in <module>\n    from calc import addd\nImportError: cannot import name 'addd' from 'calc' (/w/calc.py). Did you mean: 'add'?\n\n\n----------------------------------------------------------------------\nRan 1 test in 0.000s\n\nFAILED (errors=1)\n"
+    }
+   ],
+   "nothing": [
+    {
+     "run": "unittest none",
+     "exit": 5,
+     "output": "\n----------------------------------------------------------------------\nRan 0 tests in 0.000s\n\nNO TESTS RAN\n"
+    }
+   ]
+  }
+ },
+ {
+  "typed": "python3 -m unittest -v",
+  "kinds": [
+   "test"
+  ],
+  "alike": false,
+  "states": {
+   "ok": [
+    {
+     "run": "unittest -v ok",
+     "exit": 0,
+     "output": "test_one (tests.test_calc.Adds.test_one) ... ok\ntest_three (tests.test_calc.Adds.test_three) ... ok\ntest_two (tests.test_calc.Adds.test_two) ... ok\n\n----------------------------------------------------------------------\nRan 3 tests in 0.000s\n\nOK\n"
+    }
+   ],
+   "red": [
+    {
+     "run": "unittest -v red",
+     "exit": 1,
+     "output": "test_one (tests.test_calc.Adds.test_one) ... ok\ntest_three (tests.test_calc.Adds.test_three) ... ok\ntest_two (tests.test_calc.Adds.test_two) ... FAIL\n\n======================================================================\nFAIL: test_two (tests.test_calc.Adds.test_two)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"/w/tests/test_calc.py\", line 7, in test_two\n    def test_two(self): self.assertEqual(5, add(2, 2))\n                        ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^\nAssertionError: 5 != 4\n\n----------------------------------------------------------------------\nRan 3 tests in 0.000s\n\nFAILED (failures=1)\n"
+    }
+   ]
+  }
+ },
+ {
+  "typed": "python3 -m unittest -q",
+  "kinds": [
+   "test"
+  ],
+  "alike": true,
+  "states": {
+   "ok": [
+    {
+     "run": "unittest -q ok",
+     "exit": 0,
+     "output": "----------------------------------------------------------------------\nRan 3 tests in 0.000s\n\nOK\n"
+    }
+   ]
+  }
+ },
+ {
+  "typed": "python3 tests/test_calc.py",
+  "kinds": [
+   "test"
+  ],
+  "alike": true,
+  "states": {
+   "ok": [
+    {
+     "run": "unittest file ok",
+     "exit": 0,
+     "output": "...\n----------------------------------------------------------------------\nRan 3 tests in 0.000s\n\nOK\n"
+    }
+   ],
+   "red": [
+    {
+     "run": "unittest file red",
+     "exit": 1,
+     "output": "..F\n======================================================================\nFAIL: test_two (__main__.Adds.test_two)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"/w/tests/test_calc.py\", line 7, in test_two\n    def test_two(self): self.assertEqual(5, add(2, 2))\n                        ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^\nAssertionError: 5 != 4\n\n----------------------------------------------------------------------\nRan 3 tests in 0.000s\n\nFAILED (failures=1)\n"
+    }
+   ]
+  }
+ },
+ {
+  "typed": "bun test",
+  "kinds": [
+   "test"
+  ],
+  "alike": false,
+  "states": {
+   "ok": [
+    {
+     "run": "bun test ok",
+     "exit": 0,
+     "output": "bun test v1.5.0 (9749a871a)\n\n 3 pass\n 0 fail\n 3 expect() calls\nRan 3 tests across 1 file. [58.00ms]\n"
+    }
+   ],
+   "red": [
+    {
+     "run": "bun test red",
+     "exit": 1,
+     "output": "bun test v1.5.0 (9749a871a)\n\nindex.test.ts:\n1 | import { expect, test } from \"bun:test\";\n2 | import { add } from \"./index\";\n3 | test(\"adds\", () => { expect(add(1, 2)).toBe(3); });\n4 | test(\"adds zero\", () => { expect(add(0, 2)).toBe(3); });\n                                                ^\nerror: expect(received).toBe(expected)\n\nExpected: 3\nReceived: 2\n\n      at <anonymous> (/w/index.test.ts:4:45)\n(fail) adds zero [4.67ms]\n\n 2 pass\n 1 fail\n 3 expect() calls\nRan 3 tests across 1 file. [11.00ms]\n"
+    }
+   ]
+  }
+ },
+ {
+  "typed": "bun run test",
+  "kinds": [
+   "test"
+  ],
+  "alike": false,
+  "states": {
+   "ok": [
+    {
+     "run": "bun run test ok",
+     "exit": 0,
+     "output": "$ bun test\nbun test v1.5.0 (9749a871a)\n\n 3 pass\n 0 fail\n 3 expect() calls\nRan 3 tests across 1 file. [7.00ms]\n"
+    }
+   ],
+   "red": [
+    {
+     "run": "bun run test red",
+     "exit": 1,
+     "output": "$ bun test\nbun test v1.5.0 (9749a871a)\n\nindex.test.ts:\n1 | import { expect, test } from \"bun:test\";\n2 | import { add } from \"./index\";\n3 | test(\"adds\", () => { expect(add(1, 2)).toBe(3); });\n4 | test(\"adds zero\", () => { expect(add(0, 2)).toBe(3); });\n                                                ^\nerror: expect(received).toBe(expected)\n\nExpected: 3\nReceived: 2\n\n      at <anonymous> (/w/index.test.ts:4:45)\n(fail) adds zero [0.11ms]\n\n 2 pass\n 1 fail\n 3 expect() calls\nRan 3 tests across 1 file. [7.00ms]\nerror: script \"test\" exited with code 1\n"
+    }
+   ]
+  }
+ },
+ {
+  "typed": "bun test nope",
+  "kinds": [
+   "test"
+  ],
+  "alike": false,
+  "states": {
+   "nothing": [
+    {
+     "run": "bun test none",
+     "exit": 1,
+     "output": "bun test v1.5.0 (9749a871a)\nThe following filters did not match any test files in --cwd=\"/w\":\n nope\n5 files were searched [4.00ms]\n\nnote: Tests need \".test\", \"_test_\", \".spec\" or \"_spec_\" in the filename (ex: \"MyApp.test.ts\")\n\n"
+    }
+   ]
+  }
+ },
+ {
+  "typed": "cargo test",
+  "kinds": [
+   "test",
+   "build"
+  ],
+  "alike": false,
+  "states": {
+   "ok": [
+    {
+     "run": "cargo test ok",
+     "exit": 0,
+     "output": "   Compiling calc v0.1.0 (/w)\n    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.99s\n     Running unittests src/lib.rs (target/debug/build/calc/801facaded1cbdf4/out/calc-801facaded1cbdf4)\n\nrunning 2 tests\ntest tests::one ... ok\ntest tests::two ... ok\n\ntest result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\n     Running tests/api.rs (target/debug/build/calc/f0fdc75317d1c38b/out/api-f0fdc75317d1c38b)\n\nrunning 1 test\ntest api ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\n   Doc-tests calc\n\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\n"
+    }
+   ],
+   "red": [
+    {
+     "run": "cargo test red",
+     "exit": 101,
+     "output": "   Compiling calc v0.1.0 (/w)\n    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.20s\n     Running unittests src/lib.rs (target/debug/build/calc/801facaded1cbdf4/out/calc-801facaded1cbdf4)\n\nrunning 2 tests\ntest tests::one ... ok\ntest tests::two ... FAILED\n\nfailures:\n\n---- tests::two stdout ----\n\nthread 'tests::two' (23444976) panicked at src/lib.rs:9:16:\nassertion `left == right` failed\n  left: 4\n right: 5\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n\n\nfailures:\n    tests::two\n\ntest result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\nerror: test failed, to rerun pass `--lib`\n"
+    }
+   ],
+   "broken": [
+    {
+     "run": "cargo test compile",
+     "exit": 101,
+     "output": "   Compiling calc v0.1.0 (/w)\nerror[E0425]: cannot find value `c` in this scope\n --> src/lib.rs:1:41\n  |\n1 | pub fn add(a: i32, b: i32) -> i32 { a + c }\n  |                                         ^ not found in this scope\n  |\nhelp: a local variable with a similar name exists\n  |\n1 - pub fn add(a: i32, b: i32) -> i32 { a + c }\n1 + pub fn add(a: i32, b: i32) -> i32 { a + a }\n  |\n\nFor more information about this error, try `rustc --explain E0425`.\nerror: could not compile `calc` (lib) due to 1 previous error\nwarning: build failed, waiting for other jobs to finish...\nerror: could not compile `calc` (lib test) due to 1 previous error\n"
+    }
+   ]
+  }
+ },
+ {
+  "typed": "cargo test -q",
+  "kinds": [
+   "test",
+   "build"
+  ],
+  "alike": false,
+  "states": {
+   "ok": [
+    {
+     "run": "cargo test -q ok",
+     "exit": 0,
+     "output": "\nrunning 2 tests\n..\ntest result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\n\nrunning 1 test\n.\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\n\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\n"
+    }
+   ],
+   "red": [
+    {
+     "run": "cargo test -q red",
+     "exit": 101,
+     "output": "\nrunning 2 tests\n. 1/2\ntests::two --- FAILED\n\nfailures:\n\n---- tests::two stdout ----\n\nthread 'tests::two' (23444997) panicked at src/lib.rs:9:16:\nassertion `left == right` failed\n  left: 4\n right: 5\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n\n\nfailures:\n    tests::two\n\ntest result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\nerror: test failed, to rerun pass `--lib`\n"
+    }
+   ]
+  }
+ },
+ {
+  "typed": "cargo test nope",
+  "kinds": [
+   "test",
+   "build"
+  ],
+  "alike": false,
+  "states": {
+   "zero": [
+    {
+     "run": "cargo test none",
+     "exit": 0,
+     "output": "   Compiling calc v0.1.0 (/w)\n    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.20s\n     Running unittests src/lib.rs (target/debug/build/calc/801facaded1cbdf4/out/calc-801facaded1cbdf4)\n\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s\n\n     Running tests/api.rs (target/debug/build/calc/f0fdc75317d1c38b/out/api-f0fdc75317d1c38b)\n\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s\n\n"
+    }
+   ]
+  }
+ },
+ {
+  "typed": "dotnet test",
+  "kinds": [
+   "test",
+   "build"
+  ],
+  "alike": false,
+  "states": {
+   "ok": [
+    {
+     "run": "dotnet test ok",
+     "exit": 0,
+     "output": "Running tests from /w/tests/Calc.Tests/bin/Debug/net11.0/Calc.Tests.dll (net11.0|arm64)\n/w/tests/Calc.Tests/bin/Debug/net11.0/Calc.Tests.dll (net11.0|arm64) passed [+3/x0/?0] (103ms)\n\nTest run summary: Passed!\n  total: 3\n  failed: 0\n  succeeded: 3\n  skipped: 0\n  duration: 398ms\n"
+    }
+   ],
+   "red": [
+    {
+     "run": "dotnet test red",
+     "exit": 2,
+     "output": "Running tests from /w/tests/Calc.Tests/bin/Debug/net11.0/Calc.Tests.dll (net11.0|arm64)\nfailed Two (5ms)\n  from /w/tests/Calc.Tests/bin/Debug/net11.0/Calc.Tests.dll (net11.0|arm64)\n  Assertion failed. Expected values to be equal.\n  \n  expected: 5\n  actual:   4\n  \n  Assert.AreEqual(5, Sum.Add(2, 2))\n  Expected\n    5\n  Actual\n    4\n    at Calc.Tests.SumTests.Two() in /w/tests/Calc.Tests/SumTests.cs:7\n    at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)\n    at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)\n/w/tests/Calc.Tests/bin/Debug/net11.0/Calc.Tests.dll (net11.0|arm64) failed with 1 error(s) [+2/x1/?0] (108ms)\nExit code: 2\n\nTest run summary: Failed!\n  total: 3\n  failed: 1\n  succeeded: 2\n  skipped: 0\n  duration: 280ms\nTest run completed with non-success exit code: 2. At least one test failed. See: https://aka.ms/testingplatform/exitcodes\n"
+    }
+   ],
+   "broken": [
+    {
+     "run": "dotnet test compile",
+     "exit": 1,
+     "output": "/w/src/Calc/Calc.cs(2,70): error CS0103: The name 'c' does not exist in the current context [/w/src/Calc/Calc.csproj]\nBuild failed with exit code: 1.\n"
+    }
+   ]
+  }
+ },
+ {
+  "typed": "dotnet test --no-build",
+  "kinds": [
+   "test"
+  ],
+  "alike": false,
+  "states": {
+   "ok": [
+    {
+     "run": "dotnet test --no-build ok",
+     "exit": 0,
+     "output": "Running tests from /w/tests/Calc.Tests/bin/Debug/net11.0/Calc.Tests.dll (net11.0|arm64)\n/w/tests/Calc.Tests/bin/Debug/net11.0/Calc.Tests.dll (net11.0|arm64) passed [+3/x0/?0] (94ms)\n\nTest run summary: Passed!\n  total: 3\n  failed: 0\n  succeeded: 3\n  skipped: 0\n  duration: 189ms\n"
+    }
+   ]
+  }
+ },
+ {
+  "typed": "dotnet test --filter Nope",
+  "kinds": [
+   "test",
+   "build"
+  ],
+  "alike": false,
+  "states": {
+   "nothing": [
+    {
+     "run": "dotnet test none",
+     "exit": 8,
+     "output": "Running tests from /w/tests/Calc.Tests/bin/Debug/net11.0/Calc.Tests.dll (net11.0|arm64)\n/w/tests/Calc.Tests/bin/Debug/net11.0/Calc.Tests.dll (net11.0|arm64) Zero tests ran [+0/x0/?0] (76ms)\nExit code: 8\n\nTest run summary: Zero tests ran\n  total: 0\n  failed: 0\n  succeeded: 0\n  skipped: 0\n  duration: 257ms\nTest run completed with non-success exit code: 8. No tests ran. See: https://aka.ms/testingplatform/exitcodes\n"
+    }
+   ]
+  }
+ },
+ {
+  "typed": "make test",
+  "kinds": [
+   "test"
+  ],
+  "alike": false,
+  "states": {
+   "ok": [
+    {
+     "run": "make test ok",
+     "exit": 0,
+     "output": "uvx -q pytest -q\n.......                                                                  [100%]\n7 passed in 0.00s\n"
+    }
+   ],
+   "red": [
+    {
+     "run": "make test red",
+     "exit": 2,
+     "output": "uvx -q pytest -q\n.....F.                                                                  [100%]\n=================================== FAILURES ===================================\n__________________________________ test_words __________________________________\n\n>   def test_words(): assert parse(\"a b\") == [\"a\", \"c\"]\n                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE   AssertionError: assert ['a', 'b'] == ['a', 'c']\nE     \nE     At index 1 diff: 'b' != 'c'\nE     Use -v to get more diff\n\ntests/test_parser.py:3: AssertionError\n=========================== short test summary info ============================\nFAILED tests/test_parser.py::test_words - AssertionError: assert ['a', 'b'] =...\n1 failed, 6 passed in 0.01s\nmake: *** [test] Error 1\n"
+    }
+   ]
+  }
+ },
+ {
+  "typed": "make check",
+  "kinds": [
+   "test"
+  ],
+  "alike": false,
+  "states": {
+   "ok": [
+    {
+     "run": "make check ok",
+     "exit": 0,
+     "output": "uvx -q ruff check .\nAll checks passed!\nuvx -q pytest -q\n.......                                                                  [100%]\n7 passed in 0.00s\n"
+    }
+   ],
+   "red": [
+    {
+     "run": "make check red test",
+     "exit": 2,
+     "output": "uvx -q ruff check .\nAll checks passed!\nuvx -q pytest -q\n.....F.                                                                  [100%]\n=================================== FAILURES ===================================\n__________________________________ test_words __________________________________\n\n>   def test_words(): assert parse(\"a b\") == [\"a\", \"c\"]\n                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE   AssertionError: assert ['a', 'b'] == ['a', 'c']\nE     \nE     At index 1 diff: 'b' != 'c'\nE     Use -v to get more diff\n\ntests/test_parser.py:3: AssertionError\n=========================== short test summary info ============================\nFAILED tests/test_parser.py::test_words - AssertionError: assert ['a', 'b'] =...\n1 failed, 6 passed in 0.01s\nmake: *** [test] Error 1\n"
+    },
+    {
+     "run": "make check red lint",
+     "exit": 2,
+     "output": "uvx -q ruff check .\nF401 [*] `os` imported but unused\n --> tests/test_parser.py:1:8\n  |\n1 | import os\n  |        ^^\n2 | from calc import parse\n3 | def test_empty(): assert parse(\"\") == []\n  |\nhelp: Remove unused import: `os`\n  |\n  - import os\n1 | from calc import parse\n  |\n\nFound 1 error.\n[*] 1 fixable with `--fix`.\nmake: *** [lint] Error 1\n"
+    }
+   ]
+  }
+ },
+ {
+  "typed": "cargo build",
+  "kinds": [
+   "build"
+  ],
+  "alike": false,
+  "states": {
+   "ok": [
+    {
+     "run": "cargo build ok",
+     "exit": 0,
+     "output": "    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.00s\n"
+    },
+    {
+     "run": "cargo build warn",
+     "exit": 0,
+     "output": "   Compiling calc v0.1.0 (/w)\nwarning: unused variable: `x`\n --> src/lib.rs:1:41\n  |\n1 | pub fn add(a: i32, b: i32) -> i32 { let x = 1; a + b }\n  |                                         ^ help: if this is intentional, prefix it with an underscore: `_x`\n  |\n  = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default\n\nwarning: `calc` (lib) generated 1 warning (run `cargo fix --lib -p calc` to apply 1 suggestion)\n    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.09s\n"
+    }
+   ],
+   "red": [
+    {
+     "run": "cargo build red",
+     "exit": 101,
+     "output": "   Compiling calc v0.1.0 (/w)\nerror[E0425]: cannot find value `c` in this scope\n --> src/lib.rs:1:41\n  |\n1 | pub fn add(a: i32, b: i32) -> i32 { a + c }\n  |                                         ^ not found in this scope\n  |\nhelp: a local variable with a similar name exists\n  |\n1 - pub fn add(a: i32, b: i32) -> i32 { a + c }\n1 + pub fn add(a: i32, b: i32) -> i32 { a + a }\n  |\n\nFor more information about this error, try `rustc --explain E0425`.\nerror: could not compile `calc` (lib) due to 1 previous error\n"
+    }
+   ]
+  }
+ },
+ {
+  "typed": "dotnet build",
+  "kinds": [
+   "build"
+  ],
+  "alike": false,
+  "states": {
+   "ok": [
+    {
+     "run": "dotnet build ok",
+     "exit": 0,
+     "output": "  Determining projects to restore...\n  Restored /w/src/Calc/Calc.csproj (in 33 ms).\n  Restored /w/tests/Calc.Tests/Calc.Tests.csproj (in 738 ms).\n  Calc -> /w/src/Calc/bin/Debug/net11.0/Calc.dll\n  Calc.Tests -> /w/tests/Calc.Tests/bin/Debug/net11.0/Calc.Tests.dll\n\nBuild succeeded.\n    0 Warning(s)\n    0 Error(s)\n\nTime Elapsed 00:00:01.86\n"
+    }
+   ],
+   "red": [
+    {
+     "run": "dotnet build red",
+     "exit": 1,
+     "output": "  Determining projects to restore...\n  All projects are up-to-date for restore.\n/w/src/Calc/Calc.cs(2,70): error CS0103: The name 'c' does not exist in the current context [/w/src/Calc/Calc.csproj]\n\nBuild FAILED.\n\n/w/src/Calc/Calc.cs(2,70): error CS0103: The name 'c' does not exist in the current context [/w/src/Calc/Calc.csproj]\n    0 Warning(s)\n    1 Error(s)\n\nTime Elapsed 00:00:00.71\n"
+    }
+   ]
+  }
+ },
+ {
+  "typed": "bun run build",
+  "kinds": [
+   "build"
+  ],
+  "alike": false,
+  "states": {
+   "ok": [
+    {
+     "run": "bun run build ok",
+     "exit": 0,
+     "output": "$ bun build ./index.ts --outdir dist\nBundled 1 module in 6ms\n\n  index.js  69 bytes  (entry point)\n\n"
+    }
+   ],
+   "red": [
+    {
+     "run": "bun run build red",
+     "exit": 1,
+     "output": "$ bun build ./index.ts --outdir dist\n1 | export function add(a: number, b: number): number { return a + ; }\n                                                                   ^\nerror: Unexpected ;\n    at /w/index.ts:1:64\nerror: script \"build\" exited with code 1\n"
+    }
+   ]
+  }
+ },
+ {
+  "typed": "make build",
+  "kinds": [
+   "build"
+  ],
+  "alike": false,
+  "states": {
+   "ok": [
+    {
+     "run": "make build ok",
+     "exit": 0,
+     "output": "python3 -m compileall -q calc.py && echo built\nbuilt\n"
+    }
+   ],
+   "red": [
+    {
+     "run": "make build red",
+     "exit": 2,
+     "output": "python3 -m compileall -q calc.py && echo built\n*** Error compiling 'calc.py'...\n  File \"calc.py\", line 1\n    def add(a, b:\n           ^\nSyntaxError: '(' was never closed\n\nmake: *** [build] Error 1\n"
+    }
+   ]
+  }
+ },
+ {
+  "typed": "tsc --noEmit",
+  "kinds": [
+   "lint"
+  ],
+  "alike": false,
+  "states": {
+   "ok": [
+    {
+     "run": "tsc ok",
+     "exit": 0,
+     "output": ""
+    }
+   ],
+   "red": [
+    {
+     "run": "tsc red",
+     "exit": 2,
+     "output": "index.ts(1,53): error TS2322: Type 'number' is not assignable to type 'string'.\n"
+    }
+   ]
+  }
+ },
+ {
+  "typed": "bunx tsc --noEmit",
+  "kinds": [
+   "lint"
+  ],
+  "alike": true,
+  "states": {
+   "ok": [
+    {
+     "run": "tsc ok",
+     "exit": 0,
+     "output": ""
+    }
+   ],
+   "red": [
+    {
+     "run": "tsc red",
+     "exit": 2,
+     "output": "index.ts(1,53): error TS2322: Type 'number' is not assignable to type 'string'.\n"
+    }
+   ]
+  }
+ },
+ {
+  "typed": "bun run typecheck",
+  "kinds": [
+   "lint"
+  ],
+  "alike": false,
+  "states": {
+   "ok": [
+    {
+     "run": "bun run typecheck ok",
+     "exit": 0,
+     "output": "$ tsc --noEmit\n"
+    }
+   ],
+   "red": [
+    {
+     "run": "bun run typecheck red",
+     "exit": 2,
+     "output": "$ tsc --noEmit\nindex.ts(1,53): error TS2322: Type 'number' is not assignable to type 'string'.\n"
+    }
+   ]
+  }
+ },
+ {
+  "typed": "ruff check .",
+  "kinds": [
+   "lint"
+  ],
+  "alike": false,
+  "states": {
+   "ok": [
+    {
+     "run": "ruff ok",
+     "exit": 0,
+     "output": "All checks passed!\n"
+    }
+   ],
+   "red": [
+    {
+     "run": "ruff red",
+     "exit": 1,
+     "output": "F401 [*] `os` imported but unused\n --> calc.py:1:8\n  |\n1 | import os\n  |        ^^\n2 | import shlex\n  |\nhelp: Remove unused import: `os`\n  |\n  - import os\n1 | import shlex\n  |\n\nFound 1 error.\n[*] 1 fixable with `--fix`.\n"
+    },
+    {
+     "run": "ruff concise red",
+     "exit": 1,
+     "output": "calc.py:1:8: F401 [*] `os` imported but unused\nFound 1 error.\n[*] 1 fixable with `--fix`.\n"
+    }
+   ]
+  }
+ },
+ {
+  "typed": "ruff check -q .",
+  "kinds": [
+   "lint"
+  ],
+  "alike": false,
+  "states": {
+   "ok": [
+    {
+     "run": "ruff -q ok",
+     "exit": 0,
+     "output": ""
+    }
+   ],
+   "red": [
+    {
+     "run": "ruff -q red",
+     "exit": 1,
+     "output": "F401 [*] `os` imported but unused\n --> calc.py:1:8\n  |\n1 | import os\n  |        ^^\n2 | import shlex\n  |\nhelp: Remove unused import: `os`\n  |\n  - import os\n1 | import shlex\n  |\n\n"
+    }
+   ]
+  }
+ },
+ {
+  "typed": "uvx ruff check src",
+  "kinds": [
+   "lint"
+  ],
+  "alike": true,
+  "states": {
+   "ok": [
+    {
+     "run": "ruff ok",
+     "exit": 0,
+     "output": "All checks passed!\n"
+    }
+   ],
+   "red": [
+    {
+     "run": "ruff red",
+     "exit": 1,
+     "output": "F401 [*] `os` imported but unused\n --> calc.py:1:8\n  |\n1 | import os\n  |        ^^\n2 | import shlex\n  |\nhelp: Remove unused import: `os`\n  |\n  - import os\n1 | import shlex\n  |\n\nFound 1 error.\n[*] 1 fixable with `--fix`.\n"
+    }
+   ]
+  }
+ },
+ {
+  "typed": "ruff check --fix .",
+  "kinds": [
+   "lint"
+  ],
+  "alike": false,
+  "states": {
+   "ok": [
+    {
+     "run": "ruff ok",
+     "exit": 0,
+     "output": "All checks passed!\n"
+    },
+    {
+     "run": "ruff fix ok",
+     "exit": 0,
+     "output": "Found 1 error (1 fixed, 0 remaining).\n"
+    }
+   ]
+  }
+ },
+ {
+  "typed": "ruff format --check .",
+  "kinds": [
+   "lint"
+  ],
+  "alike": false,
+  "states": {
+   "ok": [
+    {
+     "run": "ruff format ok",
+     "exit": 0,
+     "output": "1 file already formatted\n"
+    }
+   ],
+   "red": [
+    {
+     "run": "ruff format red",
+     "exit": 1,
+     "output": "unformatted: File would be reformatted\n --> calc.py:5:13\n  |\n4 | def add(a: int, b: int) -> int:\n  -     return a+b\n5 +     return a + b\n6 |\n  |\n\n1 file would be reformatted\n"
+    }
+   ]
+  }
+ },
+ {
+  "typed": "mypy calc.py",
+  "kinds": [
+   "lint"
+  ],
+  "alike": false,
+  "states": {
+   "ok": [
+    {
+     "run": "mypy ok",
+     "exit": 0,
+     "output": "Success: no issues found in 1 source file\n"
+    }
+   ],
+   "red": [
+    {
+     "run": "mypy red",
+     "exit": 1,
+     "output": "calc.py:5: error: Incompatible return value type (got \"int\", expected \"str\")  [return-value]\nFound 1 error in 1 file (checked 1 source file)\n"
+    }
+   ]
+  }
+ },
+ {
+  "typed": "shellcheck run.sh",
+  "kinds": [
+   "lint"
+  ],
+  "alike": false,
+  "states": {
+   "ok": [
+    {
+     "run": "shellcheck ok",
+     "exit": 0,
+     "output": ""
+    }
+   ],
+   "red": [
+    {
+     "run": "shellcheck red",
+     "exit": 1,
+     "output": "\nIn bad.sh line 2:\necho $1\n     ^-- SC2086 (info): Double quote to prevent globbing and word splitting.\n\nDid you mean:\necho \"$1\"\n\nFor more information:\n  https://www.shellcheck.net/wiki/SC2086 -- Double quote to prevent globbing ...\n"
+    }
+   ]
+  }
+ },
+ {
+  "typed": "cargo clippy -- -D warnings",
+  "kinds": [
+   "lint"
+  ],
+  "alike": false,
+  "states": {
+   "ok": [
+    {
+     "run": "cargo clippy ok",
+     "exit": 0,
+     "output": "    Checking calc v0.1.0 (/w)\n    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.13s\n"
+    }
+   ],
+   "red": [
+    {
+     "run": "cargo clippy -D red",
+     "exit": 101,
+     "output": "    Checking calc v0.1.0 (/w)\nerror: unused variable: `x`\n --> src/lib.rs:1:41\n  |\n1 | pub fn add(a: i32, b: i32) -> i32 { let x = 1; a + b }\n  |                                         ^ help: if this is intentional, prefix it with an underscore: `_x`\n  |\n  = note: `-D unused-variables` implied by `-D warnings`\n  = help: to override `-D warnings` add `#[allow(unused_variables)]`\n\nerror: could not compile `calc` (lib) due to 1 previous error\n"
+    }
+   ]
+  }
+ },
+ {
+  "typed": "cargo fmt --check",
+  "kinds": [
+   "lint"
+  ],
+  "alike": false,
+  "states": {
+   "ok": [
+    {
+     "run": "cargo fmt ok",
+     "exit": 0,
+     "output": ""
+    }
+   ],
+   "red": [
+    {
+     "run": "cargo fmt red",
+     "exit": 1,
+     "output": "Diff in /w/src/lib.rs:1:\n\u001b[31m-pub fn add(a: i32, b: i32) -> i32 { a + b }\n\u001b(B\u001b[m\u001b[32m+pub fn add(a: i32, b: i32) -> i32 {\n\u001b(B\u001b[m\u001b[32m+    a + b\n\u001b(B\u001b[m\u001b[32m+}\n\u001b(B\u001b[m \n #[cfg(test)]\n mod tests {\nDiff in /w/src/lib.rs:5:\n     use super::*;\n     #[test]\n\u001b[31m-    fn one() { assert_eq!(add(1, 1), 2); }\n\u001b(B\u001b[m\u001b[32m+    fn one() {\n\u001b(B\u001b[m\u001b[32m+        assert_eq!(add(1, 1), 2);\n\u001b(B\u001b[m\u001b[32m+    }\n\u001b(B\u001b[m     #[test]\n\u001b[31m-    fn two() { assert_eq!(add(2, 2), 4); }\n\u001b(B\u001b[m\u001b[32m+    fn two() {\n\u001b(B\u001b[m\u001b[32m+        assert_eq!(add(2, 2), 4);\n\u001b(B\u001b[m\u001b[32m+    }\n\u001b(B\u001b[m }\n \nDiff in /w/tests/api.rs:1:\n #[test]\n\u001b[31m-fn api() { assert_eq!(calc::add(1, 2), 3); }\n\u001b(B\u001b[m\u001b[32m+fn api() {\n\u001b(B\u001b[m\u001b[32m+    assert_eq!(calc::add(1, 2), 3);\n\u001b(B\u001b[m\u001b[32m+}\n\u001b(B\u001b[m \n"
+    }
+   ]
+  }
+ },
+ {
+  "typed": "make lint",
+  "kinds": [
+   "lint"
+  ],
+  "alike": false,
+  "states": {
+   "ok": [
+    {
+     "run": "make lint ok",
+     "exit": 0,
+     "output": "uvx -q ruff check .\nAll checks passed!\n"
+    }
+   ],
+   "red": [
+    {
+     "run": "make lint red",
+     "exit": 2,
+     "output": "uvx -q ruff check .\nF401 [*] `os` imported but unused\n --> tests/test_parser.py:1:8\n  |\n1 | import os\n  |        ^^\n2 | from calc import parse\n3 | def test_empty(): assert parse(\"\") == []\n  |\nhelp: Remove unused import: `os`\n  |\n  - import os\n1 | from calc import parse\n  |\n\nFound 1 error.\n[*] 1 fixable with `--fix`.\nmake: *** [lint] Error 1\n"
+    }
+   ]
+  }
+ },
+ {
+  "typed": "git commit -m 'Fix the parser'",
+  "kinds": [
+   "commit"
+  ],
+  "alike": false,
+  "states": {
+   "ok": [
+    {
+     "run": "git commit -am",
+     "exit": 0,
+     "output": "[main fa074b9] Fix the parser\n 1 file changed, 1 insertion(+), 1 deletion(-)\n"
+    }
+   ],
+   "red": [
+    {
+     "run": "git commit nothing",
+     "exit": 1,
+     "output": "On branch main\nYour branch is up to date with 'origin/main'.\n\nnothing to commit, working tree clean\n"
+    },
+    {
+     "run": "git commit hook failed",
+     "exit": 1,
+     "output": "ruff....................................................................Failed\n- hook id: ruff\n- exit code: 1\n"
+    },
+    {
+     "run": "git commit untracked only",
+     "exit": 1,
+     "output": "On branch main\nYour branch is up to date with 'origin/main'.\n\nUntracked files:\n  (use \"git add <file>...\" to include in what will be committed)\n\tnew.py\n\nnothing added to commit but untracked files present (use \"git add\" to track)\n"
+    },
+    {
+     "run": "git commit in conflict",
+     "exit": 128,
+     "output": "error: Committing is not possible because you have unmerged files.\nhint: Fix them up in the work tree, and then use 'git add/rm <file>'\nhint: as appropriate to mark resolution and make a commit.\nfatal: Exiting because of an unresolved conflict.\nU\tapp.py\n"
+    }
+   ]
+  }
+ },
+ {
+  "typed": "git commit -am 'Fix 3 failed tests'",
+  "kinds": [
+   "commit"
+  ],
+  "alike": true,
+  "states": {
+   "ok": [
+    {
+     "run": "git commit -am",
+     "exit": 0,
+     "output": "[main fa074b9] Fix the parser\n 1 file changed, 1 insertion(+), 1 deletion(-)\n"
+    }
+   ],
+   "red": [
+    {
+     "run": "git commit nothing",
+     "exit": 1,
+     "output": "On branch main\nYour branch is up to date with 'origin/main'.\n\nnothing to commit, working tree clean\n"
+    },
+    {
+     "run": "git commit hook failed",
+     "exit": 1,
+     "output": "ruff....................................................................Failed\n- hook id: ruff\n- exit code: 1\n"
+    }
+   ]
+  }
+ },
+ {
+  "typed": "git commit -q -m 'Quiet'",
+  "kinds": [
+   "commit"
+  ],
+  "alike": false,
+  "states": {
+   "ok": [
+    {
+     "run": "git commit -q",
+     "exit": 0,
+     "output": ""
+    }
+   ],
+   "red": [
+    {
+     "run": "git commit nothing -q",
+     "exit": 1,
+     "output": "On branch main\nYour branch is up to date with 'origin/main'.\n\nnothing to commit, working tree clean\n"
+    },
+    {
+     "run": "git commit hook failed",
+     "exit": 1,
+     "output": "ruff....................................................................Failed\n- hook id: ruff\n- exit code: 1\n"
+    }
+   ]
+  }
+ },
+ {
+  "typed": "git push",
+  "kinds": [
+   "push"
+  ],
+  "alike": false,
+  "states": {
+   "ok": [
+    {
+     "run": "git push",
+     "exit": 0,
+     "output": "To github.com:o/r.git\n   c0a0345..fa074b9  main -> main\n"
+    },
+    {
+     "run": "git push after merge",
+     "exit": 0,
+     "output": "To github.com:o/r.git\n   846d194..dc97db5  main -> main\n"
+    }
+   ],
+   "red": [
+    {
+     "run": "git push rejected fetch first",
+     "exit": 1,
+     "output": "To github.com:o/r.git\n ! [rejected]        main -> main (fetch first)\nerror: failed to push some refs to 'github.com:o/r.git'\nhint: Updates were rejected because the remote contains work that you do not\nhint: have locally. This is usually caused by another repository pushing to\nhint: the same ref. If you want to integrate the remote changes, use\nhint: 'git pull' before pushing again.\nhint: See the 'Note about fast-forwards' in 'git push --help' for details.\n"
+    },
+    {
+     "run": "git push rejected non-ff",
+     "exit": 1,
+     "output": "To github.com:o/r.git\n ! [rejected]        main -> main (non-fast-forward)\nerror: failed to push some refs to 'github.com:o/r.git'\nhint: Updates were rejected because the tip of your current branch is behind\nhint: its remote counterpart. If you want to integrate the remote changes,\nhint: use 'git pull' before pushing again.\nhint: See the 'Note about fast-forwards' in 'git push --help' for details.\n"
+    },
+    {
+     "run": "git push no upstream",
+     "exit": 128,
+     "output": "fatal: The current branch fix has no upstream branch.\nTo push the current branch and set the remote as upstream, use\n\n    git push --set-upstream origin fix\n\nTo have this happen automatically for branches without a tracking\nupstream, see 'push.autoSetupRemote' in 'git help config'.\n\n"
+    },
+    {
+     "run": "git push gone",
+     "exit": 128,
+     "output": "fatal: '../o/none.git' does not appear to be a git repository\nfatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists.\n"
+    }
+   ],
+   "same": [
+    {
+     "run": "git push uptodate",
+     "exit": 0,
+     "output": "Everything up-to-date\n"
+    }
+   ]
+  }
+ },
+ {
+  "typed": "git push origin main",
+  "kinds": [
+   "push"
+  ],
+  "alike": false,
+  "states": {
+   "ok": [
+    {
+     "run": "git push",
+     "exit": 0,
+     "output": "To github.com:o/r.git\n   c0a0345..fa074b9  main -> main\n"
+    }
+   ],
+   "red": [
+    {
+     "run": "git push rejected fetch first",
+     "exit": 1,
+     "output": "To github.com:o/r.git\n ! [rejected]        main -> main (fetch first)\nerror: failed to push some refs to 'github.com:o/r.git'\nhint: Updates were rejected because the remote contains work that you do not\nhint: have locally. This is usually caused by another repository pushing to\nhint: the same ref. If you want to integrate the remote changes, use\nhint: 'git pull' before pushing again.\nhint: See the 'Note about fast-forwards' in 'git push --help' for details.\n"
+    },
+    {
+     "run": "git push badref",
+     "exit": 1,
+     "output": "error: src refspec nope does not match any\nerror: failed to push some refs to 'github.com:o/r.git'\n"
+    }
+   ],
+   "same": [
+    {
+     "run": "git push uptodate",
+     "exit": 0,
+     "output": "Everything up-to-date\n"
+    }
+   ]
+  }
+ },
+ {
+  "typed": "git push -q",
+  "kinds": [
+   "push"
+  ],
+  "alike": false,
+  "states": {
+   "ok": [
+    {
+     "run": "git push -q",
+     "exit": 0,
+     "output": ""
+    }
+   ],
+   "red": [
+    {
+     "run": "git push rejected fetch first",
+     "exit": 1,
+     "output": "To github.com:o/r.git\n ! [rejected]        main -> main (fetch first)\nerror: failed to push some refs to 'github.com:o/r.git'\nhint: Updates were rejected because the remote contains work that you do not\nhint: have locally. This is usually caused by another repository pushing to\nhint: the same ref. If you want to integrate the remote changes, use\nhint: 'git pull' before pushing again.\nhint: See the 'Note about fast-forwards' in 'git push --help' for details.\n"
+    }
+   ]
+  }
+ },
+ {
+  "typed": "git push -u origin fix",
+  "kinds": [
+   "push"
+  ],
+  "alike": true,
+  "states": {
+   "ok": [
+    {
+     "run": "git push new branch",
+     "exit": 0,
+     "output": "To github.com:o/r.git\n * [new branch]      fix -> fix\nbranch 'fix' set up to track 'origin/fix'.\n"
+    }
+   ],
+   "red": [
+    {
+     "run": "git push rejected fetch first",
+     "exit": 1,
+     "output": "To github.com:o/r.git\n ! [rejected]        main -> main (fetch first)\nerror: failed to push some refs to 'github.com:o/r.git'\nhint: Updates were rejected because the remote contains work that you do not\nhint: have locally. This is usually caused by another repository pushing to\nhint: the same ref. If you want to integrate the remote changes, use\nhint: 'git pull' before pushing again.\nhint: See the 'Note about fast-forwards' in 'git push --help' for details.\n"
+    }
+   ]
+  }
+ },
+ {
+  "typed": "git merge fix",
+  "kinds": [
+   "merge"
+  ],
+  "alike": false,
+  "states": {
+   "ok": [
+    {
+     "run": "git merge ff",
+     "exit": 0,
+     "output": "Updating dc97db5..081a8c3\nFast-forward\n app.py | 2 +-\n 1 file changed, 1 insertion(+), 1 deletion(-)\n"
+    },
+    {
+     "run": "git merge ort",
+     "exit": 0,
+     "output": "Merge made by the 'ort' strategy.\n two.py | 1 +\n 1 file changed, 1 insertion(+)\n create mode 100644 two.py\n"
+    }
+   ],
+   "red": [
+    {
+     "run": "git merge conflict",
+     "exit": 1,
+     "output": "Auto-merging app.py\nCONFLICT (content): Merge conflict in app.py\nAutomatic merge failed; fix conflicts and then commit the result.\n"
+    }
+   ],
+   "same": [
+    {
+     "run": "git merge uptodate",
+     "exit": 0,
+     "output": "Already up to date.\n"
+    }
+   ]
+  }
+ },
+ {
+  "typed": "gh pr merge 12 --squash",
+  "kinds": [
+   "merge"
+  ],
+  "alike": false,
+  "states": {
+   "ok": [
+    {
+     "run": "gh merge ok",
+     "exit": 0,
+     "output": ""
+    }
+   ],
+   "red": [
+    {
+     "run": "gh merge blocked",
+     "exit": 1,
+     "output": "X Pull request o/r#12 is not mergeable: the base branch policy prohibits the merge.\nTo have the pull request merged after all the requirements have been met, add the `--auto` flag.\nTo use administrator privileges to immediately merge the pull request, add the `--admin` flag.\n"
+    },
+    {
+     "run": "gh merge conflicts",
+     "exit": 1,
+     "output": "X Pull request o/r#12 is not mergeable: the merge commit cannot be cleanly created.\nTo have the pull request merged after all the requirements have been met, add the `--auto` flag.\n"
+    },
+    {
+     "run": "gh merge refused by the server",
+     "exit": 1,
+     "output": "GraphQL: Pull Request is not mergeable (mergePullRequest)\n"
+    }
+   ]
+  }
+ },
+ {
+  "typed": "gh pr merge 12 --squash --delete-branch",
+  "kinds": [
+   "merge"
+  ],
+  "alike": true,
+  "states": {
+   "ok": [
+    {
+     "run": "gh merge ok",
+     "exit": 0,
+     "output": ""
+    }
+   ],
+   "red": [
+    {
+     "run": "gh merge blocked",
+     "exit": 1,
+     "output": "X Pull request o/r#12 is not mergeable: the base branch policy prohibits the merge.\nTo have the pull request merged after all the requirements have been met, add the `--auto` flag.\nTo use administrator privileges to immediately merge the pull request, add the `--admin` flag.\n"
+    }
+   ]
+  }
+ },
+ {
+  "typed": "gh pr merge 12 --squash --auto",
+  "kinds": [
+   "merge"
+  ],
+  "alike": false,
+  "states": {
+   "later": [
+    {
+     "run": "gh merge auto",
+     "exit": 0,
+     "output": ""
+    }
+   ]
+  }
+ },
+ {
+  "typed": "gh pr checks 12",
+  "kinds": [
+   "ci"
+  ],
+  "alike": false,
+  "states": {
+   "ok": [
+    {
+     "run": "gh checks ok",
+     "exit": 0,
+     "output": "build\tpass\t1m2s\thttps://github.com/o/r/actions/runs/901/job/1\t\nlint\tpass\t1m2s\thttps://github.com/o/r/actions/runs/901/job/2\t\n"
+    },
+    {
+     "run": "gh checks skipped",
+     "exit": 0,
+     "output": "build\tpass\t1m2s\thttps://github.com/o/r/actions/runs/901/job/1\t\ndeploy\tskipping\t1m2s\thttps://github.com/o/r/actions/runs/901/job/2\t\n"
+    }
+   ],
+   "red": [
+    {
+     "run": "gh checks red",
+     "exit": 1,
+     "output": "build\tfail\t1m2s\thttps://github.com/o/r/actions/runs/901/job/1\t\nlint\tpass\t1m2s\thttps://github.com/o/r/actions/runs/901/job/2\t\n"
+    },
+    {
+     "run": "gh checks red pending",
+     "exit": 1,
+     "output": "build\tfail\t1m2s\thttps://github.com/o/r/actions/runs/901/job/1\t\nlint\tpending\t0\thttps://github.com/o/r/actions/runs/901/job/2\t\n"
+    }
+   ],
+   "pending": [
+    {
+     "run": "gh checks pending",
+     "exit": 8,
+     "output": "build\tpending\t0\thttps://github.com/o/r/actions/runs/901/job/1\t\nlint\tpass\t1m2s\thttps://github.com/o/r/actions/runs/901/job/2\t\n"
+    }
+   ],
+   "none": [
+    {
+     "run": "gh checks none",
+     "exit": 1,
+     "output": "no checks reported on the 'fix' branch\n"
+    }
+   ]
+  }
+ },
+ {
+  "typed": "gh pr checks 12 --watch",
+  "kinds": [
+   "ci"
+  ],
+  "alike": false,
+  "states": {
+   "ok": [
+    {
+     "run": "gh checks watch ok",
+     "exit": 0,
+     "output": "build\tpass\t1m2s\thttps://github.com/o/r/actions/runs/901/job/1\t\nlint\tpass\t1m2s\thttps://github.com/o/r/actions/runs/901/job/2\t\nbuild\tpass\t1m2s\thttps://github.com/o/r/actions/runs/901/job/1\t\nlint\tpass\t1m2s\thttps://github.com/o/r/actions/runs/901/job/2\t\n"
+    }
+   ],
+   "red": [
+    {
+     "run": "gh checks watch red",
+     "exit": 1,
+     "output": "build\tfail\t1m2s\thttps://github.com/o/r/actions/runs/901/job/1\t\nlint\tpass\t1m2s\thttps://github.com/o/r/actions/runs/901/job/2\t\nbuild\tfail\t1m2s\thttps://github.com/o/r/actions/runs/901/job/1\t\nlint\tpass\t1m2s\thttps://github.com/o/r/actions/runs/901/job/2\t\n"
+    }
+   ]
+  }
+ },
+ {
+  "typed": "gh run watch 901 --exit-status",
+  "kinds": [
+   "ci"
+  ],
+  "alike": false,
+  "states": {
+   "ok": [
+    {
+     "run": "gh run watch ok",
+     "exit": 0,
+     "output": "Run  (901) has already completed with 'success'\n"
+    }
+   ],
+   "red": [
+    {
+     "run": "gh run watch red",
+     "exit": 1,
+     "output": "Run  (901) has already completed with 'failure'\n"
+    }
+   ]
+  }
+ },
+ {
+  "typed": "gh run watch 901",
+  "kinds": [
+   "ci"
+  ],
+  "alike": false,
+  "states": {
+   "ok": [
+    {
+     "run": "gh run watch ok",
+     "exit": 0,
+     "output": "Run  (901) has already completed with 'success'\n"
+    }
+   ],
+   "red": [
+    {
+     "run": "gh run watch red no status",
+     "exit": 0,
+     "output": "Run  (901) has already completed with 'failure'\n"
+    }
+   ]
+  }
+ },
+ {
+  "typed": "gh run view 901",
+  "kinds": [
+   "ci"
+  ],
+  "alike": false,
+  "states": {
+   "ok": [
+    {
+     "run": "gh run view ok",
+     "exit": 0,
+     "output": "\n✓ main  · 901\nTriggered via push about 11 months ago\n\nJOBS\n✓ build in 1m2s (ID 71)\n✓ lint in 1m2s (ID 72)\n\nFor more information about a job, try: gh run view --job=<job-id>\nView this run on GitHub: https://github.com/o/r/actions/runs/901\n"
+    }
+   ],
+   "red": [
+    {
+     "run": "gh run view red",
+     "exit": 0,
+     "output": "\nX main  · 901\nTriggered via push about 11 months ago\n\nJOBS\nX build in 1m2s (ID 71)\n  ✓ Checkout\n  X Run tests\n✓ lint in 1m2s (ID 72)\n\nTo see what failed, try: gh run view 901 --log-failed\nView this run on GitHub: https://github.com/o/r/actions/runs/901\n"
+    }
+   ],
+   "pending": [
+    {
+     "run": "gh run view busy",
+     "exit": 0,
+     "output": "\n* main  · 901\nTriggered via push about 11 months ago\n\nJOBS\n* build (ID 71)\n✓ lint in 1m2s (ID 72)\n\nFor more information about a job, try: gh run view --job=<job-id>\nView this run on GitHub: https://github.com/o/r/actions/runs/901\n"
+    }
+   ]
+  }
+ }
+]
