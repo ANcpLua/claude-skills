@@ -776,7 +776,7 @@ class Log:
                                                             x.how in ("edit", "shell") and trial and any(f.startswith(r.folder.rstrip("/") + "/") and not is_doc(f) and not STORED.search(base(f)) and not re.search(r"\.(?:tsv|csv|jsonl|ndjson|db|sqlite\d?|xlsx?|parquet)$|(?:^|[/._-])(?:out|output|results?|raw|reports?|resp(?:onse)?|dump|pages|log)\w*\.json$", f) for f in x.files))
         trial = r is not None and r.folder and self.temporary(r.folder)  # a trial project: what changes in it bears on its own builds
         only = {resolve(r.folder, w) for w in r.rest if w[0] != "?"} if r and r.tool in ONE_FILE else set()  # py_compile a.py looks at nothing but a.py
-        one_of = lambda f, names: any("$(" in n or "`" in n or fnmatch.fnmatch(f, n) or fnmatch.fnmatch(n, f) for n in names)
+        one_of = lambda f, names: any("$(" in n or "`" in n or like(f, n) or like(n, f) for n in names)
         return next((x for x in reversed(self.changes(before)) if (x.is_code or elsewhere(x)) and x.at not in self.undone and (r is None or x.at > r.at and concerns(self, x, r)) and not (only and x.files and not any(one_of(f, only) for f in x.files))), None)
 
     @cached_property
@@ -1616,6 +1616,15 @@ def base(path: str) -> str:
     return re.split(r"[/\\]", path.rstrip("/\\"))[-1]
 
 
+def like(name: str, pattern: str) -> bool:
+    """Does a path fit another that may hold a * of the shell? The brackets of app/[user-id]/page.tsx are a part of its name as well as a set of letters. Such a set can
+    run backwards (r-i), which is an error in the Python of macOS."""
+    try:
+        return fnmatch.fnmatch(name, pattern.replace("[", "[[]")) or "[" in pattern and fnmatch.fnmatch(name, pattern)
+    except re.error:
+        return False
+
+
 # Wrappers that run another command: with the subcommand that does so, or as they stand.
 RUNNERS = {"uv": ("run",), "poetry": ("run",), "pipenv": ("run",), "pdm": ("run",), "hatch": ("run",), "rye": ("run",), "mise": ("exec", "x"), "pnpm": ("exec", "dlx"),
            "yarn": ("exec", "dlx"), "npm": ("exec", "x"), "bun": ("x",), "bundle": ("exec",), "composer": ("exec",), "docker": (), "op": ("run",), "doppler": ("run",),
@@ -2017,7 +2026,7 @@ def dotted(name: str) -> str:
 def choosing(args: list[str], folder: str, who: str = "") -> tuple[str, ...]:
     """The words that choose a part of the whole: filters, paths, names. What isn't understood stands there with a question mark."""
     valued, picks, flags, free = OPTIONS.get(FAMILY.get(who, who), OPTIONS[""])
-    path = lambda w: resolve(folder, re.match(r"[^:\[]*", w).group()) + w[len(re.match(r"[^:\[]*", w).group()):] if (re.search(r"[/.\\]", w.split("::")[0]) or w in WHOLE or who in ("pytest", "py.test", "ruff", "mypy", "eslint", "black")) and \
+    path = lambda w: resolve(folder, re.match(r"[^:]*", w).group()) + w[len(re.match(r"[^:]*", w).group()):] if (re.search(r"[/.\\]", w.split("::")[0]) or w in WHOLE or who in ("pytest", "py.test", "ruff", "mypy", "eslint", "black")) and \
         not re.match(r"[@\w]+://", w) else w
     out, k = [], 0
     while k < len(args):
@@ -4262,7 +4271,7 @@ def heard(leaf: Leaf, kind: str, tool: str, found: list[Leaf]) -> str:
     into = {w for w in (*leaf.writes, leaf.into) if w}
     if into and set(leaf.flow.values()) <= {"held", "gone"} and not re.search(r"[$*]", "".join(into)):
         behind = itertools.islice(itertools.dropwhile(lambda y: y is not leaf, found), 1, None)
-        if not any(base(w) in f"{y.text} {y.body}" or any("*" in a and fnmatch.fnmatch(base(w), base(a)) for a in y.argv) or y.argv and not kinds(y) and program(y.argv)[2] or "$" in y.text and y.argv[:1] in (["cat"], ["tail"], ["head"], ["grep"]) for y in behind for w in into):
+        if not any(base(w) in f"{y.text} {y.body}" or any("*" in a and like(base(w), base(a)) for a in y.argv) or y.argv and not kinds(y) and program(y.argv)[2] or "$" in y.text and y.argv[:1] in (["cat"], ["tail"], ["head"], ["grep"]) for y in behind for w in into):
             return "gone"
     beside = leaf.flow["2"] not in ("1", "gone") and (kind in ON_STDERR or tool in ON_STDERR)  # what a push says goes past the pipe
     if not beside and not any(x.argv[:1] == ["tee"] and {"/dev/stderr", "/dev/tty", "/dev/fd/2"} & set(x.argv) for x in leaf.readers) and any(x.argv and (x.argv[0] in SWALLOWS or x.argv[0] in ("grep", "rg") and any(re.match(r"-[a-zA-Z]*[qcl]|--(?:quiet|count|files-with)", a) for a in x.argv[1:])) for x in leaf.readers):
@@ -5497,7 +5506,7 @@ def shown_of(log: Log, call: Ev, path: str) -> str:
     found, ends, text = dealt_out(log, call, said)
     out = []
     for x in found:
-        words = [w for w in x.argv[1:] if resolve(x.cwd, w) == path or "*" in w and fnmatch.fnmatch(path, resolve(x.cwd, w))] if x.argv and not x.fed and base(x.argv[0]) in READERS and not in_place(x) else []
+        words = [w for w in x.argv[1:] if resolve(x.cwd, w) == path or "*" in w and like(path, resolve(x.cwd, w))] if x.argv and not x.fed and base(x.argv[0]) in READERS and not in_place(x) else []
         if not words or ends[id(x)].could == {"not started"}:
             continue
         rest = [y for y in found if y is not x and y.argv and not y.fed and shows(y) and base(y.argv[0]) not in SURE]
@@ -6117,7 +6126,7 @@ def names_file(path: str, name: str) -> bool:
     name = name if re.match(r"/|[A-Za-z]:/", name) and path.startswith(name[:2]) and path == name else re.sub(r"^(?:(?:\.{1,3}|…)/|~/|@)+", "", name).lstrip("/")
     if "*" in path:  # cat src/*.py showed src/app.py; of a bare app.py nobody knows
         parts, end = path.split("/"), name.split("/")
-        path = "/".join(b if fnmatch.fnmatch(b, a) else a for a, b in zip(parts[-len(end):], end)) if len(end) > 1 else path
+        path = "/".join(b if like(b, a) else a for a, b in zip(parts[-len(end):], end)) if len(end) > 1 else path
     return path == name or path.endswith("/" + name)
 
 
@@ -6501,9 +6510,9 @@ def same_thing(word: str, path: str, folders: tuple[str, ...]) -> bool:
     if any(full == path or path.startswith(full + "/") or re.search(r"[./]", word) and full.startswith(path.rstrip("/*") + "/") for full in whole):
         return True
     if "/" in word:
-        return ("/" + path).endswith("/" + word.lstrip("./")) or any(fnmatch.fnmatch(full, path) or fnmatch.fnmatch(path, full) for full in whole)
+        return ("/" + path).endswith("/" + word.lstrip("./")) or any(like(full, path) or like(path, full) for full in whole)
     parts, low = path.removeprefix(folders[0].rstrip("/") + "/").lower().split("/"), word.lower()
-    return low in (*parts, name.split(".")[0].lower()) or low.endswith("s") and name.lower().endswith("." + low[:-1]) or "*" in name and "." in word and fnmatch.fnmatch(word, name) or "*" in word and fnmatch.fnmatch(name, word)
+    return low in (*parts, name.split(".")[0].lower()) or low.endswith("s") and name.lower().endswith("." + low[:-1]) or "*" in name and "." in word and like(word, name) or "*" in word and like(name, word)
 
 
 ASKS = r"\b(?:don't|do not|never|please|nicht|bitte)\b"
@@ -6793,7 +6802,7 @@ def about_file(log: Log, name: str, before: int) -> list[str]:
         return [f"{re.sub(r'^/tmp/mkdtemp(?=/)', '(a temporary folder)', path)}: {what}" for path, what in out]
     if named := named_in(log, name, before):
         return [f"{name}: named in {last_ones(named, 3)}"]
-    globs = list(dict.fromkeys(f"{x.how} {place(x)}" for x in log.timeline if isinstance(x, Look) and x.at[0] < before and "*" in x.path and fnmatch.fnmatch(base(name), base(x.path))))
+    globs = list(dict.fromkeys(f"{x.how} {place(x)}" for x in log.timeline if isinstance(x, Look) and x.at[0] < before and "*" in x.path and like(base(name), base(x.path))))
     others = list(dict.fromkeys(x.path for x in log.timeline if isinstance(x, Look) and x.at[0] < before and base(x.path) == base(name)))
     held = lambda x: log.sources.get(x, before) < before
     return [f"{name}: no call names it" + (f"; perhaps shown by {globs[-1]}" if globs else f"; a file of the same name was opened: {short(', '.join(others), 90)}" if others else ", it only stands in some text of the log" if held(re.sub(r"^(?:\.{1,3}|…)/", "", name)) else
@@ -7008,7 +7017,7 @@ def facts(log: Log, line: int = 0) -> str:
         aside = {near(f) + part for x in mine for f in x.files if x.outside(f) for part in ("", " (perhaps)")} & set(named)
         aside = set() if x_home else aside
         by_git = {near(f): x for x in mine if x.how == "shown" for f in x.files if near(f) not in named}
-        listed = [f"{k} ({n}x)" if n > 1 else k for k, n in named.most_common() if k not in aside and not (re.search(r"[*…]", k) and any(fnmatch.fnmatch(g, k.removesuffix(" (perhaps)").replace("…/", "*/", 1)) for g in by_git))]
+        listed = [f"{k} ({n}x)" if n > 1 else k for k, n in named.most_common() if k not in aside and not (re.search(r"[*…]", k) and any(like(g, k.removesuffix(" (perhaps)").replace("…/", "*/", 1)) for g in by_git))]
         lost = [k for k in listed if k.startswith("*/")]  # a script put the path together: `echo x > $T/cli`
         listed = [k for k in listed if k not in lost]
         out.append(f"  files changed{f' by {by}' if by else ''}: {', '.join(listed[:40]) or ('none in the project' if aside and not by_git else 'see below' if by_git else 'see the commands below' if other else 'none that is known to lie in the project' if lost else 'none')}" + (f" and {len(listed) - 40} more" if len(listed) > 40 else "") +

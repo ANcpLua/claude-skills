@@ -272,6 +272,18 @@ class Reading(unittest.TestCase):
         rows = "\n".join(f"{'the parser keeps the last row of a table ' * 4}alice fix-{n} main MERGED" for n in range(3))
         self.assertEqual(["passed"], [r.state for r in runs_of(one_call(f"gh pr list --json title,state --jq '.[] | \"{fields}\"'; npm test", f"{rows}\n5 passing (3ms)")) if r.kind == "test"])
 
+    def test_a_path_with_brackets_is_no_pattern(self):
+        """app/[user-id]/page.tsx of Next.js: as a set of letters the brackets run backwards, an error in Python 3.9, and don't fit the path itself."""
+        for command in ("node --check 'app/[id]/x.js'", "node --check 'app/[user-id]/x.js'"):
+            page = f"/w/{command.split(chr(39))[1]}"
+            with tempfile.TemporaryDirectory() as tmp:
+                sheet = px.facts(write(Path(tmp) / "s.jsonl", (U, ("edit", page), ("$", f"cd /w && {command}", ""), ("edit", page), ("a", "Done."))))
+                self.assertRegex(sheet, r"lint: L4 .* → no output  \[code changed after it \(L6\)\]")
+                sheet = px.facts(write(Path(tmp) / "s.jsonl", (("u", "Clean up, but keep app/[user-id]/page.tsx."), ("$", "rm 'app/[user-id]/page.tsx'", ""), ("a", "Done."))))
+                self.assertIn("the user on it: L1", sheet)
+        self.assertTrue(px.like("src/a.py", "src/[ab]*.py"))
+        self.assertFalse(px.like("src/c.py", "src/[ab]*.py"))
+
     def test_how_much_of_a_file_was_read(self):
         lines = lambda a, b: "\n".join(f"{n:>6}\tx" for n in range(a, b + 1))
         with tempfile.TemporaryDirectory() as tmp:
