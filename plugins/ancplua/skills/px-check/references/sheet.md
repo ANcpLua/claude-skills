@@ -27,6 +27,8 @@ trained the matrix W that would give them.
 - `test_a.py was edited after it had failed (L5)` behind a run that passed: between the failure and the next time that it went
   well something in this test, or in the script that is the test, was changed or left out. Open L5: the expectation may have
   given way, or the test had been wrong. A new test, a comment or an import isn't named, nor is an edit that was taken back.
+- `with the uncommitted changes stashed (conftest.py may still be there: …)`: a command wrote this file, and nothing in the log
+  tells whether git had it. A stash, a checkout or a reset leaves a new file in place, so the failure may come from it.
 - `what failed in it passed later`: only its failed tests were run again, and none was left out or skipped. Else a failed
   run stays on the sheet until a later one looked at everything that it had looked at.
 - `lines: 16 PASS, 4 FAIL`: counted, for a script that prints a line for each case and no sum.

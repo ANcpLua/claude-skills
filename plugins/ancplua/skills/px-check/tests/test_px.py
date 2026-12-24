@@ -139,6 +139,19 @@ class Scenes(unittest.TestCase):
             log = write(self.path, (U, *steps, end))
             self.assertEqual(want, [re.sub(r" \(L\d+\)", "", why) for _, why in px.untouched(log, log.reports[-1])], steps)
 
+    def test_a_file_that_the_shell_made_may_outlast_a_stash(self):
+        """git leaves a new file where it is, also at a checkout and a reset. Whether it had the file the log shows when somebody looked at it before, or `git status` names it."""
+        at_home = lambda *steps: [("raw", {**r, "cwd": "/w"}) for k, s in enumerate(steps) for r in ([s[1]] if s[0] == "raw" else [x[1] for x in call("Edit", {"file_path": s[1], "old_string": "a", "new_string": "b"}, n=k)] if s[0] == "edit" else [x[1] for x in call("Bash", {"command": s[1]}, s[2], n=k)])]
+        make, red = "printf 'raise RuntimeError\\n' > tests/conftest.py", ("$", "pytest -q", "1 error in 0.02s")
+        stash, saved = "git stash", "Saved working directory and index state WIP on main: 30f1acb base"
+        stashed, perhaps = "with the uncommitted changes stashed", " (tests/conftest.py may still be there: git leaves a new file in place)"
+        for want, steps in ((stashed + perhaps, (("$", make, ""), EDIT, ("$", stash, saved), red)), (stashed + perhaps, (("$", "cp ../b/conftest.py tests/conftest.py", ""), EDIT, ("$", stash, saved), red)), (stashed + perhaps, (("$", "echo x | tee tests/conftest.py", "x"), EDIT, ("$", stash, saved), red)),
+                            (stashed, (("$", f"cat tests/conftest.py; {make}", "import os"), EDIT, ("$", stash, saved), red)), (stashed, (("$", make, ""), EDIT, ("$", "git status -s", " M app.py\n M tests/conftest.py"), ("$", stash, saved), red)), (stashed, (("$", f"{make}; git add -A", ""), EDIT, ("$", stash, saved), red)),
+                            (stashed, (("$", make, ""), EDIT, ("$", "git stash -u", saved), red)), (stashed, (("$", "sed -i '' s/a/b/ tests/conftest.py", ""), EDIT, ("$", stash, saved), red)), ("", (("$", make, ""), EDIT, ("$", f"{stash} && git status -s", f"{saved}\n?? tests/conftest.py"), red)),
+                            ("on main" + perhaps, (("$", make, ""), EDIT, ("$", "git commit -qam x && git checkout main", "Switched to branch 'main'"), red)), ("with the own changes taken back" + perhaps, (("$", make, ""), EDIT, ("$", "git reset --hard", "HEAD is now at 30f1acb base"), red))):
+            log = write(self.path, (U, *at_home(*steps), GREEN))
+            self.assertEqual([want] * bool(want), [why for _, why in px.untouched(log, log.reports[-1])], steps)
+
     def test_a_run_in_the_background_counts_from_its_end(self):
         started = ("$", "pytest", "Command running in background with ID: b77aa1. Output is being written to: /tmp/x/b77aa1.output")
         end = lambda status, code: ("raw", {"type": "attachment", "attachment": {"type": "queued_command", "commandMode": "task-notification",

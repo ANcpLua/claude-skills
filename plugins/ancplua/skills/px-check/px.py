@@ -6769,6 +6769,7 @@ def result(r: Run, limit: int = 100) -> str:
 
 # --- a state without the session's own changes
 
+IN_ITS_PLACE = re.compile(r"(?:\w+=\S*\s+)*(?:(?:g?sed|perl)\b.*\s-\w*i|(?:patch|rm|trash|unlink|truncate|git)\b)")  # these change or remove what was there
 ON_BASE = re.compile(r"(?:origin/|upstream/|refs/\S+/)?(?:main|master|develop|trunk)|HEAD[~^@]\S*|[0-9a-f]{7,40}|v?\d+\.\d+\S*|(?:origin|upstream)/\S+")
 NEW_BRANCH = {"-b", "-B", "-c", "-C", "--create", "--force-create", "--orphan"}
 
@@ -6801,6 +6802,20 @@ def dirty(log: Log) -> list[tuple[int, str, str]]:
         if said and "git" in c.command and re.search(r"^ ?[MADRU]{1,2} +\S|^\s+modified: |^ \d+ files? changed", said.text, re.M):
             out += [(j, resolve(x.cwd, at), f"L{c.line}") for x in shell(c.command, c.cwd, c.tool) if x.argv[:1] == ["git"] for sub, rest, at in [git_args(x.argv[1:])] if sub == "status" or sub == "diff" and "--stat" in rest and not words_of(rest)]
     return out
+
+
+GIT_HAS = re.compile(r"^(?:(?: M|M |MM) (\S.*)|\s+modified:\s+(\S.*)| (\S.*?)\s+\| +(?:\d+|Bin)\b.*)$", re.M)
+GIT_LACKS = re.compile(r"^\?\? \"?(\S.*?)/?\"?$", re.M)
+
+
+def git_showed(log: Log) -> tuple[set[str], set[str]]:
+    """The files that `git status` or a diff showed as changed ones that git has, and the files and folders that it called new (??)."""
+    has, lacks = set(), set()
+    for _, c in log.calls:
+        said = log.results.get(c.id) if re.search(r"\bgit\b.*\b(?:status|diff)\b", c.command) else None
+        for pattern, out in ((GIT_HAS, has), (GIT_LACKS, lacks)) if said else ():
+            out |= {resolve(folder, next(g for g in m.groups() if g).strip()) for m in pattern.finditer(said.text) for folder in (c.cwd, log.top(c.cwd))}  # seen from here, or from the top
+    return has, lacks
 
 
 def untouched(log: Log, before: int) -> list[tuple[Run, str]]:
@@ -6838,16 +6853,19 @@ def on_a_base(log: Log, top: str) -> tuple[list[tuple[Run, str]], Change | Run |
     own: set[str] = set()     # files with changes that are not committed; "?" for a command that names none
     aside: set[str] = set()   # the same, put away by a stash
     holds: set[str] = set()   # branches with a commit of the session
-    away, here, inside_own, first = "", "", False, None
+    away, here, inside_own, first, all_away = "", "", False, None, False
     back = (away, here, inside_own)
     trees, made, edited, written = {}, worktrees(log), set(), set()  # worktrees with other code, with other texts
     tree_of = lambda f: next((t for t in trees if (f + "/").startswith(t + "/")), "")
     near = lambda f: not top or log.top(f) == top or log.top(f) not in log.repositories[0] and ((f + "/").startswith(top + "/") or (top + "/").startswith(f.rstrip("/") + "/"))
     unclean, doubt = [(j, w) for j, folder, w in dirty(log) if near(folder)], ""
-    created: dict[str, int] = {}  # files that the session made and git doesn't know yet: a stash, a checkout or a reset leaves them where they are
-    added = [(j, [resolve(resolve(x.cwd, at), w) for w in rest if w[:1] != "-"] or [resolve(x.cwd, at)]) for j, c in log.calls if re.search(r"\bgit\b.*\b(?:add|stage)\b", c.command) for x in shell(c.command, c.cwd, c.tool) if x.argv[:1] == ["git"]
+    created: dict[str, tuple] = {}  # files that the session made and git doesn't know yet: a stash, a checkout or a reset leaves them where they are
+    perhaps: dict[str, tuple] = {}  # files that a command wrote, of which the log doesn't say whether git had them
+    (git_has, git_lacks), met = git_showed(log), set()  # met: files that were there before
+    added = [((j, n), [resolve(resolve(x.cwd, at), w) for w in rest if w[:1] != "-"] or [resolve(x.cwd, at)]) for j, c in log.calls if re.search(r"\bgit\b.*\b(?:add|stage)\b", c.command) for n, x in enumerate(shell(c.command, c.cwd, c.tool)) if x.argv[:1] == ["git"]
              for sub, rest, at in [git_args(x.argv[1:])] if sub in ("add", "stage") and not {"-u", "--update"} & set(rest)]
-    loose = lambda upto: {f for f, at in created.items() if not any(at < j <= upto and any((f + "/").startswith(p.rstrip("/") + "/") for p in paths) for j, paths in added)}
+    loose = lambda upto, made_=created: {f for f, at in made_.items() if not any(at < then and then[0] <= upto and any((f + "/").startswith(p.rstrip("/") + "/") for p in paths) for then, paths in added)}
+    stays = lambda upto: f" ({short(', '.join(f.removeprefix(top + '/') for f in left), 80)} may still be there: git leaves a new file in place)" if (left := sorted(f for f in loose(upto, perhaps) if near(f) and not tree_of(f))) else ""
     for x in log.timeline:
         while made and made[0][0] <= x.at[0]:
             _, folder, ref, _ = made.pop(0)
@@ -6861,7 +6879,7 @@ def on_a_base(log: Log, top: str) -> tuple[list[tuple[Run, str]], Change | Run |
             if tree := tree_of(x.folder):
                 why = f"in a worktree of {trees[tree]}" if trees[tree] and tree not in edited and not (x.kind == "lint" and tree in written) else ""
             else:
-                why = "" if own or not near(x.folder) else (away or "before the first change") if not first else "with the uncommitted changes stashed" if aside and not own else "" if inside_own else away or "with the own changes taken back"
+                why = "" if own or not near(x.folder) else (away or "before the first change") if not first else "with the uncommitted changes stashed" + stays(x.at[0]) * (not all_away) if aside and not own else "" if inside_own else (away or "with the own changes taken back") + stays(x.at[0])
             if x.kind in CHECKED and why == "before the first change":
                 why += doubt or next((f", in a tree with uncommitted changes ({w})" for j, w in reversed(unclean) if j <= x.at[0]), "")
             if x.kind in CHECKED and why:
@@ -6870,19 +6888,24 @@ def on_a_base(log: Log, top: str) -> tuple[list[tuple[Run, str]], Change | Run |
         if isinstance(x, Change) and x.how == "unknown" and x.by != "a hook":
             doubt = f" that the log names; `{brief(x.text, 50)}` ({place(x)}) may have made one" if near(x.folder) else doubt
             continue
+        met |= {x.path} if isinstance(x, Look) else set()
         if not isinstance(x, Change) or not x.sure or x.by == "the user":
             continue
         for f in x.files if x.how in ("edit", "shell", "tree") else ():
             written |= {tree_of(f)}
             if x.is_code and x.text == "Write" and re.match(r"File created", log.results[x.call.id].text if x.call.id in log.results else ""):
-                created.setdefault(f, x.at[0])
+                created.setdefault(f, x.at)
+            elif x.is_code and x.how == "shell" and f not in met | git_has and not IN_ITS_PLACE.match(x.text) and not re.search(r"read_text|\.read\(|readFile", x.call.command):
+                (created if any((f + "/").startswith(p + "/") for p in git_lacks) else perhaps).setdefault(f, x.at)
+            met.add(f)
             edited |= {tree_of(f)} if x.is_code and not base(f).startswith(".") else set()
         if not any(near(f) and not tree_of(f) for f in ([posixpath.dirname(f) for f in x.files] or [x.folder])) or x.how in ("format", "output") or x.is_scratch:
             continue
         sub, options, words = git_words(x.text) if re.search(r"\bgit\b", x.text) else ("", [], [])
         if x.how == "switch" and sub == "stash":
             put = {f for f in own if not x.files or any(one_file(f, g) or f.startswith(g + "/") for g in x.files)}  # git stash push -- a.py
-            put -= loose(x.at[0]) if not {"-u", "--include-untracked", "-a", "--all"} & set(options) else set()
+            all_away = bool({"-u", "--include-untracked", "-a", "--all"} & set(options))
+            put -= loose(x.at[0]) if not all_away else set()
             own, aside = own - put, aside | put
         elif x.how == "switch":
             to, said = words[-1] if words else "", log.results.get(x.call.id)
