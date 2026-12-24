@@ -980,7 +980,9 @@ class Endings(OnALog):
         rows = [(line, end, {a: OPEN, b: rf"{OPEN}|says no result"}) for line in both] + [(both[0], look, red_first) for look in (whole, read)]
         rows += [("(npm test || make test) > /tmp/a.log 2>&1", ("$", "tail -1 /tmp/a.log", "7 passed in 0.02s"), {"npm test": OPEN, "make test": OPEN}),
                  (f"(make lint; {a}; date) > /tmp/a.log 2>&1", whole[:2] + ("5 passed in 0.10s\nThu Dec 24 11:30:00 CET 2026",), {a: rf"5 passed.*{FINE}"}),  # one summary, and only one who can have written it
-                 (f"{a} > /tmp/a.log 2>&1; echo done", end, {a: rf"5 passed.*{FINE}"})]
+                 (f"{a} > /tmp/a.log 2>&1; echo done", end, {a: rf"5 passed.*{FINE}"}),
+                 ("(ruff check . || make lint) > /tmp/a.log 2>&1", ("$", "head -2 /tmp/a.log", "All checks passed!"), {"ruff check .": rf"{OPEN}|{FINE}", "make lint": rf"{OPEN}|{IDLE}"}),  # what never ran has no result
+                 (f"({a}; {b}) >> /tmp/a.log 2>&1", ("$", "cat /tmp/a.log", "9 passed in 0.10s\n" + two), {a: OPEN, b: rf"{OPEN}|says no result|5 passed"})]  # the file may hold what was there before
         for line, look, right in rows:
             sheet = self.facts(U, ("$", line, "done" if "done" in line else ""), look, DONE)
             for step, words in right.items():
