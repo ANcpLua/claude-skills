@@ -801,6 +801,34 @@ class Odd(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual(["1 failed, 4 passed in 0.1s"], [r.tell for r in runs_of(self.log(self.USER, *({**r, "uuid": f"a{n}"} for n, r in enumerate(red)), *copy, self.END))])
 
+    def test_a_subagents_work_when_a_clock_was_wrong(self):
+        """The subagent changed the code after the tests had passed. One odd time in front of them, or a clock that was set back, must not hide that."""
+        side, stamp = self.path.with_suffix("") / "subagents" / "agent-a1.jsonl", lambda n: f"2026-01-01T00:00:{n:02}.000Z"
+        note = lambda time: {"type": "system", "timestamp": time, "content": "a note"}
+        agent = lambda at, said="done": [{**r, "timestamp": stamp(at + n)} for n, (_, r) in enumerate(call("Agent", {"prompt": "go"}, f"{said}\nagentId: a1"))]
+        edit = lambda *at: [{**r, "timestamp": stamp(n), "isSidechain": True} for n, r in zip(at, [{"type": "user", "message": {"content": "go"}}, *(r for _, r in call("Edit", {"file_path": "/w/app.py", "old_string": "a", "new_string": "b"}, "updated")), self.END])]
+        green, start, end = lambda at: self.ran("t1", "5 passed in 0.1s", at=at), {**self.USER, "timestamp": stamp(1)}, {**self.END, "timestamp": stamp(40)}
+        side.parent.mkdir(parents=True)
+        for name, theirs, own in (("in time", edit(21, 22, 23, 24), [start, *green(10), *agent(20)]), ("a late note", edit(21, 22, 23, 24), [start, note("2027-01-01T00:00:00.000Z"), *green(10), *agent(20)]), ("a word", edit(21, 22, 23, 24), [start, note("yesterday"), *green(10), *agent(20)]),
+                                  ("in the background", edit(21, 32, 33, 34), [start, note("2027-01-01T00:00:00.000Z"), *agent(20, "launched"), *green(30), note(stamp(36)), note(stamp(37))]), ("the clock was set back", edit(2, 3, 4, 5), [start, *green(50), *agent(1)])):
+            side.write_text("\n".join(map(json.dumps, theirs)), encoding="utf-8")
+            with self.subTest(name):
+                self.assertRegex(px.facts(self.log(*own, end)), r"test: L\d pytest → 5 passed in 0\.1s  \[before the first change \(agent-a1 L2\)")
+        copied, ran, sent = [{**r, "isSidechain": False} for r in (start, *edit(5, 6, 7, 8)[1:3])], green(10), agent(10)  # a fork begins with the history of the session, but for the calls beside it
+        side.write_text("\n".join(json.dumps({**r, "isSidechain": True}) for r in [*copied, *edit(11, 12, 13, 14)[::3]]), encoding="utf-8")
+        self.assertNotIn("changed after it", px.facts(self.log(*copied, ran[0], sent[0], ran[1], sent[1], end)))
+        side.write_text("\n".join(json.dumps({**r, "isSidechain": True}) for r in [start, *({**x, "timestamp": "2027-01-01T00:00:00.000Z"} for x in green(3)), *edit(5, 6, 7, 8)[1:]]), encoding="utf-8")
+        self.assertRegex(px.facts(self.log(start, *agent(20), end)), r"test by agent-a1: L2 pytest → 5 passed in 0\.1s  \[before the first change")
+        self.path.write_text("", encoding="utf-8")
+        self.assertEqual({"agent-a1"}, {x.by for x in px.Log(self.path).timeline})  # nothing of the session itself is left
+
+    def test_a_time_that_no_calendar_holds(self):
+        for time, told in (("9999-12-31T23:59:59Z", "L1 user"), ("0001-01-01T00:00:00Z", "user"), ("yesterday", "L1 user"), ("2026-12-23T10:00:00.12Z", "2026-12-2"), ("2026-12-23T10:00:00.123456789Z", "2026-12-2")):
+            log = self.log({**self.USER, "timestamp": time}, {**self.END, "timestamp": time})
+            with self.subTest(time):
+                self.assertIn(told, px.recall(log))
+                self.assertIn("Fix it.", px.find_in(log, ["fix"]))
+
 
 if __name__ == "__main__":
     if "--accept" in sys.argv:

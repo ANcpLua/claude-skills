@@ -430,12 +430,16 @@ class Log:
         if not self.path.name.startswith("agent-"):
             files += [p for p in beside_it if session_of(p) == self.path.stem]
         elif self.depth < 4:
-            started = {x for _, c in self.calls if c.tool in ("Agent", "Task") and c.id in self.results for x in re.findall(r"\bagentId: ([\w-]+)", self.results[c.id].text)}
-            files += [p for p in beside_it if p.stem[len("agent-"):] in started and p != self.path]
+            files += [p for p in beside_it if p.stem in self.started and p != self.path]
         found = [Log(self.path, evs=g, name=f"subagent {k}") for k, g in self.inner.items()] + [Log(p) for p in {p.name: p for p in reversed(files)}.values() if not p.name.startswith("agent-acompact-")]
         for c in found:
             c.depth = self.depth + 1
         return found
+
+    @cached_property
+    def started(self) -> dict[str, int]:
+        """The subagents that a call of this log started, with its place."""
+        return {f"agent-{x}": j for j, c in reversed(self.calls) if c.tool in ("Agent", "Task") and c.id in self.results for x in re.findall(r"\bagentId: ([\w-]+)", self.results[c.id].text)}
 
     @cached_property
     def home(self) -> str:
@@ -597,7 +601,9 @@ class Log:
 
     @cached_property
     def clock(self) -> list[str]:
-        return list(itertools.accumulate((e.time for e in self.evs), max))
+        """The latest time up to each event. One that is later than the end of the log is odd and doesn't count, or everything behind it would be as late."""
+        end = max([e.time for e in self.evs if e.tool != DRAFT][-3:], default="")
+        return list(itertools.accumulate((e.time if e.time <= end or e.tool == DRAFT else "" for e in self.evs), max))
 
     @cached_property
     def calls(self) -> list[tuple[int, Ev]]:
@@ -686,13 +692,16 @@ class Log:
         own = [replace(x, copies=self.copies) if self.copies and isinstance(x, Change) else x for j, c in self.calls for x in happened(self, j, c)] + [looked for j, e in enumerate(self.evs) if e.kind == "file" for looked in attached(j, e)]
         own, theirs, direct = by_git_shown(self, without_passing(own)), [], {c.name for c in self.children}
         for n, c in enumerate(self.children):
+            # what is older than the call that started it was copied from this log; all else came after that call, whatever a clock said
+            placed = lambda time, j=self.started.get(c.name, -1): max(self.moment(time), j if j >= 0 and time >= self.evs[j].time else -1)
             for x in c.timeline:
                 deeper = x.by.startswith(("agent-", "subagent "))  # done by an agent that this one had started
                 if deeper and x.by in direct:
                     continue
                 if isinstance(x, Run):
-                    x = replace(x, known=self.moment(c.evs[x.known].time), stages=tuple(replace(y, known=self.moment(c.evs[y.known].time)) for y in x.stages))
-                theirs.append((x.call.time, n, x.at, replace(x, by=x.by if deeper else c.name, at=(self.moment(x.call.time), 0))))
+                    x = replace(x, known=placed(c.clock[x.known]), stages=tuple(replace(y, known=placed(c.clock[y.known])) for y in x.stages))
+                time = x.call.time if deeper and x.call.time <= c.clock[-1] else c.clock[x.at[0]]
+                theirs.append((time, n, x.at, replace(x, by=x.by if deeper else c.name, at=(placed(time), 0))))
         theirs.sort(key=lambda t: t[:3])
         return sorted([*own, *(replace(x, at=(x.at[0], 10 ** 6 + k)) for k, (*_, x) in enumerate(theirs))], key=lambda x: x.at)
 
@@ -6953,8 +6962,8 @@ PASSING = re.compile(r"^(?:Now|Next|Let me|Checking|Waiting|Running|Reading|Look
 def local(time: str) -> str:
     """A time stamp as the clock on the wall showed it."""
     try:
-        return datetime.fromisoformat(time.replace("Z", "+00:00")).astimezone().strftime("%Y-%m-%d %H:%M")
-    except ValueError:
+        return datetime.fromisoformat(re.sub(r"\.\d+", "", time).replace("Z", "+00:00")).astimezone().strftime("%Y-%m-%d %H:%M")  # Python 3.9 reads only 3 or 6 decimals
+    except (ValueError, OverflowError):  # the year 9999
         return ""
 
 
