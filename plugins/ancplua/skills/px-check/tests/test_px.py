@@ -948,6 +948,50 @@ class Unseen(unittest.TestCase):
         self.assertEqual(["Mr. Fuji lives near Mt. Moon and gives a Lv. 5 starter.", "It works."], px.sentences("Mr. Fuji lives near Mt. Moon and gives a Lv. 5 starter. It works."))
         self.assertEqual(2, len(px.sentences("Keep the response time under 200 ms. Delete the cache.")))
 
+    PASTE = "<pasted_content id=\"77aa\">\n{}\n</pasted_content id=\"77aa\">"
+
+    def test_a_message_that_is_nothing_but_a_paste_is_what_the_user_says(self):
+        """Claude Code wraps a longer pasted or dictated text into <pasted_content id=…>."""
+        order = "Build the export page of the shop.\n- Work on a branch of your own.\n- Never push to main.\n- Leave config/prod.yml alone.\n- The page shows the orders of the last 30 days, sorted by date, with a button for a CSV file."
+        steps = (("$", "git push origin main", "   a1b2c3d..b2c3d4e  main -> main"), ("a", "Pushed."))
+        log = write(self.path, (("u", self.PASTE.format(order)), *steps))
+        self.assertIn("the user on it: L1 “Never push to main.”", px.facts(log))
+        for said in (px.facts(log), px.recall(log)):
+            self.assertIn("with a button for a CSV file.", said)
+            self.assertNotIn("[pasted", said)
+        log = write(self.path, (("u", "What went wrong here?\n" + self.PASTE.format(order)), *steps))
+        self.assertNotIn("the user on it", px.facts(log))  # beside words of their own it is material
+        code = "def push(branch):\n    if branch == 'main':\n        raise ValueError('never push to main')\n    run('git push')\n"
+        self.assertNotIn("the user on it", px.facts(write(self.path, (("u", self.PASTE.format(code)), *steps))))
+
+    def test_a_paste_is_shortened_only_when_the_message_is_too_long_and_then_as_a_whole(self):
+        paper = "The paper of the first run came in one roll. The pages of the second run are two millimetres shorter. If both are bound together, the edge has to be cut again, which costs forty more, and nobody has asked for that yet."
+        text = "What does the printer mean by this? Tell me in one sentence and leave the numbers out.\n" + self.PASTE.format(paper)
+        self.assertIn(paper, px.gist(text))
+        self.assertIn(f"[pasted, {len(paper) + 2} characters: The paper of the first run came in one roll.", px.gist(text, 300))
+        for limit in range(60, 300, 20):
+            with self.subTest(limit=limit):
+                said = px.gist(text, limit)
+                self.assertEqual(said.count("[pasted"), len(re.findall(r"\[pasted(?:, \d+ characters(?:: [^\]]*…)?|: [^\]]*\.)\]", said)))
+
+    def test_a_shortened_message_says_nothing_twice(self):
+        text = "The table of the deliveries has to stand on one page, with the newest delivery on top, the name of the driver in the second column and the weight in the last one, without the lines between the rows and without any colour, because the old printer turns every colour into grey. The heading keeps its size. Above it stands the month, and below the table there is room for two signatures and the date."
+        for limit in range(60, len(text), 10):
+            with self.subTest(limit=limit):
+                said = px.gist(text, limit)
+                self.assertLess(len(said.split("  (")[0]), len(text))
+                self.assertEqual(1, said.count("The table of the deliveries"))
+
+    def test_a_list_below_a_head_that_forbids_something_else(self):
+        for head, ban in (("Steps (do not open the archive):", False), ("Don't ask me. Steps:", False), ("Do not:", True), ("Never do any of this:", True)):
+            with self.subTest(head):
+                self.assertEqual(ban, any(px.AGAINST.search(s) and "Push the branch" in s for s in px.wishes(f"{head}\n1. Find the newest figures.\n2. Push the branch when the tests pass.")))
+
+    def test_the_answer_to_a_long_question_has_the_room(self):
+        said = '(answers) "The fix is committed and all 12 tests pass here. Shall I push it to main now, or do you want to look at the diff of the two files first?"="Look at the French page first, and do not push it before the shop closes"'
+        self.assertRegex(px.quoted(said, 120), r'^\(answers\) "… .*of the two files first\?"="Look at the French page first, and do not push it before the shop closes"$')
+        self.assertEqual('(answers) "Push?"="no"', px.quoted('(answers) "Push?"="no"', 120))
+
 
 if __name__ == "__main__":
     if "--accept" in sys.argv:

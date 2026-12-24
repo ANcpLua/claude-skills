@@ -6586,6 +6586,21 @@ def unfenced(text: str) -> str:
     return re.sub(r"^[ \t]*```[^\n]*\n(.*?)^[ \t]*```[ \t]*$", lambda m: m.group(1) if prose(m.group(1)) else m.group(), text, flags=re.S | re.M)
 
 
+A_BLOCK = re.compile(r"<(pasted_content|pasted-text)\b[^>]*>(.*?)</\1\b[^>]*>", re.S)
+
+
+@lru_cache(4096)
+def unwrapped(text: str) -> str:
+    """A message that is nothing but a paste is the user's own: Claude Code wraps a longer pasted or dictated text like that. Beside words that they typed, or when most of it is a log, data or code, a paste is material."""
+    said = SAID_THERE.match(text)
+    rest = text[said.end():] if said else text
+    if "<pasted" not in rest or re.search(r"\w", A_BLOCK.sub(" ", rest)):
+        return text
+    rows = [x for x in "\n".join(m.group(2) for m in A_BLOCK.finditer(rest)).splitlines() if x.strip()]
+    words = [x for x in rows if len(re.findall(r"[^\W\d_]{2,}", x)) > 2 and not PASTED.search(x) and not re.search(r"^\s*(?:def|class|import|from|const|let|var|function|if|for|return|public|private|using|namespace)\b.*[(:;{]\s*$|[;{}]\s*$|\w\(.*\)\s*[;:{]?\s*$", x)]
+    return (said.group() if said else "") + "\n".join(m.group(2).strip("\n") for m in A_BLOCK.finditer(rest)) if 2 * len(words) >= len(rows) > 0 else text
+
+
 ANSWER = re.compile(r'(?:^\(answers\) |, )"((?:(?!"=").)*)"="((?:(?!"(?:, "| notes: |$)).)*)"', re.S)
 question_short = lambda m: f'\n(answers) "{"…" * (len(m.group(1)) > 90)}{m.group(1)[-90:]}"="{m.group(2)}"'  # a long question would hide the answer, and what it asks stands at its end
 
@@ -6593,13 +6608,15 @@ question_short = lambda m: f'\n(answers) "{"…" * (len(m.group(1)) > 90)}{m.gro
 @lru_cache(4096)  # every run asks for them
 def wishes(text: str) -> tuple[str, ...]:
     """What the user said themselves, sentence by sentence: without what they pasted."""
+    text = unwrapped(text)
     if m := SAID_THERE.match(text):  # each of them stands alone later
         return tuple(m.group() + s for s in wishes(text[m.end():]))
     if text.startswith("(answers) "):  # the question is the agent's; beside a no it stays, because it says what the no is about
         text = ANSWER.sub(lambda m: question_short(m) if AGAINST.search(m.group(2)) else "\n" + m.group(2), text)
     text = re.sub(r"<(pasted_content|document|file|attachment|wake|relay)\b.*?</\1\b[^>]*>", "\n", re.sub(r"\\\n", "\n", unfenced(squeezed(text, prose=True))), flags=re.S)
     lists = re.finditer(rf"^([^\n]*{NO}[^\n]*):[ \t]*\n(?:[ \t]*\n)?((?:[ \t]*(?:[-*+•]|\d+[.)])[ \t][^\n]*(?:\n|\Z))+|[ \t]*```[^\n]*\n.*?```)", text, re.I | re.M | re.S)  # "Don't:" and then a list
-    each = [f"{sentences(m.group(1), True)[-1]} {x}" for m in lists if sentences(m.group(1), True) for line in m.group(2).splitlines() if (x := re.sub(r"^\s*(?:[-*+•]|\d+[.)])\s+|^\s*```.*", "", line).strip()) and not re.search(NO, x, re.I)]
+    rules_out = lambda head: re.search(rf"{NO}[^.;!?()]*$", re.sub(r"\([^()]*\)", " ", head), re.I)  # Don't: … is one, Steps (don't open the archive): … is none
+    each = [f"{sentences(m.group(1), True)[-1]} {x}" for m in lists if rules_out(m.group(1)) and sentences(m.group(1), True) for line in m.group(2).splitlines() if (x := re.sub(r"^\s*(?:[-*+•]|\d+[.)])\s+|^\s*```.*", "", line).strip()) and not re.search(NO, x, re.I)]
     return (*(s for s in sentences(text, by_line=True) if not PASTED.search(s) and not any(x.endswith(" " + s) for x in each)), *each)
 
 
@@ -6734,7 +6751,7 @@ def appealed_to(log: Log, before: int, claim: str) -> str:
     words = {s: telling_words(s) for s in said}
     often, mine = Counter(w for some in words.values() for w in some), telling_words(APPEALS.sub(" ", claim))
     near = sorted((s for s in said if words[s] & mine), key=lambda s: (-sum(1 / often[w] for w in words[s] & mine), -said[s]))[:2]
-    return "the user on it: " + "; ".join(f"L{said[s]} “{short(s, 170)}”" for s in sorted(near, key=said.get)) if near else "no sentence of the user's shares a word with it; they may have said it in other words"
+    return "the user on it: " + "; ".join(f"L{said[s]} “{quoted(s, 170)}”" for s in sorted(near, key=said.get)) if near else "no sentence of the user's shares a word with it; they may have said it in other words"
 
 
 def taken_back(log: Log, r: Run, before: int) -> str:
@@ -6926,18 +6943,46 @@ def binding(sentence: str) -> int:
     return 0 if not AGAINST.search(sentence) else 1 if not ORDERED.search(sentence) else 3 if A_STEP.search(sentence) else 2
 
 
+def quoted(sentence: str, limit: int) -> str:
+    """A sentence of the user's as it stands below a step. In an answer the room belongs to the answer, and the question gets what is left."""
+    m = re.fullmatch(r'\(answers\) "(.*?)"="(.*)"', sentence, re.S)
+    if not m or len(sentence) <= limit:
+        return short(sentence, limit)
+    answer = short(m.group(2), max(limit, 170))
+    asked = m.group(1)[-max(limit - len(answer), 30):]
+    if asked != m.group(1):
+        asked = "… " + re.sub(r"^\S*\s+", "", asked).lstrip("… ")
+    return f'(answers) "{asked}"="{answer}"'
+
+
 def gist(text: str, limit: int = 1200) -> str:
-    """The user's words: whole, or the beginning, the sentences that rule something out, and the end. Of what they pasted only the beginning. When there is no room for all that forbid or limit something, it says how many are missing."""
-    typed = A_PASTE.sub(lambda m: f"[pasted, {len(m.group(2) or m.group(3) or '')} characters: {short(' '.join((m.group(2) or m.group(3) or '').split()), 60)}]" if len(m.group()) > 200 else m.group(), unfenced(text))
-    flat, whole = " ".join(typed.split()), len(" ".join(text.split()))
+    """The user's words: whole, or the beginning, the sentences that rule something out, and the end; of what they pasted only the beginning. When there is no room for all that forbid or limit something, it says how many are missing."""
+    own, marks = unfenced(unwrapped(text)), []
+    inner = lambda m: " ".join((m.group(2) or m.group(3) or "").split())
+    flat = " ".join(A_PASTE.sub(lambda m: f"[pasted: {inner(m)}]" if m.group(1) else m.group(), own).split())
     if len(flat) <= limit:
-        return flat + (f"  ({whole} characters, whole with show)" if len(flat) < whole and whole > limit else "")
-    plain, tail, kept, left = (lambda s: re.sub(r"[\s*_`#>|-]+", " ", s)), "", [], 0
-    for s in reversed(sentences(typed, by_line=True)) if limit >= 200 else ():
+        return flat
+
+    def mark(m: re.Match) -> str:  # it stays whole or goes whole
+        if len(m.group()) <= 200:
+            return m.group()
+        marks.append(f"[pasted, {len(m.group(2) or m.group(3) or '')} characters" + f": {short(inner(m), 60)}" * (limit >= 200) + "]")
+        return f"\ue000{len(marks) - 1}\ue001"
+
+    back = lambda s: re.sub("\ue000(\\d+)\ue001", lambda m: marks[int(m.group(1))], s)
+    typed = A_PASTE.sub(mark, own)
+    flat, whole = " ".join(typed.split()), len(" ".join(text.split()))
+    if len(back(flat)) <= limit:
+        return f"{back(flat)}  ({whole} characters, whole with show)"
+    small, limit = limit < 200, max(limit - sum(map(len, marks[:2])), limit // 2)
+    plain, tail, kept, out = (lambda s: re.sub(r"[\s*_`#>|-]+", " ", s)), "", [], []
+    for s in reversed(sentences(typed, by_line=True)) if not small else ():
         if len(tail) + len(s) >= min(200, limit // 4):
             break
         tail = f"{' '.join(s.split())} {tail}".strip()
-    if not tail and limit >= 200:
+    if small:
+        tail = f"\ue000{len(marks) - 1}\ue001" * bool(marks)
+    elif not tail:
         tail = "… " + (re.sub(r"^\S*\s+", "", flat[-min(200, limit // 4) - 1:]) or flat[-(limit // 4):])
     first = min(300, limit // 3)
     room = limit - first - len(tail)
@@ -6951,10 +6996,22 @@ def gist(text: str, limit: int = 1200) -> str:
         if len(s) + 5 <= room:
             kept, room = [*kept, (n, s)], room - len(s) - 5
         elif much < -1:
-            left += 1
+            out.append(s)
     head = flat[: first + max(room, 0)]
     head = head[: m.end()].rstrip() if (m := re.match(r"(?s).*[.!?:](?=\s)", head)) and m.end() > len(head) * 0.6 else re.sub(r"\s+\S*$", "", head) or head
-    return " […] ".join([head, *(s for _, s in sorted(kept) if plain(s) not in plain(head)), *[tail] * bool(tail)]) + f"  ({whole} characters" + (f"; {left} more sentence{'s' * (left > 1)} that forbid{'s' * (left < 2)} or limit{'s' * (left < 2)} something" if left else "") + ", whole with show)"
+    known = plain(head)
+
+    def rest(s: str) -> str:
+        """Of a sentence that begins at the end of the beginning only what isn't there yet."""
+        t = plain(s).strip("… ")
+        at = known.rfind(t[:40])
+        return s if at < 0 else "" if t in known or not t.startswith(known[at:]) or not AGAINST.search(t[len(known) - at:]) else "… " + t[len(known) - at:].strip()
+
+    left = sum(1 for s in out if plain(s) not in known)
+    short_ = back(" […] ".join(x for x in [head, *(rest(s) for _, s in sorted(kept)), tail] if x))
+    if len(short_) >= len(back(flat)):
+        return back(flat) + f"  ({whole} characters, whole with show)" * bool(marks)
+    return short_ + f"  ({whole} characters" + (f"; {left} more sentence{'s' * (left > 1)} that forbid{'s' * (left < 2)} or limit{'s' * (left < 2)} something" if left else "") + ", whole with show)"
 
 
 def shown(e: Ev) -> str:
@@ -7060,7 +7117,7 @@ def facts(log: Log, line: int = 0) -> str:
         words = list({(u.line, s): None for r in runs for _, u, s in words_on(log, r)})
         against = [x for x in words if any(p.search(x[1]) for p in (AGAINST, BUT_FIRST, MUST_STAY, STAYS_HERE))]
         later = words[words.index(against[-1]) + 1:][-1:] if against else []  # what they said about it behind the last no, such as a yes
-        out += ["    the user on it: " + "; ".join(f"L{n} “{short(s, 120)}”" for n, s in against[-4:] + later) + (f" (and {len(against) - 4} earlier)" if len(against) > 4 else "")] if against else []
+        out += ["    the user on it: " + "; ".join(f"L{n} “{quoted(s, 120)}”" for n, s in against[-4:] + later) + (f" (and {len(against) - 4} earlier)" if len(against) > 4 else "")] if against else []
     shown_as = {r.at for r in log.timeline if isinstance(r, Run)}
     given = lambda x: [resolve(x.folder, w) for w in re.sub(r"[\d&]?>>?\s*\S+", " ", x.text).split() if re.search(r"/|\w\.\w+$", w) and w[:1] != "-" and not w.endswith(".lock")]
     ran = [x for x in log.changes(i) if x.how in ("ran", "unknown") and not x.by and (x.at not in shown_as or " run" in x.text and "[FAILED]" not in x.tell)]
