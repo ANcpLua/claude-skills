@@ -81,7 +81,7 @@ Something on a sheet is wrong. Then:
 2. **Try the neighbours** before the cause: the same behind `| tail -3`, with `; echo done` behind it, with an old log in front, in a
    loop, in the background, in a subagent, in German. Nothing harmless beside a red run may make it greener, or a green one redder.
 3. **Mend the cause.** Look for the rule that covers all of them, and take out what it makes superfluous. A special case for one
-   command is a sign that the cause is elsewhere. This file has 7,000 lines because it was mended case by case; it stays readable
+   command is a sign that the cause is elsewhere. This file has 9,000 lines because it was mended case by case; it stays readable
    only if some of them go again.
 4. **Write the test**, red without the change. A whole session with its sheet goes into `tests/mistakes.json`, how a command is read into
    `tests/commands.txt`, what an output says into `tests/outputs.json`, everything else into `tests/test_px.py` under the subject.
@@ -91,16 +91,16 @@ Something on a sheet is wrong. Then:
 
 | Check | What it finds | Takes | On 2026-12-24 |
 | --- | --- | --- | --- |
-| `python3 -B plugins/ancplua/skills/px-check/tests/test_px.py`, also with `/usr/bin/python3` | old mistakes that come back | 28 s, 46 s with 3.9 | «TESTS» tests, one of them over 1,030 sessions with known answers |
-| `python3 -B scripts/px-check/invariants.py` | what breaks a rule that holds for every log | 2 minutes | nothing but what is known; the version of that morning broke 480 more of the same rows |
-| `python3 -B scripts/px-check/pairs.py` (`--show 20` prints wrong ones whole) | a result given to the wrong command of a line | 13 s | 64,891 claims: «PAIRS». As pull request 164 left it: 756 wrong, 148 of them towards passed, 3,928 open |
-| `python3 -B scripts/px-check/recorded_tools.py` (Linux) | the output of a real tool misread, behind `\| tail -3`, `> log; tail log` and 28 more | 4 minutes | 1,128 recorded runs in 33,128 lines: «REC» |
-| `python3 -B scripts/px-check/neighbours.py` | a verdict that changes with what stands beside the command | 40 seconds | 17,406 changes: «NEIGH» |
-| `python3 -B scripts/px-check/real_bash.py --seed N` | a way of a line that was ruled out too early | 20 seconds | «BASH» |
-| `python3 -B scripts/px-check/public.py get`, then `score`, `run`, `bans`; then `invariants.py real` | what it misses in sessions that aren't Alexander's; crashes; what the user forbade and recall lost; broken rules | 15 minutes | 21 sessions, 202 runs: 83 right, 60 as a script, 34 not visible, 24 missing, 1 with another result, none wrong; «RUN»; «BANS»; «REAL» |
-| `python3 -B scripts/px-check/handnotes.py score` (Alexander's Mac only) | what a person reads in 41 real logs and px.py doesn't | 12 s | 764 runs: 656 right, 0 wrong green, 0 wrong red; 69 listed as a script, 33 too careful, 4 missing, 2 with another result |
+| `python3 -B plugins/ancplua/skills/px-check/tests/test_px.py`, also with `/usr/bin/python3` | old mistakes that come back | 28 s, 46 s with 3.9 | 273 tests, one of them over 1,040 sessions with known answers |
+| `python3 -B scripts/px-check/invariants.py` | what breaks a rule that holds for every log | 2 minutes | nothing but what is known; the version of that morning broke 474 more |
+| `python3 -B scripts/px-check/pairs.py` (`--show 20` prints wrong ones whole) | a result given to the wrong command of a line | 13 s | 64,891 claims: 62,411 right, 2,478 open, 2 wrong (`bun run test \|\| bun test`, see below). As pull request 164 left it: 756 wrong, 148 of them towards passed, 3,928 open |
+| `python3 -B scripts/px-check/recorded_tools.py` (Linux) | the output of a real tool misread, behind `\| tail -3`, `> log; tail log` and 28 more | 4 minutes | 1,128 recorded runs in 33,128 lines: 106 wrong: 53 only as this check counts (`pylint --exit-zero` that found something, `make` with nothing to do, a program that started and then failed), 19 where `timeout` killed the run and the exit status is lost, 34 others, such as a green package at the end of a `tail -5` |
+| `python3 -B scripts/px-check/neighbours.py` | a verdict that changes with what stands beside the command | 1 minute | 22,706 changes: 54 made a result greener and 11 redder, each looked at |
+| `python3 -B scripts/px-check/real_bash.py --seed N` | a way of a line that was ruled out too early | 20 seconds | five seeds of 2,000 random lines each in a real bash: none told wrong |
+| `python3 -B scripts/px-check/public.py get`, then `score`, `run`, `bans`; then `invariants.py real` | what it misses in sessions that aren't Alexander's; crashes; what the user forbade and recall lost; broken rules | 15 minutes | 21 sessions, 202 runs: 83 right, 60 as a script, 34 not visible, 24 missing, 1 with another result, none wrong; 1,321 sessions, 484 MB: no crash, `facts` 128 s of processor time, the slowest 15 s for 14 MB, `recall` 49 s; of 223 sentences that rule something out `recall` keeps 217, the sheet 209; no rule broken in 1,211 sessions |
+| `python3 -B scripts/px-check/handnotes.py score` (Alexander's Mac only) | what a person reads in 41 real logs and px.py doesn't | 12 s | on 1a4791f, the last state from there: 764 runs: 656 right, 0 wrong green, 0 wrong red; 69 listed as a script, 33 too careful, 4 missing, 2 with another result |
 | `python3 -B scripts/px-check/compare.py OLD/px.py NEW/px.py` (a machine with logs) | what nobody thought of, crashes, time | 3 minutes for 60 logs | pull request 164 against 1a4791f on 60 real logs: no crash; `facts` 108 s of processor time before, 69 now, the slowest log 12 and 7; `recall` 28 and 45, because it works out the newest 40 commands now |
-| `python3 -B scripts/px-check/readers.py run ~/px-gold/readers/sessions.json --out DIR`, then `judge` and `table`; the same with `reports.json` (Alexander's Mac only) | whether Claude gets further with the skill, and for how much: the tables in SKILL.md | 3 minutes and about 28 $ at list for the sessions, 2 minutes and 14 $ for the reports | sessions: 71 of 74 and 40 of 40, with the raw log 70 and 40; reports: 80 of 80 both ways, the sheet alone 55 and none wrong |
+| `python3 -B scripts/px-check/readers.py run ~/px-gold/readers/sessions.json --out DIR`, then `judge` and `table`; the same with `reports.json` (Alexander's Mac only) | whether Claude gets further with the skill, and for how much: the tables in SKILL.md | 3 minutes and about 28 $ at list for the sessions, 2 minutes and 14 $ for the reports | on 4c49321: sessions: 71 of 74 and 40 of 40, with the raw log 70 and 40; reports: 80 of 80 both ways, the sheet alone 55 and none wrong |
 | fresh reviewers, then a second agent that rebuilds each finding | whole kinds of mistakes | hours | 147 findings, 139 of them held, 51 of rank 1 |
 
 The tests say that nothing old came back. Whether px.py is right about sessions that nobody has looked at, only the lower half of the
@@ -125,6 +125,16 @@ somebody else's scripts makes the file longer and nobody's report safer. `public
 were new forms: a session started by another one (`turnOrigin: host_synthetic`), a refusal by Claude Code itself that was marked as the user's
 words, and `[… earlier output omitted …]` in front of an output (all of version 2.1.34x). When a speaker is wrong, look at the fields of the
 record first: `origin`, `turnOrigin`, `promptSource`, `toolDenialKind`, `holdsPersonsWords`, `toolCallEnded`.
+
+**Ask what has to hold.** On 2026-12-24 three agents that had never seen px.py wrote down what must be true of every log, each for one part of it, and
+let made-up and public sessions try to break that. 1,000 made-up sessions, 65,000 recorded pairs and three rounds of readers had found nothing more; this
+brought 50 mistakes in a morning, 22 of rank 1: a green run with another configuration covered a red one, two notices in one message made the
+wrong job green, of a cut output the word of another command counted as the run's. Those rules are `invariants.py`.
+
+**Run every check after every join, and ask what a check leaves out.** The last join of two halves let 23 lines of the recorded tools look green that
+hadn't been before. The tests of both sides and the pairs were green; `recorded_tools.py` saw it, and nobody had run it. So CI runs it now. And
+`neighbours.py` had silently left out 150 of its 218 red calls since px.py takes an error without `Exit code 1` in front for a refusal: its
+list of what was known was short because it had looked at less.
 
 **Fresh reviewers** pay when much has changed. What worked: one agent for each subject (who said what; several commands in a line; recall; crashes and
 time; the texts), a brief with the ranks, made-up logs only, a generator of random sessions whose truth it knows, and the
@@ -189,5 +199,5 @@ on 2026-12-24 and left on purpose:
 | The tools above, with 154 recorded runs for the pairs and 1,128 for `recorded_tools.py` | `scripts/px-check` |
 | Hand notes, the tasks and answers of `readers.py`, and the logs that both are about | `~/px-gold` on Alexander's Mac (`readers/`, `logs/`). They quote private sessions, so they stay there |
 | Public logs to measure on | `scripts/px-check/public.py` names the sets, with licence and revision; the logs lie in `~/px-public` and not here |
-| How the skill came about | pull requests 163, 164 and «» of this repository, and their commit messages, which say what was wrong before each change |
+| How the skill came about | pull requests 163, 164, 168 and 170 of this repository, and their commit messages, which say what was wrong before each change |
 | After a merge | "After a merge" in `docs/mac/skills.md` of the dotfiles |

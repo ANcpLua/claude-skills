@@ -13,8 +13,9 @@ although it ended well. "Not visible" is never wrong; it is counted, because a r
   python3 -B scripts/px-check/recorded_tools.py --record DIR 'npx vitest run' 'vitest: one red test'
                                                                 runs the command once for real in DIR and adds the recording
 
-The exit status is 1 when more lines are wrong than KNOWN. Those are lines from which nobody can tell it: a workspace prints one summary
-for each package, `tail -5` leaves that of a green one, and the pipe hides the exit status. What a new version gets wrong beyond them is new.
+The exit status is 1 when more lines are wrong than KNOWN. Half of those are wrong only as this check counts: `pylint --exit-zero` that found
+something, `make` with nothing to do. From most of the others nobody can tell it: a workspace prints one summary for each package, `tail -5`
+leaves that of a green one, and the pipe hides the exit status. What a new version gets wrong beyond them is new.
 Linux only: the stand-in asks the kernel whether both outputs go to the same place.
 """
 from __future__ import annotations
@@ -35,7 +36,7 @@ sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 PX = HERE.parents[1] / "plugins/ancplua/skills/px-check/px.py"
 STORE = HERE / "recorded_tools.json.gz"
-KNOWN = 113  # wrong lines on 2026-12-24
+KNOWN = 106  # wrong lines on 2026-12-24
 LINES = [  # C stands for the command
     "C", "C 2>&1", "C 2>&1 | tail -1", "C 2>&1 | tail -3", "C 2>&1 | tail -15", "C | tail -5", "C 2>&1 | head -20", "C 2>/dev/null", "C > /dev/null 2>&1", "C >/dev/null",
     "C 2>&1 | grep -iE 'pass|fail|error' | tail -5", "C 2>&1 | grep -c x", "C > out.log 2>&1; tail -5 out.log", 'C > out.log 2>&1; echo "exit $?"', 'C > out.log 2>&1; echo "exit $?"; tail -3 out.log',
