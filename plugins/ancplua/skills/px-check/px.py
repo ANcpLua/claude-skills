@@ -724,7 +724,25 @@ class Log:
         trial = r is not None and r.folder and self.temporary(r.folder)  # a trial project: what changes in it bears on its own builds
         only = {resolve(r.folder, w) for w in r.rest if w[0] != "?"} if r and r.tool in ONE_FILE else set()  # py_compile a.py looks at nothing but a.py
         one_of = lambda f, names: any("$(" in n or "`" in n or fnmatch.fnmatch(f, n) or fnmatch.fnmatch(n, f) for n in names)
-        return next((x for x in reversed(self.changes(before)) if (x.is_code or elsewhere(x)) and x.at not in self.undone and (r is None or x.at > r.at and concerns(self, x, r)) and not (only and x.files and not any(one_of(f, only) for f in x.files))), None)
+        bears = lambda x: x.at > r.at and concerns(self, x, r) and not (only and x.files and not any(one_of(f, only) for f in x.files))
+        originals = self.originals(r) if r else {}
+        copied = lambda x: any(x.at > at and (f == a or f.startswith(a.rstrip("/") + "/") or fnmatch.fnmatch(f, a)) for a, at in originals.items() for f in x.files)
+        return next((x for x in reversed(self.changes(before)) if (x.is_code or elsewhere(x)) and x.at not in self.undone and (r is None or bears(x) or copied(x))), None)
+
+    @cached_property
+    def copied(self) -> list[tuple[tuple[int, int], str, str]]:
+        """What a `cp` made a copy of: (its place, the original, the copy)."""
+        out = []
+        for x in self.timeline:
+            if isinstance(x, Change) and x.sure and re.match(r"(?:\w+=\S*\s+)*(?:cp|rsync|ditto)\s", x.text) and (leaf := next(iter(shell(x.text, x.folder)), None)):
+                words = words_of(leaf.argv[1:], VALUES.get(leaf.argv[0], ""))
+                out += [(x.at, resolve(x.folder, a), b) for a, b in zip(words[:-1], x.files if len(x.files) == len(words) - 1 else x.files * len(words))]
+        return out
+
+    def originals(self, r: Run) -> dict[str, tuple[int, int]]:
+        """The files and folders of which a run looked at a copy, each with the place where it was copied last: cp /w/a.ts /tmp/x/ && cd /tmp/x && npx tsc --noEmit."""
+        last = {b: (a, at) for at, a, b in self.copied if at < r.at and any(within(b, p) or within(p, b) for p in area(r)[0])}
+        return dict(last.values())
 
     @cached_property
     def test_projects(self) -> set[str]:
@@ -1731,7 +1749,7 @@ def settle_folders(node: tuple, way: list[tuple[str, tuple]], lost: frozenset = 
             elif to == "-":
                 way.append((next((f for f, _ in reversed(way) if f != here), here), aside))
             elif to not in lost and "show-toplevel" not in to:
-                there = "/tmp/mktemp" if "mktemp" in to else resolve(here, "~" + to[5:]) if to.startswith("$HOME") else posixpath.join(here, to) if to[:1] == "$" else resolve(here, to)
+                there = "/tmp/mktemp" if "mktemp" in to and to[:1] in "$`" else resolve(here, "~" + to[5:]) if to.startswith("$HOME") else posixpath.join(here, to) if to[:1] == "$" else resolve(here, to)
                 way.append((there, (*aside, here) if leaf.argv[0] == "pushd" else aside))
     elif kind == "if":
         ways = []
@@ -6579,7 +6597,7 @@ def noted(log: Log, r: Run, i: int, runs: list[Run], why: str = "") -> str:
         notes += [f"what failed in it passed later ({place(later)})"]
     if why:
         notes += [why]
-    elif note := newer_push(log, r, i) if r.kind == "ci" else f"code changed after it ({place(x)})" if (x := log.code_change(i, r)) else "":
+    elif note := newer_push(log, r, i) if r.kind == "ci" else f"code changed after it{' was copied' * (x.at < r.at)} ({place(x)})" if (x := log.code_change(i, r)) else "":
         notes += [note]
     if r.kind in CHECKED and (x := next((x for x in reversed(log.changes(i)) if x.how == "switch" and x.sure and x.at > r.at and x.at not in log.undone and concerns(log, x, r)), None)):
         notes += [f"`{short(x.text, 40)}` after it ({place(x)})"]

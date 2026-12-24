@@ -155,6 +155,15 @@ class Scenes(unittest.TestCase):
             log = write(self.path, (U, ("$", command, f"Command running in background with ID: b77aa1. Output is being written to: {out}"), ("$", looked, printed), GREEN))
             self.assertEqual(want, [r.tell for r in runs_of(log)], (command, printed))
 
+    def test_a_check_on_a_copy_grows_old_with_the_original(self):
+        check, copy = "cd /tmp/chk && npx tsc --noEmit -p .", "cp /w/ext.ts /tmp/chk/ext.ts && "
+        E, F, old, stale = ("edit", "/w/ext.ts"), ("edit", "/w/other.ts"), "code changed after it (L4)", "code changed after it was copied (L4)"
+        for want, steps in ((old, (("$", copy + check, ""), E)), ("", (("$", copy + check, ""), F)), ("", (E, ("$", copy + check, ""))), (stale, (("$", copy + "ls", ""), E, ("$", check, ""))), ("", (("$", copy + check, ""), E, ("$", copy + check, ""))),
+                            (old, (("$", f"cp -r /w /tmp/chk/ && {check}", ""), F)), (old, (("$", "T=$(mktemp -d); cp /w/a.ts /w/ext.ts $T/ && cd $T && npx tsc --noEmit", ""), E)), (old, (("$", copy + "node --check /tmp/chk/ext.ts", ""), E)), ("", (("$", copy + "node --check /tmp/chk/ext.ts", ""), F))):
+            log = write(self.path, (U, *steps, GREEN))
+            note = px.noted(log, log.runs("lint", 99)[-1], 99, log.runs("lint", 99))
+            self.assertEqual(want, "; ".join(x for x in note.strip(" []").split("; ") if "code" in x), steps)
+
     def test_work_of_subagents_is_placed_by_its_time(self):
         agent = ("raw", {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "g", "name": "Agent", "input": {"prompt": "go"}}]}})
         write(self.path, (U, agent, PASS, GREEN), clock=60)

@@ -22,8 +22,8 @@ trained the matrix W that would give them.
 - `(of its output only the last 3 lines)`, `(… only the lines that a grep let through)`, `(… only the first 2 KB)`: the
   rest isn't in the log. Of a long output Claude Code keeps 2 KB there.
 - `it printed no error` behind a commit, push or merge: only its silence speaks for it.
-- `code changed after it`, `pushed again after it`: the run was about an older state. `fix-b was pushed after it`: another
-  branch or a tag, so the look may still hold.
+- `code changed after it`, `pushed again after it`: the run was about an older state; `after it was copied`: it looked at a
+  copy that was older. `fix-b was pushed after it`: another branch or a tag, so the look may still hold.
 - `what failed in it passed later`: only its failed tests were run again, and none was left out or skipped. Else a failed
   run stays on the sheet until a later one looked at everything that it had looked at.
 - `lines: 16 PASS, 4 FAIL`: counted, for a script that prints a line for each case and no sum.
