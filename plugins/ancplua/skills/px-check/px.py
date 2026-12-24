@@ -4704,6 +4704,10 @@ def shows_a_log(x: Leaf) -> bool:
     return older(x, [x]) and not asks_px(x) and (x.argv[0] != "gh" or bool({"--log", "--log-failed"} & set(x.argv)))
 
 
+A_SESSION = re.compile(r"^[ \t]*(?:\[L\d+\][ \t]|(?:[\[(#]?L?\d+[\])]?[:.]?[ \t]+|[\[(]?(?:\d{4}-\d\d-\d\d[T ])?\d\d:\d\d(?::\d\d)?(?:[.,]\d+)?Z?[\])]?[ \t]+){1,3}(?:(?i:user|human|assistant|agent|claude|call|tool(?:[_ ]?(?:use|call|result))?)"
+                       r"(?=[ \t]*(?:[:\])>|]|$)|[ \t]{2,}|\t)|(?:USER|HUMAN|ASSISTANT|AGENT|CALL|TOOL)\b))", re.M)  # [L10] 08:00:01 call: Bash; 09:10 CALL pytest: the log of a session, as a script shows it. A test run in it is that of the other session
+
+
 def last_lines(argv: list[str]) -> int:
     """How many lines `tail -5`, `tail -n 5` or `tail` shows; without an end when it begins at a line (+5)."""
     m = re.search(r"(?:^| )-(?:-lines[= ]|n ?)?(\+?)(\d+)(?= |$)", " ".join(argv[1:]))
@@ -5943,7 +5947,7 @@ def of_command(log: Log, j: int, call: Ev, then: tuple | None = None) -> list[Ru
             mine = kinds(leaf)
             if leaf.argv[:1] == ["git"] and (parted := git_args(leaf.argv[1:]))[0] in ("pull", "rebase", "cherry-pick") and not mine and CONFLICT.search(seen):  # it went wrong, or left a merge behind
                 mine = [("merge" if parted[0] == "pull" else "conflict", f"git {parted[0]}", (), resolve(leaf.cwd, parted[2]))]
-            if "test" in end.signs and leaf.argv and n not in aside and not any(k == "test" for k, *_ in mine) and not (scripts.get(n) and not TESTS_SOMETHING.search(scripts[n])):  # a program that isn't known here, with the summary of a test run
+            if "test" in end.signs and leaf.argv and n not in aside and not any(k == "test" for k, *_ in mine) and not (scripts.get(n) and not TESTS_SOMETHING.search(scripts[n])) and not A_SESSION.search(seen):  # a program that isn't known here, with the summary of a test run
                 mine = [("test", " ".join(leaf.argv), (), leaf.cwd), *mine]
             for kind, tool, rest, folder in mine:
                 if any(e.instead is leaf for e in ends.values()) or kind == "ci" and "total_count" in value_of(leaf.argv, "--jq", "-q") and not (end.signs.get("ci") and end.signs["ci"].line):
@@ -7652,7 +7656,7 @@ def by_looks(log: Log, j: int, call: Ev) -> list[Run | Change]:
     seen = bare(text, parts)
     seen = seen if A_RED_SUM.search(seen[:-3000]) else seen[-3000:]  # to go through all of a long output takes time
     signs = list({s.line: s for tool in dict.fromkeys(x[2] for x in tests) for s in signs_of("test", tool, seen) if not (s.loose and beside)}.values()) if tests else test_signs(seen) if A_RED_SUM.search(text) or re.search(r"\b\d+ (?:tests? )?pass|\bsucceeded: \d", text) else []
-    if not tests and (signs := [s for s in signs if s.passed + s.failed + s.total and re.search(r"pass|fail|succe|tests?\b", s.line, re.I)]):  # "1 error" is the word of a build, and an example in a document is no run
+    if not tests and (signs := [s for s in signs if s.passed + s.failed + s.total and re.search(r"pass|fail|succe|tests?\b", s.line, re.I)]) and not A_SESSION.search(text):  # "1 error" is the word of a build, and an example in a document is no run
         tests = [(n, SHOWN, "", x.cwd) for n, x in enumerate(parts) if x.argv and shows_a_log(x)][:1] or \
             [(n, "test", "", x.cwd) for n, x in enumerate(parts) if x.argv and not x.fed and (any(k != "ci" for k, *_ in kinds(x)) if kinds(x) else program(x.argv)[0] not in SYSTEM)][:1]
         red = "; ".join(short(s.line, 80) for s in signs[-3:] if s.ok is False)

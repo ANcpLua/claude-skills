@@ -800,6 +800,20 @@ class Memory(unittest.TestCase):
                     lines = [x for x in self.recall(U, EDIT, ("$", command, page.format(sums)), *self.NEWEST, DONE, worked_out=worked_out).splitlines() if sums in x]
                     self.assertEqual([counts if worked_out == 1 or not command.startswith("gh run") else "ci"] * bool(counts), [x.strip().partition(": ")[0] for x in lines], lines)  # the checks on the server have a line of their own
 
+    def test_a_test_run_in_the_log_of_another_session_is_none_of_this_one(self):
+        """A script that shows such a log prints its summaries, red and green, in the middle of a line or on lines of their own."""
+        for output in ("[L10] 08:00:01 call: Bash {\"command\": \"tail -3 /tmp/t.out\"}\n[L11] 08:00:02 result: done Ran 48 tests in 3.100s FAILED (failures=2)\n[L40] 08:01:00 assistant: Next I read the notes.", "09:10 CALL python3 -m unittest\n09:11 -> Ran 212 tests in 8.1s FAILED (failures=3)",
+                       "[L11] 5 passed in 0.10s", "12  user  Is it green?\n13  tool  \n....\n48 passed in 3.10s", "2026-01-01T08:00:02Z tool_result:\nRan 48 tests in 3.100s\n\nOK\n2026-01-01T08:00:05Z assistant: All pass."):
+            for command in ("python3 tools/view.py abcd1234 10 40", "python3 tools/view.py abcd1234 | tail -20"):
+                with self.subTest(command, output=output):
+                    self.assertEqual([], told(command, output))
+                    for number in (1, 40):
+                        self.assertNotIn("   test: ", self.recall(U, ("$", command, output), *self.NEWEST, DONE, worked_out=number))
+        for output in ("[12:00:01] unit tests\n[12:00:09] 48 passed in 3.10s", "1) user can log in\n48 passed in 3.10s", "unit: Ran 48 tests in 3.100s OK"):  # a script that ran them itself
+            with self.subTest(output):
+                self.assertEqual(1, len(told("python3 tools/view.py", output)))
+        self.assertEqual(["test passed: 5 passed in 0.10s"], told("pytest -q | tail -1; python3 tools/view.py abcd1234", "5 passed in 0.10s\n[L10] 08:00:01 call: Bash\n[L11] 7 passed in 0.10s"))
+
     def test_a_run_that_failed_is_named_until_a_later_one_speaks_for_it(self):
         ran = lambda folder, n, said, command="npm test": [("raw", {"cwd": folder, **x}) for _, x in call("Bash", {"command": command}, said, "failed" in said, n)]
         red, green = "Tests:       1 failed, 4 passed, 5 total", "Tests:       5 passed, 5 total"
