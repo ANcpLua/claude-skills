@@ -5722,17 +5722,18 @@ def reaches(leaf: Leaf, speakers: list[Leaf], lines: list[str]) -> bool:
     return sure
 
 
-def looks_of(leaf: Leaf, text: str, over: bool, found: list[Leaf]) -> list[tuple[str, str]]:
+def looks_of(leaf: Leaf, text: str, over: bool = True, found: Iterable[Leaf] = ()) -> list[tuple[str, str]]:
     """The files whose content a command put into the log: (path, the command). over: it did run, and this is all that it printed. found: the commands of its line."""
     if not leaf.argv or not shows(leaf, "qcl") or not all(map(lets_pass, leaf.readers)):  # cat a.md | mailer send: what it prints is no word of the file
         return []
     name, args, _ = program(leaf.argv)
-    how, out, where = "`" + " | ".join([short(leaf.text, 60), *(short(x.text, 30) for x in leaf.readers)]) + "`" + f" ({kept_of(text)})" * bool(kept_of(text)), [], leaf.cwd  # cat a.py | head -3
+    kept, out, where = kept_of(text), [], leaf.cwd
+    how = "`" + " | ".join([short(leaf.text, 60), *(short(x.text, 30) for x in leaf.readers)]) + "`" + f" ({kept})" * bool(kept)  # cat a.py | head -3
     names = [a for k, a in enumerate(args) if a and a[0] != "-" and not (k and args[k - 1] in VALUES.get(name, "").split())]
-    flags, beside = {a.partition("=")[0] for a in args}, [y for y in found if y is not leaf and y.argv and not y.fed and shows(y)]
-    speakers, lines = [y for y in found if y is leaf or any(y is z for z in beside)], text.splitlines()
-    first = not (kept := kept_of(text)) or reaches(leaf, speakers, lines)
-    last = not kept or "end" in kept and reaches(leaf, speakers[::-1], lines[::-1])
+    flags, first, last = {a.partition("=")[0] for a in args}, True, True
+    if kept and (name in ("git", "gh") or name in READERS):  # does what it printed stand at the beginning, or at the end, of what is left?
+        speakers, lines = [y for y in found if y is leaf or y.argv and not y.fed and shows(y)], text.splitlines()
+        first, last = reaches(leaf, speakers, lines), "end" in kept and reaches(leaf, speakers[::-1], lines[::-1])
     if name == "git" or name == "gh" and words_of(args)[:2] == ["pr", "diff"]:
         sub, rest, at = git_args(args) if name == "git" else ("diff", [], "")
         if sub in ("show", "diff", "log", "blame", "stash") and not {"--stat", "--name-only", "--name-status", "--shortstat", "--numstat"} & set(rest):
@@ -5745,16 +5746,17 @@ def looks_of(leaf: Leaf, text: str, over: bool, found: list[Leaf]) -> list[tuple
         files = names if flags & {"-e", "-f", "--regexp", "--file", "--files"} else names[1:]
         if any(re.match(r"-[a-zA-Z]*[lLcq]|--(?:files|count|quiet)", a) for a in args):
             return []
-        if len(files) == 1 and not (first or last):
-            return []
-        its, *theirs = (speech(y, True, None, True) for y in (leaf, *beside))
-        hit = any(x.strip() and (in_speech(its, x) or not any(in_speech(p, x) for p in theirs)) for x in lines)  # the word of `|| echo none` is none
-        out = [m.group(1) for m in re.finditer(r"^((?:[\w@./\\+\[\]()-]*/)?[\w.\[\]-]*\w\.\w+)(?:[:\-]\d+)?[:\-]", text, re.M)] if len(files) != 1 or "." not in base(files[0]) or base(files[0]) in (".", "..") else files if hit else []
-        if not hit and len(files) == 1 and re.search(r"\w\.\w+$", files[0]):
-            return [(resolve(where, files[0]), f"without a hit in {how}")] if over else []
+        if len(files) != 1 or "." not in base(files[0]) or base(files[0]) in (".", ".."):
+            out = [m.group(1) for m in re.finditer(r"^((?:[\w@./\\+\[\]()-]*/)?[\w.\[\]-]*\w\.\w+)(?:[:\-]\d+)?[:\-]", text, re.M)]
+        elif first or last:
+            its, theirs = speech(leaf, True, None, True), [speech(y, True, None, True) for y in found if y is not leaf and y.argv and not y.fed and shows(y)] if text.strip() else []
+            if any(x.strip() and (in_speech(its, x) or not any(in_speech(p, x) for p in theirs)) for x in text.splitlines()):  # the word of `|| echo none` is no hit
+                out = files
+            elif re.search(r"\w\.\w+$", files[0]):
+                return [(resolve(where, files[0]), f"without a hit in {how}")] if over else []
     elif name in READERS and not (name == "sed" and any(re.match(r"-[a-zA-Z]*i", a) for a in args)) and text.strip():
         out = names[1:] if name in ("sed", "awk", "jq") and not flags & {"-e", "-f", "--expression", "--file"} else names
-        out = out if not kept else [f for f in out if f"==> {f} <==" in lines] if len(out) > 1 and name in ("head", "tail") else out[:1] * first + out[1:][-1:] * last if len(out) > 1 else out * (first or last)
+        out = out if not kept else [f for f in out if f"==> {f} <==" in text] if len(out) > 1 and name in ("head", "tail") else out[:1] * first + out[1:][-1:] * last if len(out) > 1 else out * (first or last)
     complaints = with_words(text, "No such file", "Is a directory", "Permission denied", "cannot open", "does not exist")
     out = [a for a in dict.fromkeys(out) if a not in ("-", ".") and not (complaints and re.search(rf"{re.escape(a)}['’\"]?.*(?:No such file|Is a directory|Permission denied|cannot open|does not exist)", complaints))]
     return [(resolve(where, f), how) for f in out]
