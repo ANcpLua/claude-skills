@@ -5,6 +5,8 @@
   python3 -B scripts/px-check/pairs.py --px OTHER/px.py     another one
   python3 -B scripts/px-check/pairs.py --three 40000        lines of three in place of the pairs, about that many and always the same ones
   python3 -B scripts/px-check/pairs.py --later 'tail -1'    each line writes into a file, and only the next call shows it: with cat, tail -N or head -N
+  python3 -B scripts/px-check/pairs.py --against OLD/px.py  beside another one, claim by claim, also with --three and --later. A total hides what a
+                                                            change makes wrong behind what it mends. Exit 1 when a claim became wrong
   options: --show 20 (that many wrong claims, whole)  --only 'cargo test' (the lines with this command)  --most 60 (exit 1 when more claims are wrong)
 
 recordings.json holds what pytest, unittest, cargo, dotnet, bun, make, ruff, mypy, git, gh and others printed in small made-up projects on
@@ -72,16 +74,20 @@ def threes(only: str, n: int) -> list[tuple]:
     return [x for x in some if apart(only, *x[1:])]
 
 
-px, later = None, ""
+px, older, later = None, None, ""
 
 
-def load(path: str, how: str) -> None:
-    global px, later
-    later = how
-    spec = importlib.util.spec_from_file_location("px_paired", path)
-    px = importlib.util.module_from_spec(spec)
-    sys.modules["px_paired"], sys.dont_write_bytecode = px, True
-    spec.loader.exec_module(px)
+def module(name: str, path: str):
+    spec = importlib.util.spec_from_file_location(name, path)
+    made = importlib.util.module_from_spec(spec)
+    sys.modules[name], sys.dont_write_bytecode = made, True
+    spec.loader.exec_module(made)
+    return made
+
+
+def load(path: str, how: str, old: str) -> None:
+    global px, older, later
+    px, older, later = module("px_paired", path), module("px_older", old) if old else None, how
 
 
 def logged(output: str, code: int) -> tuple[str, bool]:
@@ -119,6 +125,30 @@ def judge(joined: tuple) -> list[tuple]:
     return out
 
 
+def beside(joined: tuple) -> list[tuple]:
+    """The same with the verdict of the older px.py behind each claim, and what that one said."""
+    global px
+    now, new = judge(joined), px
+    px = older
+    before, px = judge(joined), new
+    return [(*x, y[4], y[5]) for x, y in zip(now, before)]
+
+
+def harm(verdict: str) -> int:
+    return 2 if verdict in ("looks passed", "hides a red one") else int(verdict not in ("right", "open", "missing"))
+
+
+def turned(got: list[tuple], most: int) -> int:
+    """What the older px.py said otherwise. Worse is a claim that is wrong now and wasn't, or that looks passed now and didn't."""
+    count = Counter((x[6], x[4]) for x in got if x[4] != x[6])
+    print("turned: " + (", ".join(f"{n} from {a} to {b}" for (a, b), n in count.most_common()) or "nothing"))
+    worse = sorted((x for x in got if harm(x[4]) > harm(x[6])), key=lambda x: -harm(x[4]))
+    print(f"became wrong: {len(worse)}, of these towards passed: {sum(harm(x[4]) == 2 for x in worse)}")
+    for line, typed, kind, truth, verdict, told, was, said in worse[: most or 10]:
+        print(f"\n{line}\n   {typed} ({kind}) was {truth}, but {verdict}: {told}\n   before {was}: {said}")
+    return int(bool(worse))
+
+
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--px", default=str(PX))
@@ -126,17 +156,20 @@ def main() -> int:
     p.add_argument("--show", type=int, default=0)
     p.add_argument("--three", type=int, default=0)
     p.add_argument("--later", default="")
+    p.add_argument("--against", default="")
     p.add_argument("--most", type=int)
     p.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) - 2))
     a = p.parse_args()
     todo = threes(a.only, a.three) if a.three else pairs(a.only)
-    with ProcessPoolExecutor(a.jobs, initializer=load, initargs=(str(Path(a.px).resolve()), a.later)) as pool:
-        got = [x for some in pool.map(judge, todo, chunksize=100) for x in some]
+    with ProcessPoolExecutor(a.jobs, initializer=load, initargs=(str(Path(a.px).resolve()), a.later, a.against and str(Path(a.against).resolve()))) as pool:
+        got = [x for some in pool.map(beside if a.against else judge, todo, chunksize=100) for x in some]
     count = Counter(x[4] for x in got)
     wrong = [x for x in got if x[4] not in ("right", "open", "missing")]
     print(f"{len(todo)} lines, {len(got)} claims: " + ", ".join(f"{count[k]} {k}" for k in sorted(count, key=lambda k: -count[k])))
-    print(f"wrong: {len(wrong)}, of these towards passed: {sum(x[4] in ('looks passed', 'hides a red one') for x in wrong)}")
-    for line, typed, kind, truth, verdict, told in sorted(wrong, key=lambda x: (x[4] not in ("looks passed", "hides a red one"), x[1]))[: a.show]:
+    print(f"wrong: {len(wrong)}, of these towards passed: {sum(harm(x[4]) == 2 for x in wrong)}")
+    if a.against:
+        return turned(got, a.show)
+    for line, typed, kind, truth, verdict, told in sorted(wrong, key=lambda x: (harm(x[4]) != 2, x[1]))[: a.show]:
         print(f"\n{line}\n   {typed} ({kind}) was {truth}, but {verdict}: {told}")
     return int(a.most is not None and len(wrong) > a.most)
 
