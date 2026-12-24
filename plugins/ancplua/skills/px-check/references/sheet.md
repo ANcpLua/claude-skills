@@ -28,6 +28,8 @@ trained the matrix W that would give them.
   run stays on the sheet until a later one looked at everything that it had looked at.
 - `lines: 16 PASS, 4 FAIL`: counted, for a script that prints a line for each case and no sum.
 - `a test summary of an unknown run`: somebody's tests ran, but not whose or on which state.
+- `can't be read, so what stood there is missing here: L4`: this line of the log broke off, as on a full
+  disk. What stands whole in it is read, and `show` prints it. `recall` and `find` name the line as well.
 - `the user on it` below a commit, push, merge or delete: sentences of Alexander's that speak against it, and what they
   said about it last after that, such as a yes. `turned down or blocked`: that command never ran.
 - `(in passing)`: an answer, words typed while the agent worked, or the reason for a no. `(the coordinator)`: another

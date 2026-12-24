@@ -45,6 +45,7 @@ import unicodedata
 import warnings
 from bisect import bisect_right
 from collections import Counter, defaultdict
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from functools import cached_property, lru_cache
@@ -293,19 +294,41 @@ def record(line: int, rec: dict) -> list[Ev]:
     return out
 
 
-def read_log(path: Path) -> tuple[list[Ev], dict[str, list[Ev]], dict[int, int]]:
-    """The events of a log, those of subagents that an older version kept in the same file, and for each line the line it answers."""
-    main, inner, seen, ids, chain, group, lines = [], defaultdict(list), set(), set(), {}, "", {}
+def records(lines: Iterable[str], torn: list[int]) -> Iterator[tuple[int, dict]]:
+    """The records of a log, each with its line. After a crash or on a full disk one can begin where another broke off. torn gets the lines that hold something else than
+    whole records, but not the last one: the session may just be writing it."""
+    decode, behind, held = json.JSONDecoder().raw_decode, re.compile(r"\s*"), 0
+    for n, raw in enumerate(lines, 1):
+        try:
+            found, whole = [json.loads(raw)], True
+        except (ValueError, RecursionError):
+            found, at, begin, whole = [], 0, behind.match(raw).end(), True
+            while (at := raw.find('{"', at)) >= 0:  # inside a text it would be {\"
+                try:
+                    rec, end = decode(raw, at)
+                except (ValueError, RecursionError):
+                    rec, end = None, at
+                end = behind.match(raw, end).end()
+                if rec is not None and (at == begin or end == len(raw) or raw.startswith('{"', end)):  # else it is a part of what broke off
+                    whole, begin = whole and at == begin, end
+                    found.append(rec)
+                at = begin if begin > at else at + 1
+            whole = whole and begin == len(raw)
+        torn += [n] * (not whole)
+        for rec in found:
+            if isinstance(rec, dict):
+                held = n
+                yield n, rec
+    torn[:] = [n for n in torn if n <= held]
+
+
+def read_log(path: Path) -> tuple[list[Ev], dict[str, list[Ev]], dict[int, int], list[int]]:
+    """The events of a log, those of subagents that an older version kept in the same file, for each line the line it answers, and the lines that can't be read or only in part."""
+    main, inner, seen, ids, chain, group, lines, torn = [], defaultdict(list), set(), set(), {}, "", {}, []
     links: list[tuple[int, str, bool]] = []
     firsts: list[str] = []  # the note in front of the last /clear, and that entry itself, or the first one of the log
-    with path.open(encoding="utf-8", errors="replace") as f:
-        for n, raw in enumerate(f, 1):
-            try:
-                rec = json.loads(raw)
-            except (ValueError, RecursionError):
-                continue
-            if not isinstance(rec, dict):
-                continue
+    with path.open(encoding="utf-8-sig", errors="replace") as f:
+        for n, rec in records(f, torn):
             own, before, stamp, agent = (rec[k] if isinstance(rec.get(k), str) else "" for k in ("uuid", "parentUuid", "timestamp", "agentId"))
             events = [e for e in record(n, rec) if not (e.id and e.kind in ("call", "result") and e.id[0] != "!" and (e.kind, e.id) in ids)]
             ids |= {(e.kind, e.id) for e in events if e.id}
@@ -331,19 +354,18 @@ def read_log(path: Path) -> tuple[list[Ev], dict[str, list[Ev]], dict[int, int]]
     parents, last = {}, 0
     for n, before, fresh in links:
         at = lines.get(before, 0)
-        parents[n] = at if 0 < at < n else 0 if fresh else last  # behind /clear or a compaction the way goes on with the message before it
+        parents.setdefault(n, at if 0 < at < n else 0 if fresh else last)  # behind /clear or a compaction the way goes on with the message before it
         last = n
     if inner and not any(e.who == "agent" for e in main):  # a subagent's own file holds nothing else
-        return sorted((e for g in inner.values() for e in g), key=lambda e: e.line), {}, {}
-    return main, inner, parents
+        return sorted((e for g in inner.values() for e in g), key=lambda e: e.line), {}, {}, torn
+    return main, inner, parents, torn
 
 
 def session_of(path: Path) -> str:
     try:
-        with path.open(encoding="utf-8", errors="replace") as f:
-            rec = json.loads(f.readline())
-        return str(rec.get("sessionId")) if isinstance(rec, dict) else ""
-    except (OSError, ValueError):
+        with path.open(encoding="utf-8-sig", errors="replace") as f:
+            return next((str(rec.get("sessionId")) for _, rec in records(itertools.islice(f, 20), [])), "")
+    except OSError:
         return ""
 
 
@@ -353,7 +375,7 @@ class Log:
     def __init__(self, path: Path, draft: str = "", evs: list[Ev] | None = None, name: str = ""):
         self.dealt: dict = {}  # the parts of the outputs that were looked through for a stored file
         self.path, self.name, self.draft, self.nested = path, name or path.stem, draft, bool(evs and name)
-        found, self.inner, self.parents = (list(evs), {}, {}) if evs is not None else read_log(path)
+        found, self.inner, self.parents, self.torn = (list(evs), {}, {}, []) if evs is not None else read_log(path)
         # Whoever wrote the first message gives the orders in this log: the user, in an agent's own log the agent that started it.
         first = next((e.who for e in found if e.kind == "say" and e.who != "meta"), "")
         givers = {first, "agent:main", "agent:team-lead"}
@@ -691,8 +713,10 @@ class Log:
         known = {r.call.line for r in self.timeline if isinstance(r, Run) and r.kind == "test" and r.state != "unclear"}  # make test > a.log; tail a.log: it is known whose
         out = []
         for k, e in enumerate(self.evs):
-            call = self.by_id.get(e.id) if e.kind == "result" and not e.error and re.search(r"pass|fail|succe|^OK\b", e.text, re.M) else None
-            if call and call.id not in self.echoes and (call.tool == "Read" and STORED.search(path_of(call)) or call.command and any(map(shows_a_log, shell(call.command, call.cwd, call.tool)))):
+            tells = e.kind == "result" and re.search(r"pass|fail|succe|^OK\b", e.text, re.M)
+            lost = tells and self.torn and e.id not in self.by_id  # its call stood in a line that can't be read
+            call = replace(e, kind="call", tool="Bash", data={"command": "(a call that can't be read)"}) if lost else self.by_id.get(e.id) if tells and not e.error else None
+            if call and call.id not in self.echoes and (lost or call.tool == "Read" and STORED.search(path_of(call)) or call.command and any(map(shows_a_log, shell(call.command, call.cwd, call.tool)))):
                 signs = [s for s in test_signs(squeezed(beside_px(call, NUMBERED.sub("", ANSI.sub("", e.text)), True))) if s.passed + s.failed + s.total and not (s.part == "count" and not s.passed + s.failed)]
                 fresh = call.line in known and call.command and not any(older(x, xs) for xs in [shell(call.command, call.cwd, call.tool)] for x in xs)
                 if signs and not fresh and not any(s.line in ran or any(s.line in line for line in ran) for s in signs):
@@ -6744,11 +6768,17 @@ Answer with one line for each, the most important first: the line of the log tha
 def order(log: Log, line: int = 0) -> str:
     """A report with the question what it leaves out, as an order for somebody who reads the raw log from its first line."""
     i = report_at(log, line)
-    e, some = log.evs[i], [c for c in log.children if c.path != log.path]
+    e, some, lost = log.evs[i], [c for c in log.children if c.path != log.path], unread(log, helpers=False)
     block = lambda x: "it shows this block:\n" + "\n".join("     " + short(y, 300) if len(y) > 300 else "     " + y for y in x.splitlines()[:40]) + f"\n     … and {len(x.splitlines()) - 40} more lines" * (len(x.splitlines()) > 40)
     return ORDER.format(wrote=f"wants to send this report now, behind line {log.evs[i - 1].line if i else 0} of the log" if e.tool == DRAFT else f"wrote this report at line {e.line} of the log", path=log.path.absolute(),
                         said="\n".join(f"{n}. {block(x) if fenced else x}" for n, (x, fenced) in enumerate(pieces(log.told(i)), 1)),
-                        others=f" What its {len(some)} subagents did stands in logs of their own, in {os.path.commonpath([str(c.path.parent.absolute()) for c in some])}{' and the folders below it' * (len({c.path.parent for c in some}) > 1)}." if len(some) > 1 else f" What its subagent did stands in a log of its own, {some[0].path.absolute()}." if some else "")
+                        others=(f" What its {len(some)} subagents did stands in logs of their own, in {os.path.commonpath([str(c.path.parent.absolute()) for c in some])}{' and the folders below it' * (len({c.path.parent for c in some}) > 1)}." if len(some) > 1 else f" What its subagent did stands in a log of its own, {some[0].path.absolute()}." if some else "") + f" {lost} is no whole JSON: jq stops there." * bool(lost))
+
+
+def unread(log: Log, line: int = 0, helpers: bool = True) -> str:
+    """What can't be read of a log, up to a line, and of its subagents' logs."""
+    theirs = [f"{c.name} L{n}" for c in log.children for n in c.torn] if helpers else []
+    return last_ones([*(f"L{n}" for n in log.torn if not line or n <= line), *theirs], 6)
 
 
 def facts(log: Log, line: int = 0) -> str:
@@ -6758,6 +6788,8 @@ def facts(log: Log, line: int = 0) -> str:
     out += [f"  {n}. {block_facts(log, x, i) if fenced else x}" + (f"\n       {appealed_to(log, i, x)}" if not fenced and APPEALS.search(x) else "") for n, (x, fenced) in enumerate(told, 1)]
 
     out.append(f"\nWHAT THE LOG SHOWS UP TO L{e.line}")
+    if lost := unread(log, e.line):
+        out.append(f"  can't be read, so what stood there is missing here: {lost}")
     tests, base_runs, pushes = {r.at for r in log.runs("test", i)}, untouched(log, i), log.runs("push", i)
     early, printed = {(r.at, r.kind): why for r, why in base_runs if why.startswith("before")}, set()
     apart = {r.at for r, why in base_runs if not why.startswith("before")}  # a run without the change says nothing about the change
@@ -7142,7 +7174,7 @@ def recall(log: Log, a: int = 0, b: int = 0, size: int = 24000, runs: bool = Fal
                 told[n] = before
                 if level == least or room < space // 50:
                     break
-        out = [f"{len(starts)} messages of the user, {local(starts[0][1].time) or 'L' + str(starts[0][1].line)} to {local(last.time) or 'L' + str(last.line)}{zone}" + (f"; compacted at {', '.join(shortened)}" if shortened else "")]
+        out = [f"{len(starts)} messages of the user, {local(starts[0][1].time) or 'L' + str(starts[0][1].line)} to {local(last.time) or 'L' + str(last.line)}{zone}" + (f"; compacted at {', '.join(shortened)}" if shortened else "") + (f"; can't be read: {lost}" if (lost := unread(log, helpers=False)) else "")]
         if gone := len(starts) - len(texts):
             rules = [f"L{e.line} “{short(s, 160)}”" for n in range(gone) for e in words[n] if not any(e is y for y in back) for s in wishes(e.text) if A_RULE.search(s) or any(p.search(s) for p in (KEEP, MUST_STAY, STAYS_HERE))]
             out.append(f"({gone} earlier chapters left out; `recall --to {starts[gone - 1][1].line}` shows them" + (f". The user's rules in them: {last_ones(rules, max(3, min(10, size // 900)))}" if rules else "") + ")")
@@ -7172,6 +7204,7 @@ def find_in(log: Log, wanted: list[str], every: bool = False) -> str:
     flat = lambda x: " ".join(typed(x).split()).lower()
     bare_ = [re.compile(re.escape(flat(w))) for w in wanted]
     whole = [re.compile(rf"(?<!\w){re.escape(flat(w))}(?!\w)") if len(flat(w)) < 6 else p for w, p in zip(wanted, bare_)]  # oop doesn't mean loop
+    lost = unread(log)
     for one in dict.fromkeys((tuple(whole), tuple(bare_))):
         hits: dict[str, list[list[str]]] = {k: [] for k in KINDS_OF_PLACES}
         for source in (log, *log.children):
@@ -7202,8 +7235,8 @@ def find_in(log: Log, wanted: list[str], every: bool = False) -> str:
         if any(hits.values()):
             break
     else:
-        return f"nowhere in {len(log.evs)} events" + "; try one word less" * (len(wanted) > 1)
-    out, named = ["(nowhere as whole words; here they are parts of longer ones)"] * (one != tuple(whole)), [k for k, found in hits.items() if found]
+        return f"nowhere in {len(log.evs)} events" + "; try one word less" * (len(wanted) > 1) + f"; can't be read: {lost}" * bool(lost)
+    out, named = [f"(can't be read: {lost})"] * bool(lost) + ["(nowhere as whole words; here they are parts of longer ones)"] * (one != tuple(whole)), [k for k, found in hits.items() if found]
     for kind, most in zip(hits, (16, 12, 12, 14, 14 if every else 0)):
         found = [at.removesuffix("+ ") + said for _, at, said in (sorted(hits[kind], key=lambda h: h[0]) if all(h[0] for h in hits[kind]) else hits[kind])]
         out += [f"--- {kind}" + f" ({len(found)} places)" * (len(found) > most)] if found and most and (len(named) > 1 or kind in KINDS_OF_PLACES[2::2]) else []
@@ -7248,24 +7281,21 @@ def find(name: str | None, fail=sys.exit) -> Path | None:
 
 def one_line(path: Path, line: int) -> str:
     """A line of the log, whole: a command with its result, which stands further down."""
-    with path.open(encoding="utf-8", errors="replace") as file:
+    torn: list[int] = []
+    with path.open(encoding="utf-8-sig", errors="replace") as file:
         raw, *behind = [*itertools.islice(file, max(line - 1, 0), None), ""] if line > 0 else [""]
-    raw = raw.strip()
-    try:
-        rec = json.loads(raw) if raw else None
-    except (ValueError, RecursionError):
-        rec = None
-    if rec is None:
-        sys.exit(f"{path} has no line {line}" if not raw else f"line {line} of {path} is no JSON")
-    out, found = [], [x for x in record(line, rec) if shown(x).strip()] if isinstance(rec, dict) else []
+    some = [rec for _, rec in records([raw], torn)]
+    if not some:
+        sys.exit(f"line {line} of {path} is no JSON object" if raw.strip() else f"{path} has no line {line}")
+    return "\n".join([one_record(line, rec, behind) for rec in some] + ["(what else stands in this line is no whole record)"] * bool(torn))
+
+
+def one_record(line: int, rec: dict, behind: list[str]) -> str:
+    out, found = [], [x for x in record(line, rec) if shown(x).strip()]
     for x in found:
         out.append(f"[{x.who} {x.kind}{' ' + x.tool if x.tool else ''}{' error' if x.error else ''}]\n{shown(x)}\n")
         for n, later in enumerate(behind, line + 1) if x.kind == "call" and x.id and x.id[0] != "!" else ():
-            try:
-                rec_ = json.loads(later) if x.id in later and '"tool_result"' in later else None
-            except (ValueError, RecursionError):
-                continue
-            answer = [y for y in record(n, rec_) if y.kind == "result" and y.id == x.id] if isinstance(rec_, dict) else []
+            answer = [y for _, y_rec in records([later], []) for y in record(n, y_rec) if y.kind == "result" and y.id == x.id] if x.id in later and '"tool_result"' in later else []
             if answer:
                 out.append(f"[L{n} result{' error' if answer[0].error else ''}]\n{answer[0].text}\n")
                 break

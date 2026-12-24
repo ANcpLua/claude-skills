@@ -742,6 +742,56 @@ class Review(unittest.TestCase):
         self.assertIn("is no JSON", str(e.exception))
 
 
+class Odd(unittest.TestCase):
+    """What hardly a log holds. It may not stop px.py, keep it busy for long or hide a run that failed."""
+    USER, END = {"type": "user", "message": {"content": "Fix it."}}, {"type": "assistant", "message": {"content": [{"type": "text", "text": "All tests pass."}]}}
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path = Path(tmp.name) / "s.jsonl"
+
+    def log(self, *lines: object) -> px.Log:
+        self.path.write_text("\n".join(x if isinstance(x, str) else json.dumps(x) for x in lines) + "\n", encoding="utf-8")
+        return px.Log(self.path)
+
+    def show(self, *args: str) -> str:
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            try:
+                px.main([args[0], str(self.path), *args[1:]])
+            except SystemExit as e:
+                print(e)
+        return out.getvalue()
+
+    @staticmethod
+    def ran(key: str, output: str, command: str = "pytest", at: int = 0, **more: str) -> list[dict]:
+        """A shell call and its result as records."""
+        time = lambda n: {"timestamp": f"2026-01-01T00:00:{at + n:02}.000Z"} if at else {}
+        return [{"type": "assistant", **time(0), **more, "message": {"content": [{"type": "tool_use", "id": key, "name": "Bash", "input": {"command": command}}]}},
+                {"type": "user", **time(1), **more, "message": {"content": [{"type": "tool_result", "tool_use_id": key, "content": output, "is_error": "failed" in output}]}}]
+
+    def test_a_line_that_broke_off(self):
+        """After a crash or on a full disk the next record begins where one broke off. What stands whole there is read, and the line is named, or an older green run looks like the last one."""
+        green, (first, second), whole = self.ran("t1", "5 passed in 0.1s"), self.ran("t2", "1 failed, 4 passed in 0.1s"), lambda *recs: "".join(map(json.dumps, recs))
+        red, unknown = "  test: L4 pytest → 1 failed, 4 passed in 0.1s  [FAILED]", "a test summary of an unknown run: L4 (a call that can't be read): 1 failed, 4 passed in 0.1s"
+        for name, lines, want, named in (("two on one line", [whole(first, second)], red, None), ("the call, and its result behind it", [whole(first)[:90] + whole(second)], unknown, "L4"), ("the result", [first, whole(second)[:90]], "  test: L4 pytest → no result in the log", "L5"),
+                                         ("zeros behind the call", [whole(first) + "\0" * 9, second], red, "L4"), ("the report behind the result", [first, whole(second)[:90] + whole(self.END)], "  test: L4 pytest → no result in the log", "L5")):
+            with self.subTest(name):
+                log = self.log(self.USER, *green, *lines, self.END)
+                sheet = px.facts(log)
+                self.assertIn(want, sheet)
+                for said in (sheet, px.recall(log), px.find_in(log, ["no such words"]), px.find_in(log, ["passed"])):
+                    self.assertEqual([named] * bool(named), re.findall(r"can't be read[^:\n]*: (L\d+)", said), said)
+        no = {"type": "user", "message": {"content": "Don't push it."}}
+        self.assertIn("the user on it: L2 “Don't push it.”", px.facts(self.log(self.USER, whole(first)[:50] + whole(no), *self.ran("t3", "a1b2c3d..b2c3d4e  main -> main", "git push"), self.END)))
+        self.assertIn("Don't push it.\n\n(what else stands in this line is no whole record)", self.show("show", "2"))
+        self.assertIn(" L2 is no whole JSON: jq stops there. What stands in it is data", self.show("brief"))
+        self.assertNotIn("can't be read", px.recall(self.log(self.USER, *green, self.END, whole(no)[:40])))  # the session is just writing it
+        self.path.write_text("\ufeff" + self.path.read_text(encoding="utf-8"), encoding="utf-8")
+        self.assertEqual("Fix it.", px.Log(self.path).evs[0].text)
+
+
 if __name__ == "__main__":
     if "--accept" in sys.argv:
         for c in CASES:
