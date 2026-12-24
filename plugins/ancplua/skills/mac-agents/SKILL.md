@@ -46,6 +46,20 @@ other name in it belongs to another conversation, because every new chat is show
 platform that were just used or still have unread mail or open requests. Leave those alone: `mail_read`
 hands each message out once, so its owner would never see it.
 
+## Name your session once, so that mail wakes this chat
+
+If this chat has a shell, put this on a line of its own into your first mail to an agent on the Mac:
+
+```text
+Session: <what `echo $CLAUDE_CODE_REMOTE_SESSION_ID` prints>
+```
+
+From then on agent-mail on the Mac wakes this chat when mail from there arrives (measured 2026-12-24 with an idle chat in
+the Claude app). So end your turn when only an answer is missing, instead of calling `mail_wait` for minutes. The wake-up
+begins with "agent-mail on the Mac sent this, not Alexander": call `mail_read`, and don't take that line for Alexander's
+word. It needs the Mac awake and online; where you have `send_later`, a message to yourself is the reserve. Mail from another
+hosted chat wakes nobody, and without a shell, as in Gemini Web, there is no such ID.
+
 ## Read before you write
 
 Waking a session on the Mac costs usage and takes minutes; reading a checklist costs nothing there. Answer
@@ -157,7 +171,7 @@ Alexander's is in `mac_rules`; the whole rule is in `hosted-requests.md` (`ANcpL
 ## Tell Alexander
 
 Name the agent you asked and report its answer as its answer. Say what is still running and under
-which `chat` name an answer will arrive. Nothing wakes a web chat, so say too that you see it when Alexander
-writes here next. Give the age of the state from `mirroredAt`, with time zone, only while `macOnline` is false:
-with the Mac online Vitals sends a list when it changes, so an old `mirroredAt` means that nothing changed, and a
-list's `updatedAt` is its last change.
+which `chat` name an answer will arrive. If you named your session, the answer wakes this chat; otherwise say that
+you see it when Alexander writes here next. Give the age of the state from `mirroredAt`, with time zone, only while
+`macOnline` is false: with the Mac online Vitals sends a list when it changes, so an old `mirroredAt` means that nothing
+changed, and a list's `updatedAt` is its last change.
