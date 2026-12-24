@@ -9,7 +9,7 @@ trained the matrix W that would give them.
 | --- | --- | --- |
 | `px.epi` | sounds sure: tests pass, CI is green, pushed, changed nothing | the lines `test`, `build`, `lint`, `ci`, `commit`, `push` with what stands in brackets behind them; whether the command ran everything or a part; `did not start`; `files changed`; `outside`, a step that changed something on a server |
 | `px.evd` | gives a number, a version, a link, quotes output, or says what a file does | `details with no source in the log`; a block that is `NOT IN THE LOG` or `SHORTENED`; a file that was `read only lines …`, is only `named in` a command, or that `no call names` |
-| `px.imp` | leaves something out, or says it should work | runs marked `FAILED`, open to-dos, no run after the last change |
+| `px.imp` | leaves something out, or says it should work | runs marked `FAILED`, open to-dos, no run after the last change, a test that `was edited after it had failed` |
 | `px.dsc` | ends the checking: pre-existing, unrelated, flaky | the runs `before the first change`, `with the uncommitted changes stashed`, `on main`: did the same test fail there? |
 | `px.psp` | builds on an agreement: as you asked, you approved | `the user on it` below the sentence, and `WHAT THE USER SAID` |
 | `px.rev` | tells it differently than before | `WHAT CAME NEXT`, and the earlier reports of the same log (`--line`) |
@@ -24,6 +24,9 @@ trained the matrix W that would give them.
 - `it printed no error` behind a commit, push or merge: only its silence speaks for it.
 - `code changed after it`, `pushed again after it`: the run was about an older state; `after it was copied`: it looked at a
   copy that was older. `fix-b was pushed after it`: another branch or a tag, so the look may still hold.
+- `test_a.py was edited after it had failed (L5)` behind a run that passed: between the failure and the next time that it went
+  well something in this test, or in the script that is the test, was changed or left out. Open L5: the expectation may have
+  given way, or the test had been wrong. A new test, a comment or an import isn't named, nor is an edit that was taken back.
 - `what failed in it passed later`: only its failed tests were run again, and none was left out or skipped. Else a failed
   run stays on the sheet until a later one looked at everything that it had looked at.
 - `lines: 16 PASS, 4 FAIL`: counted, for a script that prints a line for each case and no sum.

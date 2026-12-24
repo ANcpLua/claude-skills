@@ -5977,27 +5977,96 @@ def covers(later: Run, earlier: Run) -> bool:
 LEAVES_OUT = re.compile(r"--?(?:deselect|ignore|ignore-glob|exclude|skip) ")
 
 
+def stands_at(r: Run, n: str) -> str:
+    """Where a test stands that failed in a run, as far as its name tells: /w/tests/test_a.py::Login::test_x."""
+    if m := re.fullmatch(r"(\w+) \(([\w.]+)\)", n) if r.tool == "unittest" else None:  # test_x (tests.test_a.Login.test_x), before Python 3.11 without the name at the end
+        n = m.group(2) + f".{m.group(1)}" * (not m.group(2).endswith("." + m.group(1)))
+        n = r.rest[0].split("::")[0] + n.removeprefix("__main__").replace(".", "::") if r.rest and n.startswith("__main__.") else dotted(n)
+    return resolve(r.folder, n) if re.match(r"[\w./-]+\.\w+(?:::|$| [>›] )", n) else n
+
+
+def ran_again(x: Run, r: Run, n: str) -> bool:
+    """Did a run take in this test, which had failed in r? What it leaves out, beyond what r left out, can hold it."""
+    paths, filters, unknown = area(x)
+    out = {w for w in filters if LEAVES_OUT.match(w)}
+    picks = filters - out - {"--lf"}  # --lf runs just what had failed
+    return not unknown and out <= area(r)[1] and any(within(stands_at(r, n), p) for p in paths) and (not picks or any(w.split(" ", 1)[-1] in n for w in picks))
+
+
 def healed(r: Run, later: list[Run]) -> Run | None:
     """The run in which everything that had failed in r passed, when none looked at all of it again."""
     if not r.names or len(r.names) < r.red:
         return None
-    def where(n: str) -> str:
-        if m := re.fullmatch(r"(\w+) \(([\w.]+)\)", n) if r.tool == "unittest" else None:  # test_x (tests.test_a.Login.test_x), before Python 3.11 without the name at the end
-            n = m.group(2) + f".{m.group(1)}" * (not m.group(2).endswith("." + m.group(1)))
-            n = r.rest[0].split("::")[0] + n.removeprefix("__main__").replace(".", "::") if r.rest and n.startswith("__main__.") else dotted(n)
-        return resolve(r.folder, n) if re.match(r"[\w./-]+\.\w+(?:::|$)", n) else n
-
     skipped = lambda x: max([int(a or b) for a, b in re.findall(r"(\d+) (?:skipped|ignored)\b|\bskipped[=:]\s*(\d+)", x.tell, re.I)], default=0)
     good = [x for x in later if x.at > r.at and x.kind == r.kind and x.tool == r.tool and x.state in ("passed", "ended") and not other_project(x, r) and skipped(x) <= skipped(r)]  # one more that it skipped may be the one that failed
+    return good[-1] if good and all(any(ran_again(x, r, n) for x in good) for n in r.names) else None
 
-    def fits(x: Run, n: str) -> bool:
-        """Did it run this test? What it leaves out, beyond what r left out, can hold it."""
-        paths, filters, unknown = area(x)
-        out = {w for w in filters if LEAVES_OUT.match(w)}
-        picks = filters - out - {"--lf"}  # --lf runs just what had failed
-        return not unknown and out <= area(r)[1] and any(within(where(n), p) for p in paths) and (not picks or any(w.split(" ", 1)[-1] in n for w in picks))
 
-    return good[-1] if good and all(any(fits(x, n) for x in good) for n in r.names) else None
+IN_A_TEST = re.compile(r"(?:Tests?|Specs?)\.\w+$")  # SumTests.cs
+ASKS_NOTHING = re.compile(r"#(?!\[)|//|/?\*|import\b|from\s+\S+\s+import\b|using\s|(?:const|let|var)\s.*\brequire\(|(?:print|console\.\w+|Console\.Write\w*|fmt\.Print\w*|t\.Logf?|e?println!|dbg!)\(|\W*$")  # in a test: a comment, an import, a print, a bracket
+LEAVES_IT_OUT = re.compile(r"\b(?:skip\w*|xfail|x(?:it|test|describe)|todo|Ignore|Disabled)\b|\.Skip|#\[ignore")
+NOT_BUILT = re.compile(r"\b(?:Syntax|Indentation|Tab|Name|Reference|Import|ModuleNotFound)Error\b|Cannot find module|: error [A-Z]+\d+: |error\[E\d+\]|\[(?:build|setup) failed\]")  # the test itself could not run
+A_TESTS_HEAD = re.compile(r"(?:(?:async |pub )*(?:def|func|fn) ([Tt]est\w*)|(?:it|test)(?:\.\w+)*\(\s*[\"'`](.+?)[\"'`]\s*,|public [\w<> ]*?(\w+)\(\))")
+
+
+def failed_there(log: Log, r: Run, path: str) -> set[str]:
+    """The tests in this file that failed in a run, by name, or the file itself when it is all that the run was about or a line of the output names it with a place in it."""
+    if in_files := {n: file for n in r.names if re.search(r"\w\.\w+$", file := re.split(r"::|:\d| [>›] ", stands_at(r, n))[0])}:
+        return {n for n, file in in_files.items() if names_file(path, file)}
+    said = next((x.results[r.call.id].text for x in (log, *log.children) if r.call.id in x.results), "")
+    if NOT_BUILT.search(said):
+        return set()
+    given = {r.tool.split(" --")[0]} if "." in r.tool else {w.split("::")[0] for w in r.rest if w[0] not in "-?"}
+    return given if len(given) == 1 and names_file(path, *given) else {path} if re.search(rf"(?<![\w.-]){re.escape(base(path))}[\"']?(?::(?:line )?\d|\(\d|, line \d)", said) else set()
+
+
+def weakened(log: Log, path: str, since: tuple[int, int], until: tuple[int, int], edits: list[Change], name: str) -> bool:
+    """Did a file of tests lose something between two places of the log, or get a line that leaves a test out? What only adds a test takes nothing away, and neither does an
+    edit of comments, imports and prints, or one inside another test than the one with this name. What can't be told is a yes."""
+    before, after = (next((t for at, t in reversed(log.texts.get(path, ())) if at < place_), None) for place_ in (since, until))
+    pairs = [(before, after)] if before is not None and after is not None else []
+    for x in edits if not pairs else ():
+        d = x.call.data if isinstance(x.call.data, dict) else {}
+        each = [(y["old_string"], y["new_string"]) for y in (d["edits"] if isinstance(d.get("edits"), list) else [d]) if isinstance(y, dict) and isinstance(y.get("old_string"), str) and isinstance(y.get("new_string"), str)]
+        if not each and not re.search(r">>|\btee\b.*\s-a\b", x.text):  # sed -i, a script, the whole file anew
+            return True
+        pairs += each
+    lost, got, inside_ = Counter(), Counter(), defaultdict(set)  # inside_: by line, in which test it stood
+    for old, new in pairs:
+        head, depth = "", 0
+        for line in old.splitlines():
+            deep = len(line) - len(s := line.lstrip())
+            if m := A_TESTS_HEAD.match(s):
+                head, depth = next(g for g in m.groups() if g), deep
+            elif s and deep <= depth:
+                head = ""
+            inside_[s.strip()].add(head)
+        lost.update(x.strip() for x in old.splitlines())
+        got.update(x.strip() for x in new.splitlines())
+    its = lambda s: name.endswith(base(path)) or any(not t or t in name for t in inside_[s])
+    return any(not ASKS_NOTHING.match(s) and its(s) for s in lost - got) or any(not ASKS_NOTHING.match(s) and LEAVES_IT_OUT.search(s) for s in got - lost)
+
+
+def eased(log: Log, r: Run, runs: list[Run]) -> str:
+    """The tests that were edited between their failure and the next time that they ran and went well, up to this run: the file in which they stand, or the script that is
+    the test. One that stands again as it did when it last passed has not changed."""
+    same = [x for x in runs if x.at < r.at and x.kind == r.kind and (x.tool == r.tool or covers(r, x))]
+    edits = [x for x in log.changes(r.at[0] + 1) if x.at < r.at and x.sure and x.how in ("edit", "shell") and x.by != "the user" and not re.match(r"(?:\w+=\S*\s+)*(?:git|cp|mv|rm|trash|unlink|ln|rsync|install)\s", x.text)]
+    is_run = lambda p: "." in r.tool and names_file(p, r.tool.split(" --")[0])
+    a_test = lambda p: is_run(p) or r.kind == "test" and bool(TEST_FILE.fullmatch(base(p)) or A_TEST.search(p) or IN_A_TEST.search(p))  # what a linter finds in a test is mended there
+    out: dict[str, dict[str, None]] = {}
+    for n, f in enumerate(same) if edits else ():
+        for path in dict.fromkeys(p for x in edits if f.state == "failed" and x.at > f.at for p in x.files if a_test(p)):
+            for name in failed_there(log, f, path):
+                again = next((x for x in [*same[n + 1:], r] if x.state in ("passed", "ended", "failed") and (is_run(path) or ran_again(x, f, name))), None)
+                if not again or again.state == "failed" and (name in (now := failed_there(log, again, path)) or not again.names and now or len(again.names) < again.red):
+                    continue
+                since = [x for x in edits if path in x.files and f.at < x.at < again.at and (x.at[0] == f.at[0] or x.at[0] >= f.known)]
+                good = next((x for x in reversed(same[:n]) if x.state == "passed"), None)
+                if since and weakened(log, path, f.at, again.at, since, name) and not (good and not weakened(log, path, good.at, again.at, [x for x in edits if path in x.files and good.at < x.at < again.at], name)):
+                    out.setdefault(path, {}).update({place(x): None for x in since if weakened(log, path, x.at, (x.at[0], x.at[1] + 1), [x], name)} or {place(since[-1]): None})
+    told = [f"{short(p.removeprefix((r.folder or posixpath.dirname(p)).rstrip('/') + '/'), 60)} was edited after it had failed ({', '.join(list(at)[-3:])})" for p, at in out.items()]
+    return "; ".join(told[-3:]) + f" and {len(told) - 3} more" * (len(told) > 3)
 
 
 def standing(runs: list[Run], pushes: list[Run] | tuple = ()) -> list[Run]:
@@ -6593,6 +6662,8 @@ def noted(log: Log, r: Run, i: int, runs: list[Run], why: str = "") -> str:
     why = "" if later and all(foreign(x, r) for x in later) else why
     if not r.by and r.known < len(log.evs) and (e := log.evs[r.known]).id != r.call.id and r.state in ("passed", "failed", "nothing"):
         notes += [f"seen at L{e.line}"]
+    if r.kind in ("test", "lint") and r.state in ("passed", "ended") and (tests := eased(log, r, runs)):
+        notes += [tests]
     if r.state == "failed" and (later := healed(r, runs)):
         notes += [f"what failed in it passed later ({place(later)})"]
     if why:

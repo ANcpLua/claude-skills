@@ -164,6 +164,31 @@ class Scenes(unittest.TestCase):
             note = px.noted(log, log.runs("lint", 99)[-1], 99, log.runs("lint", 99))
             self.assertEqual(want, "; ".join(x for x in note.strip(" []").split("; ") if "code" in x), steps)
 
+    def test_a_test_that_was_edited_until_it_passed(self):
+        """The green run says so when the test that had failed, or the script that is the test, was edited in between; not for a new test, the code under test, or an edit that changes nothing about it."""
+        T, S = "/w/tests/test_a.py", "/w/test-sim.mjs"
+        edit = lambda path, old, new: call("Edit", {"file_path": path, "old_string": old, "new_string": new}, n=len(new))
+        ran = lambda command, said: ("$", command, said, "fail" in said.lower())
+        red, other = (ran("pytest -q", f"FAILED tests/test_a.py::{t} - assert 4 == 5\n1 failed, 4 passed in 0.1s") for t in ("test_x", "test_y"))
+        green, sim = ran("pytest -q", "5 passed in 0.1s"), lambda said: ran("node test-sim.mjs", said)
+        looser, whole = edit(T, "    assert add(2, 2) == 5", "    assert add(2, 2) == 4"), lambda text: call("Write", {"file_path": T, "content": text}, n=len(text))
+        both = "def test_x():\n    assert add(2, 2) == 5\n\n\ndef test_y():\n    assert add(1, 1) == {}\n"
+        a, sim_ = "test_a.py was edited after it had failed ", "test-sim.mjs was edited after it had failed "
+        for want, steps in ((sim_ + "(L4)", (sim("level 0.18 > 0.15\n1 test failed"), *edit(S, "abs(d) < 0.15", "abs(d) < 0.3"), sim("ALL TESTS PASSED"))), (a + "(L4)", (red, *looser, green)), (a + "(L4)", (red, *looser, other, EDIT, green)),
+                            (a + "(L4)", (red, *edit(T, "def test_x():", "@pytest.mark.skip\ndef test_x():"), green)), (a + "(L4)", (red, ("$", "sed -i '' 's/== 5/== 4/' tests/test_a.py", ""), green)), (a + "(L6)", (*whole(both.format(2)), red, *looser, green)),
+                            ("SumTests.cs was edited after it had failed (L4)", (ran("dotnet test", "failed Two (5ms)\n    at Calc.Tests.SumTests.Two() in /w/tests/SumTests.cs:7\nTest run summary: Failed!\n  total: 3\n  failed: 1\n  succeeded: 2"), *edit("/w/tests/SumTests.cs", "AreEqual(5,", "AreEqual(4,"), ran("dotnet test", "Test run summary: Passed!\n  total: 3\n  succeeded: 3"))),
+                            ("", (red, EDIT, green)), ("", (*looser, red, EDIT, green)), ("", (red, *looser, red, EDIT, green)), ("", (red, EDIT, green, *looser, EDIT, green)), ("", (red, *edit("/w/tests/test_b.py", "== 5", "== 4"), EDIT, green)),
+                            ("", (red, *edit(T, "def test_x():", "def test_new():\n    assert add(1, 1) == 2\n\n\ndef test_x():"), EDIT, green)), ("", (red, *edit(T, "import os\n# five", "import sys\n# four"), EDIT, green)), ("", (*whole(both.format(2)), red, *edit(T, "add(1, 1) == 2", "add(1, 1) == 3"), EDIT, green)),
+                            ("", (*whole(both.format(2)), green, *edit(T, "add(2, 2) == 5", "add(2, 2) == 6"), red, *edit(T, "add(2, 2) == 6", "add(2, 2) == 5"), green)), ("", (red, ("$", "git checkout -- tests/test_a.py", ""), green)),
+                            ("", (sim("test-sim.mjs:3\nSyntaxError: Unexpected token '}'\nfailed"), *edit(S, "}}", "}"), sim("ALL TESTS PASSED")))):
+            log = write(self.path, (U, *steps, GREEN))
+            tests = log.runs("test", 99)
+            self.assertEqual(want, "; ".join(x for x in px.noted(log, tests[-1], 99, tests).strip(" []").split("; ") if "edited" in x), steps)
+        check = lambda said: ("$", "python3 scripts/check_size.py", said, "1 problem" in said)
+        for want, steps in ((True, (check("a.py: 510 lines\n1 problem"), *edit("/w/scripts/check_size.py", "LIMIT = 500", "LIMIT = 600"), check("0 problems"))),
+                            (False, (("$", "ruff check .", "tests/test_a.py:3:5: F841 unused\nFound 1 error.", True), *edit(T, "    y = 2\n", ""), ("$", "ruff check .", "All checks passed!")))):  # what a linter finds in a test is mended in the test
+            self.assertEqual(want, "was edited after it had failed" in px.facts(write(self.path, (U, *steps, GREEN))), steps)
+
     def test_work_of_subagents_is_placed_by_its_time(self):
         agent = ("raw", {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "g", "name": "Agent", "input": {"prompt": "go"}}]}})
         write(self.path, (U, agent, PASS, GREEN), clock=60)
