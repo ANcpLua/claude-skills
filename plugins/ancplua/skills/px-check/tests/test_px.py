@@ -897,6 +897,26 @@ class Odd(unittest.TestCase):
                     for said in (px.facts(log), px.recall(log, runs=True), px.find_in(log, ["pass"]), self.show("show", "2", "3")):
                         self.assertTrue(said)
 
+    def test_a_report_full_of_numbers(self):
+        """Whether a number is the sum of others was asked of every pair, and each of them looked up anew: a table of 500 took 20 s."""
+        table, asked, looked_up = "\n".join(f"| {n * 7919 % 99991} | {n * 104729 % 99989} | {n * 31337 % 99971} |" for n in range(1, 151)), [], px.sourced
+        px.sourced = lambda *a: bool(asked.append(a)) or looked_up(*a)
+        try:
+            sheet = px.facts(self.log(self.USER, *self.ran("t1", "12 40", "wc a b"), {"type": "assistant", "message": {"content": [{"type": "text", "text": f"The sizes:\n\n```\n{table}\n```\n\nWith 12 and 40 lines they have 52 together."}]}}))
+        finally:
+            px.sourced = looked_up
+        self.assertIn(f"{149 * 31337 % 99971} (sentence 2)", sheet)
+        self.assertNotIn("52 (sentence 3)", sheet)  # 12 + 40
+        self.assertLess(len(asked), 3000)
+
+    def test_an_output_of_empty_lines_or_from_windows(self):
+        """From each empty line everything behind it was looked through once more: 14,000 of them took half a minute."""
+        for end in ("\n", " \n", "\r\n", "\t\r\n"):
+            with self.subTest(end):
+                sheet = px.facts(self.log(self.USER, *self.ran("t1", end * 30000 + f"5 passed in 0.1s{end}", "cat /tmp/a.log"), self.END))
+                self.assertIn("a test summary of an unknown run: L2 cat /tmp/a.log: 5 passed in 0.1s", sheet)
+        self.assertEqual(["failed"], [r.state for r in runs_of(self.log(self.USER, *self.ran("t1", "FAILED t.py::test_a\r\n1 failed, 2 passed in 0.1s\r\n", "pytest -q"), self.END))])
+
 
 if __name__ == "__main__":
     if "--accept" in sys.argv:

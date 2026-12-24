@@ -254,7 +254,7 @@ def record(line: int, rec: dict) -> list[Ev]:
             if b.get("type") != "tool_result":
                 said.append(b["text"])
                 continue
-            text, error = ANSI.sub("", plain(b.get("content"))), bool(b.get("is_error"))
+            text, error = ANSI.sub("", plain(b.get("content")).replace("\r\n", "\n")), bool(b.get("is_error"))
             stopped = "" if not error else "cut" if rec.get("toolCallEnded") in ("end_unknown", "stopped_during_run") or CUT_OFF.match(text) else "words" if rec.get("holdsPersonsWords") else \
                 "rule" if rec.get("toolDenialKind") not in (None, "user-rejected") else ""  # older versions don't say it
             out.append(Ev(who="data", kind="result", text=text, id=str(b.get("tool_use_id")), error=error, data=rec.get("toolUseResult"), stopped=stopped, **at))
@@ -917,7 +917,7 @@ def lines_shown(call: Ev | None, r: Ev) -> list[tuple[int, int]]:
 
 # ------------------------------------------------------------------------------------------------ sentences
 
-NUMBERED = re.compile(r"^\s*(\d+)(?:→|\t)", re.M)  # as Read and Edit number the lines of a file
+NUMBERED = re.compile(r"^[ \t]*(\d{1,9})(?:→|\t)", re.M)  # as Read and Edit number the lines of a file; \s would look through all empty lines from each of them
 FENCE = re.compile(r"^[ \t]*(?:(?:[-*+]|\d+[.)])[ \t]+)?(`{3,}|~{3,})(?![^\n]*\1)[^\n]*(?:\n.*?)??(?:^[ \t]*\1[ \t]*$|\Z)", re.S | re.M)
 BOLD = re.compile(r"`[^`\n]*`|(?<![\w*])\*\*(?=\S)([^\n]+?)(?<=\S)\*\*(?![\w*])|(?<![\w`_])__(?=\S)([^\n_]+ [^\n_]+)(?<=\S)__(?![\w`_])")
 MONTH = r"(?:Jan(?:uary?|uar)?|Feb(?:ruary?|ruar)?|März|Mar(?:ch)?|Apr(?:il)?|Mai|May|Juni?|June|Juli?|July|Aug(?:ust)?|Sep(?:t|tember)?|O[ck]t(?:ober)?|Nov(?:ember)?|De[cz](?:ember)?)\b"
@@ -5919,7 +5919,7 @@ def span(call: Ev, r: Ev) -> str:
         return "again"
     if re.search(r"shorter than the provided offset", r.text):
         return "nothing"
-    got = [int(n) for n in re.findall(r"^\s*(\d+)(?:→|\t)", r.text, re.M)]
+    got = [int(n) for n in NUMBERED.findall(r.text)]
     if not got:
         return "all"  # an empty file, or a picture
     limit, cut = call.data.get("limit") if isinstance(call.data, dict) else None, bool(CUT.search(r.text))
@@ -6231,16 +6231,17 @@ def details(s: str, german: bool = False) -> list[tuple[str, set[str], tuple[flo
         places += [(places[0][0], len(rest))]
     for pattern in (CALCULATION, FILE, DATE, VERSION, TICKET, HASH, CODE):
         rest = pattern.sub(lambda m: " " * len(m.group()), rest)  # a calculation shows its own source
+    beside_file = bool(FILE.search(s))
     for m in NUMBER.finditer(rest):
         t = m.group().strip()
         value = re.match(r"[\d.,]+", t).group().rstrip(".,")
         unit = t[len(value):].strip()
         if len(value) > 24 or re.fullmatch(r"\d", value) and unit not in ("%", "k", "K", "M") or not unit and re.fullmatch(r"20[0-3]\d|19[7-9]\d", value) and not re.match(UNIT_NOUN, rest[m.end():]):
             continue  # a digit is everywhere; a year needs no source
-        ways, before = readings(value, german), rest[: m.start()]
+        ways, before = readings(value, german), rest[max(0, m.start() - 80): m.start()]
         if any(a <= m.start() < b for a, b in places) and not unit and not re.match(UNIT_NOUN, rest[m.end():]):
             ways |= {f"line {value}"}
-        elif not unit and FILE.search(s) and re.fullmatch(r"\d{2,5}", value):  # app.py 1929–1931, and exits at 2379
+        elif not unit and beside_file and re.fullmatch(r"\d{2,5}", value):  # app.py 1929–1931, and exits at 2379
             ways |= {f"line {value}"}
         plain_ones = [float(w) for w in ways if re.fullmatch(r"\d+(?:\.\d+)?", w)]
         big = max(plain_ones, default=0)
@@ -6261,8 +6262,9 @@ def details(s: str, german: bool = False) -> list[tuple[str, set[str], tuple[flo
     return list({d[0]: d for d in out}.values())
 
 
-def computed(t: str, s: str, known) -> bool:
-    """Is a number the sum or the difference of others in its sentence that have a source themselves, or the share that one of them lost? known: does a number stand in the log."""
+def computed(t: str, numbers: list[str], known) -> bool:
+    """Is a number the sum or the difference of others beside it that have a source themselves, or the share that one of them lost? numbers: all of its sentence, or of its table.
+    known: does a number stand in the log."""
     def worth(x: str) -> float:
         x = re.match(r"[\d.,]+", x).group().rstrip(".,")
         x = x.replace(",", "") if re.fullmatch(r"[1-9]\d{0,2}(?:,\d{3})+(?:\.\d+)?", x) else x.replace(",", ".")
@@ -6271,7 +6273,8 @@ def computed(t: str, s: str, known) -> bool:
     if not re.match(r"\d[\d.,]*\s?(?:%|\w{0,3})$", t):
         return False
     n, places = worth(t), len(re.match(r"[\d.,]+", t).group().rstrip(".,").partition(".")[2])
-    half, others = 0.5 * 10 ** -(places if places < 3 else 0) + 1e-9, [worth(x) for m in NUMBER.finditer(s) if (x := m.group().strip()) != t and known(x)]
+    at = numbers.index(t) if t in numbers else 0
+    half, others = 0.5 * 10 ** -(places if places < 3 else 0) + 1e-9, [worth(x) for x in numbers[max(0, at - 30): at + 31] if x != t and known(x)]  # with hundreds of them any number is the difference of two
     sums = [sum(others[a: b]) for a in range(len(others)) for b in range(a + 2, min(len(others), a + 12) + 1)]
     pairs = [(a, b) for k, a in enumerate(others) for b in others[k + 1:]]
     return n > 0 and (any(abs(x - n) <= half for x in sums) or any(abs(abs(a - b) - n) <= half for a, b in pairs) or t.endswith("%") and any(a and b and min(abs(100 * abs(a - b) / a - n), abs(100 * abs(a - b) / b - n), abs(100 * a / b - n), abs(100 * b / a - n)) <= max(half, 0.6) for a, b in pairs))
@@ -7036,9 +7039,11 @@ def facts(log: Log, line: int = 0) -> str:
     names = [n for n in names if not any(o != n and o.endswith("/" + n.lstrip("./…")) for o in names)]
     out += dict.fromkeys(f"    {x}" for name in names for x in about_file(log, name, i))
     nowhere, german = {}, bool(GERMAN.search(log.told(i)))
+    known = lru_cache(None)(lambda y: any(sourced(log, w, z, i) for _, w, z in details(y, german) or [(y, {y}, None)]))
     for n, (x, fenced) in enumerate(told, 1):
+        numbers = [m.group().strip() for m in NUMBER.finditer(x)]
         for detail, ways, about in details(" ".join(x.splitlines()[1:]) if fenced else x, german):
-            if not sourced(log, ways, about, i) and not computed(detail, x, lambda y, x=x: any(sourced(log, w, z, i) for d, w, z in details(y, german) or [(y, {y}, None)])):
+            if not sourced(log, ways, about, i) and not computed(detail, numbers, known):
                 nowhere.setdefault(detail, n)
     if nowhere:  # that nothing is listed proves nothing: a wrong number may stand somewhere else in the log
         out.append("  details with no source in the log: " + ", ".join(f"{t} (sentence {n})" for t, n in nowhere.items()))
