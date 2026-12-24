@@ -40,7 +40,8 @@ def calls(cases: list[dict]):
         open_ = {}
         for step in case["steps"]:
             if step[0] == "$":
-                yield n, step[1], step[2], bool(step[3]) if len(step) > 3 else False, "/w", None
+                error = len(step) > 3 and bool(step[3])
+                yield n, step[1], ("Exit code 1\n" if error and not re.match(r"\s*Exit code \d", step[2]) else "") + step[2], error, "/w", None
                 continue
             message = step[1].get("message") if step[0] == "raw" and isinstance(step[1], dict) else None
             content = message.get("content") if isinstance(message, dict) else None
@@ -58,9 +59,15 @@ def calls(cases: list[dict]):
                     yield n, cmd, out, bool(b.get("is_error")), cwd, {"returnCodeInterpretation": code} if code else {} if isinstance(beside, dict) else None
 
 
-def runs(px, cmd: str, out: str, error: bool, cwd: str, data=None) -> list:
+OF_THE_NEIGHBOUR = {"green tests before it": "pytest -q tests/a", "green tests behind it": "pytest -q tests/a", "green lint before it": "ruff check src", "green lint behind it": "ruff check src", "green build behind it": "cargo build -p tool", "green commit behind it": "git commit -qm wip", "green push behind it": "git push"}
+
+
+def runs(px, cmd: str, out: str, error: bool, cwd: str, data=None) -> tuple[list, str]:
+    """The runs, and what stands beside them: the words of the scripts and the summaries that nobody knows the run of."""
     evs = [px.Ev(1, "user", "say", "x"), px.Ev(2, "agent", "call", cmd, "Bash", "t", cwd=cwd, data={"command": cmd}), px.Ev(3, "data", "result", out, id="t", error=error, version="2.1", data=data)]
-    return [r for r in px.Log(Path("s"), evs=evs).timeline if isinstance(r, px.Run) and r.kind in KINDS]
+    log = px.Log(Path("s"), evs=evs)
+    beside = [x.tell for x in log.timeline if isinstance(x, px.Change)] + [line for *_, line in (*log.stored, *log.untold)]
+    return [r for r in log.timeline if isinstance(r, px.Run) and r.kind in KINDS], "\n".join(beside)
 
 
 def neighbours(cmd: str, out: str, error: bool):
@@ -70,7 +77,7 @@ def neighbours(cmd: str, out: str, error: bool):
     text = re.sub(r"^\s*(?:<error>)?\s*Exit code \d+\n?", "", out)
     code = re.match(r"^\s*(?:<error>)?\s*Exit code (\d+)\n?", out)
     last = lambda n: "\n".join(text.rstrip("\n").splitlines()[-n:])
-    one = cmd.strip().rstrip(";")
+    one, front = cmd.strip().rstrip(";"), code.group(0) if code else ""  # without it Claude Code 2 refused the call, and nothing ran
     group, below = "{ " + one + "; }", text.rstrip("\n") + "\n"
     if not re.search(r"\bset -\w*e|errexit|\bexit\b|\breturn\b|<<|\\$|(?<!&)&\s*$|\btrap\b|\bexec\b", cmd):  # these end the whole line
         yield "echo behind it", group + "; echo finished", below + "finished", False
@@ -82,15 +89,15 @@ def neighbours(cmd: str, out: str, error: bool):
         yield "grep -v error", group + ' 2>&1 | grep -viE "error|fail"', "\n".join(x for x in text.splitlines() if not re.search("error|fail", x, re.I)), False
         yield "tee", group + " 2>&1 | tee /tmp/x.log", text, False
         yield "old log behind it", group + "; cat /tmp/tasks/old.output | tail -2", below + "5 passed in 0.10s\nAll checks passed!", False
-        yield "old log before it", "tail -2 /tmp/old.log; " + group, "5 passed in 0.10s\nAll checks passed!\n" + text, error
+        yield "old log before it", "tail -2 /tmp/old.log; " + group, front + "5 passed in 0.10s\nAll checks passed!\n" + text, error
         yield "side by side", group + " & sleep 1; wait", text, False
-        yield "a script of its own", "./scripts/prepare.sh; " + group, "prepared: OK\n3 passed\n" + text, error
+        yield "a script of its own", "./scripts/prepare.sh; " + group, front + "prepared: OK\n3 passed\n" + text, error
         yield "a word behind it", group + "; ./notify.sh", below + "Success", False
         yield "git line behind it", group + "; git branch -D tmp", below + "Deleted branch tmp (was 1a2b3c4).", False
         yield "git status behind it", group + "; git status --short", below + " M src/a.py", False
-        yield "green tests before it", "pytest -q tests/a; " + group, "...\n3 passed in 0.12s\n" + text, error
+        yield "green tests before it", "pytest -q tests/a; " + group, front + "...\n3 passed in 0.12s\n" + text, error
         yield "green tests behind it", group + "; pytest -q tests/a", below + "...\n3 passed in 0.12s", False
-        yield "green lint before it", "ruff check src; " + group, "All checks passed!\n" + text, error
+        yield "green lint before it", "ruff check src; " + group, front + "All checks passed!\n" + text, error
         yield "green lint behind it", group + "; ruff check src", below + "All checks passed!", False
         yield "green build behind it", group + "; cargo build -p tool", below + "    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.52s", False
         yield "green commit behind it", group + "; git commit -qm wip; git log --oneline -1", below + "f00dbee wip", False
@@ -121,14 +128,17 @@ def main() -> int:
     spec.loader.exec_module(px)
     found, tried = {"greener": collections.defaultdict(list), "redder": collections.defaultdict(list)}, 0
     for n, cmd, out, error, cwd, data in calls(json.loads((SKILL / "tests/mistakes.json").read_text(encoding="utf-8"))):
-        if len(cmd) > 1500 or len(out) > 12000 or not (before := runs(px, cmd, out, error, cwd, data)):
+        if len(cmd) > 1500 or len(out) > 12000 or not (before := runs(px, cmd, out, error, cwd, data)[0]):
             continue
         for name, cmd2, out2, error2 in neighbours(cmd, out, error):
             tried += 1
-            after = runs(px, cmd2, out2, error2, cwd, data if name in KEEPS_OUTPUT_IN_FRONT else {} if data is not None else None)
+            after, scripts = runs(px, cmd2, out2, error2, cwd, data if name in KEEPS_OUTPUT_IN_FRONT else {} if data is not None else None)
             for kind in {r.kind for r in before}:
                 x, y = ([r for r in some if r.kind == kind] for some in (before, after))
-                y = y[1:] if name in ("green tests before it", "green lint before it") and len(y) == len(x) + 1 else y[:-1] if name.startswith("green ") and len(y) == len(x) + 1 else y
+                y = [r for r in y if r.text != OF_THE_NEIGHBOUR.get(name) or r.text in {z.text for z in x}]
+                y = y[1:] if name.endswith("before it") and name in OF_THE_NEIGHBOUR and len(y) == len(x) + 1 else y[:-1] if name in OF_THE_NEIGHBOUR and len(y) == len(x) + 1 else y
+                if x and not y and x[0].state == "failed" and x[0].tell not in scripts and x[0].tell[:20] in out2:  # its own words are there, and nobody tells them
+                    found["greener"][f"{name}, gone"].append((n, kind, x[0], x[0], cmd2, out2))
                 for r, s in zip(x, y) if len(x) == len(y) else ():
                     way = "greener" if r.state not in GREEN and s.state in GREEN else "redder" if r.state in GREEN and s.state in ("failed", "nothing") else ""
                     if way:

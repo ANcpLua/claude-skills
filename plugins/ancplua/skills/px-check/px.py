@@ -840,7 +840,8 @@ class Log:
                     continue
                 ran = ran if ran is not None else {x.tell.rpartition(" such lines: ")[2] for r in tests for x in (r, *(get() for _, get in r.stages)) if x}
                 if not any(s.line in ran or any(s.line in line for line in ran) for s in signs):
-                    out.append((k, call, signs[-1]))
+                    red = next((s for s in reversed(signs) if s.ok is False), None) if signs[-1].ok else None  # ./check.sh; cat old.log
+                    out.append((k, call, replace(red, line=f"{red.said}; then {signs[-1].said}") if red else signs[-1]))
         return out
 
     @cached_property
@@ -2741,7 +2742,7 @@ RED_END = re.compile(r"^.*(?:Test Run Aborted|The active test run was aborted\b|
                      r"[1-9]\d* errors? occurred outside of examples|^Failed examples:$|^rspec \./\S+:\d+ # ).*$", re.M)  # after it nothing that went well counts
 RED_WORDS = "borted", "non-success", "failed", "Errors while", "FAILED:", "test failures", "<<< ", "MojoFailure", "outside of", "Failed examples", "rspec "  # each of its lines holds one
 FAILS_LIKE = {"go": ("FAIL\texample.com/a\t0.1s",), "cargo": ("test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",), "maven": ("[ERROR] Tests run: 3, Failures: 1, Errors: 0, Skipped: 0",),
-              "node": ("# fail 1",), "mark": ("✗ b",), "vstest": ("Failed!  - Failed:     1, Passed:     2, Skipped:     0, Total:     3, Duration: 1 s - A.dll (net10.0)",), "tap": ("not ok 1 - a",)}  # the summary of a red part, where a run prints one for each
+              "node": ("# fail 1",), "mark": ("✗ b",), "vstest": ("Failed!  - Failed:     1, Passed:     2, Skipped:     0, Total:     3, Duration: 1 s - A.dll (net10.0)",), "tap": ("not ok 1 - a",), "count": (" 1 fail",)}  # the summary of a red part, where a run prints one for each
 RED_LINES = ("1 failed, 2 passed in 0.10s", "Tests:       1 failed, 4 passed, 5 total", "FAIL: test_b (1 error)", "Error: something broke")
 
 
@@ -3832,7 +3833,7 @@ GRUMBLE = re.compile(r"(?:\S*/)?(?:ba|z|da)?sh: (?:-c: )?(?:line \d+: |\d+: )(\[
 TIMED = re.compile(r"^(?:(?:real|user|sys)\s+\d*m?[\d.]+s?|.*\s[\d.]+s user [\d.]+s system \d+% cpu .* total)$")  # what `time` prints
 A_SLOT = re.compile(r"%(?!%)[-+ #0]*[\d.*]*[a-zA-Z]")  # %s in a format of printf
 A_PULL, DELETED = re.compile(r"https?://\S+/pull/\d+"), re.compile(r"Deleted (?:remote-tracking )?branch .*")  # what `gh pr create` and `git branch -D` say last
-EXAMPLES |= {A_PULL: "https://github.com/acme/app/pull/12", DELETED: "Deleted branch fix (was 0001111).", NOT_VALID: "✘ Validation failed"}
+EXAMPLES |= {A_PULL: "https://github.com/acme/app/pull/12", DELETED: "Deleted branch fix (was 0001111).", NOT_VALID: "✘ Validation failed", MAKE_ENDS: "make: *** [all] Error 1\nmake: *** [test] Segmentation fault\nmake: *** No rule to make target 'a'.  Stop."}
 A_RESULT = re.compile(r"(?=.*\d).*\b(?:checked|problems?|errors?|warnings?|passed|failed|failures?|valid|ok)\b", re.I)  # from the first letter of a line: searched for, it would go to its end from each of them
 UNKNOWN_BIT = re.compile(r"(\$\?|\$\{\?\}|\$\{?(?:PIPESTATUS|pipestatus)\[\d\]\}?|\$\{[^{}]*\}|\$\w+|\$\([^()]*(?:\([^()]*\)[^()]*)*\)|\$\(.*|`[^`]*`|[*?\[\]\\])")
 
@@ -3921,7 +3922,8 @@ def through(p: Speech, readers: list[Leaf], x: Leaf) -> Speech:
         elif name == "wc" or name in SEARCH and any(re.match(r"-[a-zA-Z]*c|--count", a) for a in args):
             p.first, p.least, p.most, p.checks, p.last = (re.compile(r"\s*\d+(?:\s+\d+)*\s*"),), 0, 0, (), ()
         elif name in SEARCH:
-            shown_ = [lets_through(y, EXAMPLES.get(q, "")) if q is not BLANK else False for q in p.last]
+            through_ = lambda some: None if None in some else some == {True}
+            shown_ = [False if q is BLANK else through_({lets_through(y, z) for z in EXAMPLES[q].split("\n")}) if q in EXAMPLES else None for q in p.last]
             p.first, p.least, p.last = (), 0, tuple(q for q, ok in zip(p.last, shown_) if ok) if None not in shown_ else ()
             numbered, bits = (any(re.match(q, a) for a in args) for q in (r"-[a-zA-Z]*n|--line-number", r"-[a-zA-Z]*o|--only"))
             if any(re.match(r"-\d*[ABC]|--context|--after|--before", a) for a in args) or bits and any(re.match(r"-[a-zA-Z]*P|--perl|--pcre", a) for a in args):
@@ -4138,7 +4140,7 @@ def own_complaint(x: Leaf, tools: set[str], checker: str) -> re.Pattern | None:
     p = next((COMPLAINTS[t] for t in tools if t in COMPLAINTS and (t != "unittest" or program(x.argv)[0] == "unittest") and not (t in ("pytest", "go test", "ruff check") and OTHER_WORDS.search(x.text))), None)
     p = QUIET_RUFF if p is COMPLAINTS["ruff check"] and re.search(r" (?:-q|--quiet)\b", x.text) else p
 
-    if not p and checker and (checker in SAYS_WHY or any(k == "test" for k, *_ in kinds(x))) and not re.search(r" (?:-l|--list-different|--files-with-matches)\b| -qq| --quiet", x.text):
+    if not p and checker and (checker in SAYS_WHY or any(k == "test" for k, *_ in kinds(x))) and not re.search(r" (?:-l|--list-different|--files-with-matches)\b| -qq| --quiet| --(?:reporter|outputFile)[= ](?!(?:default|verbose|dot|basic|tree|list|line|spec|agent)\b)", x.text):
         p = SAYS_WHY.get(checker, SAYS_WHY[""])
     return or_its_starter(p) if p and BY_ANOTHER.match(x.text) else p
 
@@ -5191,8 +5193,9 @@ def manages(x: Leaf) -> bool:
         bool(kinds(x)) and name not in ALONE | SUBCOMMANDS.keys() | JVM and not any(t in SIGNS for _, t, *_ in kinds(x))
 
 
-def weighed(voices: dict, signs: dict, found: list[Leaf], text: str) -> None:
-    """Corrects the signs of a run that starts others: what it says about all of them counts more than the summary of one, and what was cut off may have been red."""
+def weighed(voices: dict, signs: dict, found: list[Leaf], text: str, room: int = 0) -> None:
+    """Corrects the signs of a run that starts others: what it says about all of them counts more than the summary of one, and what was cut off may have been red.
+    room: how many lines it may have printed, when that can be more than the text holds."""
     runners = [x for x in found if x.argv and manages(x)]
     under, ended = [x for x in found if BY_HEAVY.match(x.text)], [m.group().strip() for m in re.finditer(rf"(?m)^{HEAVY_ENDED.pattern}$", text)]
     for v, ls in voices.items():
@@ -5204,9 +5207,9 @@ def weighed(voices: dict, signs: dict, found: list[Leaf], text: str) -> None:
                 signs[v] = [Sign(True, m.group().strip())]
         if v[0] in CHECKED and len(ls) == 1 and ended and len(ended) == len(under) and any(ls[0] is x for x in under) and (v[0] == "test" or len(kinds(ls[0])) == 1) and not any(s.ok is False for s in signs[v]):
             signs[v] = [Sign(False, ended[next(n for n, x in enumerate(under) if x is ls[0])])]
-        if len(ls) == 1 and v[0] in CHECKED and signs[v] and all(s.ok for s in signs[v]) and (n := cut_off(ls[0], signs[v], text, found)):
+        if len(ls) == 1 and v[0] in CHECKED and signs[v] and all(s.ok for s in signs[v]) and (n := cut_off(ls[0], signs[v], text, found, room)):
             signs[v] = [replace(signs[v][-1], ok=None, line=f"{signs[v][-1].said}{PARTLY} {n})", part="lines")]
-        elif v[1] == "ruff format" and len(ls) == 1 and signs[v] and all(s.ok for s in signs[v]) and any(y.argv[:1] == ["tail"] and len(text.splitlines()) >= last_lines(y.argv) for y in ls[0].readers):
+        elif v[1] == "ruff format" and len(ls) == 1 and signs[v] and all(s.ok for s in signs[v]) and any(y.argv[:1] == ["tail"] and len(text.strip().splitlines()) >= last_lines(y.argv) - 1 for y in shown_by(ls[0], found)):
             signs[v] = [replace(signs[v][-1], ok=None, line=f"{signs[v][-1].said} (an error would stand above that)", part="lines")]
         elif len(ls) == 1 and signs[v]:
             signs[v] = [*signs[v][:-1], only_a_part(ls[0], signs[v][-1], text, found)]
@@ -5253,7 +5256,7 @@ def kept_of(text: str) -> str:
     return "the first 2 KB" if "Output too large (" in text else "its beginning and its end" if re.search(r"\[\d+ (?:lines|characters) truncated\]", text) else "its end" if SHORTENED.search(text) else ""
 
 
-def cut_off(x: Leaf, signs: list[Sign], text: str, found: list[Leaf]) -> str:
+def cut_off(x: Leaf, signs: list[Sign], text: str, found: list[Leaf], room: int = 0) -> str:
     """Which part of the output `grep`, `tail -3` or `head -3` left, when what is gone could have told of failures: of a run that prints one summary for each of
     several parts, the last one (or the first) says nothing about the others. Nothing when all of it can be seen."""
     name, loose, part = program(x.argv)[0], all(s.loose for s in signs), signs[-1].part
@@ -5276,7 +5279,7 @@ def cut_off(x: Leaf, signs: list[Sign], text: str, found: list[Leaf]) -> str:
     def left_by_it(y: Leaf) -> bool:
         """Did this tail or head cut something off that may have been red?"""
         first_ones, n = y.argv[0] == "head", last_lines(y.argv)
-        if len(text.splitlines()) < (n / 2 if first_ones else n - (2 if n > 3 else 1)):
+        if max(room, len(text.splitlines())) < (n / 2 if first_ones else n - (2 if n > 3 else 1)):
             return False
         if loose and (first_ones or any(ONE_OF_MANY.search(z) for z in (end, signs[-1].line)) or not any(good.search(end) for good, *_ in FOR_ANY.values())):  # behind a cut only the word about everything tells, and only at the end
             return True
@@ -5417,6 +5420,15 @@ def endings(node: tuple, text: str, failed: bool | None, deal: bool = False, who
     return {id(x): replace(e, could=set(e.could), signs=dict(e.signs), instead=found[n] if n >= 0 else None) for x, e, n in zip((*found, *scripts), *known[key][:2])}
 
 
+def in_words_of(x: Leaf, s: Sign) -> bool:
+    """Is a summary written as the runner behind a command writes it, and not a bare count as any script prints it?"""
+    tool, timed = next((t for k, t, *_ in kinds(x) if k == "test"), ""), re.search(r"\bpassing\b|\([\d.]+ ?m?s\)", s.line)
+    if program(x.argv)[0] in JS:
+        return s.part in ("js", "node", "tap") or bool(timed)
+    form = WRITTEN_BY.get(tool.split(" ")[0])
+    return bool(form.match(s.line)) if form else s.part not in ("", "count", "said") or bool(re.search(r" in [\d.]+ ?m?s\b", s.line))
+
+
 def worked_out(node: tuple, text: str, failed: bool | None, deal: bool, whole_: bool, kept: dict | None, unseen: bool) -> dict[int, End]:
     """endings() of a line that can't be cut into pieces, or of one of these."""
     found = leaves_of(node)
@@ -5501,6 +5513,11 @@ def worked_out(node: tuple, text: str, failed: bool | None, deal: bool, whole_: 
         if any(s.part == "compile" for s in signs[v]) and any(family(x) and family(x) == family(y) for x in ls for y in found if not any(y is z for z in ls)):
             signs[v] = signs_in(v, ls, NOT_COMPILED[family(ls[0]) or "dotnet"].sub("", text), bool(stored))
     weighed(voices, signs, found, text)
+    reds = {v: {s.line for s in got if s.ok is False} for v, got in signs.items() if v[0] in CHECKED and any(s.ok is False for s in got)}
+    if any(s.ok for s in signs.get(("test", ""), ())) and any(v[0] != "test" for v in reds):  # ./check.sh && npm run lint && npm test: the lint is red, and the script may have counted what looks like the tests
+        runs_ = voices[("test", "")]
+        counts_ = [replace(x, flow={"1": "1", "2": "2"}, readers=[], writes=[], into="") for x in found if x.argv and (manages(x) or any(x is y for y in stranger)) and not any(x is y for y in runs_)]
+        signs[("test", "")] = [s for s in signs[("test", "")] if not s.ok or any(in_words_of(x, s) for x in runs_) or not any(may_say(x, s.line) for x in counts_)]
     what_is_left, nth = kept_of(text), {id(x): n for n, x in enumerate(found)}
     may_be_gone = lambda x, y: bool(what_is_left) and (what_is_left == "its beginning and its end" or (nth[id(y)] < nth[id(x)]) == (what_is_left == "the first 2 KB"))  # may the words of x be in the part that is gone, and those of y in the log?
     shown_ = [y for y in found if y.argv and not y.fed and not kinds(y) and shows(y)] if what_is_left else []
@@ -5753,13 +5770,13 @@ def worked_out(node: tuple, text: str, failed: bool | None, deal: bool, whole_: 
     deals = dealt([w for w in played if failed is None or w.status is None or w.status != failed], [x.strip() for x in printed], about=about) if played and (voices or looks_ or deal or any(kinds(x) for x in found)) and whole and (failed is not None or whole_) and not away and not beside and len(printed) <= 1500 else []
     once: dict = {}
 
-    def sign_at(v: tuple[str, str], x: Leaf, a: int, b: int) -> Sign | None:
-        """What a run says in some of the lines."""
-        key = v, id(x), a, b
+    def sign_at(v: tuple[str, str], x: Leaf, a: int, b: int, first: int = 0, end: int = 0) -> Sign | None:
+        """What a run says in some of the lines. first, end: the lines that it may have printed, of `dotnet test | tail -3; ls` more than those that only it can have printed."""
+        key = v, id(x), a, b, first, end
         if key not in once:
             text_ = bare("\n".join(printed[a: b]), [x, *x.readers])
             got = {v: signs_in(v, [x], text_, False)}
-            weighed({v: [x]}, got, [x, *x.readers], text_)
+            weighed({v: [x]}, got, [x, *x.readers], text_, len("\n".join(printed[first: end]).strip("\n").splitlines()))
             once[key] = telling(got[v])
         return once[key]
 
@@ -5779,7 +5796,7 @@ def worked_out(node: tuple, text: str, failed: bool | None, deal: bool, whole_: 
                 p, at = where.get(id(x), (None, ()))
                 if p is None:
                     out.update({(v[0], id(x)): None} if id(x) in there and not x.repeated and not x.fed else {})  # behind a pipe no line is dealt out to it
-                elif not p.shared and at[1] < at[2] and (s := sign_at(v, x, at[1], at[2])):
+                elif not p.shared and at[1] < at[2] and (s := sign_at(v, x, at[1], at[2], at[0], at[3])):
                     wide = sign_at(v, x, at[0], at[3]) if s.ok else None
                     else_ = {id(y) for y in within_reach(wide.line, x, parts) if its_words(y, wide.line)} if wide and wide.ok is False and wide.loose else set()
                     who |= else_
@@ -5858,6 +5875,7 @@ def worked_out(node: tuple, text: str, failed: bool | None, deal: bool, whole_: 
             worst = [replace(got[0], line=ends[id(up[0])].among, part="")] * len(up) if ends[id(up[0])].among and not red_ else []
         for s, x in zip(got, up) if paired(got, up) else zip(worst, up):
             could = ends[id(x)].could
+            s = replace(s, ok=False, part="") if s.ok is None and could == {"failed"} and s.line in reds.get(v, ()) else s  # that it failed is known, so nobody else need have said it
             its_own = v[0] == "test" and not s.loose and not manages(x) and (len(up) > 1 or all(t.ok is False for t in got)) and (
                 (form := WRITTEN_BY.get(test_tool(x).split(" ")[0])) and form.match(s.line) or len(up) == 1 and not any(may_say(y, s.line) for y in stranger))  # a wrapper that swallows the exit status
             if not (s.ok is False and could == {"ran well"} and not its_own or s.ok and x.repeated and (x.piped or not set(x.flow.values()) <= {"1", "2"}) or s.loose and s.ok and could == {"failed"} and id(x) in single):
@@ -5904,6 +5922,8 @@ def worked_out(node: tuple, text: str, failed: bool | None, deal: bool, whole_: 
                 del ends[id(x)].signs[v[0]]  # it stands where only others can have printed it
             if (s := ends[id(x)].signs.get(v[0])) and s.loose and s.ok is False and s.line not in own_ and any(y is not x and (ends[id(y)].could == {"failed"} or "failed" in ends[id(y)].could and any(p.search(s.line) for p in tells_only_its_own(y))) and ends[id(y)].part and s.line in ends[id(y)].part[1] and its_words(y, s.line) for y in found):
                 del ends[id(x)].signs[v[0]]  # any tool may print that, and another command that did fail can have said it
+    for x in [x for x in found if x.repeated and (x.piped or any(y.argv[:1] in (["tail"], ["head"]) and last_lines(y.argv) <= len(text.strip().splitlines()) + 1 or y.argv and base(y.argv[0]) in SEARCH and any(lets_through(y, red) is not True for red in RED_LINES[:2]) for y in shown_by(x, found)))]:
+        ends[id(x)].signs = {k: s for k, s in ends[id(x)].signs.items() if not s.ok}  # for p in packages/*; do pytest $p; done | tail -1: the last round says nothing about those before it
     for x in [x for x in found if deals and x.argv and set(x.flow.values()) <= {"held", "gone"} and not x.repeated]:  # what went into a file stands only where that is shown
         shown_, some = "\n".join(ends[id(y)].part[1] for y in shown_by(x, found) if ends[id(y)].part), ends[id(x)].signs
         ends[id(x)].signs = {k: s for k, s in some.items() if any(z.strip() and (z.strip() in s.line or s.line in z) for z in shown_.splitlines())} if any(x.writes or [x.into]) else some
@@ -6511,7 +6531,7 @@ def red_of_scripts(found: list[Leaf], ends: dict, out: dict, own: set[int], text
     tests = {n: run for (n, _), run in out.items() if run.kind == "test"}
     if not tests and len(own) < 2 or any(older(x, found) for x in found):
         return {}
-    lost = [s for s in test_signs(text) if s.ok is False and s.failed and not any(s.line in run.tell for run in out.values())]
+    lost = [s for s in test_signs(text, every=True) if s.ok is False and s.failed and (s.part != "count" or s.passed) and not any(s.line in run.tell for run in out.values())]
     gave = {id(x): s.line for s in reversed(lost) for n, x in enumerate(found) if n in own and ends[id(x)].could != {"not started"} and s.line in (ends[id(x)].part or ("", ""))[1] and
             (n not in tests or tests[n].state in ("ended", "unclear")) and not SHOWS_OTHERS.search(" ".join(map(base, x.argv[:2])))}
     return {x: OR_ANOTHER * (len(gave) > 1) + line for x, line in gave.items()}

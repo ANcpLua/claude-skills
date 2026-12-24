@@ -92,7 +92,7 @@ Something on a sheet is wrong. Then:
 | Check | What it finds | Takes | On 2026-12-24 |
 | --- | --- | --- | --- |
 | `python3 -B plugins/ancplua/skills/px-check/tests/test_px.py`, also with `/usr/bin/python3` | old mistakes that come back | 28 s, 46 s with 3.9 | «TESTS» tests, one of them over 1,030 sessions with known answers |
-| `python3 -B scripts/px-check/invariants.py` | what breaks a rule that holds for every log | 2 minutes | nothing but what is known; the version of that morning broke 480 more of the same rows |
+| `python3 -B scripts/px-check/invariants.py` | what breaks a rule that holds for every log | 2 minutes | nothing but what is known; the version of that morning broke 474 more |
 | `python3 -B scripts/px-check/pairs.py` (`--show 20` prints wrong ones whole) | a result given to the wrong command of a line | 13 s | 64,891 claims: «PAIRS». As pull request 164 left it: 756 wrong, 148 of them towards passed, 3,928 open |
 | `python3 -B scripts/px-check/recorded_tools.py` (Linux) | the output of a real tool misread, behind `\| tail -3`, `> log; tail log` and 28 more | 4 minutes | 1,128 recorded runs in 33,128 lines: «REC» |
 | `python3 -B scripts/px-check/neighbours.py` | a verdict that changes with what stands beside the command | 40 seconds | 17,406 changes: «NEIGH» |
@@ -125,6 +125,16 @@ were new forms: a session started by another one (`turnOrigin: host_synthetic`),
 words, and `[… earlier output omitted …]` in front of an output (all of version 2.1.34x). When a speaker is wrong, look at the fields of the
 record first: `origin`, `turnOrigin`, `promptSource`, `toolDenialKind`, `holdsPersonsWords`, `toolCallEnded`.
 
+**Ask what has to hold.** On 2026-12-24 three agents that had never seen px.py wrote down what must be true of every log, each for one part of it, and
+let made-up and public sessions try to break that. 1,000 made-up sessions, 65,000 recorded pairs and three rounds of readers had found nothing more; this
+brought 50 mistakes in a morning, 22 of rank 1: a green run with another configuration covered a red one, two notices in one message made the
+wrong job green, of a cut output the word of another command counted as the run's. Those rules are `invariants.py`.
+
+**Run every check after every join, and ask what a check leaves out.** The last join of two halves let 23 lines of the recorded tools look green that
+hadn't been before. The tests of both sides and the pairs were green; `recorded_tools.py` saw it, and nobody had run it. So CI runs it now. And
+`neighbours.py` had silently left out 150 of its 218 red calls since px.py takes an error without `Exit code 1` in front for a refusal: its
+list of what was known was short because it had looked at less.
+
 **Fresh reviewers** pay when much has changed. What worked: one agent for each subject (who said what; several commands in a line; recall; crashes and
 time; the texts), a brief with the ranks, made-up logs only, a generator of random sessions whose truth it knows, and the
 smallest steps for each finding. Then another agent that gets the findings and tries to refute them from the steps alone. It threw out
@@ -134,8 +144,7 @@ smallest steps for each finding. Then another agent that gets the findings and t
 
 | Decided | Why |
 | --- | --- |
-| `brief` hands the question "what does it leave out" to a fresh reader with the raw log | Ten reports had left out 32 things that mattered. A reader of the sheet alone found 4 of them, one of the raw log 22 (SKILL.md has the numbers) |
-| No smaller model reads first | With one in front, 12 of the 32 were found |
+| `brief` hands the question "what does it leave out" to a fresh reader with the raw log | Ten reports had left out 32 things that mattered. In the raw log a reader found 22 of them, and with the sheet beside it 23 (SKILL.md has the numbers) |
 | A run without a summary of its own is shown with its last line | A tool that px.py doesn't know is the normal case. The reader can judge the line |
 | `recall` works out the newest 40 commands as `facts` does, only looks at the 200 before them, and counts the rest | Read off the words alone, "5 passed" stood behind a line in which it was the summary of another command. Worked out as a whole, a log of 140 MB took 29 s. What is only looked at never looks green. The limit is a number of commands and no clock, so the same log gives the same text |
 | What a tool prints is recorded, never remembered | Made-up outputs agreed with px.py because both came from the same memory. `recordings.json` holds what 62 commands really printed, with their exit status |

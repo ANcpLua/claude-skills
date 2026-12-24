@@ -82,8 +82,7 @@ sentences had been made wrong on purpose:
 | the sheet alone, no line opened | 52 | 28 | 0 | 0.07 $ |
 
 Ten other reports had left out 32 things that mattered. In the raw log Opus found 22 of them, for about 2 $ a report, and
-with the sheet beside it 23. With a smaller model as the first reader it found 12 (the question was worded differently,
-too), so put none in front.
+with the sheet beside it 23.
 
 Whoever reads the whole log anyway doesn't need the sheet. On 2026-12-24 three Opus with this skill and three without it
 checked nine reports from sessions that nobody had seen: both found 6 of the 7 false sentences, and 12 and 14 of the 15
