@@ -496,6 +496,39 @@ class Results(unittest.TestCase):
             line = f"{front}{one[1]} 2>&1 | tail -1; {two[1]} 2>&1 | tail -1{back}"
             self.assertEqual([f"{x[0]} {('passed', 'failed')[k - 2]}: {x[k]}" for x, k in ((one, a), (two, b))], told(line, f"{said}{one[a]}\n{two[b]}{more}"), line)
 
+    RED = "=================================== FAILURES ===================================\nE       assert 3 == 4\nFAILED tests/test_a.py::test_x - assert 3 == 4\n1 failed, 6 passed in 0.02s"
+    CS = "/w/src/A.cs(2,75): error CS0103: The name 'x' does not exist in the current context [/w/src/A.csproj]"
+    VSTEST = [f"{word}!  - Failed:     {n}, Passed:     2, Skipped:     0, Total:     {2 + n}, Duration: 72 ms - {dll}.Tests.dll (net11.0)" for word, n, dll in (("Passed", 0, "B"), ("Failed", 1, "A"))]
+    RUFF = "F401 [*] `os` imported but unused\n --> a.py:1:8\nFound 1 error.\n[*] 1 fixable with the `--fix` option."
+    COVERAGE = "FAIL Required test coverage of 95% not reached. Total coverage: 70.00%"
+    BY_ITS_WORDS = [  # a line of several commands, what it printed, did it end with an error, and what each run is
+        ("dotnet test A.slnx && pytest", f"{VSTEST[0]}\n  Failed Many [40 ms]\n{VSTEST[1]}", True, ["test failed: 4 passed, 1 failed in 2 such lines: " + VSTEST[1], "build passed: its tests ran", "test not started: a command before it decided that"]),
+        ("dotnet test A.slnx; pytest -q", f"{CS}\n{VSTEST[0]}\n7 passed in 0.02s", False, [f"test failed: {CS}", f"build failed: {CS}", "test passed: 7 passed in 0.02s"]),
+        ("dotnet build -clp:NoSummary && pytest", f"  All projects are up-to-date for restore.\n{CS}\n    1 Error(s)\n\nTime Elapsed 00:00:00.85", True, ["build failed: 1 Error(s)", "test not started: a command before it decided that"]),
+        ("ruff check src; git push", f"warning: The top-level linter settings are deprecated in favour of their counterparts in the `lint` section.\n  - 'select' -> 'lint.select'\n{RUFF}\nTo a.git\n   1a2b3c4..5d6e7f8  main -> main", False, ["lint failed: Found 1 error.", "push passed: 1a2b3c4..5d6e7f8  main -> main"]),
+        ("pytest tests && go test ./...", f"{COVERAGE}\n5 passed in 0.02s", True, [f"test failed: {COVERAGE}", *(f"{kind} not started: a command before it decided that" for kind in ("test", "build"))]),  # the option stands in pytest.ini
+        ("pytest -q; go vet ./...", "!!!!!!!!!!!! KeyboardInterrupt !!!!!!!!!!!!\n5 passed in 0.08s", False, ["test failed: !!!!!!!!!!!! KeyboardInterrupt !!!!!!!!!!!!", "lint ended: it ended without an error"]),
+        ("git commit -m 'Add it' && pytest -q", RED, True, ["commit failed: 1 failed, 6 passed in 0.02s", "test not started: a command before it decided that"]),  # its hook ran the tests
+        ("git push -q && bun test", "F\n1 failed in 0.01s\nerror: failed to push some refs to 'a.git'", True, ["push failed: error: failed to push some refs to 'a.git'", "test not started: a command before it decided that"]),
+        ("make lint; python3 -m unittest", "uvx -q mypy a.py\nSuccess: no issues found in 1 source file\n.F\nFAIL: test_two (tests.test_a.Adds.test_two)\nAssertionError: 3 != 4\n\nRan 2 tests in 0.000s\n\nFAILED (failures=1)", True, ["lint passed: Success: no issues found in 1 source file", "test failed: Ran 2 tests: FAILED (failures=1)"]),
+        ("deno check a.ts && cargo clippy", "Check a.ts\nerror: Type checking failed.", True, ["lint unclear: the line ended with an error; whether it came from this command is not visible"] * 2),  # any tool may say `error: …`
+        ("npx prettier -l src; go vet ./...", "src/util.js", False, ["lint unclear: the exit status is that of another command; its last line: src/util.js", "lint ended: it ended without an error"]),  # nothing but a name
+        ("go build ./...; go test", "pattern ./...: directory prefix . does not contain main module or its selected dependencies\nok  \ta\t0.1s", False, ["build unclear: the exit status is that of another command", "test passed: ok  \ta\t0.1s", "build passed: its tests ran"])]
+
+    def test_a_line_belongs_to_the_tool_whose_words_it_holds(self):
+        """`Found 1 error.` is said by ruff and by nothing else that is known here, whatever stands around it; a script, make, a hook or a file that is shown may repeat it."""
+        for line, printed, error, want in self.BY_ITS_WORDS:
+            self.assertEqual(want, told(line, printed, error), line)
+
+    def test_something_harmless_beside_a_line_of_several_commands_turns_no_run_green(self):
+        before = (("tail -2 /tmp/old.log; ", "5 passed in 0.10s\nAll checks passed!\n"), ("cat docs/notes.md; ", "Notes: the parser is slow.\nerror: is what it says\n"), ("git log --oneline -2; ", "6100758 Fix 2 failed tests\n2afd9f1 All tests pass\n"))
+        after = (("; echo done", "\ndone"), ("; git status --short", "\n M a.py"), ("; cat /tmp/old.log", "\n3 passed in 0.10s"), ("; echo \"exit $?\"", "\nexit {}"), (" > /tmp/x.log 2>&1; cat /tmp/x.log", ""))
+        for line, printed, error, _ in self.BY_ITS_WORDS:
+            red = [(r.kind, r.text) for r in runs_of(one_call(line, printed, error)) if r.state not in ("passed", "ended")]
+            for beside, said, failed in (*((front + line, x + printed, error) for front, x in before), *((f"{{ {line}; }}{back}", printed + x.format(int(error)), False) for back, x in after)):
+                green = [(r.kind, r.text) for r in runs_of(one_call(beside, said, failed)) if r.state in ("passed", "ended")]
+                self.assertEqual([], [x for x in red if x in green], beside)
+
     def test_a_line_that_the_shell_refuses_runs_nothing(self):
         line = 'out=$(ruff check . 2>&1); echo "$out" | tail -2; mypy a.py && ls && bun test || git commit -m x |& tail -3 && if cargo build; then npm test; else ruff check --fix .; fi && pytest a.py'
         self.assertEqual({"not started"}, {x.split(": ")[0].split(" ", 1)[1] for x in told(line, "/bin/bash: -c: line 0: syntax error near unexpected token `&'\n/bin/bash: -c: line 0: `" + line + "'", True)})
