@@ -581,6 +581,13 @@ class Facts(unittest.TestCase):
             self.assertEqual([f"src/api.py: {want}"], self.sheet("^src/api.py", U, ("$", command, output, error), claim), command)
 
 
+    def test_a_tool_that_works_on_a_server_is_a_step_outside(self):
+        """Also one of Claude Code's own, such as a scheduled task or a page on claude.ai: where the line is missing, a report that nothing changed there looks backed."""
+        for want, tool, data in (("RemoteTrigger create nightly", "RemoteTrigger", {"action": "create", "body": {"name": "nightly"}}), ("RemoteTrigger run trig_1", "RemoteTrigger", {"action": "run", "trigger_id": "trig_1"}), ("", "RemoteTrigger", {"action": "list"}),
+                                 ("", "RemoteTrigger", {"action": "get_run_log", "session_id": "cse_1"}), ("Artifact publish page.html", "Artifact", {"file_path": "/w/page.html"}), ("", "Artifact", {"action": "read", "url": "https://claude.ai/x"}),
+                                 ("db execute delete from t", "mcp__db__execute", {"sql": "delete from t"}), ("", "mcp__db__execute", {"sql": "select 1"}), ("cf execute () => api.post('/zones')", "mcp__cf__execute", {"code": "() => api.post('/zones')"}), ("", "mcp__supabase__execute_sql", {"query": "SELECT 1"})):
+            self.assertEqual([f"outside: L2 {want}"] * bool(want), self.sheet("^outside", U, *call(tool, data), DONE), (tool, data))
+
     def test_a_file_was_seen_only_when_what_is_left_of_the_output_can_only_be_its_own(self):
         """Claude Code keeps 2 KB of a long output: those of the first command that prints, unless an `echo` shows where the next one begins."""
         kept = lambda text: f"<persisted-output>\nOutput too large (41.2KB). Full output saved to: /h/b1.txt\n\nPreview (first 2KB):\n{text}...\n</persisted-output>"

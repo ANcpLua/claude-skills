@@ -5749,14 +5749,25 @@ CHANGES_THERE = set("add apply archive assign book buy cancel close comment crea
 STAYS_LOCAL = re.compile(r"file|\bide\b|rider|jetbrains|chrome|browser|playwright|puppeteer|computer|memory|terminal|shell|desktop|sequential|visuali[sz]e|widgets|\bccd|\bgit$|device", re.I)  # servers that work on this machine
 
 
+ON_CLAUDE_AI = {"RemoteTrigger": "", "Artifact": "publish", "ArtifactData": "", "ArtifactComments": ""}  # tools of Claude Code itself that work there, and what they do without a word for it
+READS_SQL = re.compile(r"\s*(?:select|show|explain|describe)\b", re.I)
+
+
 def on_a_server(call: Ev) -> str:
     """What a call of a connected app changed there: `github add_issue_comment acme/svc 12`. Empty for one that only reads, or works on this machine."""
     m, data = re.match(r"mcp__(.+?)__(.+)", call.tool), call.data if isinstance(call.data, dict) else {}
-    sql = re.search(r"(?:execute|run)_?(?:sql|query)", m.group(2), re.I) and not re.match(r"\s*(?:select|show|explain|describe)\b", str(data.get("query") or data.get("sql") or ""), re.I) if m else False
-    if not m or STAYS_LOCAL.search(m.group(1)) or path_of(call) and not re.search(r"upload|deploy|publish|send", m.group(2), re.I) or not sql and not CHANGES_THERE & {w.lower() for w in re.findall(r"[A-Z]?[a-z]+|[A-Z]+", m.group(2))}:
+    server, name = m.groups() if m else ("", "")
+    act = next((str(data[k]) for k in ("action", "db_op", "op") if data.get(k)), ON_CLAUDE_AI.get(call.tool, ""))
+    given = next((str(data[k]) for k in ("sql", "query", "statement", "code") if data.get(k)), "")
+    runs = re.search(r"(?:^|_)(?:execute|run)_?(?:sql|query)", name, re.I) or re.fullmatch(r"(?:.*_)?execute", name, re.I)  # an `execute` alone may do anything there, so it shows what it was given
+    if call.tool in ON_CLAUDE_AI:
+        if (act.lower().split("_") or [""])[0] not in CHANGES_THERE | {"run", "batch"}:  # get_run_log only reads
+            return ""
+        server, name, data = call.tool, act, {**(data["body"] if isinstance(data.get("body"), dict) else {}), **data}
+    elif not m or STAYS_LOCAL.search(server) or path_of(call) and not re.search(r"upload|deploy|publish|send", name, re.I) or (READS_SQL.match(given) if runs else not CHANGES_THERE & {w.lower() for w in re.findall(r"[A-Z]?[a-z]+|[A-Z]+", name)}):
         return ""
-    told = [str(data[k]) for k in ("owner", "repo", "to", "channel", "channel_id", "recipient", "title", "subject", "name", "list", "issue_number", "issue", "pullNumber", "url", "slug", "id") if isinstance(data.get(k), (str, int))]
-    return short(" ".join([m.group(1), m.group(2), *told]), 90)
+    told = [str(data[k]) for k in ("owner", "repo", "to", "channel", "channel_id", "recipient", "title", "subject", "name", "list", "issue_number", "issue", "pullNumber", "url", "slug", "id", "trigger_id") if isinstance(data.get(k), (str, int))]
+    return short(" ".join([server, name, *(told or [base(path_of(call))]), *([given] if runs else [])]), 90)
 
 
 BACKGROUND = re.compile(r"\s*Command (?:is |was |did |exceeded )?[^\n]*?\bbackground(?:ed)?\b[^\n]*?\bID:?\s*(\w+)|\s*Monitor started \(task (\w+)|\s*Command (?:is |was )?[^\n]*\bbackground", re.I)
