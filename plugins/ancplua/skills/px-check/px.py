@@ -5820,10 +5820,15 @@ def tree_of(log: Log, j: int, call: Ev, text: str) -> tuple:
     return grown(call.command, call.cwd, call.tool, scripts=log.scripts_of(call, j), lost=frozenset(re.findall(r"\bcd: (?:no such file or directory: )?([^\s:]+)", text)))
 
 
+def untimed(call: Ev, text: str) -> str:
+    """An output without what the shell adds for a `time` in front of a command: these lines are no command's, and stand behind the last one that has something to say."""
+    return "\n".join(x for x in text.split("\n") if not TIMED.match(x.strip())) if re.search(r"\btime\b", call.command) else text
+
+
 def dealt_out(log: Log, call: Ev, said: Ev) -> tuple[list[Leaf], dict[int, End], str]:
     """The commands of a line, what is known of each, and what the line printed."""
     if call.id not in log.dealt:
-        text = squeezed(printed_of(said))
+        text = untimed(call, squeezed(printed_of(said)))
         text = text[m.end():] if (m := re.search(r"^\s*(?:<error>)?\s*Exit code (\d+)\n?", text)) else text
         node = tree_of(log, next((j for j, c in log.calls if c is call), 0), call, text)
         log.dealt[call.id] = leaves_of(node), endings(node, text, said.failed, True, known=log.worked), text
@@ -5943,7 +5948,7 @@ CONFLICT = re.compile(CONFLICT_LINES + r"|^fatal: (?:Not possible to fast-forwar
 def of_command(log: Log, j: int, call: Ev, then: tuple | None = None) -> list[Run | Change | Look]:
     """then: one of the looks at a command in the background, an earlier one than the last: only its runs, as they were known then."""
     r = log.results.get(call.id)
-    text = squeezed(printed_of(r)) if r else ""
+    text = untimed(call, squeezed(printed_of(r))) if r else ""
     text = re.sub(r"^([.FEsx]{1,3})(?=Ran \d+ tests? in )", r"\1\n", text, flags=re.M) if "Ran " in text else text  # a log without an end of its last line stood before it
     node = tree_of(log, j, call, text)
     found = [x for x in leaves_of(node) if x.argv or x.writes]
@@ -5961,7 +5966,7 @@ def of_command(log: Log, j: int, call: Ev, then: tuple | None = None) -> list[Ru
     if away:
         before = text[: moved.start()].strip() if moved else ""
         news = [(j, [], None, ""), *later_news(log, j, next((g for g in away.groups() if g), ""))] if not then else []
-        look = lambda k, parts, failed, how: (k, seen if before in (seen := "\n".join(parts)) else f"{before}\n{seen}".strip(), failed, how)
+        look = lambda k, parts, failed, how: (k, seen if before in (seen := untimed(call, "\n".join(parts))) else f"{before}\n{seen}".strip(), failed, how)
         stages = [look(*(then or news[-1]))]  # a job may be looked at a hundred times, and at each time all is there that it had printed before
     else:
         code = re.search(r"^\s*(?:<error>)?\s*Exit code (\d+)\n?", text)

@@ -667,6 +667,14 @@ class Results(unittest.TestCase):
         whole = f"Test run summary: Zero tests ran\n  total: 0\n  failed: 0\n  succeeded: 0\n  skipped: 0\n{end}"
         self.assertEqual([None], [x.ok for x in px.test_signs(whole, "dotnet", every=True)])  # both are about one run: with a second one behind it, `make check` seemed to have run tests, too
 
+    def test_the_line_that_time_prints_belongs_to_no_command(self):
+        """It stands behind the last word of the run, so with another command in front no red way fitted the output any more."""
+        red, wrapper = "FAILED t.py::test_x - assert 1 == 2\n1 failed, 4 passed in 0.31s", "heavy: exit 1 after 2 s"
+        zsh, bash = "heavy pytest -q 2>&1  0.36s user 0.17s system 53% cpu 1.216 total\ntail -30  0.00s user 0.00s system 0% cpu 1.215 total", "\nreal\t0m1.216s\nuser\t0m0.360s\nsys\t0m0.170s"
+        for timed in (zsh, bash):
+            self.assertEqual(["test failed: 1 failed, 4 passed in 0.31s"], told("ls src; time heavy pytest -q 2>&1 | tail -30", f"dates.py\n{red}\n{wrapper}\n{timed}"))
+            self.assertEqual(["test passed: 5 passed in 0.31s"], told("ls src; time heavy pytest -q 2>&1 | tail -30", f"dates.py\n5 passed in 0.31s\n{timed}"))
+
     def test_a_smoke_test_and_a_self_test_say_how_they_ended(self):
         for command, output, want in (("node smoke-test.js", "15 frames\nSMOKE TEST PASSED", "test passed: SMOKE TEST PASSED"), ("node smoke-test.js 2>&1 | tail -3", "15 frames\nSMOKE TEST FAILED", "test failed: SMOKE TEST FAILED"),
                                       ("python3 app.py --self-test 2>&1 | tail -1", "app self-test: ok", "test passed: app self-test: ok"), ("python3 app.py --self-test 2>&1 | tail -1", "app self-test: FAILED (2 of 9)", "test failed: app self-test: FAILED (2 of 9)")):
