@@ -913,14 +913,17 @@ class Speed(unittest.TestCase):
         self.assertGreater(long, 500)
 
     def test_a_pattern_and_the_words_that_each_of_its_lines_holds(self):
-        """with_words() asks for the words first. A line that the pattern takes and that holds none of them would be lost without a word."""
-        for pattern, words, lines in ((px.NOT_STARTED, px.NOT_STARTED_WORDS, ("zsh: command not found: foo", "bash: line 1: foo: command not found", "sh: 1: foo: not found", "bash: ./x: No such file or directory", "zsh: ./x.sh: Permission denied", "zsh: no matches found: *.x", "error: Failed to spawn: `foo`",
+        """with_words() asks for the words first. A line that the pattern takes and that holds none of them would be lost without a word, and a match that begins in the line above finds another one there."""
+        for pattern, words, lines in ((px.NOT_STARTED, px.NOT_STARTED_WORDS, ("zsh: command not found: foo", "bash: line 1: foo: command not found", "foo: command not found", "sh: 1: foo: not found", "bash: ./x: No such file or directory", "zsh: ./x.sh: Permission denied", "zsh: no matches found: *.x", "error: Failed to spawn: `foo`",
                                                                               "The term 'foo' is not recognized as the name of a cmdlet", "'foo' is not recognized as an internal or external command", "timeout: failed to run command 'foo': No such file")),
                                       (px.RED_END, px.RED_WORDS, ("Test Run Aborted.", "The active test run was aborted", "Test run completed with non-success exit code: 2", "error: 2 targets failed", "error: test failed, to rerun pass `--lib`", "Errors while running CTest", "The following tests FAILED:", "[ERROR] There are test failures.",
                                                                   "Tests run: 3 <<< FAILURE!", "org.apache.maven.plugin.MojoFailureException", "1 error occurred outside of examples", "Failed examples:", "rspec ./spec/a_spec.rb:3 # it adds"))):
             for line in lines:
                 self.assertTrue(pattern.search(line), line)
                 self.assertEqual(line, px.with_words(f"first\n{line}\nlast", *words))
+                self.assertEqual(line, pattern.search(f"first\n{line}\nlast").group())
+        runs = runs_of(one_call("cat app.cfg; pytest -q; ruff check .", "# plugin not found\n3 passed in 0.10s\nruff: command not found", True))
+        self.assertEqual([("test", "passed", "3 passed in 0.10s"), ("lint", "nothing", "ruff: command not found")], [(r.kind, r.state, r.tell) for r in runs])
 
     def test_the_lines_are_dealt_out_as_if_every_way_was_tried(self):
         """Commands that print some lines for sure, some at the end, or a number of others that look like their own; the lines are single letters."""
