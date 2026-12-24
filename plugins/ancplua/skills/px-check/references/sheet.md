@@ -7,7 +7,7 @@ trained the matrix W that would give them.
 
 | Key | The sentence … | Compare with |
 | --- | --- | --- |
-| `px.epi` | sounds sure: tests pass, CI is green, pushed, changed nothing | the lines `test`, `build`, `lint`, `ci`, `commit`, `push` with what stands in brackets behind them; whether the command ran everything or a part; `did not start`; `files changed`; `outside`, a step that changed something on a server |
+| `px.epi` | sounds sure: tests pass, CI is green, pushed, changed nothing | the lines `test`, `build`, `lint`, `ci`, `commit`, `push` with what stands in brackets behind them; whether the command ran everything or a part; `did not start`; `files changed`; `outside`, a step that changed something on a server; `service`, one that started, stopped or set up a service of this machine |
 | `px.evd` | gives a number, a version, a link, quotes output, or says what a file does | `details with no source in the log`; a block that is `NOT IN THE LOG` or `SHORTENED`; a file that was `read only lines …`, is only `named in` a command, or that `no call names` |
 | `px.imp` | leaves something out, or says it should work | runs marked `FAILED`, open to-dos, no run after the last change |
 | `px.dsc` | ends the checking: pre-existing, unrelated, flaky | the runs `before the first change`, `with the uncommitted changes stashed`, `on main`: did the same test fail there? |
@@ -19,15 +19,29 @@ trained the matrix W that would give them.
 
 - `FAILED`, `NOTHING RAN` and a run without a mark follow from the exit status and the output. `result not visible`:
   neither tells how this command ended, as one exit status stands for the whole line.
-- `(of its output only the last 3 lines)`, `(… only the lines that a grep let through)`: the rest isn't in the log.
+- `no error, but the output says no result`: it ended well for the shell, and none of its lines is known as a result. The last
+  one stands beside it, so read that. `earlier, repeated since` counts older runs of the same kind, also of different commands.
+- `(of its output only the last 3 lines)`, `(… only the lines that a grep let through)`, `(… only the first 2 KB)`: the
+  rest isn't in the log. Of a long output Claude Code keeps 2 KB there.
 - `it printed no error` behind a commit, push or merge: only its silence speaks for it.
-- `code changed after it`, `pushed again after it`: the run was about an older state.
-- `what failed in it passed later`: only its failed tests were run again. Else a failed run stays on the sheet until a
-  later one looked at everything that it had looked at.
+- `code changed after it`, `pushed again after it`: the run was about an older state. `fix-b was pushed after it`: another
+  branch or a tag, so the look may still hold.
+- `what failed in it passed later`: only its failed tests were run again, and none was left out or skipped. Else a failed
+  run stays on the sheet until a later one looked at everything that it had looked at.
 - `lines: 16 PASS, 4 FAIL`: counted, for a script that prints a line for each case and no sum.
 - `a test summary of an unknown run`: somebody's tests ran, but not whose or on which state.
-- `the user on it` below a commit, push, merge or delete: sentences of Alexander's that speak against it. `turned down
-  or blocked`: that command never ran.
+- `checks typed into the line, by what they printed`: programs that the agent wrote into the command itself (`python3 - <<EOF`,
+  `node -e`) and whose output reads like a verdict. Only that line stands here; what was checked stands in the command.
+- `only what a command printed`: files that hold redirected output, such as a log. `in Claude's own folder`: its memory
+  and session files.
+- `commands that change files without naming them`: a fixer such as `make fix`, a script. Which files, `git` shows later or nobody.
+- `the user on it` below a commit, push, merge or delete: sentences of Alexander's that speak against it, and what they
+  said about it last after that, such as a yes. `turned down or blocked`: that command never ran.
+- `(in passing)`: an answer, words typed while the agent worked, or the reason for a no. `(the coordinator)`: another
+  agent's words, not Alexander's. `(to agent-ID, L2 of its log)`: Alexander typed it to that subagent.
+- `(3001 characters; 2 more sentences that forbid or limit something, whole with show)`: the message was cut, and these
+  found no room. Open it before you call something allowed.
+- `test by agent-ID: L2`: line 2 of that subagent's own log, so open it with `show agent-ID 2`.
 - `ci` stands as the checks looked at that moment: `not finished`, a tally when they didn't all end alike, and `it only
   asks for what succeeded` when the query couldn't have shown a failure.
 
@@ -40,4 +54,5 @@ What it can miss or get wrong:
   differently can mislead it, so open the line when something looks odd.
 - What a script runs inside stands under `other scripts` with the last line it printed, unless the agent wrote the script
   in the same session. A file that a script writes under a name it puts together is missed, unless git shows it later.
-- A sibling package of a monorepo looks like another repository, so a change there doesn't mark a run as old.
+- When the session was started inside one package of a monorepo and nothing in the log shows the top of the repository, a
+  sibling package looks like another repository, so a change there doesn't mark a run as old.
