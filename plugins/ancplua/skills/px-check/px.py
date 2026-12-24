@@ -4313,6 +4313,80 @@ def proved(found: list[Leaf], text: str) -> set[int]:
 STORED = re.compile(r"^(?!.*(?:\.(?:md|py|cs|csproj|ts|tsx|js|mjs|sh|toml|ya?ml|html|css|sql|patch|diff)$|(?:^|[/_.-])(?:install|deploy|server|access|pack|setup|upload|download)\w*\.(?:log|txt|out)$))(?:.*\.(?:output|log|out|txt|err|trx)$|/(?:private/)?(?:tmp|var/folders)/|.*/tasks/|.*[$*])", re.I)  # a file that may hold what an earlier run had printed
 
 
+POSIX = {"space": r"\s", "blank": r" \t", "digit": "0-9", "xdigit": "0-9a-fA-F", "alpha": "a-zA-Z", "alnum": "a-zA-Z0-9", "upper": "A-Z", "lower": "a-z", "punct": r"!-/:-@\[-`{-~", "word": r"\w"}
+
+
+@lru_cache(4096)
+def as_python(words: str, how: str) -> tuple[re.Pattern | None, bool]:
+    """The pattern of a grep for Python's re, None when it can't be read, and whether re may never get done with it: a group repeats in which something else repeats or
+    can be left out, or four repeats stand one behind the other. how: F, G or E, and i."""
+    case = re.I if "i" in how else 0
+    if "F" in how:
+        return re.compile(re.escape(words), case), False
+    words = re.sub(r"\\?([(){}|+?])", lambda m: m.group(1) if len(m.group()) == 2 else "\\" + m.group(1), words) if "G" in how else words
+    words = re.sub(r"\\[<>]", lambda _: r"\b", re.sub(r"\[:(\w+):\]", lambda m: POSIX.get(m.group(1), m.group()), words))
+    try:
+        pattern = re.compile(words, case)
+    except (re.error, OverflowError, RecursionError):
+        return None, False
+    rough = re.sub(r"\\.|\[\^?\]?(?:\\.|[^\]\\])*\]", "a", words)
+    endless = len(re.findall(r"[*+{]", rough)) > 3
+    while not endless and (m := re.search(r"\(([^()]*)\)(.?)", rough)):  # the innermost group
+        loose = bool(re.search(r"[*+{|]|[^(]\?", " " + m.group(1).removeprefix("?:")))
+        endless = loose and m.group(2) in tuple("*+{")
+        rough = rough[: m.start()] + "a" + "?" * loose + m.group(2) + rough[m.end():]
+    return pattern, endless
+
+
+@lru_cache(16384)
+def fits(pattern: re.Pattern, line: str) -> bool | None:
+    """Does a pattern stand somewhere in a line? For ([a-z-]+\\.?)+ re tries every way to part a word, twice as many with each letter. Like grep, this follows at once all the
+    places that a part of the pattern can reach. None: the pattern holds something that only re knows."""
+    bits, k = re.findall(r"\\.|\[\^?\]?(?:\\.|[^\]\\])*\]|\(\?:|\{(?=[\d,])\d*,?\d*\}|.", pattern.pattern, re.S), 0
+    if any(a == "(" and b == "?" or re.fullmatch(r"\\[\dAZ]", a) for a, b in zip(bits, [*bits[1:], ""])):
+        return None
+
+    def group(here: set[int]) -> set[int]:
+        """The places that can be reached from these behind the alternatives that stand at k, up to the bracket that closes them."""
+        nonlocal k
+        out, now = set(), here
+        while k < len(bits) and bits[k] != ")":
+            if bits[k] == "|":
+                out, now, k = out | now, here, k + 1
+            else:
+                now = piece(now)
+        k += 1
+        return out | now
+
+    def piece(here: set[int]) -> set[int]:
+        nonlocal k
+        begin, one = k, None if bits[k] in ("(", "(?:") else re.compile(bits[k], pattern.flags)
+
+        def once(places: set[int]) -> set[int]:
+            nonlocal k
+            k = begin + 1
+            return {m.end() for p in places if (m := one.match(line, p))} if one else group(places)
+
+        now = once(here)
+        many = re.fullmatch(r"([*+?])|\{(\d*)(,?)(\d*)\}", bits[k]) if k < len(bits) else None
+        if not many:
+            return now
+        sign, a, open_, b = many.groups()
+        least, most = (int(sign == "+"), 1 if sign == "?" else math.inf) if sign else (int(a or 0), int(b) if b else math.inf if open_ else int(a))
+        behind = k + 1 + (bits[k + 1: k + 2] in (["?"], ["+"]))
+        now = now if least else here
+        for _ in range(1, least):
+            now = once(now) if now else now
+        out, rounds = now, least
+        while now and rounds < most:
+            now, rounds = once(now) - out, rounds + 1
+            out = out | now
+        k = behind
+        return out
+
+    return bool(group(set(range(len(line) + 1))))
+
+
 def lets_through(x: Leaf, line: str) -> bool | None:
     """Would this reader show the line? None: it is no grep, or its pattern can't be read."""
     if not x.argv or base(x.argv[0]) not in SEARCH:
@@ -4320,10 +4394,8 @@ def lets_through(x: Leaf, line: str) -> bool | None:
     args, flags = x.argv[1:], "".join(a[1:] for a in x.argv[1:] if re.fullmatch(r"-[a-zA-Z]+", a))
     words = value_of(args, "-e", "--regexp") or next(iter(words_of(args, "-A -B -C -m -f -e --max-count --include --exclude -g -t")), "")
     basic = base(x.argv[0]) == "grep" and not set(flags) & set("EP")
-    try:
-        hit = bool(re.search(re.sub(r"\\?([(){}|+?])", lambda m: m.group(1) if len(m.group()) == 2 else "\\" + m.group(1), words) if basic else re.escape(words) if "F" in flags else words, line, re.I if "i" in flags else 0)) if words else None
-    except re.error:
-        return None
+    pattern, endless = as_python(words, ("G" if basic else "F" if "F" in flags else "E") + "i" * ("i" in flags)) if words else (None, False)
+    hit = None if pattern is None else fits(pattern, line) if endless else bool(pattern.search(line))
     return hit if hit is None else hit != ("v" in flags)
 
 
@@ -7340,6 +7412,7 @@ def main(argv: list[str] | None = None) -> int:
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="replace")
+    warnings.simplefilter("ignore", FutureWarning)  # what Python plans for a [a--b] in the pattern of some grep
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     for name in ("facts", "brief"):

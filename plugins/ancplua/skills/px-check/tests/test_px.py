@@ -244,6 +244,23 @@ class Reading(unittest.TestCase):
         self.assertEqual(["failed"], [r.state for r in runs_of(one_call("t() { pytest -q }; t", "1 failed, 2 passed in 0.1s", True))])
         px.shell("for > >(tee x) in a; do pytest; done")
 
+    def test_patterns_of_grep_are_read_as_grep_reads_them(self):
+        shows = lambda command, line: px.lets_through(px.shell(command)[0], line)
+        word = "authenticationmiddlewareintegration_SomeComponentName-1a2b3c4d"
+        for command, line, want in ((r"grep -E '^([a-zA-Z0-9_-]+/?)+\.css'", f"dist/assets/{word}.js", False), (r"grep -E '^([a-zA-Z0-9_-]+/?)+\.css'", f"dist/assets/{word}.css  1 kB", True), (r"grep -vE '^([a-z0-9-]+\.?)+$'", f"{word} ok", True),
+                                    (r"rg '^(\w+,? ?)+$'", "alpha beta gamma delta epsilon zeta eta theta iota!", False), (r"grep -E '(.|\s)*FAILED'", "a b c d e f g h i j k l m n o p q r s t u v w x y z " * 3, False), (r"grep '\(a\+b\?\)\+c'", "a" * 60, False), (r"grep -E '([0-9]{1,3}\.){3}[0-9]+'", "at 10.0.0.1", True),
+                                    (r"grep -E 'a.*b.*c.*d.*e.*f'", "a b c d e " * 200, False), ("grep -E '^[[:space:]]*(FAIL|ok)'", "  FAIL a", True), ("grep -E '[[:digit:]]+ passed'", "12 passed", True), (r"grep '\<fail\>'", "2 fail", True), (r"grep '\<fail\>'", "2 failed", False),
+                                    ("grep -E 'x{4294967296}'", "x", None), ("grep -E '(a|b'", "a", None), (r"grep -P '((a+)b?)+\2c'", "aab", None), ("grep -F '(a+)+'", "(a+)+", True)):
+            self.assertIs(want, shows(command, line), f"{command} on {line[:40]}")
+        dice = random.Random(7)
+
+        def pattern(depth: int = 0) -> str:
+            return "".join((f"({'|'.join(pattern(depth + 1) for _ in range(dice.choice((1, 1, 2))))})" if depth < 2 and dice.random() < .4 else dice.choice(("a", "b", ".", "[ab]", "[^a]", " ", r"\.", "x"))) + dice.choice(("", "", "*", "+", "?", "{2}", "{1,2}", "{2,}")) for _ in range(dice.randint(1, 3)))
+        for _ in range(400):
+            found = re.compile(dice.choice(("", "^")) + pattern() + dice.choice(("", "$")))
+            for line in ("", "a", "ab.", "b a", "xaab", ". ab", "aaxb b"):
+                self.assertEqual(bool(found.search(line)), px.fits(found, line), f"{found.pattern} on “{line}”")
+
     def test_how_much_of_a_file_was_read(self):
         lines = lambda a, b: "\n".join(f"{n:>6}\tx" for n in range(a, b + 1))
         with tempfile.TemporaryDirectory() as tmp:
