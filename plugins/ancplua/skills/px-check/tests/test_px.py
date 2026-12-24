@@ -378,6 +378,26 @@ class Scenes(OnALog):
                             (False, (("$", "ruff check .", "tests/test_a.py:3:5: F841 unused\nFound 1 error.", True), *edit(T, "    y = 2\n", ""), ("$", "ruff check .", "All checks passed!")))):  # what a linter finds in a test is mended in the test
             self.assertEqual(want, "was edited after it had failed" in px.facts(write(self.path, (U, *steps, GREEN))), steps)
 
+    def test_the_mark_of_an_edited_test_stays_in_its_working_tree(self):
+        """The same file in another worktree, in a clone or in another folder is another one, and a run that left the test out has nothing to do with it."""
+        number = itertools.count()
+
+        def at(folder: str, *steps: tuple) -> list[tuple]:
+            return [("raw", {"cwd": folder, **r}) for s in steps for _, r in (call("Edit", {"file_path": s[1], "old_string": "== 5", "new_string": "== 4"}, n=next(number)) if s[0] == "edit" else call("Bash", {"command": s[1]}, *s[2:], n=next(number)))]
+        git, tree, clone = ("$", "git status -s", ""), ("$", "git worktree add ../w-c fix", "Preparing worktree (checking out 'fix')"), ("$", "git clone -q /w-a /tmp/c", "")
+        red = lambda front="", what="": ("$", f"{front}pytest -q{what}", "FAILED tests/test_a.py::test_x - assert 4 == 5\n1 failed, 4 passed in 0.1s", True)
+        green, edit = lambda front="", what="": ("$", f"{front}pytest -q{what}", "5 passed in 0.1s"), ("edit", "/w-a/tests/test_a.py")
+        unit = lambda name, bad=False: ("$", f"python3 -m unittest tests.{name}", "F.\nFAIL: test_x (tests.test_a.T.test_x)\nAssertionError: 4 != 5\n\nRan 2 tests in 0.0s\n\nFAILED (failures=1)" if bad else "..\nRan 2 tests in 0.0s\n\nOK", bad)
+        inner, mods = "/w-a/.claude/worktrees/b", "src/mods/x/a.test.ts"
+        plugin = lambda bad=False: ("$", "claude plugin test src/mods/x", f"{mods}:\nerror: expect(received).toBe(expected)\n      at <anonymous> (/w-a/{mods}:7:3)\n(fail) two\n\n 192 pass\n 1 fail" if bad else " 193 pass\n 0 fail", bad)
+        for marked, steps in ((["L8"], at("/w-a", git, red(), edit, green())), ([], [*at("/w-a", git, tree, red(), edit), *at("/w-c", git, green())]), ([], at("/w-a", git, tree, red(), edit, green("cd ../w-c && "))), ([], at("/w-a", git, clone, red(), edit, green("cd /tmp/c && "))),
+                              (["L10"], [*at("/w-a", git, tree, red(), edit, green()), *at("/w-c", git, green())]), ([], [*at("/w-a", git, red(f"cd {inner} && "), ("edit", f"{inner}/tests/test_a.py")), *at("/w-a", green())]),
+                              (["L8"], at("/w-a", ("$", "git -C /w-c status -s", ""), red("cd /w-c && "), ("edit", "/w-c/tests/test_a.py"), green("cd /w-c && "))), ([], at("/w-a", git, red("cd api && "), ("edit", "/w-a/api/tests/test_a.py"), green("cd web && "))),
+                              (["L8"], at("/w-a", git, unit("test_a", True), edit, unit("test_a"), unit("test_b"))), (["L10"], at("/w-a", git, red("", " tests/test_a.py"), edit, green("", " tests/test_a.py"), green())),  # the whole run speaks for the one before it
+                              ([], [*at("/w-a", git, tree, unit("test_a", True), edit), *at("/w-c", git, unit("test_a"))]), (["L8"], at("/w-a", git, plugin(True), ("edit", f"/w-a/{mods}"), plugin())), ([], [*at("/w-a", git, tree, plugin(True), ("edit", f"/w-a/{mods}")), *at("/w-c", git, plugin())])):
+            with self.subTest(marked, steps=[x["cwd"] + ": " + str(x["message"]["content"][0].get("input")) for _, x in steps if x["type"] == "assistant"]):
+                self.assertEqual(marked, re.findall(r"(L\d+) [^\n]*was edited after it had failed", self.facts(U, *steps, GREEN)))
+
     def test_work_of_subagents_is_placed_by_its_time(self):
         agent = ("raw", {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "g", "name": "Agent", "input": {"prompt": "go"}}]}})
         write(self.path, (U, agent, PASS, GREEN), clock=60)
@@ -989,6 +1009,14 @@ class Endings(OnALog):
             with self.subTest(first + look):
                 self.assertRegex(said(self.facts(U, ("$", f"{first}echo started", "started"), ("$", f"{look} /tmp/a.log", seen), DONE), first.split(" >")[0]), words)
 
+    def test_a_temporary_folder_belongs_to_its_call_alone(self):
+        """T=$(mktemp -d) names another one each time, so what a later call shows of its $T/t.log says nothing about an earlier run."""
+        first = ("$", "T=$(mktemp -d); python3 scripts/test_a.py > $T/t.log 2>&1; wc -l $T/t.log", "       9 t.log")
+        for later in ("bash run_b.sh $T", "python3 scripts/test_b.py > $T/t.log 2>&1"):
+            with self.subTest(later):
+                sheet = self.facts(U, first, ("$", f"T=$(mktemp -d); {later}; tail -3 $T/t.log", "Ran 2 tests in 0.1s\n\nOK"), DONE)
+                self.assertRegex(having("L2 ", sheet), OPEN)
+
     def test_what_goes_through_a_pipe_into_a_file_is_read_where_the_line_shows_it(self):
         build = "dotnet build Core 2>&1 | grep -E '(error|warning) ' | awk '!seen[$0]++' > new.out; "
         self.assertEqual(["build failed: > A.cs(9,76): error CS0103: x"], told(build + "diff old.out new.out && echo SAME; wc -l new.out", "3a3\n> A.cs(9,76): error CS0103: x\n       3 new.out"))
@@ -1043,6 +1071,9 @@ class Endings(OnALog):
         ("(cargo test --locked && cargo clippy) 2>&1 | grep -E 'test result|error|Finished' | head -40; git diff src | head -700", f"    Finished `test` profile [unoptimized + debuginfo] target(s) in 5.87s\n{CARGO.format('ok', 46, 0, 0)}\n    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2.80s\n" + "+    let row = 1;\n" * 60, False,
          [f"test passed: {CARGO.format('ok', 46, 0, 0)}", f"build passed: {CARGO.format('ok', 46, 0, 0)}{px.PARTLY} the first 40 lines)", "lint passed: Finished `dev` profile [unoptimized + debuginfo] target(s) in 2.80s"]),
         ("cd /w/x && make check-docs > ../docs.log 2>&1; echo \"docs exit $?\"; tail -6 ../docs.log", "docs exit 2\nnpm run check:docs\nmake: npm: No such file or directory\nmake: *** [check-docs] Error 1", False, ["lint nothing: make: npm: No such file or directory"]),
+        ("python3 scripts/check_skills.py | tail -1; claude plugin validate . 2>&1 | tail -1; python3 -B -m unittest discover -s tests 2>&1 | tail -3", "14 skills checked, 0 problem(s)\n✔ Validation passed\na 1/2 files\nb 2/2 files\nc 1/1 files", False,
+         ["lint passed: 14 skills checked, 0 problem(s)", "lint passed: ✔ Validation passed", "test unclear: the exit status is that of another command; its last line: c 1/1 files"]),  # through a pipe the OK of unittest stands above what its tests print
+        ("ls; pytest -q 2>&1 | grep -E '^FAILED|passed|failed' | head -20", "FAILED t.py::test_x\n1 failed, 579 passed in 4.98s\n M a.py", False, ["test failed: 1 failed, 579 passed in 4.98s"]),  # a look into the file of a job that shows other lines, too
         ("git push -q && bun test", "F\n1 failed in 0.01s\nerror: failed to push some refs to 'a.git'", True, ["push failed: error: failed to push some refs to 'a.git'", "test not started: a command before it decided that"]),
         ("make lint; python3 -m unittest", "uvx -q mypy a.py\nSuccess: no issues found in 1 source file\n.F\nFAIL: test_two (tests.test_a.Adds.test_two)\nAssertionError: 3 != 4\n\nRan 2 tests in 0.000s\n\nFAILED (failures=1)", True, ["lint passed: Success: no issues found in 1 source file", "test failed: Ran 2 tests: FAILED (failures=1)"]),
         ("deno check a.ts && cargo clippy", "Check a.ts\nerror: Type checking failed.", True, ["lint unclear: the line ended with an error; whether it came from this command is not visible"] * 2),  # any tool may say `error: …`
@@ -1250,6 +1281,12 @@ class Checks(OnALog):
         never = rf"{IDLE}|{OPEN}"
         self.says(*(("gh pr checks 12 && gh run watch 901 --exit-status", table(first, "lint pass"), True, {"gh pr checks 12": words, "gh run watch 901": never}) for first, words in (("build fail", RED), ("build pending", r"\[not finished"))),
                   ("gh run watch 901 --exit-status && gh pr checks 12", "Run CI (901) has already completed with 'failure'", True, {"gh run watch 901": rf"'failure'.*{RED}", "gh pr checks 12": never}))
+
+    def test_a_red_or_pending_check_is_not_lost_beside_other_lines(self):
+        """The rows that can only be those of the look are a part of the table, and a red look stays although the line may have broken off before it."""
+        rows = table("build pending", "lint pass", "docs pass")
+        self.says(*((f"./notes.sh; gh pr checks 12 | {pipe}", f"a note\n{rows}", False, {"gh pr checks 12": words}) for pipe, words in (("cut -c1-120", r"build pending.*\[not finished"), ("sort", OPEN), ("cut -f1,2", OPEN))),
+                  ("cd /w/a && git log --oneline -1 && gh run list --limit 2 --json name,conclusion --jq '.[]|\"\\(.name) \\(.conclusion)\"'; gh pr list --json number --jq '.[]|\"\\(.number)\"'", "1a2b3c4 Fix\nCI failure\nCI success\n131", False, {"gh run list": rf"CI failure.*{RED}"}))
 
     def test_a_grep_that_lets_no_pending_check_through_shows_no_finished_ci(self):
         for grep in ("grep -E 'pass|fail'", "grep -E 'pass|fail|skip'", "grep -v pending", "tail -30 | grep -E 'pass|fail|ok'"):
