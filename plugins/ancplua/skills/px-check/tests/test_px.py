@@ -758,6 +758,7 @@ def steps(what) -> int:
 
 class Speed(unittest.TestCase):
     """What took so long that nobody waits for it. Each limit is a multiple of what it takes now and a fraction of what it took before."""
+    GATE = "ok=1\n" + "\n".join(f"if ! ruff check p{k}; then echo 'p{k} has findings'; ok=0; fi" for k in range(16)) + "\n[ $ok -eq 1 ] && echo OK || exit 1", "All checks passed!\n" * 16 + "OK"
 
     @staticmethod
     def checks(n: int) -> tuple[str, str]:
@@ -770,9 +771,8 @@ class Speed(unittest.TestCase):
         runs = []
         self.assertLess(steps(lambda: runs.extend(runs_of(one_call(command, output)))), 1_200_000)  # 4,300,000 before
         self.assertEqual([("lint", "the exit status is that of another command")] * 12, [(r.kind, r.tell) for r in runs])
-        gate = "ok=1\n" + "\n".join(f"if ! ruff check p{k}; then echo 'p{k} has findings'; ok=0; fi" for k in range(16)) + "\n[ $ok -eq 1 ] && echo OK || exit 1"
         runs = []
-        self.assertLess(steps(lambda: runs.extend(runs_of(one_call(gate, "All checks passed!\n" * 16 + "OK")))), 400_000)  # 2,200,000 before
+        self.assertLess(steps(lambda: runs.extend(runs_of(one_call(*self.GATE)))), 400_000)  # 2,200,000 before
         self.assertEqual([("passed", "All checks passed!")] * 16, [(r.state, r.tell) for r in runs])
 
     def test_what_thousands_of_ways_print_alike_is_dealt_out_once(self):
@@ -781,6 +781,25 @@ class Speed(unittest.TestCase):
         runs = []
         self.assertLess(steps(lambda: runs.extend(runs_of(one_call(command, output)))), 300_000)  # 1,600,000 before
         self.assertEqual([("passed", "All checks passed!")] * 9, [(r.state, r.tell) for r in runs])
+
+    def test_the_same_line_with_the_same_output_is_worked_out_once(self):
+        """Ten runs of a check, and `git status`, which is looked through a second time for the files that it shows."""
+        def log(line: tuple[str, str], times: int) -> px.Log:
+            return px.Log(Path("s"), evs=[px.Ev(1, "user", "say", "x"), *(e for k in range(times) for e in (px.Ev(2 * k + 2, "agent", "call", line[0], "Bash", f"t{k}", cwd="/w", data={"command": line[0]}), px.Ev(2 * k + 3, "data", "result", line[1], id=f"t{k}"))),
+                                          px.Ev(2 * times + 2, "agent", "say", "The check is green.")])
+        played, inner = [], px.ways
+        self.addCleanup(setattr, px, "ways", inner)
+        px.ways = lambda *args, **more: played.append(args) or inner(*args, **more)
+        for line, runs in ((self.GATE, 16), (("npm test; git status -s", "Tests:       5 passed, 5 total\n M app.py"), 1)):
+            played.clear()
+            px.endings(px.grown(line[0], "/w", "Bash"), line[1], False)
+            once = len(played)
+            for times in (1, 10):
+                played.clear()
+                self.assertEqual(["passed"] * runs * times, [r.state for r in runs_of(log(line, times))])
+                self.assertEqual(once, len(played), (line[0][:30], times))
+        one, ten = (steps(lambda n=n: px.facts(log(self.GATE, n))) for n in (1, 10))
+        self.assertLess(ten, 5 * one)
 
     def test_the_lines_are_dealt_out_as_if_every_way_was_tried(self):
         """Commands that print some lines for sure, some at the end, or a number of others that look like their own; the lines are single letters."""

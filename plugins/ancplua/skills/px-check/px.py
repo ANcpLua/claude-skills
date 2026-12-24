@@ -353,6 +353,7 @@ class Log:
 
     def __init__(self, path: Path, draft: str = "", evs: list[Ev] | None = None, name: str = ""):
         self.dealt: dict = {}  # the parts of the outputs that were looked through for a stored file
+        self.worked: dict = {}  # how the commands of a line ended, by the line and its output
         self.path, self.name, self.draft, self.nested = path, name or path.stem, draft, bool(evs and name)
         found, self.inner, self.parents = (list(evs), {}, {}) if evs is not None else read_log(path)
         # Whoever wrote the first message gives the orders in this log: the user, in an agent's own log the agent that started it.
@@ -4587,13 +4588,27 @@ def shared(ls: list[Leaf], text: str, taken: set[str]) -> list[Sign]:
 CRASHED = re.compile(r"^(?:Traceback \(most recent call last\):| +\S.*)\n(?:.*\n)*?((?:\w+\.)*\w*(?:Error|Exception)\b.*)\s*\Z", re.M)  # the end of what a Python program prints that breaks off
 
 
-def endings(node: tuple, text: str, failed: bool | None, deal: bool = False, whole_: bool = False, kept: dict | None = None, unseen: bool = False) -> dict[int, End]:
+def endings(node: tuple, text: str, failed: bool | None, deal: bool = False, whole_: bool = False, kept: dict | None = None, unseen: bool = False, known: dict | None = None) -> dict[int, End]:
     """How each command of a line ended. Every way the line could have gone is played through, and only those are kept that fit the exit status
     (failed; None when it is not known) and the output. deal: tell also whose the lines are when nothing in the line is a run. whole_: this is all that it printed,
-    although its status isn't known. kept: files that it wrote, and what was seen of them. unseen: what it printed isn't in the log."""
-    found = leaves_of(node)
+    although its status isn't known. kept: files that it wrote, and what was seen of them. unseen: what it printed isn't in the log. known: what came out for other lines.
+    A session runs its checks again and again, and what git shows is looked through a second time: the same line with the same output is worked out once."""
+    found, scripts = leaves_of(node), [x for x, _ in frames(node)]
     if (failed is not None or whole_) and not kept and len(unsure(node)) > 8 and not re.search(r"truncated\]|Output too large", text) and (pieces_ := stretches(node, text)):
-        return {i: e for k, (sub, said) in enumerate(pieces_) for i, e in endings(sub, said, failed if k + 1 == len(pieces_) else None, deal, True, unseen=unseen).items()}
+        return {i: e for k, (sub, said) in enumerate(pieces_) for i, e in endings(sub, said, failed if k + 1 == len(pieces_) else None, deal, True, unseen=unseen, known=known).items()}
+    if known is None or kept:
+        return worked_out(node, text, failed, deal, whole_, kept, unseen)
+    if (key := (repr(node), text, failed, deal or any(map(kinds, found)), whole_, unseen)) not in known:
+        ends = worked_out(node, text, failed, deal, whole_, kept, unseen)
+        known[key] = [ends[id(x)] for x in (*found, *scripts)], [next((n for n, x in enumerate(found) if x is ends[id(y)].instead), -1) for y in (*found, *scripts)], [(x.halted, x.died, x.asks, x.mute, x.grumbles) for x in found]
+    for x, learned in zip(found, known[key][2]):  # what the output says about them stays with the commands
+        x.halted, x.died, x.asks, x.mute, x.grumbles = learned
+    return {id(x): replace(e, could=set(e.could), signs=dict(e.signs), instead=found[n] if n >= 0 else None) for x, e, n in zip((*found, *scripts), *known[key][:2])}
+
+
+def worked_out(node: tuple, text: str, failed: bool | None, deal: bool, whole_: bool, kept: dict | None, unseen: bool) -> dict[int, End]:
+    """endings() of a line that can't be cut into pieces, or of one of these."""
+    found = leaves_of(node)
     ends = {id(x): End(set()) for x in (*found, *(f for f, _ in frames(node)))}
     if failed and SHELL_REFUSED.match(text):
         return {i: End({"not started"}) for i in ends}
@@ -5432,7 +5447,7 @@ def dealt_out(log: Log, call: Ev, said: Ev) -> tuple[list[Leaf], dict[int, End],
         text = squeezed(ADDED.sub("", ANSI.sub("", said.text)))
         text = text[m.end():] if (m := re.search(r"^\s*(?:<error>)?\s*Exit code (\d+)\n?", text)) else text
         node = tree_of(log, next((j for j, c in log.calls if c is call), 0), call, text)
-        log.dealt[call.id] = leaves_of(node), endings(node, text, said.failed, True), text
+        log.dealt[call.id] = leaves_of(node), endings(node, text, said.failed, True, known=log.worked), text
     return log.dealt[call.id]
 
 
@@ -5575,7 +5590,7 @@ def of_command(log: Log, j: int, call: Ev) -> list[Run | Change | Look]:
         found[n].aside = True
     own = {n for n, x in enumerate(found) if own_program(x) or n in aside or scripts.get(n, "") != "" and not kinds(x)}  # programs of the project, and scripts
     for known, seen, failed, how in stages:
-        ends = endings(node, seen, failed, bool(own), unseen=bool(away) and not seen.strip())
+        ends = endings(node, seen, failed, bool(own), unseen=bool(away) and not seen.strip(), known=log.worked)
         for n, leaf in enumerate(found):
             end = ends[id(leaf)]
             mine = kinds(leaf)
