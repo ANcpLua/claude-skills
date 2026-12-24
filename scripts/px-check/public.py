@@ -222,9 +222,11 @@ def score(px_path: str) -> int:
             lacks.append(g["log"])
             continue
         log = px.Log(path)
-        i = next((k for k in reversed(log.reports) if log.evs[k].line <= g["report_line"]), None)
-        if i is None:
+        try:
+            i = px.report_at(log, g["report_line"])
+        except SystemExit:
             n["no report found"] += 1
+            print(f"no report found: {g['log'][-44:]} L{g['report_line']}")
             continue
         say = lambda what, line, text: print(f"{what:<12} {g['log'][-44:]} L{line}  {text}"[:300])
         seen = [r for kind in kinds for r in log.runs(kind, i) if not r.by]
