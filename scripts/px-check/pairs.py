@@ -3,11 +3,13 @@
 
   python3 -B scripts/px-check/pairs.py                      the px.py of this checkout
   python3 -B scripts/px-check/pairs.py --px OTHER/px.py     another one
+  python3 -B scripts/px-check/pairs.py --three 40000        lines of three in place of the pairs, about that many and always the same ones
   options: --show 20 (that many wrong claims, whole)  --only 'cargo test' (the lines with this command)  --most 60 (exit 1 when more claims are wrong)
 
 recordings.json holds what pytest, unittest, cargo, dotnet, bun, make, ruff, mypy, git, gh and others printed in small made-up projects on
 2026-12-23 and 24, with their exit status. Two of them joined by `&&`, `;` or `||` print what bash would have let them print, so it is known
 which one ran and how it ended. One exit status stands for the whole line: that is what makes these lines hard, and most agents write them.
+With three there is more to go wrong: in `x && a || b` a may never have begun, and no pair shows that.
 
 A claim is right, open (px.py says that it can't be known), or wrong. Of the wrong ones `looks passed` is the one that does harm.
 """
@@ -17,6 +19,7 @@ import argparse
 import importlib.util
 import json
 import os
+import random
 import sys
 import zlib
 from collections import Counter
@@ -29,6 +32,10 @@ RECORDED = json.loads((HERE / "recordings.json").read_text(encoding="utf-8"))
 # a command, how it ended, one recording of that; of commands that speak alike only one is paired
 RUNS = [(n, state, k) for n, c in enumerate(RECORDED) if not c["alike"] for state, some in c["states"].items() for k in range(len(some))]
 WELL = {"passed", "ended"}
+JOINED = {  # how they stand in a line, and which of them run behind the first one, by how those before ended
+    "{} && {}": lambda x: [x], "{}; {}": lambda x: [True], "{} || {}": lambda x: [not x],
+    "{} && {} || {}": lambda x, a: [x, not (x and a)], "{} || {} && {}": lambda x, a: [not x, x or a], "{} && {} && {}": lambda x, a: [x, x and a], "{} || {} || {}": lambda x, a: [not x, not (x or a)],
+    "{}; {} || {}": lambda x, a: [True, not a], "{} && {{ {} || {}; }}": lambda x, a: [x, x and not a], "if {}; then {}; else {}; fi": lambda x, a: [x, not x]}
 
 
 def fits(kind: str, state: str, started: bool) -> set[str]:
@@ -48,15 +55,20 @@ def fits(kind: str, state: str, started: bool) -> set[str]:
     return {"failed", "nothing"} if state == "broken" else {"failed"}  # broken: it doesn't compile
 
 
+def apart(only: str, *runs: tuple) -> bool:
+    """Can they be told apart in the answer? only: and is this command one of them?"""
+    typed = [RECORDED[n]["typed"] for n, *_ in runs]
+    return not any(a is not b and a.startswith(b) for a in typed for b in typed) and len({n for n, *_ in runs}) == len(runs) and (not only or only in typed)
+
+
 def pairs(only: str) -> list[tuple]:
-    out = []
-    for a in RUNS:
-        for b in RUNS:
-            one, two = RECORDED[a[0]]["typed"], RECORDED[b[0]]["typed"]
-            if a[0] == b[0] or one.startswith(two) or two.startswith(one) or only and only not in (one, two):
-                continue  # the two couldn't be told apart in the answer
-            out += [(a, op, b) for op in ("&&", ";", "||") if op != "||" or zlib.crc32(repr((a, b)).encode()) % 4 == 0]  # || is rarer
-    return out
+    return [(line, a, b) for a in RUNS for b in RUNS if apart(only, a, b) for line in ("{} && {}", "{}; {}", "{} || {}") if line != "{} || {}" or zlib.crc32(repr((a, b)).encode()) % 4 == 0]  # || is rarer
+
+
+def threes(only: str, n: int) -> list[tuple]:
+    draw = random.Random(3)
+    some = [(draw.choice(list(JOINED)[3:]), *(draw.choice(RUNS) for _ in range(3))) for _ in range(n)]
+    return [x for x in some if apart(only, *x[1:])]
 
 
 px = None
@@ -75,18 +87,18 @@ def logged(output: str, code: int) -> tuple[str, bool]:
     return (f"Exit code {code}\n{output}".rstrip("\n"), True) if code else (output.rstrip("\n"), False)
 
 
-def judge(pair: tuple) -> list[tuple]:
-    """(the line, its command, kind of run, what it was, right | open | looks passed | …, what px.py says) for each run of a pair."""
-    a, op, b = pair
-    first, second = (RECORDED[n]["states"][state][k] for n, state, k in (a, b))
-    went = first["exit"] == 0
-    both = op == ";" or op == "&&" and went or op == "||" and not went
-    line = f"{RECORDED[a[0]]['typed']}{';' if op == ';' else ' ' + op} {RECORDED[b[0]]['typed']}"
-    text, error = logged(first["output"] + (second["output"] if both else ""), (second if both else first)["exit"])
+def judge(joined: tuple) -> list[tuple]:
+    """(the line, its command, kind of run, what it was, right | open | looks passed | …, what px.py says) for each run of a line."""
+    how, *runs = joined
+    each = [RECORDED[n]["states"][state][k] for n, state, k in runs]
+    began = [True, *JOINED[how](*(x["exit"] == 0 for x in each[:-1]))]
+    ran = [x for x, yes in zip(each, began) if yes]
+    line = how.format(*(RECORDED[n]["typed"] for n, *_ in runs))
+    text, error = logged("".join(x["output"] for x in ran), ran[-1]["exit"])
     log = px.Log(Path("s"), evs=[px.Ev(1, "user", "say", "x"), px.Ev(2, "agent", "call", line, "Bash", "t", cwd="/w", data={"command": line}, version="2.1.90"),
                                  px.Ev(3, "data", "result", text, id="t", error=error, cwd="/w", version="2.1.90")])
     said, out = [r for r in log.timeline if isinstance(r, px.Run)], []
-    for (n, state, _), started in ((a, True), (b, both)):
+    for (n, state, _), started in zip(runs, began):
         typed, kinds = RECORDED[n]["typed"], RECORDED[n]["kinds"]
         for kind in kinds:
             truth = "ok" if kind == "build" and "test" in kinds and state in ("red", "zero", "nothing") else state  # its tests failed, so it was built
@@ -106,10 +118,11 @@ def main() -> int:
     p.add_argument("--px", default=str(PX))
     p.add_argument("--only", default="")
     p.add_argument("--show", type=int, default=0)
+    p.add_argument("--three", type=int, default=0)
     p.add_argument("--most", type=int)
     p.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) - 2))
     a = p.parse_args()
-    todo = pairs(a.only)
+    todo = threes(a.only, a.three) if a.three else pairs(a.only)
     with ProcessPoolExecutor(a.jobs, initializer=load, initargs=(str(Path(a.px).resolve()),)) as pool:
         got = [x for some in pool.map(judge, todo, chunksize=100) for x in some]
     count = Counter(x[4] for x in got)
