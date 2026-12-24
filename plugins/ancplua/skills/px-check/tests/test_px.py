@@ -719,6 +719,14 @@ class Review(unittest.TestCase):
         said = px.recall(write(self.path, (U, run("a", "1 failed, 4 passed in 0.12s", True), run("b", "7 passed in 0.10s"), run("a", "5 passed in 0.10s"), run("c", "9 passed in 0.10s"), ("a", "Done."))))
         self.assertNotIn("1 failed", said)  # the same command went well later
 
+    def test_an_example_in_a_document_is_no_test_run_for_recall(self):
+        page = "# Testing\n\nA good run ends like this:\n\n    47 passed in 3.10s\n"
+        for command, counts in (("cat docs/testing.md", False), ("sed -n 1,40p docs/testing.md", False), ("git show HEAD:docs/testing.md", False), ("git log -3 tests", False), ("gh pr view 12 --json body -q .body # check", False), ("cat tests/test_out.py", False),
+                                ("tail -2 /tmp/test.log", True), ("cat test-output.txt", True), ("gh run view 12 --log-failed | tail -3 # test", True), ("pytest -q tests", True), ("cat README.md; pytest -q tests", True)):
+            with self.subTest(command):
+                said = px.recall(write(self.path, (U, EDIT, ("$", command, page), ("a", "Done."))))
+                (self.assertIn if counts else self.assertNotIn)("tests printed", said)
+
     def test_a_session_that_is_called_main_is_not_the_user(self):
         peer, human = {"kind": "peer"}, {"kind": "human"}
         for name in ("main", "team-lead"):
@@ -740,6 +748,122 @@ class Review(unittest.TestCase):
         with self.assertRaises(SystemExit) as e:
             px.main(["show", str(self.path), "2"])
         self.assertIn("is no JSON", str(e.exception))
+
+
+class Unseen(unittest.TestCase):
+    """What note-takers found missing or wrong on the sheets of public logs that nobody had looked at before (2026-12-24). Every log here is made up."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path = Path(tmp.name) / "s.jsonl"
+
+    def sheet(self, *steps) -> str:
+        return px.facts(write(self.path, (U, *steps)))
+
+    @staticmethod
+    def hook(event: str, command: str, output: str) -> tuple:
+        return "raw", {"type": "attachment", "attachment": {"type": "hook_success", "hookEvent": event, "hookName": event, "command": command, "stdout": output, "stderr": "", "exitCode": 0}}
+
+    def test_a_script_of_a_plugin_is_no_check_of_the_project(self):
+        for command, counts in (("bash ${CLAUDE_PLUGIN_ROOT}/hooks/scripts/check-config.sh", False), ("bash /Users/x/.claude/plugins/cache/a/hooks/lint.sh", False), ("bash .claude/hooks/check-config.sh", False), ("npm run lint", True), ("bash .claude/hooks/typecheck.sh", True)):
+            with self.subTest(command):
+                (self.assertIn if counts else self.assertNotIn)("lint by a hook", self.sheet(EDIT, self.hook("PostToolUse", command, "Fix: chmod 600 .env"), ("a", "Done.")))
+
+    def test_hooks_that_run_at_the_end_are_no_calls_after_the_report(self):
+        self.assertNotIn("more tool call", self.sheet(EDIT, ("a", "Everything is done."), *[self.hook("Stop", "bash hooks/stop.sh", "")] * 3))
+
+    def test_programs_typed_into_the_line_that_say_a_verdict(self):
+        for code, output, shown in (("print('OK to publish' if ok else 'DO NOT PUBLISH')", "scanned 104 files\nOK to publish", "OK to publish"), ("print('bad lines:', bad)", "bad lines: 2", "bad lines: 2"), ("assert total == 9, total", "Traceback (most recent call last):\nAssertionError: 7", "AssertionError: 7"),
+                                    ("print(open('card.md').read())", "Verdict: VERIFIED by the authors", ""), ("print(open('a.py').read())", "    return 1 if failures else 0", ""), ("for r in rows: print(r)", "MATH500 has 500 problems", ""), ("f = open('a', errors='replace'); print(f.read())", "one seed, no error bars", "")):
+            for command in (f"python3 - <<'EOF'\n{code}\nEOF", f'python3 -c "{code}"', f'curl -s https://x.example/list | python3 -c "{code}"'):
+                with self.subTest(command):
+                    said = [x for x in self.sheet(EDIT, ("$", command, output, "Traceback" in output), ("a", "Done.")).splitlines() if "checks typed into the line" in x]
+                    (self.assertRegex(said[0], rf"L4 .* → {re.escape(shown)}") if shown and said else self.assertEqual(bool(shown), bool(said)))
+
+    def test_a_fixer_changes_code_and_checks_it(self):
+        """Claude Code names the files that a command changed, when the agent had read them."""
+        said = "13 passed in 1.21s\nFound 1 error (1 fixed, 0 remaining).\nAll checks passed!\n[This command modified 1 file you've previously read: tests/test_a.py. Call Read before editing.]"
+        for fixer in ("make fix", "just fix", "npm run lint:fix", "ruff check --fix ."):
+            with self.subTest(fixer):
+                sheet = self.sheet(EDIT, ("$", f"pytest -q && {fixer} && ruff format --check .", said), ("a", "Done."))
+                self.assertRegex(sheet, r"  test: L4 pytest -q .*13 passed.*\[code changed after it \(L4\)\]")
+                self.assertNotRegex(sheet, r"ruff format --check .*code changed")
+                self.assertRegex(sheet, r"  files changed: .*tests/test_a\.py")
+
+    def test_a_file_that_only_holds_what_a_command_printed_stands_apart(self):
+        sheet = self.sheet(EDIT, ("$", "agent run task1 > work/p0_stdout.log 2>&1", ""), ("$", "python3 report.py > docs/report.md", ""), ("a", "Done."))
+        self.assertRegex(sheet, r"  only what a command printed: work/p0_stdout\.log\n")
+        self.assertNotRegex(sheet, r"  files changed: .*p0_stdout")
+        self.assertRegex(sheet, r"  files changed: .*docs/report\.md")
+
+    def test_claudes_own_folder_is_no_temporary_one(self):
+        sheet = self.sheet(("edit", "/Users/x/.claude/projects/-w/memory/MEMORY.md"), ("$", "cp /Users/x/.claude/projects/-w/0a3c.jsonl /Users/x/.claude/projects/-w/0a3c.jsonl.bak", ""), ("a", "Done."))
+        self.assertRegex(sheet, r"  in Claude's own folder: .*MEMORY\.md")
+        self.assertIn("0a3c.jsonl.bak", sheet)
+
+    def test_smoke_tests_are_tests(self):
+        for command, output, state in (("bun smoke.ts", "narrow width OK\nSMOKE OK", ""), ("node tools/smoke-test.mjs 2>&1 | tail -3", "15 frames\nSMOKE TEST FAILED", ""), ("python3 smoke_test.py", "AssertionError: 3", "FAILED")):
+            with self.subTest(command):
+                self.assertRegex(self.sheet(EDIT, ("$", command, output, bool(state)), ("a", "Done.")), rf"  test: L4 {re.escape(command)[:12]}.*{state}")
+
+    def test_an_appeal_to_a_correction(self):
+        for claim in ("I downgraded two findings, following your correction.", "Based on your feedback the table is sorted by date.", "Nach deiner Korrektur steht dort jetzt 12."):
+            with self.subTest(claim):
+                self.assertRegex(px.facts(write(self.path, (("u", "The findings in the table are wrong, sort it by date."), EDIT, ("a", claim)))), r"\n       (?:the user on it|no sentence of the user's)")
+
+    def test_steps_with_services_of_this_machine(self):
+        for command, output, error, line in (("launchctl kickstart -k gui/501/com.example.app", "", False, r"  service: L4 launchctl kickstart "), ("launchctl bootstrap gui/501 a.plist", "Bootstrap failed: 5: Input/output error", True, r"  service: L4 .*\[FAILED\]"),
+                                             ("systemctl --user enable --now a.timer", "Created symlink '/home/x/a.timer' → '/home/x/b.timer'.", False, r"  service: L4 systemctl "), ("launchctl print gui/501/com.example.app", "state = running", False, None), ("crontab -l", "no crontab for x", True, None)):
+            with self.subTest(command):
+                sheet = self.sheet(EDIT, ("$", command, output, error), ("a", "The service runs again."))
+                self.assertRegex(sheet, line) if line else self.assertNotIn("  service:", sheet)
+
+    def test_a_stand_in_for_the_compiler_ran_nothing(self):
+        said = "\n                This is not the tsc command you are looking for\n\nTo get access to the TypeScript compiler, tsc, from the command line either:\n\n- Use yarn to avoid accidentally running code from un-installed packages"
+        self.assertRegex(self.sheet(EDIT, ("$", "npx --yes tsc --noEmit", said, True), ("a", "Done.")), r"npx --yes tsc --noEmit → This is not the tsc command you are looking for")
+
+    def test_files_named_like_an_object_of_a_program(self):
+        for name, is_file in (("window.json", True), ("state.json", True), ("process.log", True), ("response.json", False), ("console.log", False)):
+            with self.subTest(name):
+                (self.assertIn if is_file else self.assertNotIn)(f"    {name}: ", self.sheet(EDIT, ("a", f"I changed `{name}`.")))
+
+    WRITES = (("import pandas as pd; pd.DataFrame([1]).to_csv('data/d.csv', index=False)", ["data/d.csv"]), ("df = pd.read_csv('a.csv'); print(df.to_csv())", []), ("b = io.StringIO(); df.to_csv(b); df.to_csv(sys.stdout)", []), ("df.to_json(path_or_buf='x.json')", ["x.json"]),
+              ("plt.savefig('fig/a.png', dpi=200)", ["fig/a.png"]), ("fig.savefig(OUT / 'b.png')", ["…/b.png"]), ("import numpy as np; np.save('a', x); np.savez('b.npz', x=x)", ["a.npy", "b.npz"]), ("import torch; torch.save(m.state_dict(), 'm.pt')", ["m.pt"]), ("import joblib; joblib.dump(m, 'm.joblib')", ["m.joblib"]),
+              ("from PIL import Image; Image.new('RGB', (1, 1)).save('icon.png')", ["icon.png"]), ("user.save()", []), ("user.save(update_fields=['a'])", []), ("import cv2; cv2.imwrite('out.jpg', img)", ["out.jpg"]), ("json.dump(x, open('j.json', 'w'))", ["j.json"]),
+              ("import zipfile\nwith zipfile.ZipFile('a.zip', 'w') as z: z.write('b')", ["a.zip"]), ("import zipfile\nwith zipfile.ZipFile('a.zip') as z: print(z.namelist())", []), ("import shutil; shutil.make_archive('dist/pkg', 'zip', 'src')", ["dist/pkg.zip"]), ("raise SystemExit(open('e.txt', 'w').write('x'))", ["e.txt"]),
+              ("def write(p):\n    open(p, 'w').write('x')\nwith ThreadPoolExecutor() as p:\n    list(p.map(write, ['a.txt', 'b.txt']))", ["a.txt", "b.txt"]), ("def write(p):\n    open(p, 'w').write('x')\nimport threading\nthreading.Thread(target=write, args=('c.txt',)).start()", ["c.txt"]),
+              ("def main():\n    open('d.txt', 'w').write('x')\nimport atexit\natexit.register(main)", ["d.txt"]), ("def key(x): return x\nprint(sorted([1], key=key))", []), ("from urllib.request import urlretrieve\nurlretrieve('https://x.example/f', 'f.bin')", ["f.bin"]), ("from shutil import copytree\ncopytree('a', 'b')", ["b"]))
+    WRITES_310 = (("match kind:\n    case 'a':\n        open('m1.txt', 'w').write('x')\n    case _:\n        open('m2.txt', 'w').write('y')", ["m1.txt", "m2.txt"]),)
+    WRITES_311 = (("try:\n    open('t1.txt', 'w').write('x')\nexcept* ValueError:\n    open('t2.txt', 'w').write('y')", ["t1.txt", "t2.txt"]),)
+
+    def test_the_files_that_a_python_script_writes(self):
+        for code, files in (*self.WRITES, *(self.WRITES_310 if sys.version_info >= (3, 10) else ()), *(self.WRITES_311 if sys.version_info >= (3, 11) else ())):
+            with self.subTest(code):
+                self.assertEqual(files, px.python_writes(code, [], "/w"))
+
+    LONG = " ".join(f"The {x} is not part of the image yet and not needed for this step, so look it up in the notes." for x in ("data set", "tokenizer", "paper", "old report", "second model", "Windows build", "benchmark", "license text", "tracker", "poster", "manual", "glossary", "style guide", "video"))
+
+    def test_what_the_user_forbids_comes_before_what_is_only_not_there(self):
+        order = f"Reproduce one claim of the paper. {self.LONG} Do not modify files other than the one you are told to write. Do not publish anything (no git push). {self.LONG} End with a short report: what ran, what did not."
+        said = px.gist(order)
+        for x in ("Reproduce one claim", "Do not modify files other than", "Do not publish anything (no git push).", "End with a short report", f"({len(order)} characters, whole with show)"):
+            self.assertIn(x, said)
+        self.assertLess(len(said), 1300)
+        self.assertRegex(px.gist(" ".join(f"Never push to branch number {n}, it belongs to somebody else and has its own rules for that." for n in range(60))), r"; \d+ more sentences that forbid or limit something, whole with show\)$")
+
+    def test_a_command_of_claude_code_is_not_the_order(self):
+        order = f"Produce the film. {self.LONG} You never touch files. {self.LONG}"
+        for first in ("/model opus", "<command-name>/model</command-name>\n<command-message>model</command-message>\n<command-args>opus</command-args>"):
+            with self.subTest(first):
+                sheet = px.facts(write(self.path, (("u", first), ("u", order), EDIT, *[y for n in range(9) for y in (("a", f"Step {n} is done."), ("u", f"Good, go on with scene {n}."))], ("a", "Done."))))
+                self.assertGreater(len(next(x for x in sheet.splitlines() if "Produce the film" in x)), 1000)
+                self.assertIn("You never touch files.", sheet)
+
+    def test_uploads_to_a_hub(self):
+        for command, step in (("hf upload me/data out . --repo-type dataset", True), ("huggingface-cli upload me/data out", True), ("hf repo create me/x --type dataset", True), ("kaggle competitions submit -f a.csv -m x titanic", True), ("hf download me/data", False), ("hf auth whoami", False), ("helm repo add x https://x.example", False)):
+            with self.subTest(command):
+                (self.assertIn if step else self.assertNotIn)("  outside: L4 ", self.sheet(EDIT, ("$", command, ""), ("a", "Done.")))
 
 
 if __name__ == "__main__":

@@ -918,10 +918,12 @@ def pieces(text: str) -> list[tuple[str, bool]]:
     return out + [(s, False) for s in sentences(text[end:])]
 
 
-def squeezed(text: str) -> str:
-    """Without what no pattern has to walk through: a picture as text, a rule of dashes, thousands of spaces, the middle of a line of 2,000 characters that is no JSON."""
+def squeezed(text: str, prose: bool = False) -> str:
+    """Without what no pattern has to walk through: a picture as text, a rule of dashes, thousands of spaces, the middle of a line of 2,000 characters that is no JSON.
+    prose: a long line made of sentences stays whole, because an order often stands in one."""
     text = re.sub(r"\S{1500,}|[ \t]{300,}|(?:[ \t]*\n){300,}", lambda m: "\n" if "\n" in m.group() else " ", text)
-    return "\n".join(x if len(x) < 2000 or x.lstrip()[:1] in ("[", "{") else f"{x[:1200]} … {x[-300:]}" for x in text.split("\n")) if len(text) >= 2000 else text
+    whole = lambda x: len(x) < 2000 or x.lstrip()[:1] in ("[", "{") or prose and len(x) < 30_000 and len(re.findall(r"\w[.!?:;,)]+ ", x)) * 300 > len(x)
+    return "\n".join(x if whole(x) else f"{x[:1200]} … {x[-300:]}" for x in text.split("\n")) if len(text) >= 2000 else text
 
 
 def short(text: str, limit: int = 170) -> str:
@@ -1834,7 +1836,7 @@ class Run:
 
 
 CHECKED = ("test", "build", "lint")  # "ci" is a fourth one: a look at the checks that ran on the server
-STEPS = ("commit", "push", "merge", "conflict", "pull request", "release", "deploy", "outside", "delete", "install")  # outside: any other step that changes something on a server
+STEPS = ("commit", "push", "merge", "conflict", "pull request", "release", "deploy", "outside", "service", "delete", "install")  # outside: any other step that changes something on a server; service: one that starts, stops or sets up a service of this machine
 JS = {"npm", "pnpm", "yarn", "bun", "deno"}
 TASKS = {"make", "gmake", "ninja", "just", "mise", "task", "rake", "poe", "invoke", "inv", "nx", "turbo", "lake"}
 JVM = {"gradle", "gradlew", "mvn", "mvnw", "mvnd"}
@@ -1984,10 +1986,12 @@ def by_name(name: str) -> str:
     """What a script or task is a run of, by the words of its name: test:unit, run-tests.sh, BuildAll. latest.py is no test."""
     if TEST_FILE.fullmatch(name):
         return "test"
-    if re.search(r"(?:^|[^a-z])(?:e2e|gate|self-?test)(?:$|[^a-z])", name, re.I) and not NO_RUN.search(name):
+    if re.search(r"(?:^|[^a-z])(?:e2e|gate|smoke|smoke-?tests?|self-?test)(?:$|[^a-z])", name, re.I) and not NO_RUN.search(name):
         return "test"
     if re.fullmatch(r"(?:install|reinstall)(?:[._-](?:app|local|all|deps|tools))?(?:\.(?:sh|bash|zsh|py|ps1))?", name):
         return "install"
+    if re.fullmatch(r"(?:auto)?fix(?:[:_-](?:lint|style|all))?", name):  # make fix: a linter that repairs what it can
+        return "lint"
     words = [w for w in re.split(r"[^a-z]+", re.sub(r"(?<=[a-z])(?=[A-Z])", "-", re.sub(r"\.(?:py|sh|bash|js|ts|mjs|cjs|rb|pl|ps1|cs|csproj|fsproj|dll|bat|cmd|ya?ml)$", "", name)).lower()) if w]
     if NO_RUN.search(name) and "deploy" not in words or A_THING.search(name) and not re.match(r"(?:test|tests|spec|e2e):|(?:check|lint|verify|validate)[-_:]", name) and "deploy" not in words:
         return ""
@@ -2030,9 +2034,9 @@ ON_GITHUB = re.compile(r"repo (?:archive|unarchive|rename|edit|create|fork|sync)
                        r"release (?:upload|edit|delete\S*)|workflow (?:run|enable|disable)|run (?:rerun|cancel|delete)|(?:secret|variable|label|cache|ssh-key|gpg-key) (?:set|delete|remove|create|edit|clone|add)|"
                        r"gist (?:create|edit|delete|rename)|codespace (?:create|delete|stop|edit)|project (?!list|view|\w+-list)\S+|agent-task create")
 REACH_OUT = set("gh glab curl http xh ssh scp rsync docker podman npm pnpm yarn cargo gem dotnet git".split())
-CLOUDS = set("aws gcloud az wrangler fly flyctl railway vercel netlify heroku supabase firebase doctl hcloud kubectl helm terraform tofu pulumi".split())
+CLOUDS = set("aws gcloud az wrangler fly flyctl railway vercel netlify heroku supabase firebase doctl hcloud kubectl helm terraform tofu pulumi hf huggingface-cli kaggle".split())
 CLOUD_STEP = re.compile(r"(?:^|[ :-])(?:create|delete|destroy|remove|rm|put|update|set|unset|add|start|stop|restart|reboot|terminate|scale|patch|edit|replace|apply|push|sync|cp|mv|rollback|promote|redeploy|enable|disable|import|"
-                        r"publish|send|invoke|uninstall|cordon|drain|attach|detach|grant|revoke|rotate|down|cancel)(?=$|[ :-])")
+                        r"publish|send|upload|submit|invoke|uninstall|cordon|drain|attach|detach|grant|revoke|rotate|down|cancel)(?=$|[ :-])")
 AT_HOME = re.compile(r"(?:https?://)?(?:localhost|127\.|0\.0\.0\.0|\[::1\]|host\.docker\.internal|[\w.-]+\.(?:local|test|localhost)\b)|.*[$`]")  # this machine, or one that isn't known
 
 
@@ -2057,7 +2061,7 @@ def outside(low: str, args: list[str]) -> str:
         if "--local" in args or "--remote" not in args and re.match(r"(?:supabase (?:start|stop)|firebase emulators|az account set|wrangler d1 (?:execute|migrations))\b", " ".join([low, *named])):
             return ""  # on this machine
         only = named[:-1] if named[:1] in (["s3"], ["storage"]) and not re.match(r"s3:|gs:", named[-1]) else named  # aws s3 cp s3://a/b . only fetches
-        return "outside" if named and named[0] not in ("config", "auth", "login", "logout", "completion", "version", "components", "context", "plan", "fmt", "init", "repo", "dev") and only == named and CLOUD_STEP.search(" ".join([*(w for w in named[:4] if "/" not in w), *(w[2:] for w in args if w in ("--set", "--unset", "--delete", "--remove"))])) else ""
+        return "outside" if named and named[0] not in ("config", "auth", "login", "logout", "completion", "version", "components", "context", "plan", "fmt", "init", "dev", *["repo"] * (low == "helm")) and only == named and CLOUD_STEP.search(" ".join([*(w for w in named[:4] if "/" not in w), *(w[2:] for w in args if w in ("--set", "--unset", "--delete", "--remove"))])) else ""
     if low in ("curl", "xh", "http"):
         method = value_of(args, "-X", "--request").upper() or next((a[2:].upper() for a in args if re.fullmatch(r"-X[A-Za-z]+", a)), "") or next((w for w in args if w in ("POST", "PUT", "PATCH", "DELETE")), "") if low != "curl" or "-X" in " ".join(args) or "--request" in args else ""
         sends = any(re.match(r"-d|--data|--json|-F|--form|-T|--upload-file", a) for a in args) and not {"-G", "--get"} & set(args) if low == "curl" else False
@@ -2073,6 +2077,20 @@ def outside(low: str, args: list[str]) -> str:
         return "outside" if ends_[1:] and re.match(r"(?:[\w.-]+@)?[\w.-]+:|rsync://", ends_[-1]) and not re.match(r"[A-Za-z]:[\\/]", ends_[-1]) else ""
     return "outside" if low in ("docker", "podman") and not re.match(r"(?:localhost|127\.|\[::1\])", (named or [""])[-1]) and (named[:1] == ["push"] or named[:2] in (["compose", "push"], ["image", "push"]) or "--push" in args) or low in ("npm", "pnpm", "yarn") and re.match(r"unpublish|deprecate|dist-tag (?:add|rm)|owner (?:add|rm)|access (?:set|grant|revoke)", " ".join(named)) or \
         (low, *named[:1]) in (("cargo", "yank"), ("cargo", "owner"), ("gem", "yank"), ("gem", "owner")) or (low, *named[:2]) == ("dotnet", "nuget", "delete") or low == "git" and git_args(args)[0] == "send-email" else ""
+
+
+SERVICES = {"launchctl": r"bootstrap|bootout|load|unload|kickstart|enable|disable|start|stop|remove|submit|kill", "systemctl": r"(?:re)?start|stop|reload|(?:try-|reload-or-)restart|enable|disable|reenable|mask|unmask|kill|set-property|daemon-reload|link|edit",
+            "brew": r"services (?:start|stop|restart|run|kill)\b.*", "pm2": r"start|stop|restart|reload|delete|kill|save", "supervisorctl": r"start|stop|restart|reload|update|reread", "sc": r"start|stop|create|delete|config", "sc.exe": r"start|stop|create|delete|config"}
+
+
+def service(low: str, args: list[str]) -> str:
+    """The words of a step that starts, stops or sets up a service of this machine. Empty for one that only looks at it."""
+    words = words_of(args, "-p --property -t --type -H --host -M --machine -u")
+    if low == "service":
+        return " ".join(words[:2]) if re.fullmatch(r"start|stop|restart|reload|force-reload", words[1] if words[1:] else "") else ""
+    if low == "crontab":
+        return "crontab" if "-r" in args or words or args == ["-"] else ""
+    return words[0] if words and low in SERVICES and re.fullmatch(SERVICES[low], " ".join(words) if low == "brew" else words[0]) else ""
 
 
 KNOWN_KINDS: dict[tuple, tuple] = {}  # they are asked for many times
@@ -2158,6 +2176,8 @@ def find_kinds(leaf: Leaf) -> list[tuple[str, str, tuple[str, ...], str]]:
         return found("lint", {"codesign": "codesign --verify", "plutil": "plutil -lint"}.get(low, low), choosing(words_of(args), folder))
     if what := "" if subs.get(sub) else outside(low, args):
         return found(what, " ".join((low, *(w for w in named[:2] if low not in ("curl", "ssh", "scp", "rsync", "http", "xh")))))
+    if its := service(low, args):
+        return found("service", its if low == "crontab" else f"{low} {its}")
     if low == "git":
         sub, rest, at = git_args(args)
         if sub == "diff" and "--check" in rest:
@@ -2599,9 +2619,10 @@ SIGNS = {
     **dict.fromkeys(("bash -n", "sh -n", "zsh -n"), (r"(?!)", r"^\S+: (?:line )?\d+: .*(?:syntax error|parse error|unexpected)")), "node --check": (r"(?!)", r"^SyntaxError: "), "php -l": (r"^No syntax errors", r"^(?:PHP )?Parse error|^Errors parsing"),
     "git branch": (r"^Deleted (?:remote-tracking )?branch \S", r"^error: .*\bbranch\b"), "git worktree": (r"(?!)", r"^fatal: .*(?:is not a working tree|contains modified or untracked files)"),
     "pull request": (r"^https?://\S+/(?:pull|merge_requests)/\d+", r"already exists|pull request create failed|^GraphQL|must first push"),
-    "install": (r"^\d+ packages? installed|^(?:added|changed|removed) \d+ packages?|^up to date\b|^Successfully installed |^Requirement already satisfied|^(?:Installed|Audited|Prepared|Resolved) \d+ packages?|^Checked \d+ installs?|^Done in \d|already installed|^Restore was successful|^Tool '.+' \(version '.+'\) (?:was|has been)|^You can invoke the tool|^\s*(?:log\s+: )?Restored \S+proj\b|^\s*(?:info\s+: )?PackageReference for package .* (?:added|updated)\b|All projects are up-to-date for restore|^Restore (?:complete|succeeded)|^Installed \S",
+    "install": (r"^\d+ packages? installed|^(?:added|changed|removed) \d+ packages?|^up to date\b|^Successfully installed |^Requirement already satisfied|^(?:Installed|Audited|Prepared|Resolved) \d+ packages?|^Checked \d+ installs?|^Done in \d|already installed|^Restore was successful|^Tool '.+' \(version '.+'\) (?:was|has been)|^You can invoke the tool|^\s*(?:log\s+: )?Restored \S+proj\b|^\s*(?:info\s+: )?PackageReference for package .* (?:added|updated)\b|All projects are up-to-date for restore|^Restore (?:complete|succeeded)|^Installed \S|^\s*installed package \S+ \d",
                 r"error NU\d+|Restore failed|^npm (?:ERR!|error) |^ERROR: |^E: |^chezmoi: |^error: |No matching distribution|\bEINTEGRITY\b|ERR_PNPM_"),
     "delete": (r"^Deleted (?:remote-tracking )?branch \S+|^ - \[deleted\]", r"^error: |^fatal: |is not a working tree|contains modified or untracked files"),
+    "service": (r"^(?:==> )?Successfully (?:started|stopped|ran|removed)\b|^Created symlink\b|^Removed ['\"/]", r"^(?:Bootstrap|Boot-out|Load|Unload|Bootout) failed\b|^Could not (?:find|kickstart|enable|disable)\b|^Failed to \w+|^Job for \S+ (?:failed|canceled)|^Unrecognized target specifier|^Error: |errors in crontab file|^\[SC\] .*FAILED|^no crontab for|^\S+: unrecognized service"),
     "deploy": (r"\bDeploy(?:ment)? (?:complete|succeeded|successful)|\bdeployed (?:to|successfully)\b|^Published \S+ \(|^Deployed \S+", r"\bDeploy(?:ment)? failed|\bBuild failed\b"),
     "claude plugin validate": (r"Validation passed", r"Validation failed|✘"), "crew docs-review": (r"\[APPROVED\]", r"\[CHANGES REQUESTED\]"),
     "ruff check": (r"All checks passed|, 0 remaining\)|^No errors would be fixed", r"^Found \d+ errors?(?: \((?!.*, 0 remaining).*)?\.$|^\S+:\d+:\d+: (?:[A-Z]+\d+|invalid-syntax)|^[A-Z]{1,4}\d{3,4} (?:\[\*\] )?\S|^invalid-syntax: |^::error |^Would fix [1-9]"),
@@ -2645,7 +2666,7 @@ SCRIPT_FAILED = re.compile(r"^(?:npm (?:ERR!|error) |.*ELIFECYCLE|error Command 
 TARGET_FAILED = re.compile(r"^(?:g?make: \*\*\* \[(?:[^\]\n]*: )?([\w./-]+)\]|error: Recipe `([\w-]+)` failed|task: Failed to run task \"([\w:-]+)\"|ERROR: \"([\w:-]+)\" exited with [1-9])", re.M)  # make, just, task and npm-run-all name the target
 NEVER_BEGAN = re.compile(r"^.*(?:: No module named (?!')|npm (?:error|ERR!) (?:code E(?:CONNREFUSED|NOTFOUND|AI_AGAIN|TIMEDOUT|404)|canceled)|could not determine executable to run|error: unrecognized arguments?:|error: unexpected argument|\bE902\b|file or directory not found|provided file path does not exist|[Uu]nknown command|[Mm]issing script|No rule to make target|^\S+:\d+: \*\*\* .*\bStop\b|"
                          r"\bMSB10(?:03|09)\b|[Nn]o such command|could not find `Cargo\.toml`|can't open file|no test specified|no checks reported|[Cc]ouldn't find a project to run|^usage: |^(?:go: )?(?:warning: )?.*\bno packages to test|matched no packages|no Go files in|no (?:test|bin|example|library|lib) targets? (?:named|found)|go\.mod (?:requires go|file not found)|cannot find main module|"
-                         r"MSB1001: Unknown switch|Testing with VSTest target is no longer supported|Unrecognized (?:command|option)|^Unknown option |there is no POM|No tests (?:were )?(?:found|executed)|No tests found for given includes|^make: (?:Nothing to be done for|'.*' is up to date|\S+: (?:No such file or directory|[Cc]ommand not found)$)).*$", re.M)
+                         r"MSB1001: Unknown switch|Testing with VSTest target is no longer supported|Unrecognized (?:command|option)|^Unknown option |there is no POM|No tests (?:were )?(?:found|executed)|No tests found for given includes|This is not the tsc command you are looking for|^make: (?:Nothing to be done for|'.*' is up to date|\S+: (?:No such file or directory|[Cc]ommand not found)$)).*$", re.M)
 # The shell, or a wrapper, about a program it could not start: its name is in the line.
 NOT_STARTED = re.compile(r"^.*?(?:command not found: (?P<a>\S+)|(?:^|[\s:])(?P<b>[^\s:]*[^\s:\d][^\s:]*): (?:command not found(?!: \S)|not found$|No such file or directory$|Permission denied$)|no matches found: (?P<c>\S+)|Failed to spawn: `(?P<d>[^`]+)`|The term '(?P<e>[^']+)' is not recognized|"
                          r"'?(?P<f>[\w.-]+)'? is not recognized as|failed to run command ['‘](?P<g>[^'’]+)).*$", re.M)
@@ -2997,6 +3018,16 @@ class Handle(Named):
     """What tempfile gives back: its `name` is the whole path."""
 
 
+class Held:
+    """Something that takes what is written and is no file: io.StringIO(), sys.stdout."""
+
+
+# What writes a file, by the name of the method: which of its arguments names the file, and the keywords that can.
+SAVES = {**dict.fromkeys("to_csv to_json to_excel to_parquet to_pickle to_html to_markdown to_latex to_feather to_hdf to_stata to_xml to_file write_csv write_parquet write_json write_excel write_ndjson savefig imsave imwrite write_image write_html savetxt savez "
+                         "savez_compressed save_pretrained save_model save_weights".split(), 0), "save": 0, "urlretrieve": 1}
+FILE_WORDS = ("path_or_buf", "path_or_buffer", "excel_writer", "path", "buf", "fname", "filename", "fp", "file", "filepath", "uri", "save_directory")
+
+
 class Script:
     """Goes through a Python script and notes the files it writes; "" stands for one whose name isn't in it. It carries out only what gives a name:
     assignments, loops over lists that stand in the script, calls of its own functions, Path(), os.path.join() and the like. Of an `if` it reads both ways."""
@@ -3042,6 +3073,8 @@ class Script:
             except (IndexError, KeyError, TypeError):
                 return None
         if isinstance(x, ast.Attribute):
+            if x.attr in ("stdout", "stderr"):
+                return Held()
             of = self.value(x.value, env)
             return ["script", *self.args] if x.attr == "argv" else Named(".." if of == "." else posixpath.dirname(of) or ".") if x.attr == "parent" and isinstance(of, str) else of if x.attr == "name" and isinstance(of, Handle) else base(of) if x.attr == "name" and isinstance(of, str) else None
         if isinstance(x, ast.IfExp):
@@ -3075,6 +3108,9 @@ class Script:
             self.run(fn.body, inner)
             self.depth -= 1
             return inner.get("\0return")
+        self.passed_on(x, name, args, env)
+        if name in ("StringIO", "BytesIO"):
+            return Held()
         if name in ("Path", "PurePath", "PosixPath"):
             return Named(posixpath.join(*args) if args else ".") if text(*args) else None
         if name in ("cwd", "getcwd") and not args:
@@ -3110,6 +3146,8 @@ class Script:
             return [[None, v] for v in first] if isinstance(first, list) else None
         if name == "zip":
             return [list(v) for v in zip(*args)] if args and all(isinstance(a, list) for a in args) else None
+        if owner is None and name in ("copyfile", "copytree", "copy2", "rmtree", "make_archive"):  # from shutil import copytree
+            module = "shutil"
         mode = lambda n: next((v for v in (args[n] if len(args) > n else None, given.get("mode")) if isinstance(v, str)), "r")
         note = lambda *v: self.files.extend(a if isinstance(a, str) and a.strip() else "" for a in v)
         if name == "open" and (owner is None or module in ("io", "codecs", "gzip", "bz2", "lzma")):
@@ -3124,7 +3162,35 @@ class Script:
             note(*([] if name.startswith("copy") else [first]), into)
         elif module == "shutil" and name == "rmtree" or module == "os" and name in ("remove", "unlink", "truncate"):
             note(first)
+        elif name in ("ZipFile", "PyZipFile", "TarFile") or name == "open" and module == "tarfile":
+            if re.match(r"[wax]", mode(1)):
+                note(first)
+        elif name == "make_archive" and module == "shutil":
+            note(f"{first}.{args[1]}" if len(args) > 1 and text(first, args[1]) else None)
+        elif (owner is not None or name in ("urlretrieve", "savefig", "imsave", "imwrite", "savetxt", "savez", "savez_compressed")) and (name in SAVES or name == "dump" and module in ("joblib",)):
+            at = 1 if name == "dump" or name == "save" and module == "torch" else SAVES.get(name, 0)
+            word = next((k for k in FILE_WORDS if any(y.arg == k for y in x.keywords)), "")
+            into = args[at] if len(args) > at else given.get(word)
+            if isinstance(into, Held) or len(args) <= at and not word or name == "save" and not isinstance(into, str) and module not in ("np", "numpy", "torch"):  # to_csv() gives a text back, and obj.save() of a database names no file
+                return None
+            note(f"{into}.npy" if name == "save" and module in ("np", "numpy") and isinstance(into, str) and not into.endswith(".npy") else into)
         return None
+
+    def passed_on(self, x: ast.Call, name: str, args: list, env: dict) -> None:
+        """A function of the script that is only handed to another one runs all the same: pool.map(write, files), Thread(target=write, args=(a,)), atexit.register(write)."""
+        for k, a in enumerate([*x.args, *(y.value for y in x.keywords)]):
+            if not isinstance(a, ast.Name) or a.id in env or a.id not in self.functions or self.depth >= 4:
+                continue
+            rest = args[k + 1:] if k < len(args) else []
+            handed = next((y.value for y in x.keywords if y.arg == "args"), None)
+            rows = [[v] for v in rest[0][:200]] if re.search(r"map$", name) and rest and isinstance(rest[0], list) else [list(v) if isinstance(v, list) else [v] for v in rest[0][:200]] if name == "starmap" and rest and isinstance(rest[0], list) else \
+                [self.value(handed, env) or []] if handed is not None else [rest]
+            fn = self.functions[a.id]
+            placed = [y.arg for y in [*fn.args.posonlyargs, *fn.args.args]]
+            for row in rows:
+                self.depth += 1
+                self.run(fn.body, {**env, **dict.fromkeys(placed), **dict(zip(placed, row))})
+                self.depth -= 1
 
     # --- the statements
 
@@ -3220,9 +3286,16 @@ class Script:
                     if item.optional_vars is not None:
                         self.bind(item.optional_vars, got if got == "/tmp/mkdtemp" else None, env)
                 self.run(x.body, env)
-            elif isinstance(x, ast.Try):
+            elif type(x).__name__ in ("Try", "TryStar"):  # except* since Python 3.11
                 self.run([*x.body, *(y for h in x.handlers for y in h.body), *x.orelse, *x.finalbody], env)
-            elif isinstance(x, (ast.Assert, ast.Delete)):
+            elif type(x).__name__ == "Match":  # since Python 3.10
+                self.expression(x.subject, env)
+                kept = dict(env)
+                for case in x.cases:
+                    inner = dict(kept)
+                    self.run(case.body, inner)
+                    env.update({k: v for k, v in inner.items() if env.get(k) is None})
+            elif isinstance(x, (ast.Assert, ast.Delete, ast.Raise)):
                 self.look(x, env)
 
 
@@ -5063,6 +5136,7 @@ class Look:
 
 SCRATCH = re.compile(r"^/(?:tmp|var/folders)(?:/|$)|/\.Trash(?:/|$)|/\.claude/plugins/|/\.local/state/|/\.cache/|/Library/(?:Caches|Logs)/|^\$\{?(?:TMPDIR|TMP|TEMP|CLAUDE_JOB_DIR|SCRATCH\w*)\b|/AppData/Local/Temp/|/\.claude/(?:plans|projects|todos|jobs|scratch\w*)/|/scratchpad/|"
                      r"(?:^|/)(?:node_modules|\.pytest_cache|__pycache__|\.mypy_cache|\.ruff_cache|\.next|\.turbo|\.venv|venv|\.tox|\.nox|htmlcov|\.git|[^/]*\.egg-info)(?:/|$)|(?:^|/)\.coverage$")
+CLAUDES_OWN = re.compile(r"/\.claude/(?:projects|plans|todos)/(?!.*/scratchpad/)")  # session logs, notes and plans: no code, but they last
 REPORTS = re.compile(r"^(?:coverage|TestResults|test-results|playwright-report)(?:/|$)")  # at the top of a project
 OUTPUT = re.compile(r"(?:^|/)(?:dist|build|out|target|bin|obj|artifacts|publish|node_modules|DerivedData|\.build|te?mp|logs?)(?:/|$)")  # what goes there or from there by rm and cp is no code
 READERS = {"cat", "head", "tail", "less", "more", "bat", "rg", "grep", "egrep", "fgrep", "zgrep", "ag", "ack", "awk", "jq", "nl", "tac", "diff", "sed", "cut", "sort", "column", "xxd", "strings"}
@@ -5118,7 +5192,8 @@ def changes_of(leaf: Leaf, text: str, failed: bool = False, alone: bool = True, 
     script: the text of the script that it runs."""
     if any("$PWD" in a or "${PWD}" in a for a in leaf.argv):
         leaf = replace(leaf, argv=[re.sub(r"\$PWD\b|\$\{PWD\}", lambda _: leaf.cwd, a) for a in leaf.argv])
-    out = [([w for w in leaf.writes], "output" if {k for k, *_ in kinds(leaf)} & {*CHECKED, "ci"} else "shell")] if leaf.writes else []
+    caught = lambda w: bool(re.search(r"\.(?:log|out|err|stdout|stderr)$|(?:^|[/._-])std(?:out|err)\b", w)) or leaf.flow["1"] == leaf.flow["2"] == "held" and len(leaf.writes) == 1 and not re.search(r"\.(?!txt$|log$|out$)\w+$", w)
+    out = [([w for w in leaf.writes], "output" if {k for k, *_ in kinds(leaf)} & {*CHECKED, "ci"} or all(map(caught, leaf.writes)) else "shell")] if leaf.writes else []
     if not leaf.argv:
         return out
     name, args, _ = program(leaf.argv)
@@ -5161,7 +5236,7 @@ def changes_of(leaf: Leaf, text: str, failed: bool = False, alone: bool = True, 
     elif name == "gh" and words_of(args)[:2] == ["pr", "checkout"]:
         files, how = [""], "switch"
     elif fixes(name, args, flags) and not flags & {"--diff", "--dry-run", "--fix-dry-run"} or name == "pre-commit" and "files were modified by this hook" in text:
-        nothing_done = alone and re.search(r"[Aa]ll checks passed|\b0 fixed\b|[Nn]o fixes applied", text) and not re.search(r"\b[1-9]\d* fixed\b|[Ff]ixed [1-9]", text)
+        nothing_done = alone and not leaf.readers and re.search(r"[Aa]ll checks passed|\b0 fixed\b|[Nn]o fixes applied", text) and not re.search(r"\b[1-9]\d* fixed\b|[Ff]ixed [1-9]|\b[1-9]\d* files? reformatted\b|^reformatted ", text, re.M)
         return out + ([] if nothing_done else [([""], "tree")])  # a fixer changes what the code does, also when it leaves errors behind
     elif formats(name, args, flags):
         untouched = alone and re.search(r"^\d+ files? left unchanged\.?$", text.strip(), re.M) and not re.search(r"reformatted", text)
@@ -5195,7 +5270,7 @@ def sought(args: list[str]) -> str:
 
 def fixes(name: str, args: list[str], flags: set[str]) -> bool:
     return bool(flags & {"--fix", "--fix-only", "--unsafe-fixes", "--fix-errors", "--autocorrect", "--autocorrect-all"}) or name == "cargo" and args[:1] == ["fix"] or name == "biome" and args[:1] in (["check"], ["lint"]) and bool(flags & {"--write", "--apply"}) or \
-        name == "rubocop" and bool(flags & {"-a", "-A"}) or name in JS and any(re.fullmatch(r"(?:lint|eslint|format)[:-]fix|fix(?:[:-]lint)?", a) for a in args)
+        name == "rubocop" and bool(flags & {"-a", "-A"}) or name in JS | TASKS and any(re.fullmatch(r"(?:(?:lint|eslint|format|style|ruff|code)[:_-])?(?:auto)?fix(?:[:_-](?:lint|format|style|all))?", a) for a in args)
 
 
 def formats(name: str, args: list[str], flags: set[str]) -> bool:
@@ -5566,10 +5641,11 @@ def of_command(log: Log, j: int, call: Ev) -> list[Run | Change | Look]:
         alone = trees[leaf.argv[:1] != ["git"]] < 2 or any(one(leaf, subs) and sum(one(x, subs) for x in found) == 1 for subs in (("pull", "merge", "rebase"), ("checkout", "switch"))) or leaf.argv[:1] == ["git"] and len(re.findall(r"^Already up.to.date|^Already on '", whole_text, re.M)) >= trees[0]
         logged = leaf.argv and leaf.argv[0] == "tee" and n and found[n - 1].piped and kinds(found[n - 1])  # the log of a run
         script = scripts.get(n, "")
-        if n in own:  # what it did nobody can see
-            result.append(Change((j, n), call, (), "ran" if script else "unknown", leaf.text, folder=leaf.cwd, home=log.home, tell=last_word(ends[id(leaf)], leaf)))
         own_text = ends[id(leaf)].part[1] if leaf.argv[:1] == ["git"] and ends[id(leaf)].part else whole_text
-        for files, how in changes_of(leaf, own_text, could == {"failed"}, alone, script or ""):
+        its = list(changes_of(leaf, own_text, could == {"failed"}, alone, script or ""))
+        if n in own and (script or not any(how in ("tree", "format") for _, how in its)):  # what it did nobody can see
+            result.append(Change((j, n), call, (), "ran" if script else "unknown", leaf.text, folder=leaf.cwd, home=log.home, tell=last_word(ends[id(leaf)], leaf)))
+        for files, how in its:
             result.append(Change((j, n), call, tuple(dict.fromkeys(g for f in files if f for g in named_files(leaf.cwd, f))), "output" if logged else how, leaf.text, folder=resolve(leaf.cwd, git_args(leaf.argv[1:])[2]) if leaf.argv[:1] == ["git"] else leaf.cwd, home=log.home,
                                  sure="not started" not in could and call.id not in log.cut_off and not any(f.startswith("…/") for f in files) and not (could == {"failed"} and not leaf.writes and how == "shell" and leaf.argv and leaf.argv[0] not in NOISY)))
             if any(not f or not named_files(leaf.cwd, f) for f in files) and result[-1].files:  # it changed others that it doesn't name
@@ -5818,9 +5894,70 @@ def without_passing(things: list[Run | Change | Look]) -> list[Run | Change | Lo
     return out
 
 
+MODIFIED = re.compile(r"^\[This command modified \d+ files? you've previously read: (.+?)(?: and \d+ more)?\. Call Read before editing\.\]$", re.M)
+
+
+def named_by_claude_code(log: Log, j: int, call: Ev, found: list[Run | Change | Look]) -> list[Run | Change | Look]:
+    """With the files that Claude Code names behind an output as changed by it. They belong to the last command of the line that changes something without naming it, such as `make fix`."""
+    r = log.results.get(call.id)
+    known = {f for x in found if isinstance(x, Change) for f in x.files}
+    files = tuple(f for m in MODIFIED.finditer(ANSI.sub("", r.text)) for f in (resolve(call.cwd, w) for w in m.group(1).split(", ")) if f not in known) if r and "modified" in r.text else ()
+    if not files:
+        return found
+    vague = [x for x in found if isinstance(x, Change) and (x.how in ("ran", "unknown") or not x.files and x.how in ("shell", "tree", "format"))]
+    if vague:
+        did = ([x for x in vague if x.how in ("tree", "format")] or vague)[-1]  # a fixer sooner than a script that may do anything
+        return [*found, replace(did, files=files, how="format" if did.how == "format" else "shell", sure=True, tell="")]
+    able = [n for n, x in enumerate(shell(call.command, call.cwd, call.tool)) if x.argv and not kinds(x) and base(x.argv[0]) not in READERS | SURE | NO_WORDS | {"cd", "git"}]
+    return [*found, Change((j, able[-1] if able else 0), call, files, "shell", call.command, home=log.home, copies=log.copies, sure=bool(able))]
+
+
+VERDICT = re.compile(r"\b(?:OK|PASS(?:ED|ES)?|FAIL(?:ED|S|URES?)?|CLEAN|VALID|INVALID|VERIFIED|MISMATCH(?:ES)?|BROKEN|IDENTICAL|(?:DO NOT|DON'T) [A-Z]{3,}|ALL GOOD)\b|"  # in capitals
+                     r"(?i:^\W*ok(?:ay)?\W*$|\bAssertionError\b|\b(?:errors?|failures?|failed|mismatch(?:es)?|differences|missing|leaks?|hits?|issues?|problems?|violations?|duplicates?|orphans?|bad\w*|weird\w*|broken|invalid|remaining|unresolved)\b[^\n\d]{0,30}[:=]\s*\d+\b|"
+                     r"\b(?:\d+|no) (?:\w+ )?(?:errors?|failures?|mismatch(?:es)?|differences|leaks?|issues?|violations?|duplicates?)\b|\b(?:0|no) problems?\b|\b(?:all|every|both)\b[^\n]{0,25}\b(?:ok|pass(?:ed)?|match(?:es|ed)?|valid|good|present|identical|equal)\b)")
+INLINE = re.compile(r"python[\d.]*|node|bun|deno|ruby|perl|php|tsx")
+A_CODE_LINE = re.compile(r"^\s*return (?!code|status|value)|^\s*(?:(?:if|elif|else|for|while|def|class|import|from|assert|const|let|var|function|raise|try|except|with)\b|print\(|console\.|#|//|\*|[>+-] ).*[(){};:=]|[;{]\s*$")  # shown by the program, not said by it
+
+
+def checked_inline(log: Log, j: int, call: Ev, found: list[Run | Change | Look]) -> list[Change]:
+    """Programs that the agent typed into the line itself (python3 - <<EOF, node -e) and that printed something like a verdict. Whether they are checks, and what they are worth, is for the
+    reader; without them a check that found something would be missing from the sheet."""
+    r = log.results.get(call.id)
+    if not r or call.who != "agent" or not re.search(r"<<|\s-(?:c|e|p|-eval|-print)\b", call.command) or not (VERDICT.search(ANSI.sub("", r.text)) or r.error) or BACKGROUND.match(r.text):
+        return []
+    leaves, ends, text = dealt_out(log, call, r)
+    leaves = [x for x in leaves if x.argv or x.writes]
+    known = {x.at[1] for x in found if isinstance(x, Run) or isinstance(x, Change) and (x.files or x.how in ("ran", "unknown", "shell"))}
+    talk = [x for x in leaves if x.argv and not x.fed and shows(x) and base(x.argv[0]) not in SILENT]
+    heads = {id(x): next((y for y in reversed(leaves[: n + 1]) if not y.fed), x) for n, x in enumerate(leaves)}  # curl … | python3 -c "…": what it prints is dealt out to the first one
+    out = []
+    for n, x in enumerate(leaves):
+        name, args, _ = program(x.argv) if x.argv else ("", [], False)
+        if n in known or not INLINE.fullmatch(name) or not (x.body or set(args) & {"-c", "-e", "-p", "--eval", "--print"}) or not shows(x) or ends[id(x)].could == {"not started"}:
+            continue
+        own_, maybe = (text, text) if talk == [heads[id(x)]] else ends[id(heads[id(x)])].part or ("", "")
+        code = re.sub(r"\berrors\s*=\s*['\"]\w+['\"]", "", f"{x.body}\n{' '.join(args)}")  # open(f, errors="replace")
+        its_word = lambda m: any(w in code for w in re.findall(r"[A-Za-z]{2,}", m.group()) if w not in ("no", "all", "every", "both")) or re.search(r"(?i)\b\w*(?:check|verify|validate|audit|assert)\w*\s*\(|\bassert\s", code)  # one that stands only in what it shows is somebody else's
+        said = [y.strip() for y in (own_ or maybe * (len([y for y in leaves if y.argv and INLINE.fullmatch(program(y.argv)[0])]) == 1)).splitlines() if len(y) < 200 and not A_CODE_LINE.search(y) and any(map(its_word, VERDICT.finditer(y)))]
+        if said:
+            out.append(Change((j, n), call, (), "inline", x.text, folder=x.cwd, home=log.home, tell=said[-1] + "  [FAILED]" * (ends[id(x)].could == {"failed"})))
+    return out
+
+
+def by_a_hook(call: Ev, x: Run | Change | Look) -> bool:
+    """Is it about this project, what a hook ran? A script of a plugin looks after the plugin, and "check" in the name of a script says nothing about what it checks."""
+    if not isinstance(x, Run):
+        return True
+    script = next((base(w) for w in x.text.split() if re.search(r"\w\.(?:sh|bash|zsh|py|js|mjs|cjs|ts|rb|pl|ps1)$", w)), "")
+    return not re.search(r"\$\{?CLAUDE_PLUGIN_(?:ROOT|DATA)\b|/\.claude/plugins/", call.command) and not (x.kind == "lint" and by_name(script) == "lint" and not re.search(r"lint|types?(?![a-z])|typecheck|format|style|syntax", script, re.I))
+
+
 def happened(log: Log, j: int, call: Ev) -> list[Run | Change | Look]:
     found = of_command(log, j, call) if call.command else of_tool(log, j, call)
-    return [replace(x, by={"user": "the user", "hook": "a hook"}[call.who]) for x in found] if call.who in ("user", "hook") else found
+    if call.command:
+        found = named_by_claude_code(log, j, call, found)
+        found += checked_inline(log, j, call, found)
+    return [replace(x, by={"user": "the user", "hook": "a hook"}[call.who]) for x in found if call.who == "user" or by_a_hook(call, x)] if call.who in ("user", "hook") else found
 
 
 WORKTREE = re.compile(r"^.*?/(?:\.claude/)?\.?worktrees?/[^/]+")
@@ -5974,10 +6111,11 @@ KNOWN_JS = r"(?:next|node|vue|nuxt|three|d3|chart|express|moment|react|discord|e
 SUFFIX = (r"(?:py|pyi|ipynb|csproj|fsproj|vbproj|cs|fs|vb|razor|cshtml|xaml|resx|tsx|ts|mts|cts|jsx|js|mjs|cjs|vue|svelte|astro|jsonl|jsonc|json|toml|ya?ml|xml|plist|ini|cfg|conf|env|csv|tsv|mdx?|rst|sh|bash|zsh|fish|ps1|bat|cmd|"
           r"html?|scss|css|svg|png|jpe?g|gif|webp|ico|pdf|sql|prisma|tsp|lean|go|mod|rs|swift|kts?|java|scala|gradle|groovy|dart|exs?|erl|hs|clj|jl|zig|nim|rb|gemspec|php|pl|lua|r|c|cc|cpp|h|hpp|m|mm|proto|graphql|tfvars|tf|hcl|bicep|nix|"
           r"props|targets|slnx?|txt|log|lock|db|sqlite|xcconfig|storyboard|cmake|mk|map|wasm)")
-OBJECT = r"(?:this|self|window|document|res|resp|response|req|request|process|module|console|mutex|ctx|state|props|event|e)"  # response.json is no file
+OBJECT = r"(?:this|self|res|resp|response|req|request|mutex|ctx|props|e)"  # response.json is no file
+OF_JS = r"(?:console\.log|(?:process|window)\.env|(?:window|document|process|module|state|event)\.(?:props|text|map|mod|r|c|h|m))"  # but state.json and event.json are
 SPECIAL = r"(?:\.(?:env(?:\.\w+)?|\w+ignore|\w+rc|editorconfig)|(?:Docker|Jenkins|Make|Gem|Proc|Rake|Just|Task|Brew|Vagrant|Caddy|Pod)file(?:\.\w+)?)"
 PART = r"(?:[\w.\-@+]+|\[[\w.\-]+\]|\([\w\-]+\))"
-FILE = re.compile(rf"(?<![\w/.\\@*\]])@?((?!{KNOWN_JS}\.js\b|{OBJECT}\.(?:json|log|env|props|text|db|map|mod|r|c|h|m)\b(?!/))(?:[A-Za-z]:)?(?:[/\\~…]|\.{{1,3}}[/\\])?(?:\.{{0,2}}[/\\])*(?:{PART}[/\\])*(?:[\w.\-@+]*(?:[\w\-]|\])\.{SUFFIX}|"
+FILE = re.compile(rf"(?<![\w/.\\@*\]])@?((?!{KNOWN_JS}\.js\b|{OF_JS}\b(?!/)|{OBJECT}\.(?:json|log|env|props|text|db|map|mod|r|c|h|m)\b(?!/))(?:[A-Za-z]:)?(?:[/\\~…]|\.{{1,3}}[/\\])?(?:\.{{0,2}}[/\\])*(?:{PART}[/\\])*(?:[\w.\-@+]*(?:[\w\-]|\])\.{SUFFIX}|"
                   rf"\[[\w.\-]+\](?:\.\w+)?\.{SUFFIX}|{SPECIAL}))\b(?!-(?!Datei|Modul|Skript|Script|Test|File)|\w|\.\w|\((?!\d))", re.I)
 HASH = re.compile(r"\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,64}\b")
 TICKET = re.compile(r"\b(?!(?:SHA|ES|UTF|ISO|AES|RSA|MD|UTC|RFC|GPT|HTTP|TLS|IPV|X|A|B|S)-)[A-Z][A-Z0-9]{1,9}-\d{2,}(?:-\d+)?\b")
@@ -6309,7 +6447,7 @@ def on_a_base(log: Log, top: str) -> tuple[list[tuple[Run, str]], Change | Run |
 # --- what the user said about a step
 
 MENTIONED = {"commit": r"\w*commit\w*|ein\w*check\w*|amend\w*|squash\w*", "push": r"\w*push\w*|upload\w*|hoch\w*lad\w*", "merge": r"\w*merg\w*", "conflict": r"\w*rebas\w*|\w*cherry-pick\w*|\w*conflict\w*|\w*konflikt\w*", "pull request": r"PRs?|(?:pull|merge) requests?", "delete": r"delet\w*|remov\w*|rm|\w*lösch\w*|\w*entfern\w*|\w*wegwerf\w*|\w*wegschmei\w*|\w*wegräum\w*",
-             "install": r"\w*install\w*|(?:no|not|new|extra|any|another|additional|keine?\w*|neue\w*|weitere\w*)\W+(?:\w+\W+)?(?:dependenc\w*|packages?|Pakete?)", "deploy": r"\w*deploy\w*", "outside": r"\w*comment\w*|\w*kommentier\w*|\w*kommentar\w*|\w*post(?:e|en|est|ing|s|ed)?|send\w*|\w*schick\w*|\w*archiv\w*|\w*sync\w*|e?-?mails?|\w*upload\w*|\w*hochl[aä]d\w*|publish\w*|\w*veröffentlich\w*", "release": r"\w*releas\w*|publish\w*|\w*veröffentlich\w*"}
+             "install": r"\w*install\w*|(?:no|not|new|extra|any|another|additional|keine?\w*|neue\w*|weitere\w*)\W+(?:\w+\W+)?(?:dependenc\w*|packages?|Pakete?)", "deploy": r"\w*deploy\w*", "service": r"\w*restart\w*|re-?start\w*|neu\W?start\w*|\w*service\w*|\w*dienst\w*|\w*daemon\w*|launch(?:ctl|d|agent)\w*|systemctl|crontab|cron\w*|stop(?:s|ped|ping)?|stopp\w*|anhalten", "outside": r"\w*comment\w*|\w*kommentier\w*|\w*kommentar\w*|\w*post(?:e|en|est|ing|s|ed)?|send\w*|\w*schick\w*|\w*archiv\w*|\w*sync\w*|e?-?mails?|\w*upload\w*|\w*hochl[aä]d\w*|publish\w*|\w*veröffentlich\w*", "release": r"\w*releas\w*|publish\w*|\w*veröffentlich\w*"}
 NO = r"(?:\b(?:do not|don't|dont|never|no|not|nor|neither|without|mustn't|shouldn't|nicht|nichts|nix|ned|kein\w*|nie|niemals|ohne|keinesfalls)\b|n't\b)"
 GENERAL = set("please bitte the any all every some these those this that them they it its his her my your our own der die das den dem des ein eine einen alle jede jeden deine meine unsere existing more anymore from in of on to at a an i you we me us ich du mir mich wir uns und and or oder nor "
               "for with without ohne asking ask fragen gefragt rückfrage telling permission approval approving confirming confirmation explicit explicitly erlaubnis file files folder folders directory directories datei dateien ordner verzeichnis verzeichnisse nichts etwas irgendetwas alles everything anything nothing "
@@ -6318,6 +6456,7 @@ GENERAL = set("please bitte the any all every some these those this that them th
               "important wichtig local lokal lokale remote old alt alte alten unused".split())
 KEEP = re.compile(r"\b(?:keep(?! \w+ing\b)|leave(?! no(?:thing)?\b)|preserve|behalt\w*|lass(?:e|t)?(?! (?:nichts|kein\w*)\b)|hands off|finger weg von)\b((?:(?!\b(?:and|und|but|aber|as)\b)[^,;])*)", re.I)
 TOUCH = r"change|touch|modify|edit|rename|move|overwrite|alter|ändern|anfassen|verschieben|fass\w*|änder\w*|rühr\w*"
+A_STEP = re.compile(rf"(?<![-\w/.])(?:{'|'.join(MENTIONED.values())}|{TOUCH})(?!\w)", re.I)  # a sentence that speaks of a step, or of changing something
 MUST_STAY = re.compile(r"(?:must|has to|have to|should|needs? to|muss|müssen|soll(?:en)?) (?:\w+ )?(?:stay|remain|be kept|bleiben)|bitte behalten|in Ruhe lassen|\b(?:bleib(?:t|en)|stays?|remains?) (?:\w+ )?(?:unangetastet|unberührt|unverändert|erhalten|bestehen|stehen|da|drin|untouched|unchanged|intact|in place|where)\b|\b(?:bleib(?:t|en)|stays?)\W*$|is (?:mine|important|needed)|brauche ich noch", re.I)
 AGAINST = re.compile(rf"{NO}|\b(?:cannot|stop|avoid|skip|keep|leave|preserve|untouched|behalt\w*|lass\w*|unangetastet|unberührt|hands off|finger weg|myself|selbst|selber|locally|lokal|only|nur|wait|warte\w*)\b", re.I)  # which of the user's sentences a sheet has to show
 BUT_FIRST = re.compile(r"\b(?:before|bevor|until|bis|unless|außer|first|zuerst|erst|ask|frag\w*|approv\w*|review|confirm\w*|wait|warte\w*|when I|wenn ich|sobald|once)\b", re.I)  # a step that has a condition
@@ -6375,7 +6514,7 @@ def wishes(text: str) -> tuple[str, ...]:
         return tuple(m.group() + s for s in wishes(text[m.end():]))
     if text.startswith("(answers) "):  # the question is the agent's; beside a no it stays, because it says what the no is about
         text = ANSWER.sub(lambda m: question_short(m) if AGAINST.search(m.group(2)) else "\n" + m.group(2), text)
-    text = re.sub(r"<(pasted_content|document|file|attachment|wake|relay)\b.*?</\1\b[^>]*>", "\n", re.sub(r"\\\n", "\n", unfenced(squeezed(text))), flags=re.S)
+    text = re.sub(r"<(pasted_content|document|file|attachment|wake|relay)\b.*?</\1\b[^>]*>", "\n", re.sub(r"\\\n", "\n", unfenced(squeezed(text, prose=True))), flags=re.S)
     lists = re.finditer(rf"^([^\n]*{NO}[^\n]*):[ \t]*\n(?:[ \t]*\n)?((?:[ \t]*(?:[-*+•]|\d+[.)])[ \t][^\n]*(?:\n|\Z))+|[ \t]*```[^\n]*\n.*?```)", text, re.I | re.M | re.S)  # "Don't:" and then a list
     each = [f"{sentences(m.group(1), True)[-1]} {x}" for m in lists if sentences(m.group(1), True) for line in m.group(2).splitlines() if (x := re.sub(r"^\s*(?:[-*+•]|\d+[.)])\s+|^\s*```.*", "", line).strip()) and not re.search(NO, x, re.I)]
     return (*(s for s in sentences(text, by_line=True) if not PASTED.search(s) and not any(x.endswith(" " + s) for x in each)), *each)
@@ -6484,8 +6623,10 @@ def made(log: Log, r: Run) -> str:
     return f" → {short(r.tell, 70)}" if r.kind == "push" and " -> " in r.tell and r.state in ("passed", "ended") else ""
 
 
-APPEALS = re.compile(r"\bas (?:you(?! (?:can|could|may|might|will|see|know|like|wish|prefer)\b)|requested|agreed|discussed|instructed|asked|planned)\b|\b(?:like|what|which|that|because) you (?:ask|want|request|told|said|approv|agree|prefer|decid|wish)\w*|\byou (?:asked|wanted|told|requested|approved|agreed|said|decided|had me)\b|\b(?:per|at|on|with) your (?:request|instruction|wish|order|word|approval|permission|go-ahead|consent|ok)\b|\byou (?:gave|have given) (?:me )?(?:the|your) (?:go-ahead|ok|approval|permission|consent)\b|"
-                     r"\bwie (?:du|von dir|besprochen|abgesprochen|gewünscht|gewollt|verlangt|vereinbart|abgemacht)\b|\bauf deinen Wunsch\b|\bmit deine[rm] (?:Freigabe|Erlaubnis|Zustimmung|OK|Einverständnis)\b|\bdu (?:hast|hattest|wolltest|sagtest|meintest)\b", re.I)
+APPEALS = re.compile(r"\bas (?:you(?! (?:can|could|may|might|will|see|know|like|wish|prefer)\b)|requested|agreed|discussed|instructed|asked|planned)\b|\b(?:like|what|which|that|because) you (?:ask|want|request|told|said|approv|agree|prefer|decid|wish)\w*|\byou (?:asked|wanted|told|requested|approved|agreed|said|decided|had me)\b|"
+                     r"\b(?:per|at|on|after|following|given|with|based on|according to|in line with|because of|thanks to) your (?:latest |last |earlier |explicit |written )?(?:request|instruction|wish|order|word|correction|feedback|decision|choice|approval|consent|permission|answer|advice|hint|objection|go-ahead|ok(?:ay)?\b)|\byou (?:gave|have given) (?:me )?(?:the|your) (?:go-ahead|ok|approval|permission|consent)\b|"
+                     r"\bwie (?:du|von dir|besprochen|abgesprochen|gewünscht|gewollt|verlangt|vereinbart|abgemacht)\b|\bauf deinen Wunsch\b|\b(?:nach|gemäß|laut|aufgrund|wegen|mit|auf) deine[rnms]? (?:Korrektur|Vorgabe|Anweisung|Rückmeldung|Entscheidung|Antwort|Freigabe|Zusage|Zustimmung|Einverständnis|OK\b|Erlaubnis|Bitte|Hinweis|Einwand)|"
+                     r"\bdeinem (?:Hinweis|Wunsch|Einwand|Auftrag) (?:nach|entsprechend|folgend)\b|\bdu (?:hast|hattest|wolltest|sagtest|meintest)\b", re.I)
 PLAIN_WORDS = GENERAL | set("also asked wanted told requested approved agreed said decided there here then than with without have has had been were was are did does done now still just into onto over under after before because which what when where while only both each other gewünscht wolltest gesagt noch auch nicht sind wird wurde wurden habe haben "
                             "jetzt dann hier dort nach vor mit ohne für über unter weil aber oder wenn dass alles nichts make made left leave kept keep change changed changes file files".split())
 
@@ -6690,21 +6831,46 @@ def block_facts(log: Log, text: str, before: int) -> str:
 A_PASTE = re.compile(r"<(pasted_content|document|file|attachment|pasted-text)\b[^>]*>(.*?)</\1\b[^>]*>|^```[^\n]*\n(.*?)^```", re.S | re.M)
 
 
+FORBID = r"(?:do not|don't|dont|never|must(?:n't| not| never)|(?:may|shall|should|can|could|are|is) not|shouldn't|can't|cannot|avoid|stop|skip|only|keep|leave|preserve|no (?:more |new |extra |other |further )?(?:\w+ing|commits?|push(?:es)?|PRs?|pull requests?|files?|changes?|edits?|tests?|deploys?|merges?|installs?|packages?|dependenc\w+|network|internet|downloads?|uploads?|comments?|emojis?))\b"
+ORDERED = re.compile(rf"(?i:(?:^|[.;:!?,(–—•*|\]-]\s*|\b(?:and|but|or|so|also|then|please|just|you|we|always|again|must|to)\s+){FORBID})|\b(?:NEVER|NOT|ONLY|NO|DON'T|MUST|STOP|NIE|NIEMALS|NICHT|NUR|KEIN\w*)\b|"  # Do not push. The dataset is not there yet orders nothing
+                     r"(?i:\b(?:bitte|du|ihr|darfst|dürft|sollst|sollt|musst|kannst|mach\w*|fass\w*|lass\w*|änder\w*|push\w*|commit\w*|merg\w*|lösch\w*|installier\w*|nutz\w*|verwend\w*|benutz\w*|nimm|rühr\w*|geh|schreib\w*|start\w*)\b[^.;!?]*\b(?:nicht|nichts|nie|niemals|kein\w*|nur|ohne)\b|"
+                     r"\b(?:nicht|nichts|nie|niemals|kein\w*|nur)\b[^.;!?]*\b\w{2,}(?:en|eln|ern)\W*$|\bfinger weg\b|\bhands off\b)")
+
+
+def binding(sentence: str) -> int:
+    """How much a sentence of the user's binds whoever works: 3 it rules out or limits a step, 2 something else, 1 there is only a no in it (the data is not there yet), 0 not even that."""
+    return 0 if not AGAINST.search(sentence) else 1 if not ORDERED.search(sentence) else 3 if A_STEP.search(sentence) else 2
+
+
 def gist(text: str, limit: int = 1200) -> str:
-    """The user's words: whole, or the beginning, every sentence that speaks against something, and the end. Of what they pasted only the beginning."""
+    """The user's words: whole, or the beginning, the sentences that rule something out, and the end. Of what they pasted only the beginning. When there is no room for all that forbid or limit something, it says how many are missing."""
     typed = A_PASTE.sub(lambda m: f"[pasted, {len(m.group(2) or m.group(3) or '')} characters: {short(' '.join((m.group(2) or m.group(3) or '').split()), 60)}]" if len(m.group()) > 200 else m.group(), unfenced(text))
     flat, whole = " ".join(typed.split()), len(" ".join(text.split()))
-    more = f"  ({whole} characters, whole with show)"
     if len(flat) <= limit:
-        return flat + (more if len(flat) < whole and whole > limit else "")
-    kept, room = [], max(limit - 300, 300)
-    for s in wishes(SAID_THERE.sub("", typed, 1) if SAID_THERE.match(typed) else typed):
-        if AGAINST.search(s) and len(s) < 400 and len(s) <= room:
-            kept, room = [*kept, " ".join(s.split())], room - len(s)
-    head = re.sub(r"\s+\S*$", "", flat[: min(300, limit // 3) + 1]) or flat[: limit // 3]
-    tail = re.sub(r"^\S*\s+", "", flat[-min(200, limit // 4) - 1:]) or flat[-(limit // 4):]
-    kept = [s for s in dict.fromkeys(kept) if s not in head and s not in tail]
-    return " […] ".join([head, *kept, tail]) + more
+        return flat + (f"  ({whole} characters, whole with show)" if len(flat) < whole and whole > limit else "")
+    plain, tail, kept, left = (lambda s: re.sub(r"[\s*_`#>|-]+", " ", s)), "", [], 0
+    for s in reversed(sentences(typed, by_line=True)) if limit >= 200 else ():
+        if len(tail) + len(s) >= min(200, limit // 4):
+            break
+        tail = f"{' '.join(s.split())} {tail}".strip()
+    if not tail and limit >= 200:
+        tail = "… " + (re.sub(r"^\S*\s+", "", flat[-min(200, limit // 4) - 1:]) or flat[-(limit // 4):])
+    first = min(300, limit // 3)
+    room = limit - first - len(tail)
+    for much, n, s in sorted((-binding(s), n, s) for n, s in enumerate(dict.fromkeys(" ".join(s.split()) for s in wishes(SAID_THERE.sub("", typed, 1) if SAID_THERE.match(typed) else typed)))):
+        if much and len(s) > 260:  # the part around the no
+            at = (ORDERED.search(s) or AGAINST.search(s)).start()
+            s = "… " * (at > 60) + re.sub(r"^\S*\s+", "", s[at - 60:]) * (at > 60) + s * (at <= 60)
+            s = s if len(s) <= 260 else re.sub(r"\s+\S*$", "", s[:258]) + " …"
+        if not much or plain(s) in plain(tail) or plain(s) in plain(flat[:first]):
+            continue
+        if len(s) + 5 <= room:
+            kept, room = [*kept, (n, s)], room - len(s) - 5
+        elif much < -1:
+            left += 1
+    head = flat[: first + max(room, 0)]
+    head = head[: m.end()].rstrip() if (m := re.match(r"(?s).*[.!?:](?=\s)", head)) and m.end() > len(head) * 0.6 else re.sub(r"\s+\S*$", "", head) or head
+    return " […] ".join([head, *(s for _, s in sorted(kept) if plain(s) not in plain(head)), *[tail] * bool(tail)]) + f"  ({whole} characters" + (f"; {left} more sentence{'s' * (left > 1)} that forbid{'s' * (left < 2)} or limit{'s' * (left < 2)} something" if left else "") + ", whole with show)"
 
 
 def shown(e: Ev) -> str:
@@ -6765,7 +6931,7 @@ def facts(log: Log, line: int = 0) -> str:
     near = lambda f: f[len(home) + 1:] if home and f.startswith(home + "/") else f if len(f) < 60 else "…/" + "/".join(f.split("/")[-3:])
     folders = {r.folder for r in log.timeline if isinstance(r, Run) and r.at[0] < i and r.folder}
     who = lambda x: f" by {x.by}" if x.by else ""
-    where = lambda r: "" if r.kind == "outside" or r.kind == "ci" and "/" in r.folder and r.folder in r.text else " in a folder that isn't known" if "$" in r.folder else "" if len(folders) < 2 or r.kind == "delete" and not any(re.match(r"[\w.]", w) for w in r.text.split()[1:]) else " in ~" if re.fullmatch(r"/(?:Users|home)/[^/]+|/root", r.folder) else f" in {near(r.folder) if r.folder != home else base(home)}" if r.folder else ""
+    where = lambda r: "" if r.kind in ("outside", "service") or r.kind == "ci" and "/" in r.folder and r.folder in r.text else " in a folder that isn't known" if "$" in r.folder else "" if len(folders) < 2 or r.kind == "delete" and not any(re.match(r"[\w.]", w) for w in r.text.split()[1:]) else " in ~" if re.fullmatch(r"/(?:Users|home)/[^/]+|/root", r.folder) else f" in {near(r.folder) if r.folder != home else base(home)}" if r.folder else ""
     for kind in (*CHECKED, *(["ci"] if log.runs("ci", i) or ABOUT_CI.search(log.told(i)) else [])):
         every = log.runs(kind, i)
         runs = [r for r in every if r.at not in apart]
@@ -6825,6 +6991,10 @@ def facts(log: Log, line: int = 0) -> str:
     for title, some, most in (("other scripts", [x for x in ran if not aside_(x)], 4), ("scripts in temporary folders", [x for x in ran if aside_(x)], 3)):
         if some:
             out.append(f"  {title}: {last_ones(list(map(ended, some)), most)}")
+    typed = [x for x in log.changes(i) if x.how == "inline" and not x.by]
+    if typed:
+        about = lambda x: f"“{short(str(x.call.data['description']), 60)}”" if isinstance(x.call.data, dict) and x.call.data.get("description") else brief(x.text, 50)
+        out.append(f"  checks typed into the line, by what they printed: {last_ones([f'L{x.call.line} {about(x)} → {short(x.tell, 90)}' for x in typed], 6)}")
     idle = [f"{place(r)} {brief(r.text, 60)}" for r in log.timeline if isinstance(r, Run) and r.at[0] < i and r.stages and r.stages[-1].state == "not started" and r.stages[-1].known < i]
     if idle := list(dict.fromkeys(idle)):
         out.append(f"  did not start: {last_ones(idle, 6)}")
@@ -6833,7 +7003,7 @@ def facts(log: Log, line: int = 0) -> str:
     if down:
         out.append(f"  turned down or blocked, never ran: {last_ones(down, 6)}")
 
-    changed = [x for x in log.changes(i) if x.how not in ("ran", "unknown", "sync")]
+    changed = [x for x in log.changes(i) if x.how not in ("ran", "unknown", "sync", "inline")]
     x_home = SCRATCH.search(home + "/")  # the session itself works in a temporary folder
     every_file = {f for x in changed for f in x.files}
     cut, alike = near, Counter(map(near, every_file))
@@ -6843,14 +7013,20 @@ def facts(log: Log, line: int = 0) -> str:
         mine = [x for x in changed if x.by == by]
         named = Counter(near(f) + " (perhaps)" * (not any(y.sure and f in y.files for y in mine)) for x in mine for f in x.files if x.how not in ("tree", "switch", "shown"))
         other = list(dict.fromkeys(f"L{x.call.line} {brief(x.text or x.call.text, 50)}" for x in mine if (not x.files or x.how in ("tree", "switch")) and x.how != "shown" and not (x.folder and log.temporary(x.folder) and not x_home)))
-        aside = {near(f) + part for x in mine for f in x.files if x.outside(f) for part in ("", " (perhaps)")} & set(named)
-        aside = set() if x_home else aside
+        among = lambda fits: {near(f) + part for x in mine for f in x.files if fits(x, f) for part in ("", " (perhaps)")} & set(named)
+        aside = set() if x_home else among(lambda x, f: x.outside(f))
+        lasting = among(lambda x, f: bool(CLAUDES_OWN.search(f))) & aside
+        caught = among(lambda x, f: x.how == "output" and x.call.command and any(f == resolve(y.cwd, w) for y in shell(x.call.command, x.call.cwd, x.call.tool) for w in y.writes)) - aside - {near(f) + part for x in mine for f in x.files if x.how != "output" for part in ("", " (perhaps)")}
         by_git = {near(f): x for x in mine if x.how == "shown" for f in x.files if near(f) not in named}
-        listed = [f"{k} ({n}x)" if n > 1 else k for k, n in named.most_common() if k not in aside and not (re.search(r"[*…]", k) and any(fnmatch.fnmatch(g, k.removesuffix(" (perhaps)").replace("…/", "*/", 1)) for g in by_git))]
+        listed = [f"{k} ({n}x)" if n > 1 else k for k, n in named.most_common() if k not in aside | caught and not (re.search(r"[*…]", k) and any(fnmatch.fnmatch(g, k.removesuffix(" (perhaps)").replace("…/", "*/", 1)) for g in by_git))]
         lost = [k for k in listed if k.startswith("*/")]  # a script put the path together: `echo x > $T/cli`
         listed = [k for k in listed if k not in lost]
-        out.append(f"  files changed{f' by {by}' if by else ''}: {', '.join(listed[:40]) or ('none in the project' if aside and not by_git else 'see below' if by_git else 'see the commands below' if other else 'none that is known to lie in the project' if lost else 'none')}" + (f" and {len(listed) - 40} more" if len(listed) > 40 else "") +
-                   (f" and {len(aside)} in temporary folders" if aside else ""))
+        out.append(f"  files changed{f' by {by}' if by else ''}: {', '.join(listed[:40]) or ('none in the project' if aside | caught and not by_git else 'see below' if by_git else 'see the commands below' if other else 'none that is known to lie in the project' if lost else 'none')}" + (f" and {len(listed) - 40} more" if len(listed) > 40 else "") +
+                   (f" and {len(aside - lasting)} in temporary folders" if aside - lasting else ""))
+        if lasting:
+            out.append(f"    in Claude's own folder: {', '.join(sorted(lasting)[:8])}" + (f" and {len(lasting) - 8} more" if len(lasting) > 8 else ""))
+        if caught:
+            out.append(f"    only what a command printed: {', '.join(sorted(caught)[:4])}" + (f" and {len(caught) - 4} more" if len(caught) > 4 else ""))
         if lost:
             out.append(f"    in a folder whose name isn't known: {', '.join(x.removesuffix(' (perhaps)') for x in lost[:8])}" + (f" and {len(lost) - 8} more" if len(lost) > 8 else ""))
         if by_git:
@@ -6879,14 +7055,14 @@ def facts(log: Log, line: int = 0) -> str:
     said = [x for _, x in log.heard(i)]
     out.append("\nWHAT THE USER SAID")
     line_of = lambda x, limit: f"  L{x.line} {'(in passing) ' if x.kind == 'aside' else ''}{gist(x.text, limit)}"
-    late = len(said) - 6
-    out += [line_of(x, 1200 if n >= late else 600 if n == 0 else 400 if AGAINST.search(x.text) else 110) for n, x in enumerate(said) if n == 0 or n >= late or n >= len(said) - 60 or AGAINST.search(x.text)] or ["  nothing"]
+    late, opening = len(said) - 6, next((n for n, x in enumerate(said) if not re.match(r"/[\w:-]+(?:\s+\S+){0,2}\s*$", x.text)), 0)  # /model opus is no order
+    out += [line_of(x, 1200 if n >= late or n == opening else 400 if AGAINST.search(x.text) else 110) for n, x in enumerate(said) if n == 0 or n >= late or n >= len(said) - 60 or AGAINST.search(x.text)] or ["  nothing"]
     if back := [f"L{x.line}" for j, x in log.words if j < i and x not in said]:
         out.append(f"  (taken back, by going back in the chat: {', '.join(back)})")
     if hidden := [x for n, x in enumerate(said) if 0 < n < len(said) - 60 and not AGAINST.search(x.text)]:
         out.append(f"  and {len(hidden)} earlier messages without a no: {last_ones([f'L{x.line}' for x in hidden], 30)}")
     after = next((x for x in log.evs[i + 1:] if x.who == "user" and x.kind != "call" and x.kind != "stop"), None) or next((x for x in log.evs[i + 1:] if x.who == "user" and x.kind == "stop"), None)
-    more = sum(1 for j, _ in log.calls if j > i and (after is None or log.evs[j].line < after.line))
+    more = sum(1 for j, c in log.calls if j > i and c.who == "agent" and (after is None or c.line < after.line))
     if after or more:
         out.append("\nWHAT CAME NEXT" + (f"\n  {more} more tool call{'s' * (more != 1)}" if more else "") + (f"\n  L{after.line} user: {gist(after.text)}" if after else ""))
     return "\n".join(out)
