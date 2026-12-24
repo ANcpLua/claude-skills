@@ -545,6 +545,17 @@ class Log:
             return ""
         return next((text for when, text in reversed(self.texts.get(resolve(leaf.cwd, named), ())) if when < at), None)
 
+    @cached_property
+    def pieces(self) -> dict[str, list[tuple[int, str]]]:
+        """What the tools for files wrote into each file, put into it or showed of it: (the call, the text). Enough to say that a sentence stands in it, also where the whole text isn't known."""
+        out: dict[str, list[tuple[int, str]]] = defaultdict(list)
+        for j, c in self.calls:
+            said, d = self.results.get(c.id), c.data if isinstance(c.data, dict) else {}
+            if c.tool in ("Read", "Write", *EDITS) and said and not said.error:
+                some = [said.text] if c.tool == "Read" else [x.get(k) for x in (d["edits"] if isinstance(d.get("edits"), list) else [d]) if isinstance(x, dict) for k in ("content", "new_string")]
+                out[path_of(c)] += [(j, x) for x in some if isinstance(x, str)]
+        return out
+
     def scripts_of(self, call: Ev, j: int) -> tuple:
         """The shell scripts of the agent that a line runs: (the word that names it, its text)."""
         out = []
@@ -5978,16 +5989,20 @@ CONFLICT = re.compile(CONFLICT_LINES + r"|^fatal: (?:Not possible to fast-forwar
 SHOWS_OTHERS = re.compile(r"(?:^|[^a-z])(?:show|print|view|dump|read|list|answers?|report|log|cat|tail|excerpt|transcript|session)", re.I)
 
 
-def says_it_itself(leaf: Leaf, script: str, sign: Sign) -> bool:
+A_CASE = re.compile(r"^\s*(?:\[?(?:PASS(?:ED)?|FAIL(?:ED)?|OK|ok|not ok)\]?(?=[:\s]+\S)|[✓✔✗✘×√] ?\S)", re.M)  # what a script prints for each of its tests
+
+
+def says_it_itself(log: Log, j: int, leaf: Leaf, script: str, sign: Sign, seen: str) -> bool:
     """Is the result of tests the word of the script that printed it? One that shows a log or somebody's answer only repeats it, and the claim of one agent must not back the next one's.
-    `All tests passed.` needs more than a sum: a name that speaks of tests or checks, or the words in the script's own text."""
-    name = base(next((w for w in leaf.argv[1:] if re.search(r"\w\.\w+$", w) and w[:1] != "-"), leaf.argv[0]))
-    words = {w.lower().rstrip("s") for w in re.findall(r"[^\W\d_]{4,}", sign.line)}
-    if script and words and all(w in script.lower() for w in words):
+    `All tests passed.` needs more than a sum: a name that speaks of tests or checks, the words in what the log holds of the script, or a line for each test."""
+    file = next((w for w in leaf.argv[1:] if re.search(r"\w\.\w+$", w) and w[:1] != "-"), leaf.argv[0])
+    name, words = base(file), {w.lower().rstrip("s") for w in re.findall(r"[^\W\d_]{4,}", sign.line)}
+    text = (script or "\n".join(x for k, x in log.pieces.get(resolve(leaf.cwd, file), ()) if k < j)).lower()
+    if words and all(w in text for w in words):
         return True
     if SHOWS_OTHERS.search(name):
         return bool(script) and sign.part != "said"  # what its text says of tests has been looked at before
-    return sign.part != "said" or bool(re.search(r"test|check|verif|valid|smoke|spec|assert|gate|e2e|prove", name, re.I))
+    return sign.part != "said" or len(A_CASE.findall(seen)) > 1 or bool(re.search(r"test|check|verif|valid|smoke|spec|assert|gate|e2e|prove", name, re.I))
 
 
 COMPILER = re.compile(r"\b(?:rustc|gcc|g\+\+|clang(?:\+\+)?|cc|c\+\+|go (?:test|build)|swiftc|nim|zig|ghc)\b")
@@ -6047,7 +6062,7 @@ def of_command(log: Log, j: int, call: Ev, then: tuple | None = None) -> list[Ru
             mine = kinds(leaf)
             if leaf.argv[:1] == ["git"] and (parted := git_args(leaf.argv[1:]))[0] in ("pull", "rebase", "cherry-pick") and not mine and CONFLICT.search(seen):  # it went wrong, or left a merge behind
                 mine = [("merge" if parted[0] == "pull" else "conflict", f"git {parted[0]}", (), resolve(leaf.cwd, parted[2]))]
-            if "test" in end.signs and leaf.argv and n not in aside and not any(k == "test" for k, *_ in mine) and not (scripts.get(n) and not TESTS_SOMETHING.search(scripts[n])) and says_it_itself(leaf, scripts.get(n) or "", end.signs["test"]):  # a program that isn't known here, with the summary of a test run
+            if "test" in end.signs and leaf.argv and n not in aside and not any(k == "test" for k, *_ in mine) and not (scripts.get(n) and not TESTS_SOMETHING.search(scripts[n])) and says_it_itself(log, j, leaf, scripts.get(n) or "", end.signs["test"], seen):  # a program that isn't known here, with the summary of a test run
                 mine = [("test", " ".join(leaf.argv), (), leaf.cwd), *mine]
             for kind, tool, rest, folder in mine:
                 if any(e.instead is leaf for e in ends.values()) or kind == "ci" and "total_count" in value_of(leaf.argv, "--jq", "-q") and not (end.signs.get("ci") and end.signs["ci"].line):

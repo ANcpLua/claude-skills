@@ -1598,7 +1598,10 @@ class Unseen(unittest.TestCase):
         text = "assert sorted(heap) == want\nprint('All tests passed.')\n"
         written = ("raw", {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "w", "name": "Write", "input": {"file_path": "/w/heap.py", "content": text}}]}}), ("raw", {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "w", "content": "File created"}]}})
         self.assertRegex(self.sheet(*written, ("$", "python /w/heap.py", "All tests passed."), ("a", "Done.")), r"  test: L\d+ python /w/heap\.py → All tests passed\.")
-        for viewer, said in (("show_answers.py 6", "--- 6\nI mended the parser.\nAll 377 tests pass."), ("show_answers.py 6 7", "--- 6\nAll 377 tests pass.\n--- 7\nPushed."), ("show_answers.py 7", "Alle 377 Tests sind grün."), ("viewer.py 5c24 10", "[L10] assistant: Running.\nRan 550 tests in 3.1s\n\nOK\n[L20] assistant: Pushed.")):
+        read = ("raw", {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "r", "name": "Read", "input": {"file_path": "/w/heap.py", "offset": 90}}]}}), ("raw", {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "r", "content": "97\tprint('All tests passed.')"}]}})
+        self.assertRegex(self.sheet(*read, ("$", "python /w/heap.py", "All tests passed."), ("a", "Done.")), r"  test: L\d+ python /w/heap\.py → All tests passed\.")  # a part of the text is enough when it holds the words
+        self.assertRegex(self.sheet(("$", "python heap.py", "PASS: empty\nFAIL: two equal ones\nSome tests FAILED."), ("a", "Done.")), r"  test: L2 python heap\.py → Some tests FAILED\.  \[FAILED\]")  # and a line for each test
+        for viewer, said in (("show_answers.py 6", "--- 6\nI mended the parser.\nAll 377 tests pass."), ("show_answers.py 6 7", "--- 6\nAll 377 tests pass.\n--- 7\nPushed."), ("show_answers.py 7", "Alle 377 Tests sind grün."), ("show_answers.py 8", "PASS: a\nPASS: b\nAll tests passed."), ("viewer.py 5c24 10", "[L10] assistant: Running.\nRan 550 tests in 3.1s\n\nOK\n[L20] assistant: Pushed.")):
             with self.subTest(viewer):
                 self.assertIn("  test: no run\n", self.sheet(("$", f"python3 {viewer}", said), ("a", "Done.")))
 
