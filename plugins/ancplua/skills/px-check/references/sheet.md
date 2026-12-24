@@ -44,6 +44,8 @@ trained the matrix W that would give them.
   it has only looked at that command and doesn't know how it ended, or `whether it ran`, where one in front of it may have
   failed. `shown, not run here`: somebody opened a log of tests. A changed file stands there once: `2x`, `deleted`, or
   `perhaps`, when its command may not have run or broke off.
+  What ended alike shares its end: `git push -q (L4, L6) → no error` holds for both lines. In short chapters steps
+  without a word of their own have only their lines: `commit, push: L4, L6 → no error`.
 - `ci` stands as the checks looked at that moment: `not finished`, a tally when they didn't all end alike, and `it only
   asks for what succeeded` when the query couldn't have shown a failure.
 

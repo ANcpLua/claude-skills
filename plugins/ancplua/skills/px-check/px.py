@@ -7058,9 +7058,9 @@ def open_todos(log: Log, before: int) -> tuple[str, list[str]]:
 # ------------------------------------------------------------------------------------------------ the fact sheet
 
 
-def last_ones(items: list[str], limit: int) -> str:
+def last_ones(items: list[str], limit: int, between: str = "; ") -> str:
     """The last few, and how many came before them."""
-    return "; ".join(items[-limit:]) + (f" (and {len(items) - limit} earlier)" if len(items) > limit else "")
+    return between.join(items[-limit:]) + (f" (and {len(items) - limit} earlier)" if len(items) > limit else "")
 
 
 MARKS_OF = {"failed": "FAILED", "nothing": "NOTHING RAN", "unclear": "result not visible"}
@@ -7655,47 +7655,73 @@ def by_looks(log: Log, j: int, call: Ev) -> list[Run | Change]:
     return out + [run(*x, red * (not k)) for k, x in enumerate(tests) if red or x[1] == "test"]
 
 
-def by_runs(log: Log, much: bool) -> list[str]:
-    """What was run and changed between two messages, and how each of it ended, as far as that was worked out. log: one whose timeline holds just that."""
+WITHOUT_A_WORD = re.compile(r"no output$|it (?:ended without an|printed no) error$|what follows in the line shows that it ended well$")
+
+
+def by_runs(log: Log, much: int) -> list[str]:
+    """What was run and changed between two messages, and how each of it ended, as far as that was worked out. log: one whose timeline holds just that. much: 2, 1 or 0, in how much detail."""
     things, near = [x for x in log.timeline if not (isinstance(x, Run) and x.state == "not started")], lambda f: f.removeprefix(log.home + "/" if log.home else "")
     idle, tested, out = [x for x in log.timeline if isinstance(x, Run) and x.state == "not started"], {x.at for x in things if isinstance(x, Run) and x.kind == "test"}, []
+    tells = lambda r: not (r.tell in (LATER, PERHAPS) or r.state == "ended" and WITHOUT_A_WORD.match(r.tell))
 
     def where(r: Run) -> str:
         """The same words in another folder are another run, and a commit in another repository is none of this one."""
         at = r.folder if r.kind in CHECKED else log.top(r.folder) if r.kind in (*MADE, "conflict") and (r.folder[:1] == "/" or log.home and r.folder) else ""
         return f" in {brief(near(at), 40)}" * (at not in ("", log.home if r.kind in CHECKED else log.top(log.home)))
 
-    def one(r: Run) -> str:
-        """A run with its end, and what came behind it in the same chapter that makes it say less, or no longer the worst."""
+    def one(r: Run) -> tuple[str, str, str, str]:
+        """(the line of a run, its words, its folder, its end), the end with what came behind it in the same chapter that makes it say less, or no longer the worst."""
         if r.kind == "commit" and COMMITTED.match(r.tell):
-            return f"{place(r)} {short(r.tell, 110)}{where(r)}"
+            return place(r), short(r.tell, 110), where(r), ""
         notes = [mark_of(r), f"what failed in it passed later ({place(x)})" if r.state == "failed" and (x := healed(r, [y for y in things if isinstance(y, Run)])) else "",
                  newer_push(log, r, len(log.evs)) if r.kind == "ci" else f"code changed after it ({place(x)})" if r.kind in CHECKED and (x := log.code_change(len(log.evs), r)) else ""]
-        return f"{place(r)} {brief(r.text, 60)}{where(r)} → {result(r, 90)}" + f"  [{'; '.join(filter(None, notes))}]" * any(notes)
+        return place(r), brief(r.text, 60), where(r), result(r, 90) + f"  [{'; '.join(filter(None, notes))}]" * any(notes)
+
+    def joined(runs: list[Run], most: int = 9) -> str:
+        """Each run with its end; those without a word of their own that ended alike share it, so that they take no room from the others: L4 git commit -qm x, git push -q (L4, L6 in docs) → no output. most: so many of these."""
+        ends: dict[tuple, dict[str, dict[str, str]]] = defaultdict(lambda: defaultdict(dict))
+        for r in runs:
+            at, words, folder, end = one(r)
+            ends[(end, at, words, folder) if tells(r) else (end,)][words][at + folder] = f"{at} {words}{folder}"
+        return last_ones([last_ones([f"{words} ({last_ones([*places], 4, ', ')})" if len(places) > 1 else next(iter(places.values())) for words, places in some.items()], most, ", ") + f" → {end}" * bool(end) for (end, *_), some in ends.items()], 5 if most < 9 else 9)
+
+    def in_short(steps: list[Run]) -> list[str]:
+        """The steps that nothing is known about but how they ended, or not even that: commit, push: L4, L6 in docs → not worked out (--runs)."""
+        at: dict[tuple[str, str], dict[str, None]] = defaultdict(dict)
+        for r in steps:
+            at[r.kind, r.tell if r.state == SEEN else mark_of(r) or "no error"][place(r) + where(r)] = None
+        together: dict[tuple[str, str], list[str]] = defaultdict(list)
+        for (kind, end), places in at.items():
+            together[last_ones([*places], 6, ", "), end].append(kind)
+        return [f"   {', '.join(some)}: {places} → {end}" for (places, end), some in together.items()]
 
     pushes, named_ = [x for x in things if isinstance(x, Run) and x.kind == "push"], {x.at for x in things if isinstance(x, Change) and x.files}
-    for kind in dict.fromkeys(("test", SHOWN, "build", "lint", "ci", *(x.kind for x in things if isinstance(x, Run)))):
-        runs = [x for x in things if isinstance(x, Run) and x.kind == kind and not (kind == "build" and x.at in tested or kind == "delete" and x.at in named_)]  # what rm removed stands among the files
+    steps = [x for x in things if isinstance(x, Run) and x.kind not in (*CHECKED, "ci", SHOWN) and not (x.kind == "delete" and x.at in named_)]  # what rm removed stands among the files
+    quiet = {id(r) for r in steps if not tells(r) and (much < 1 or much < 2 and sum(x.kind == r.kind and not tells(x) for x in steps) > 1)}
+    for kind in dict.fromkeys(("test", SHOWN, "build", "lint", "ci", *(x.kind for x in steps))):
+        runs = [x for x in things if isinstance(x, Run) and x.kind == kind and not (kind == "build" and x.at in tested)]
         if kind not in (*CHECKED, "ci"):
-            out += [f"   {kind}: {last_ones(list(dict.fromkeys(map(one, runs))), 5)}"] * bool(runs)
+            some = [r for r in runs if r.kind == SHOWN] if kind == SHOWN else [r for r in steps if r.kind == kind and id(r) not in quiet]
+            out += [f"   {kind}: {joined(some, 4 if much > 1 else 2)}"] * bool(some)
             continue
         seen, runs = [r for r in runs if r.state == SEEN], [r for r in runs if r.state != SEEN]
         looks = [f"{place(r)} {brief(r.text, 50)}{where(r)}: {r.tell}" for r in seen if r.tell]
-        told = [f"{len(seen)} run{'s' * (len(seen) > 1)} up to L{seen[-1].call.line}, {LATER}" + f"; looks red: {last_ones(looks, 4 if much else 2)}" * bool(looks)] if seen else []
+        told = [f"{len(seen)} run{'s' * (len(seen) > 1)} up to L{seen[-1].call.line}, {LATER}" + f"; looks red: {last_ones(looks, 4 if much > 1 else 2)}" * bool(looks)] if seen else []
         if runs:
             stands = {id(r) for r in standing(runs, pushes)}  # no later run speaks for these
             count = Counter(mark_of(r) + " and repeated since" * (id(r) not in stands) if mark_of(r) else "showed no run" if r.state == "nothing" else "fine" for r in runs)
-            bad = sorted((r for r in runs if mark_of(r) and id(r) in stands), key=lambda r: (r.state == "failed", r.at))[-6 if much else -3:]
+            bad = sorted((r for r in runs if mark_of(r) and id(r) in stands), key=lambda r: (r.state == "failed", r.at))[-6 if much > 1 else -3:]
             named = [r for r in runs if r is runs[-1] or any(r is x for x in bad)]
-            told.append(f"{len(runs)} runs ({', '.join(f'{n} {w}' for w, n in count.items())}); " * (len(runs) > len(named)) + "; ".join(dict.fromkeys(map(one, named))))
+            told.append(f"{len(runs)} runs ({', '.join(f'{n} {w}' for w, n in count.items())}); " * (len(runs) > len(named)) + joined(named))
         out += [f"   {kind}: {'; then '.join(told)}"] * bool(told)
+    out += in_short([r for r in steps if id(r) in quiet])
     out += [f"   did not start: {last_ones(list(dict.fromkeys(f'{place(x)} {brief(x.text, 60)}' for x in idle)), 4)}"] * bool(idle)
     changes: dict[str, list[Change]] = defaultdict(list)
     for x in things:
         for f in x.files if isinstance(x, Change) and x.how not in ("ran", "unknown", "sync", "output") else ():
             changes[near(f)] += [x] * (not x.outside(f))
     often = sorted((f for f, its in changes.items() if its), key=lambda f: -len(changes[f]))
-    return out + [f"   changed: {told_files({f: became(changes[f]) for f in often}, 12)}"] * bool(often)
+    return out + [f"   changed: {told_files({f: became(changes[f]) for f in often}, 12 if much else 6)}"] * bool(often)
 
 
 def became(changes: list[Change]) -> str:
@@ -7732,18 +7758,29 @@ def last_words(text: str, room: int) -> str:
     return f"{head} … {' '.join(tail)}"
 
 
+def share(lengths: list[int], space: int) -> int:
+    """How much each of several texts may have so that all stay within a space: what the short ones don't need the long ones get."""
+    for n, length in enumerate(sorted(lengths)):
+        if length * (len(lengths) - n) > space:
+            return space // (len(lengths) - n)
+        space -= length
+    return max(lengths, default=0)
+
+
 def chapter(log: Log, words: list[Ev], back: list[Ev], work: list[str], final: list[tuple[int, str]], way: list[tuple[int, int, str]], detail: tuple[int, int, int], day: str, space: int) -> str:
     """What the user said, what was done until they spoke again, and what the agent said to it. back: what they took back. final: the agent's last words with their line; when
     something woke it again, those before that and the last ones. space: how much all chapters have."""
     told, said, most = detail
     out, half = [], max(3, space // 800)  # so many words in passing at the beginning and at the end of a chapter; with all of them nothing else would find room
+    texts = {n: answered(log, x) for n, x in enumerate(words) if n < half or n >= len(words) - half}
+    each = share([len(text) for n, text in texts.items() if n], space // 4)
     for n, x in enumerate(words):
-        if half <= n < len(words) - half:
+        if n not in texts:
             out += [f"   … and {len(words) - 2 * half} more in passing, L{x.line} to L{words[-half - 1].line}; `show` has each of them whole"] * (n == half)
             continue
-        at, text = local(x.time), answered(log, x)
+        at, text = local(x.time), texts[n]
         room = max(told if not n else told // 2, 400 if AGAINST.search(x.text) else 0, 900 if text != x.text else 0)  # a no, a rule, an answer with its question stay whole
-        room = min(room, max(60, space // 4 // min(len(words), 2 * half))) if n else room  # unless there are many of them
+        room = min(room, max(60, each)) if n else room  # unless there are many of them
         who = ("user" if x.kind == "say" or not n else "(in passing)") + ", taken back by going back in the chat" * any(x is y for y in back)
         out.append(" ".join(w for w in (f"{'   ' * bool(n)}L{x.line}", at[11:] if at[:10] == day else at, f"{who}:", gist(text, room)) if w))
     out += work if said else []
@@ -7795,10 +7832,11 @@ def recall(log: Log, a: int = 0, b: int = 0, size: int = 24000, runs: bool = Fal
         return any(x.argv and (kinds(x) or program(x.argv)[0] not in SYSTEM) for x in shell(c.command, c.cwd, c.tool)) or any(isinstance(x, Run) or not x.sure for x in looked(j))
 
     commands = [(j, c) for some in calls for j, c in some if c.command and c.who != "hook"]
-    seen = 0 if runs or len(commands) <= WORKED_OUT + LOOKED_AT else commands[-WORKED_OUT - LOOKED_AT][0]
+    recent = 0 if len(commands) <= WORKED_OUT + LOOKED_AT else commands[-WORKED_OUT - LOOKED_AT][0]
+    seen = 0 if runs else recent
     ending = [] if runs else list(itertools.islice((j for j, c in reversed(commands) if j >= seen and has_end(j)), WORKED_OUT + 1))
     since = ending[-2] if len(ending) > WORKED_OUT else seen
-    works: dict[tuple[int, bool], list[str]] = {}
+    works: dict[tuple[int, int], list[str]] = {}
     done: dict[int, Log] = {}
     ways_: dict[int, list[tuple[int, int, str]]] = {}
     told: dict[int, int] = {}
@@ -7815,7 +7853,7 @@ def recall(log: Log, a: int = 0, b: int = 0, size: int = 24000, runs: bool = Fal
         return done[n]
 
     def of(n: int, level: int, first: bool = False) -> str:
-        much = level < 2
+        much = 0 if level > 2 else 2 if not level or n == len(starts) - 1 else 1
         if (n, much) not in works and level < len(DETAIL) - 1:
             called = lambda c: next(iter(re.findall(r"\bagentId: ([\w-]+)", log.results[c.id].text)), "") if c.id in log.results else ""
             helpers = [f"L{c.line} {short(str((c.data or {}).get('description') or c.text), 60)}" + f" (ID {called(c)})" * bool(called(c)) for _, c in calls[n] if c.tool in ("Agent", "Task") and isinstance(c.data, dict)]
@@ -7830,31 +7868,45 @@ def recall(log: Log, a: int = 0, b: int = 0, size: int = 24000, runs: bool = Fal
     last = log.evs[ends[-1] - 1]
     zone = " (local time)" if starts[0][1].time else ""
 
+    def failed_in(n: int) -> list[str]:
+        """Where something failed or looks red in a chapter that shows none of its work, and no later run in it speaks for that."""
+        runs = [x for x in did(n).timeline if isinstance(x, Run)] if any(c.command and j >= recent for j, c in calls[n]) else []
+        known = [x for x in runs if x.state != SEEN]
+        failed = {id(x) for x in standing(known) if x.state == "failed" and not healed(x, known)}
+        return [place(x) for x in runs if id(x) in failed or x.state == SEEN and x.kind == "test" and x.tell]
+
     def filled(space: int) -> str:
         """As many chapters as fit into a space, the newest ones with the most detail."""
-        texts, room, least = {}, space, len(DETAIL) - 1
+        texts, room, least, newest = {}, space, len(DETAIL) - 1, list(range(len(starts) - 1, -1, -1))
         told.clear()
-        for level, keep in ((least, space * 4 // 10), *((k, 0) for k in range(least - 1, -1, -1)), (least, 0)):  # first many of them in short, then more of the newest, then still older ones
-            for n in range(len(starts) - 1, -1, -1):
-                if (n in texts) == (level == least):
-                    continue
-                before = told.get(n)
-                text = of(n, level)
-                if len(text) - len(texts.get(n, "")) <= room - keep:
-                    room -= len(text) - len(texts.get(n, ""))
-                    texts[n] = text
-                    continue
+
+        def put(n: int, level: int, keep: int = 0) -> bool:
+            """Tells a chapter in this much detail, if there is room for it."""
+            nonlocal room
+            before, text = told.get(n), of(n, level)
+            if (more := len(text) - len(texts.get(n, ""))) > room - keep:
                 told[n] = before
-                if level == least or room < space // 50:
+                return False
+            room, texts[n] = room - more, text
+            return True
+
+        all(put(n, least, space * 4 // 10) for n in newest)  # first many of them in short, then what came last, which is still going on, then more of the others, then still older ones
+        for n, best in zip(newest, (1, 2, 2)):
+            any(put(n, level) for level in range(best, least)) if n in texts else None
+        for level in range(least - 1, -1, -1):
+            for n in newest:
+                if n in texts and told[n] > level and not put(n, level) and room < space // 50:
                     break
+        all(put(n, least) for n in newest if n not in texts)
         out = [f"{len(starts)} messages of the user, {local(starts[0][1].time) or 'L' + str(starts[0][1].line)} to {local(last.time) or 'L' + str(last.line)}{zone}" + (f"; compacted at {', '.join(shortened)}" if shortened else "") + (f"; can't be read: {lost}" if (lost := unread(log, helpers=False)) else "")]
         if any(j < since and c.command for n in texts if told[n] < least for j, c in calls[n]):
             out.append(f"(how each command ended is worked out from L{log.evs[since].line} on. Before that test runs are only counted and those that look red named, commits and pushes are told by what git printed, and builds, checks and deploys are left out; --runs works out everything)")
         if gone := len(starts) - len(texts):
             rules = [f"L{e.line} “{short(s, 160)}”" for n in range(gone) for e in words[n] if not any(e is y for y in back) for s in wishes(e.text) if A_RULE.search(s) or any(p.search(s) for p in (KEEP, MUST_STAY, STAYS_HERE))]
             out.append(f"({gone} earlier chapters left out; `recall --to {starts[gone - 1][1].line}` shows them" + (f". The user's rules in them: {last_ones(rules, max(3, min(10, size // 900)))}" if rules else "") + ")")
-        if bare_ones := [n for n in texts if told[n] == least and (calls[n] or finals[n])]:
-            out.append(f"(up to L{starts[max(bare_ones)][1].line} mostly the user's words alone; `recall --to {starts[max(bare_ones)][1].line}` shows what was done and answered there)")
+        if bare_ones := [n for n in sorted(texts) if told[n] == least and (calls[n] or finals[n])]:
+            failed = [at for n in bare_ones for at in dict.fromkeys(failed_in(n))]
+            out.append(f"(up to L{starts[bare_ones[-1]][1].line} mostly the user's words alone; " + f"what failed or looks red there: {last_ones(failed, 8, ', ')}; " * bool(failed) + f"`recall --to {starts[bare_ones[-1]][1].line}` shows what was done and answered there)")
         for n in sorted(texts):
             out.append(texts[n] if n > min(texts) else of(n, told[n], True))  # the first one says the day, whatever was left out before it
             out += [f"--- compacted here (L{e.line}) ---" for k, e in compacted if starts[n][0] <= k < ends[n]]

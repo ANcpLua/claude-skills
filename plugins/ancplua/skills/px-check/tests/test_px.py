@@ -928,6 +928,40 @@ class Memory(unittest.TestCase):
             self.assertIn("Message 2:", px.recall(log, 0, 10))
             self.assertNotIn("Message 3:", px.recall(log, 0, 10))
 
+    WOKEN = ("u", "<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n</task-notification>")
+
+    def test_steps_without_a_word_take_no_room_from_the_others(self):
+        """Those that ended alike share their end, and in an older chapter only their lines are left, with the repository when it is another one."""
+        quiet = lambda k, folder="/w", words="'Part {}'": [("raw", {"cwd": folder, **x}) for _, x in call("Bash", {"command": f"git commit -qam {words.format(k)} && git push -q"}, "", n=k)]
+        chapter = (("raw", {"type": "user", "cwd": "/w", "message": {"content": "Land it."}}), ("$", "gh pr create --fill", "https://github.com/o/r/pull/41"), *quiet(0), *quiet(1), *quiet(2), ("a", "Landed."))
+        first = "   pull request: L2 gh pr create --fill → https://github.com/o/r/pull/41\n   commit: L4 git commit -qam 'Part 0', L6 git commit -qam 'Part 1', L8 git commit -qam 'Part 2' → {}\n   push: git push -q (L4, L6, L8) → {}\n"
+        self.assertIn(first.format("what follows in the line shows that it ended well", "it ended without an error"), self.recall(*chapter))
+        self.assertIn(first.format(*["not worked out (--runs)"] * 2), self.recall(*chapter, *self.NEWEST, DONE, worked_out=1))
+        many = [x for k in range(60) for x in (("u", f"Now part {k}. " + "It is a long one. " * 9), ("a", "Done. " + "It went well. " * 60))]
+        self.assertIn("   pull request: L2 gh pr create --fill → https://github.com/o/r/pull/41\n   commit, push: L4, L6, L8 → no error\n", self.recall(*chapter, *many, size=60000))
+        self.assertIn("   commit, push: L2 in /tmp/x, L4 → no error\n", self.recall(chapter[0], *quiet(0, "/tmp/x"), *quiet(1), ("a", "Landed."), *many, size=60000))
+        answer = lambda k: " ".join(f"Point {i} of page {k}: the total in column {i} is rounded once, at the end." for i in range(1, 9))
+        said = self.recall(*(x for k in range(40) for x in (("u", f"Go on with page {k}."), *(("$", f"cd /w/{r} && git commit -qam 'Page {k}' && git push -q origin main", "") for r in ("shop", "docs", "site")), ("a", answer(k)))))
+        self.assertLess(230, len(set(re.findall(r"Point \d of page \d+", said))))  # of 320; 80 when each step had its end
+
+    def test_little_room_goes_to_the_newest_chapter_first(self):
+        """And what failed in a chapter of which only the user's words are left is named on top."""
+        older = [x for k in range(1, 11) for x in (("u", f"Now page {k}."), ("a", f"Page {k}: " + "every number was held against the list of the shop, " * 4), self.WOKEN, ("a", "Nothing new."))]
+        last = "The price table is on its page and in the menu. Two rows wait for you: the lamp has no price yet, and the chair stands there twice with different ones. Nothing is pushed, and the old page still answers under its address."
+        self.assertTrue(self.recall(*older, ("u", "And the last page."), ("a", last), size=1500).endswith(last))
+        red, green, push = ("$", "pytest -q", "1 failed, 4 passed in 0.10s", True), ("$", "pytest -q", "5 passed in 0.10s"), ("$", "git push", " ! [rejected]        main -> main (fetch first)\nerror: failed to push some refs", True)
+        for steps, number, lines in (((red, green, push), 1, "L2, L6"), ((red, green, push), 40, "L6"), ((red, ("$", "pytest -q web", "5 passed in 0.10s"), push), 40, "L2, L6"), ((("$", "/tmp/t.sh", "1 fail\nRan 71 tests across 2 files. [0.80s]", True), push, green), 1, "L2, L4")):  # the green run speaks for the red one, once it is worked out
+            with self.subTest(lines, worked_out=number):
+                self.assertIn(f"mostly the user's words alone; what failed or looks red there: {lines}; `recall --to", self.recall(("u", "Run the tests."), *steps, ("a", "One of the five fails."), *older, size=2000, worked_out=number))
+        self.assertIn("mostly the user's words alone; `recall --to", self.recall(("u", "Run the tests."), green, ("a", "Fine."), *older, size=2000))
+
+    def test_words_in_passing_share_the_room_by_their_length(self):
+        aside = lambda text: ("raw", {"type": "attachment", "attachment": {"type": "queued_command", "prompt": text, "origin": {"kind": "human"}}})
+        long = "Put the opening hours of the museum on the last page, closed on Mondays and open until eight on Thursdays, and ask the printer whether the paper of the first run is still in stock before you order a new one."
+        self.assertIn(f"L42 (in passing): {long}\n", self.recall(("u", "Go through all pages."), *(aside(f"page {k} is fine") for k in range(1, 41)), aside(long), ("a", "All pages are done.")))
+        for lengths, space, each in (([10, 10, 10], 30, 10), ([10, 10, 200], 60, 40), ([50, 50, 50], 90, 30), ([], 100, 0), ([5, 100, 100], 105, 50)):
+            self.assertEqual(each, px.share(lengths, space), lengths)
+
     def test_recall_never_loses_the_newest_to_its_size(self):
         """The rules out of the chapters left out come on top; what is too long must not be cut where the newest stands. Of a long message the end says what is still open."""
         steps = [x for n in range(60) for x in (("u", f"Message {n}: never touch the folder number {n}, " + "whatever happens there " * 6), ("a", "Done. " + "It went well. " * 90 + f"Still open: the notes for part {n}. Let me know if you need anything else."))]
