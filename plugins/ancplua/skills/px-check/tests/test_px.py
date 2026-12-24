@@ -424,6 +424,11 @@ class Results(unittest.TestCase):
         self.assertEqual([f"lint failed: {red}"], told("npx tsc -p web --noEmit", red, True))
         self.assertEqual(["build ended: no output", "lint ended: no output"], told("npx tsc -p web"))  # this one writes files
 
+    def test_a_smoke_test_and_a_self_test_say_how_they_ended(self):
+        for command, output, want in (("node smoke-test.js", "15 frames\nSMOKE TEST PASSED", "test passed: SMOKE TEST PASSED"), ("node smoke-test.js 2>&1 | tail -3", "15 frames\nSMOKE TEST FAILED", "test failed: SMOKE TEST FAILED"),
+                                      ("python3 app.py --self-test 2>&1 | tail -1", "app self-test: ok", "test passed: app self-test: ok"), ("python3 app.py --self-test 2>&1 | tail -1", "app self-test: FAILED (2 of 9)", "test failed: app self-test: FAILED (2 of 9)")):
+            self.assertEqual([want], told(command, output))
+
 
 class Every(unittest.TestCase):
     """What holds for all logs."""
