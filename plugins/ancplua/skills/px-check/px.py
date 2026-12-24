@@ -215,7 +215,7 @@ def relayed(got: dict, text: str) -> list[tuple[str, str]]:
     """A message that came through another service: (whose words, the words). The user's own stand in <wake><message from="human">, or a coordinator quotes them in
     <relay>. A message that came from elsewhere, as Claude Code says, can hold the same tags and is none of theirs. Nothing for a message of any other form."""
     origin, text = got["origin"] if isinstance(got.get("origin"), dict) else {}, HIDDEN.sub("", text).strip()
-    if got.get("turnOrigin") == "host_synthetic" and not origin and text:  # the agent of another session wrote it when it started this one
+    if got.get("turnOrigin") == "host_synthetic" and not origin and text and not got.get("appContinue"):  # the agent of another session wrote it when it started this one
         return [(COORDINATOR, straight(text))]
     if not origin and (m := re.match(r"\[[^\]\n]*\bsent this message, not the user\b[^\]\n]*\]\s*|Delegated task node:(?=\S+ .*\[\w+\]:$)", text, re.M)):  # T3 Code says it in the text alone
         return [(COORDINATOR if m.group()[0] == "[" else "agent:a task that it had delegated", straight(text[m.end():]))]
@@ -319,11 +319,11 @@ def record(line: int, rec: dict) -> list[Ev]:
     return out
 
 
-def records(lines: Iterable[str], torn: list[int]) -> Iterator[tuple[int, dict]]:
-    """The records of a log, each with its line. After a crash or on a full disk one can begin where another broke off. torn gets the lines that hold something else than
+def records(lines: Iterable[str], torn: list[int], first: int = 1) -> Iterator[tuple[int, dict]]:
+    """The records of a log, each with its line, counted from the first one. After a crash or on a full disk one can begin where another broke off. torn gets the lines that hold something else than
     whole records, but not the last one: the session may just be writing it."""
     decode, behind, held = json.JSONDecoder().raw_decode, re.compile(r"\s*"), 0
-    for n, raw in enumerate(lines, 1):
+    for n, raw in enumerate(lines, first):
         try:
             found, whole = [json.loads(raw)], True
         except (ValueError, RecursionError):
@@ -347,15 +347,24 @@ def records(lines: Iterable[str], torn: list[int]) -> Iterator[tuple[int, dict]]
     torn[:] = [n for n in torn if n <= held]
 
 
-def read_log(path: Path) -> tuple[list[Ev], dict[str, list[Ev]], dict[int, int], list[int]]:
-    """The events of a log, those of subagents that an older version kept in the same file, for each line the line it answers, and the lines that can't be read or only in part."""
+def end_of(path: Path, size: int) -> tuple[list[str], int]:
+    """The lines at the end of a file, as many whole ones as fit into so many bytes, and the number of the first one."""
+    data = path.read_bytes()
+    at = data.find(b"\n", len(data) - size) + 1 if len(data) > size else 0
+    return data[at:].decode("utf-8-sig", "replace").split("\n"), data.count(b"\n", 0, at) + 1
+
+
+def read_log(path: Path, last: int = 0) -> tuple[list[Ev], dict[str, list[Ev]], dict[int, int], list[int]]:
+    """The events of a log, those of subagents that an older version kept in the same file, for each line the line it answers, and the lines that can't be read or only in part.
+    last: only so many bytes at its end."""
     main, inner, seen, chain, group, lines, torn = [], defaultdict(list), set(), {}, "", {}, []
     went: dict[tuple[str, str], bool] = {}  # every call and result by its kind and id: did it end with an error
     named: dict[str, str] = {}  # what a call is called here whose id had stood there before
     links: list[tuple[int, str, bool]] = []
     firsts: list[str] = []  # the note in front of the last /clear, and that entry itself, or the first one of the log
     with path.open(encoding="utf-8-sig", errors="replace") as f:
-        for n, rec in records(f, torn):
+        some, first = end_of(path, last) if last else (f, 1)
+        for n, rec in records(some, torn, first):
             own, before, stamp, agent = (rec[k] if isinstance(rec.get(k), str) else "" for k in ("uuid", "parentUuid", "timestamp", "agentId"))
             found, events = record(n, rec), []
             marks = [{(e.who, e.kind, k, e.id or e.text[-200:]) for k in (stamp, own) if k} for e in found]
@@ -454,17 +463,22 @@ class Log:
         self.by_id = {e.id: e for e in self.evs if e.kind == "call"}
 
     @cached_property
-    def children(self) -> list[Log]:
-        """The subagents of this session: files under <session>/subagents/, for a while beside the session's file, before that inside it.
-        Those that a subagent started lie beside its own file. The one that sums up a session for its compaction only holds a copy of it."""
-        if self.nested:
-            return []
+    def their_files(self) -> dict[str, Path]:
+        """The logs of the subagents of this session by name: files under <session>/subagents/, for a while beside the session's file. Those that a subagent started lie
+        beside its own file. The one that sums up a session for its compaction only holds a copy of it."""
         files, beside_it = sorted((self.path.with_suffix("") / "subagents").rglob("agent-*.jsonl")), sorted(self.path.parent.glob("agent-*.jsonl")) if self.path.is_file() else []
         if not self.path.name.startswith("agent-"):
             files += [p for p in beside_it if session_of(p) == self.path.stem]
         elif self.depth < 4:
             files += [p for p in beside_it if p.stem in self.started and p != self.path]
-        own = [p for p in {p.name: p for p in reversed(files)}.values() if not p.name.startswith("agent-acompact-") and not os.path.isdir(p)]
+        return {p.stem: p for p in {p.name: p for p in reversed(files)}.values() if not p.name.startswith("agent-acompact-") and not os.path.isdir(p)}
+
+    @cached_property
+    def children(self) -> list[Log]:
+        """The subagents of this session. Before they had files of their own they stood inside its file."""
+        if self.nested:
+            return []
+        own = [*self.their_files.values()]
         self.closed += [p.stem for p in own if not can_be_opened(p)]
         found = [Log(self.path, evs=g, name=f"subagent {k}") for k, g in self.inner.items()] + [Log(p) for p in own if can_be_opened(p)]
         for c in found:
@@ -665,11 +679,11 @@ class Log:
 
     @cached_property
     def stretch(self) -> list[int]:
-        """The stretch each event belongs to: a new one starts with every message of the user, and where something else woke the agent after its last words."""
+        """The stretch each event belongs to: a new one starts with every message of the user, also one in passing that follows the agent's last words, and where something else woke it after these."""
         out, n, spoke = [], 0, False
         for e in self.evs:
             woken = e.who == "meta" and e.kind == "say" and (e.text.startswith("Running scheduled task") or spoke and (e.tool == "tick" or WAKES.match(e.text)))
-            n += bool(e.who == "user" and e.kind == "say" or woken)
+            n += bool(e.who == "user" and (e.kind == "say" or spoke and e.kind == "aside") or woken)
             spoke = e.who == "agent" and e.kind == "say" or spoke and e.who == "meta" and not woken
             out.append(n)
         return out
@@ -705,6 +719,13 @@ class Log:
             return bool(way) and bool(at) and at not in way
 
         return [(j, e) for j, e in self.words if j < i and (e.tool == "typed" or not lost(e.line))]
+
+    @cached_property
+    def withdrawn(self) -> dict[int, int]:
+        """The messages that the user took back by going back in the chat, by their id: the line where they sent the same words again, else 0. What was done for one may still stand."""
+        kept = [e for _, e in self.heard(len(self.evs))]
+        held = {*map(id, kept)}
+        return {id(e): next((x.line for x in kept if x.line > e.line and x.text == e.text), 0) for _, e in self.words if id(e) not in held}
 
     @cached_property
     def said(self) -> list[tuple[int, Ev, str]]:
@@ -884,12 +905,16 @@ class Log:
         return bool(name) and "$" not in name and "logs" not in x.argv and base(name).removesuffix(".jsonl") not in self.path.name
 
     def about_another(self, c: Ev) -> bool:
-        return "px.py" in c.command and any(self.is_another(x) for x in shell(c.command, c.cwd, c.tool) if x.argv)
+        return names_px(c) and any(self.is_another(x) for x in shell(c.command, c.cwd, c.tool) if x.argv)
 
     def beside_px(self, c: Ev | None, text: str) -> str:
         """A result without what this program said in it about this very log. What it showed of another session stands nowhere else, and the line of a run beside it is known."""
-        runs = [x.tell for x in self.timeline if isinstance(x, Run) and x.call.id == c.id and not x.by and "px.py" not in x.text] if c and "px.py" in c.command else []
-        return text if c and self.about_another(c) else "\n".join([beside_px(c, text, True), *runs])
+        if c and self.about_another(c):
+            return text
+        if c and (named := self.repeated[2].get(c.id)):  # a search in a folder says of each line in which file it stands
+            text = "\n".join(x for x in text.splitlines() if not x.startswith(named))
+        rest = beside_px(c, text, True)
+        return "\n".join([rest, *(x.tell for x in self.timeline if isinstance(x, Run) and x.call.id == c.id and not x.by and "px.py" not in x.text)]) if c and rest != text else rest
 
     @cached_property
     def echoes(self) -> set[str]:
@@ -898,11 +923,15 @@ class Log:
         return self.repeated[0]
 
     @cached_property
-    def repeated(self) -> tuple[set[str], dict[str, list[str]]]:
-        """(echoes; the calls that may show it beside something else, each with the commands that do: a look at several files, or at one that a script was given since and may have written anew)"""
-        out, mixed, held, given = set(), {}, set(), set()
+    def repeated(self) -> tuple[set[str], dict[str, list[str]], dict[str, tuple[str, ...]]]:
+        """(echoes; the calls that may show it beside something else, each with the commands that do: a look at several files, or at one that a script was given since and may have written anew;
+        the calls that name a file which holds it, each with how a line of that file would begin)"""
+        out, mixed, named, held, given = set(), {}, {}, set(), set()
         for _, c in self.calls:
-            some = [x for x in shell(c.command, c.cwd, c.tool) if x.argv] if "px.py" in c.command or any(base(p) in c.command for p in held | given) else []
+            if there := {p for p in held if base(p) in self.results[c.id].text} if held and c.id in self.results else ():
+                near = {posixpath.relpath(p, folder) for p in there for folder in {c.cwd or "/", *(x.cwd or "/" for x in shell(c.command, c.cwd, c.tool))}}
+                named[c.id] = tuple(name + sign for f in there | near for name in (f, "./" + f) for sign in ":-")
+            some = [x for x in shell(c.command, c.cwd, c.tool) if x.argv] if names_px(c) or any(base(p) in c.command for p in held | given) else []
             made = {resolve(x.cwd, w) for x in some for w in (*x.writes, *(w for w in x.argv[1:] if x.argv[0] == "tee" and w[:1] != "-"))}
             if c.tool in ("Agent", "Task") and SENT_TO_CHECK.search(order_ := "\n".join(leaves(c.data))) and all(n in self.path.name for n in A_LOG.findall(order_)):  # it repeats what it checks
                 out.add(c.id)
@@ -912,21 +941,21 @@ class Log:
                 held |= made | ({resolve("", note.group(1) or note.group(2))} if note else set())  # a notice further down is that of a call that it showed
                 continue
             files = lambda x: {resolve(x.cwd, w) for w in words_of(x.argv[1:], VALUES.get(base(x.argv[0]), "")) if re.search(r"/|\w\.\w+$", w)}
-            looks = [x for x in some if base(x.argv[0]) in READERS and not x.fed and files(x) & (held | given)]
-            if path_of(c) in held and c.tool == "Read" or looks and all(lets_pass(x) or x.argv[0] == "cd" or any(x is y for y in looks) and files(x) <= held for x in some):
+            looks = [x for x in some if base(x.argv[0]) in READERS and not x.fed and all(map(lets_pass, x.readers)) and files(x) & (held | given)]
+            if path_of(c) in held and c.tool in ("Read", "Grep") or looks and all(lets_pass(x) or x.argv[0] == "cd" or any(x is y for y in looks) and files(x) <= held for x in some):
                 out.add(c.id)
             elif looks or path_of(c) in given and c.tool == "Read":
                 mixed[c.id] = [x.text for x in looks]
             anew = made | {resolve(x.cwd, f) for x in some for fs, _ in changes_of(x, "") for f in fs if f} | ({path_of(c)} if c.tool in EDITS else set())
             told_ = {p for x in some if base(x.argv[0]) not in READERS | SURE | NOISY | {"git", "rm"} for w in x.argv[1:] for p in held if p in (resolve(x.cwd, w), resolve(x.cwd, w.partition("=")[2] or w))}
             held, given = held - anew - told_, (given | told_) - anew
-        return out, mixed
+        return out, mixed, named
 
     def beside_a_sheet(self, call: Ev, said: Ev) -> str:
         """What such a mixed call printed that can't stand in the file which may hold a sheet."""
         found, ends, text = dealt_out(self, call, said) if call.command else ([], {}, "")
         maybe = {y for x in found if x.text in self.repeated[1][call.id] for y in (ends[id(x)].part or ("", text))[1].splitlines()}
-        return "\n".join(y for y in text.splitlines() if y not in maybe)
+        return "\n".join(y for y in self.beside_px(call, text).splitlines() if y not in maybe)
 
     @cached_property
     def sources(self) -> dict[str, int]:
@@ -2308,9 +2337,13 @@ def kinds(leaf: Leaf) -> tuple[tuple[str, str, tuple[str, ...], str], ...]:
 
 
 def asks_px(x: Leaf) -> bool:
-    """A command that runs this very program: what it prints repeats what stands elsewhere in the log. A commit whose message names it is none."""
-    name, args, _ = program(base(x.argv[0]) == "find" and found_exec(x.argv[1:]) or x.argv) if any("px.py" in w for w in x.argv) else ("", [], False)
-    return name == "px.py" and args[:1] != [] and args[0] in OWN_COMMANDS
+    """A command that runs this very program, whatever starts it (find -exec, script, perl with an alarm): what it prints repeats what stands elsewhere in the log. A commit whose message names it is none."""
+    return any(it in OWN_COMMANDS and (base(name) == "px.py" or name == "px" and before == "-m") for before, name, it in zip(("", *x.argv), x.argv, x.argv[1:]))
+
+
+def names_px(c: Ev) -> bool:
+    """Asked first, because it is quick: may a call run this program?"""
+    return "px.py" in c.command or "-m px" in c.command
 
 
 SENT_TO_CHECK = re.compile(r"\bpx\.py\W+(?:facts|brief|recall|find|show)\b|\bskill\W+px-check\b|\bpx-check\W+skill\b", re.I)  # an order to a subagent
@@ -2319,19 +2352,19 @@ A_LOG = re.compile(r"\bagent-\w{6,}|\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f-]{18,}|[\w
 
 def unasked(c: Ev, text: str) -> str:
     """A command without the words that this very program was asked for: a question proves nothing. Which log it was about may be named."""
-    for x in shell(c.command, c.cwd, c.tool) if "px.py" in c.command else ():
+    for x in shell(c.command, c.cwd, c.tool) if names_px(c) else ():
         text = text.replace(x.text, value_of(x.argv, "--log") if "find" in x.argv else " ".join(w for w in x.argv if not re.fullmatch(r"L?\d+,?", w))) if asks_px(x) else text
     return text
 
 
 def lets_pass(x: Leaf) -> bool:
     """A command behind a pipe that hands on what it reads, or a part of it. git commit -F -, pytest or another agent say something of their own."""
-    return x.fed and base(x.argv[0]) in READERS | {"tee", "uniq", "tr", "wc", "fold", "fmt", "python3", "python", "perl"}
+    return x.fed and base(x.argv[0]) in READERS | {"tee", "uniq", "tr", "wc", "python3", "python", "perl"}
 
 
 def own_call(c: Ev) -> bool:
     """Does a call ask this very program, and run nothing else whose output would be lost with it?"""
-    some = [x for x in shell(c.command, c.cwd, c.tool) if x.argv] if "px.py" in c.command else []
+    some = [x for x in shell(c.command, c.cwd, c.tool) if x.argv] if names_px(c) else []
     made = {resolve(x.cwd, w) for x in some if asks_px(x) for w in x.writes}
     through = {id(y) for x in some if asks_px(x) for y in x.readers if lets_pass(y)}
     return any(map(asks_px, some)) and all(asks_px(x) or id(x) in through or x.argv[0] in NO_WORDS | {"cd", "echo", "printf"} or x.argv[0] in READERS and made & {resolve(x.cwd, w) for w in x.argv[1:]} for x in some)
@@ -2342,7 +2375,7 @@ OWN_PRINT = re.compile(r"^(?:REPORT at L\d+(?: \(the draft\))?$|/\S.*\.jsonl\n\n
 
 def beside_px(c: Ev | None, text: str, careful: bool = False) -> str:
     """A result without what this very program printed in it. careful: also when it was read from a file, and without what a command behind it printed, which can't be told apart from that."""
-    seen = [x for x in shell(c.command, c.cwd, c.tool) if x.argv and x.flow["1"] in "12" and (all(map(lets_pass, x.readers)) if asks_px(x) else not lets_pass(x))] if c and "px.py" in c.command else []
+    seen = [x for x in shell(c.command, c.cwd, c.tool) if x.argv and x.flow["1"] in "12" and (all(map(lets_pass, x.readers)) if asks_px(x) else not lets_pass(x))] if c and names_px(c) else []
     at = next((k for k, x in enumerate(seen) if asks_px(x)), -1)
     if not careful and (at < 0 or any(not asks_px(x) and x.argv[0] not in SILENT | {"cd", "echo", "printf"} for x in seen[at:])):
         return text
@@ -2836,7 +2869,7 @@ def test_signs(text: str, runner: str = "", split: bool = False, every: bool = F
 
 
 WRITTEN_BY = {k: re.compile(p) for k, p in {"unittest": r"Ran \d+ tests?: |FAILED \((?:failures|errors)=|NO TESTS RAN", "pytest": r"(?!test result: ).*\d+ (?:passed|failed|error|skipped|deselected).* in [\d.]+s|(?:FAILED|ERROR) \S+::|FAIL Required test coverage|INTERNALERROR|no tests ran", "cargo": r"test result: |.*\berror: test failed", "go": r"(?:ok|FAIL|---|\?)\s",
-                                         "dotnet": r"Test run (?:summary|completed with )|(?:Passed|Failed)!|(?:total|failed|succeeded|skipped): |.*Test Run Aborted|.*: error \w+\d+: |Zero tests ran", "claude": r"\d+ (?:pass|fail)$|\(fail\)", "bun": r"\d+ (?:pass|fail)$|\(fail\)", "vitest": r"Tests? +(?:Files )?|FAIL |Errors +\d", "jest": r"Tests: |Test Suites: |FAIL ",
+                                         "dotnet": r"Test run (?:summary|completed with )|(?:Passed|Failed)!|(?:total|failed|succeeded|skipped): |.*Test Run Aborted|.*: error (?!TS)\w+\d+: |Zero tests ran", "claude": r"\d+ (?:pass|fail)$|\(fail\)", "bun": r"\d+ (?:pass|fail)$|\(fail\)", "vitest": r"Tests? +(?:Files )?|FAIL |Errors +\d", "jest": r"Tests: |Test Suites: |FAIL ",
                                          "mocha": r"\d+ (?:passing|failing|pending)\b", "swift": r".*Executed \d+ tests?|.*Test run with \d+ tests?", "rspec": r"\d+ examples?,", "phpunit": r"OK \(|Tests: \d+, Assertions|FAILURES!|ERRORS!", "mvn": r".*Tests run: |.*BUILD "}.items()}  # how these runners write their summary
 
 
@@ -2867,7 +2900,7 @@ def failing(text: str) -> frozenset:
 
 
 # (it went well, it did not) by tool: lines that only this tool prints about its result.
-MSBUILD_FAILED = r"^Build FAILED|^Build failed|: error \w+\d+|\b[1-9]\d* Error(?:\(s\)|$)"
+MSBUILD_FAILED = r"^Build FAILED|^Build failed|: error (?!TS)\w+\d+|\b[1-9]\d* Error(?:\(s\)|$)"
 GO_VET = r"^(?:vet: )?[\w./-]+\.go:\d+:\d+: (?!.* \([\w,]+\)$)"
 TASK_PASSED, TASK_FAILED = r"^(?:PASS\b|[A-Z]\w+[ \t]+Succeeded[ \t]+\S)", r"^(?:FAIL\b|[A-Z]\w+[ \t]+Failed[ \t]+\S)"
 SIGNS = {
@@ -2894,7 +2927,7 @@ SIGNS = {
     "black": (r"^All done|left unchanged\.?$(?<!would be left unchanged)", r"would (?:be )?reformat|^error: cannot format|failed to reformat"), "mypy": (r"^Success: no issues", r"^Found \d+ errors? in \d+ files? \(|^\S+\.pyi?:\d+(?::\d+)?: error:"),
     "pyright": (r"^0 errors,", r"^[1-9]\d* errors?,|^\s*\S+:\d+:\d+ - error"), "basedpyright": (r"^0 errors, 0 warnings", r"^[1-9]\d* errors?,|^0 errors, [1-9]|^\s*\S+:\d+:\d+ - error"), "ty check": (r"All checks passed", r"^Found \d+ diagnostics?"),
     "eslint": (r"✖ \d+ problems? \(0 errors", r"✖ \d+ problems? \([1-9]|^\s+\d+:\d+\s+error\s|ESLint found too many warnings"), "prettier": (r"^All matched files", r"Code style issues"), "tsc": (r"^Found 0 errors", r"error TS\d+|^Found [1-9]\d* errors? in "),
-    "dotnet run": (r"(?!)", r"^The build failed|: error \w+\d+"), "dotnet build": (r"^Build succeeded|^\s*Successfully created package|\b0 Error(?:\(s\)|$)|^Der Buildvorgang wurde erfolgreich", MSBUILD_FAILED + r"|^\s*Fehler beim Buildvorgang|^\s*[1-9]\d* Fehler$"),
+    "dotnet run": (r"(?!)", r"^The build failed|: error (?!TS)\w+\d+"), "dotnet build": (r"^Build succeeded|^\s*Successfully created package|\b0 Error(?:\(s\)|$)|^Der Buildvorgang wurde erfolgreich", MSBUILD_FAILED + r"|^\s*Fehler beim Buildvorgang|^\s*[1-9]\d* Fehler$"),
     "dotnet pack": (r"^\s*Successfully created package|^Build succeeded|\b0 Error(?:\(s\)|$)", MSBUILD_FAILED),
     "dotnet publish": (r"^\s*\S+ -> \S+[/\\]?$|^Build succeeded|\b0 Error(?:\(s\)|$)", MSBUILD_FAILED),
     "ref warnings": (r"^PASS\b|^\s*Rider inspections\s+0 errors, 0 warnings", r"^error \[|^FAIL\b|\b[1-9]\d* errors?, \d+ warnings?|\b0 errors, [1-9]\d* warnings?"),
@@ -3226,7 +3259,7 @@ def tally(states: list[str]) -> str:
 
 
 COMPILES = {"dotnet", "cargo", "gradle", "mvn", "xcodebuild", "swift", "go"}  # their tests have to be built first
-COMPILING = re.compile(r"^.*(?:[cC]ompile\w* FAILED|COMPILATION ERROR|could not compile|: error \w+\d+|\[(?:build|setup) failed\]|TEST BUILD FAILED|^\S+?:\d+(?::\d+)?: (?:fatal )?error\b|error: (?:cannot find|expected|';' expected)).*$", re.M)
+COMPILING = re.compile(r"^.*(?:[cC]ompile\w* FAILED|COMPILATION ERROR|could not compile|: error (?!TS)\w+\d+|\[(?:build|setup) failed\]|TEST BUILD FAILED|^\S+?:\d+(?::\d+)?: (?:fatal )?error\b|error: (?:cannot find|expected|';' expected)).*$", re.M)
 
 
 OF_MSBUILD = re.compile(r"^.*: error [A-Z]{2,8}\d+: .*\[\S+proj(?:::\S+)?\]$", re.M)  # x.cs(1,2): error CS0117: ... [/w/a.csproj]
@@ -3280,8 +3313,9 @@ def signs_of(kind: str, tool: str, text: str, watched: bool = False, runs: str =
         return []
     good, bad, vague, out = *pair[:2], pair[2] if len(pair) > 2 else None, []
     known = [(p[0] if speaks_for(name, kind) else NEVER, p[1]) for name, p in SIGNS.items() if name not in STEPS and not name.startswith(("dotnet run", "cargo run", "go run", "swift", "biome", "ref ", "ruff format", "git "))] if loose else []  # what a script calls speaks for itself
-    if tool == "ruff format" and (sums := list(re.finditer(r"^\d+ files? (?:already|left|re|would)\b.*$", text, re.M))):
-        text = text[: sums[-1].end()]  # the last thing that it says; the frames behind it are those of ruff check
+    if tool == "ruff format":  # its sum is the last thing that it says; frames behind it, or without one, are those of ruff check
+        sums = list(re.finditer(r"^\d+ files? (?:already|left|re|would)\b.*$", text, re.M))
+        text = text[: sums[-1].end()] if sums else re.sub(r"^\s*(?:\d+ )?\|.*$", "", text, flags=re.M)
     goods, bads = dict.fromkeys(g for g, _ in known if g is not NEVER), dict.fromkeys(b for _, b in known)
     ticked, crossed = re.compile(r"\s*[✓✔✅]\s"), re.compile(r"\s*[✗✘✖❌✕]\s(?!.*\(0 errors)")
     for x in text.splitlines():
@@ -4567,6 +4601,28 @@ def all_good(node: tuple) -> set[int]:
     return {id(node[1])} if kind == "cmd" and node[1].argv and node[1].argv[0] not in ("exit", "return", "false") else set()
 
 
+def ran_anyway(node: tuple, well: bool, hangs, shown: set[int] | frozenset = frozenset()) -> set[int]:
+    """The commands that ran whatever became of the others, told without playing the line. well: this part of it ended well, so each of `a && b && c` had its turn.
+    hangs(command): can it have failed without a word? shown: the commands of which the output shows that they went well; so did what stands before them."""
+    kind, parts, out = node[0], inside(node), set()
+    if kind == "cmd":
+        return {id(node[1])}
+    if kind == "chain":
+        well = well and all(op == "&&" for op, _ in node[2])
+        far = max((n for n, x in enumerate(parts) if any(id(y) in shown for y in leaves_of(x))), default=0) if shown else 0
+        for n, x in enumerate(parts):
+            if n and (node[2][n - 1][0] == "||" or not well and n > far and any(hangs(y) for y in leaves_of(parts[n - 1]) if id(y) in deciders(parts[n - 1], True, False))):
+                break
+            out |= ran_anyway(x, well or n < far, hangs, shown)
+        return out
+    for n, x in enumerate(parts[:1] if kind == "if" else () if kind == "either" or kind == "loop" and not node[3] else parts):
+        last = n == len(parts) - 1 and not (kind == "list" and node[1][n][1] or kind in ("aside", "pipe") and node[2] is (kind == "pipe"))
+        out |= ran_anyway(x, well and last, hangs, shown)
+        if kind == "list" and any(y.argv[:1] in (["exit"], ["return"]) and (not well or y.argv[1:] in ([], ["0"])) or not well and y.argv[:1] == ["set"] and re.search(r" -\w*e", " ".join(y.argv)) for y in leaves_of(x)):
+            break
+    return out
+
+
 class Course(NamedTuple):
     """One way that a whole line could go."""
     ran: tuple           # the commands that were reached, in this order
@@ -4653,6 +4709,9 @@ def with_words(text: str, *words: str) -> str:
     return "\n".join(x for x in text.split("\n") if any(w in x for w in words)) if any(w in text for w in words) else ""
 
 
+MAKE_STOPPED = re.compile(r"^(?:\S+:\d+|g?make(?:\[\d+\])?): \*\*\* .*\bStop\b", re.M)
+
+
 def blamed(found: list[Leaf], text: str) -> tuple[list[set[int]], dict[int, str], dict[str, set[int]]]:
     """(groups of commands of which at least one failed, as a line of the output says; for a command that never began the line that says so; by line: the commands that it is about)"""
     groups, dead, about, named = [], {}, {}, [x for x in found if x.argv and x.argv[0]]
@@ -4687,7 +4746,7 @@ def blamed(found: list[Leaf], text: str) -> tuple[list[set[int]], dict[int, str]
         groups += [mine_] if (mine_ := {id(x) for x in named if len(x.argv) > 1 and " ".join(x.argv) in said_ or said_ and said_ == " ".join(x.text.split())}) else []
     if re.search(r"^No stash entries found", text, re.M):
         groups.append({id(x) for x in named if x.argv[0] == "git" and git_args(x.argv[1:])[0] == "stash"})
-    if (stops := re.findall(r"^(?:\S+:\d+|g?make(?:\[\d+\])?): \*\*\* .*\bStop\b", text, re.M)) and (makes := [x for x in named if base(x.argv[0]) in ("make", "gmake")]):
+    if (stops := MAKE_STOPPED.findall(text)) and (makes := [x for x in named if base(x.argv[0]) in ("make", "gmake")]):
         groups += [{id(x)} for x in makes] if len(stops) == len(makes) else [{id(x) for x in makes}]
     if re.search(CONFLICT_LINES, text, re.M):
         groups.append({id(x) for x in named if x.argv[0] == "git" and git_args(x.argv[1:])[0] in ("pull", "merge", "rebase", "cherry-pick", "revert", "stash", "am")})
@@ -4695,8 +4754,9 @@ def blamed(found: list[Leaf], text: str) -> tuple[list[set[int]], dict[int, str]
         target = next(g for g in m.groups() if g)
         makes = [x for x in named if base(x.argv[0]) in ("make", "gmake")] if re.match(r"g?make: ", m.group()) else []  # it speaks of its own calls, and names the recipe that broke off
         typed_ = [x for x in makes or named if target in x.argv[1:] and base(x.argv[0]) in TASKS | JS | {"run-s", "npm-run-all"}]
-        files = [x for x in makes if not set(words_of(x.argv[1:], "-C -f -j")) - {"all", "build"}] if re.search(r"[./]", target) else []  # a file that a target needs; `make check` may need the recipe lint
-        groups.append({id(x) for x in typed_ or files or makes})
+        files = [x for x in makes if not set(words_of(x.argv[1:], "-C -f -j")) - {"all", "build"}] if re.search(r"[./]", target) else []  # a file that a target needs
+        gates = [x for x in makes if any(map(A_GATE.search, words_of(x.argv[1:], "-C -f -j")))]  # `make check` may need the recipe lint, also beside a `make lint`
+        groups.append({id(x) for x in typed_ + gates * (not files) or files or makes})
     return [g for g in groups if g], dead, about
 
 
@@ -4859,6 +4919,10 @@ def older(x: Leaf, found: list[Leaf]) -> bool:
 def shows_a_log(x: Leaf) -> bool:
     """Is it the log of a run, in a file or on the server, that a command shows?"""
     return older(x, [x]) and not asks_px(x) and (x.argv[0] != "gh" or bool({"--log", "--log-failed"} & set(x.argv)))
+
+
+A_SESSION = re.compile(r"^[ \t]*(?:\[L\d+\][ \t]|(?:[\[(#]?L?\d+[\])]?[:.]?[ \t]+|[\[(]?(?:\d{4}-\d\d-\d\d[T ])?\d\d:\d\d(?::\d\d)?(?:[.,]\d+)?Z?[\])]?[ \t]+){1,3}(?:(?i:user|human|assistant|agent|claude|call|tool(?:[_ ]?(?:use|call|result))?)"
+                       r"(?=[ \t]*(?:[:\])>|]|$)|[ \t]{2,}|\t)|(?:USER|HUMAN|ASSISTANT|AGENT|CALL|TOOL)\b))", re.M)  # [L10] 08:00:01 call: Bash; 09:10 CALL pytest: the log of a session, as a script shows it. A test run in it is that of the other session
 
 
 def last_lines(argv: list[str]) -> int:
@@ -5238,6 +5302,8 @@ def worked_out(node: tuple, text: str, failed: bool | None, deal: bool, whole_: 
         for leaf in [x for x in found if re.search(rf"\$\{{?{name}\b", x.text)][:1]:
             leaf.halted = True
     complained = frozenset(i for g in groups for i in g)
+    makes_ = {id(x) for x in found if x.argv and base(x.argv[0]) in ("make", "gmake")}
+    stuck = makes_ if len(MAKE_STOPPED.findall(text)) == len(makes_) else set()  # then a green summary is of another script
     grumbled = {m.group(1) for line in text.splitlines() if (m := GRUMBLE.match(line))}
     for x in found:
         x.died, x.grumbles = dead.get(id(x), ""), bool(grumbled) and bool(x.argv) and x.argv[0] in NO_WORDS and x.argv[0] in grumbled
@@ -5338,7 +5404,8 @@ def worked_out(node: tuple, text: str, failed: bool | None, deal: bool, whole_: 
             if (theirs := own(v, up, ran)) is None:
                 continue
             got = [s for s in theirs if strict < 0.5 or not s.loose]
-            if strict < 1 and whole and v[0] == "test" and up and len(theirs) != len(up) and all(id(x) in loud | in_log and not x.piped and program(x.argv)[0] in ("pytest", "py.test", "unittest") for x in up) and theirs:
+            if strict < 1 and whole and v[0] == "test" and up and not len(theirs) <= len(up) <= max(len(theirs), len(signs[v])) and all(  # cat a.log; pytest a || pytest b: a summary that may stand in the log may also be a's
+                    id(x) in loud | in_log and not x.piped and program(x.argv)[0] in ("pytest", "py.test", "unittest") for x in up) and theirs:
                 return None
             if got and not up:
                 if not deals or any(not s.loose and s.part != "compile" and not any(speaks(x, s.line) for x in ran) for s in got):
@@ -5347,7 +5414,7 @@ def worked_out(node: tuple, text: str, failed: bool | None, deal: bool, whole_: 
                 surely |= {id(x) for x in up if strict < 2 and has_to_say(v[0], x)}
             elif paired(got, up):
                 surely |= {id(x) for s, x in zip(got, up) if s.ok is False}
-                never |= {id(x) for s, x in zip(got, up) if s.ok and strict < 2 and id(x) in single}
+                never |= {id(x) for s, x in zip(got, up) if s.ok and strict < 2 and id(x) in single - stuck}
             else:
                 one_of += [{id(x) for x in up}] if any(s.ok is False for s in got) else []
                 never |= {id(x) for x in up} if len(got) > len(up) and all(s.ok for s in got) and strict < 2 else set()
@@ -5595,8 +5662,8 @@ def worked_out(node: tuple, text: str, failed: bool | None, deal: bool, whole_: 
     echoed = lambda x: x.flow["1"] == "held" and any(later(x, y) and y.argv and shows(y) and (y.argv[0] in ("echo", "printf") and "$" in y.text if not (x.writes or x.into) else base(y.argv[0]) in READERS and {*x.writes, x.into} & set(y.argv)) for y in found)  # { gh run watch 5; } > a.log; cat a.log
     looks = [x for x in found if x.argv and ends[id(x)].could != {"not started"} and any(k == "ci" for k, *_ in kinds(x)) and (shows(x) and any(x is y for y in speaking) or echoed(x))]
     mine_of = lambda x: p if not (p := ends[id(x)].part or from_file(x)) or p[0].strip() else ("\n".join(y for y in p[1].splitlines() if picked(x, y)), p[1])  # or what its own grep picked out
-    rows_of = lambda x, said: form_of(x) in ("checks", "list") and FORMS[form_of(x)].match(said.strip())  # of a table some rows are certain; ci_parts() knows all of them by their form
-    apart = {id(x): p[0] for x in looks if (p := mine_of(x)) and p[0].strip() and (p[0] == p[1] or not rows_of(x, p[0]) and signs_of("ci", next(t for k, t, *_ in kinds(x) if k == "ci"), p[0]))}  # its lines are known
+    in_form = lambda x, said: form_of(x) in ("list", "checks", "view") and any(FORMS[f].match(said.strip()) for f in ("list", "checks", "view"))  # ci_parts() knows by their form all of these lines, and whose they are
+    apart = {id(x): p[0] for x in looks if (p := mine_of(x)) and p[0].strip() and not in_form(x, p[0]) and (p[0] == p[1] or signs_of("ci", next(t for k, t, *_ in kinds(x) if k == "ci"), p[0]))}  # its lines are known
     vague_ = [x for x in looks if id(x) not in apart and not (x.flow["1"] in "12" and ends[id(x)].part and not ends[id(x)].part[1].strip())]
     left = "\n".join(x for x in text.splitlines() if x not in {y for p in apart.values() for y in p.splitlines()}) if apart and vague_ else text
     for i, part in (*apart.items(), *(ci_parts(vague_, left, all(any(x is y for y in vague_) for x in speaking)).items() if vague_ else ())):
@@ -5682,7 +5749,7 @@ SCRATCH = re.compile(r"^/(?:tmp|var/folders)(?:/|$)|/\.Trash(?:/|$)|/\.claude/pl
 CLAUDES_OWN = re.compile(r"/\.claude/(?:projects|plans|todos)/(?!.*/scratchpad/)")  # session logs, notes and plans: no code, but they last
 REPORTS = re.compile(r"^(?:coverage|TestResults|test-results|playwright-report)(?:/|$)")  # at the top of a project
 OUTPUT = re.compile(r"(?:^|/)(?:dist|build|out|target|bin|obj|artifacts|publish|node_modules|DerivedData|\.build|te?mp|logs?)(?:/|$)")  # what goes there or from there by rm and cp is no code
-READERS = {"cat", "head", "tail", "less", "more", "bat", "rg", "grep", "egrep", "fgrep", "zgrep", "ag", "ack", "awk", "jq", "nl", "tac", "diff", "sed", "cut", "sort", "column", "xxd", "strings"}
+READERS = {"cat", "head", "tail", "less", "more", "bat", "fold", "fmt", "rg", "grep", "egrep", "fgrep", "zgrep", "ag", "ack", "awk", "jq", "nl", "tac", "diff", "sed", "cut", "sort", "column", "xxd", "strings"}
 SEARCH = {"rg", "grep", "egrep", "fgrep", "zgrep", "ag", "ack"}
 NO_ENDING = re.compile(r"(?:Docker|Make|Just|Proc|Jenkins|Gem|Rake|Brew|Vagrant|Caddy|Task|Pip|Pod|Fast)file|LICEN[CS]E|README|CHANGELOG|OWNERS|CODEOWNERS|\.[\w.-]+")
 VALUES = {**dict.fromkeys(("sed", "gsed"), "-e -f --expression --file"), "cp": "-t --target-directory -S --suffix", "mv": "-t --target-directory -S --suffix", "ln": "-t --target-directory", "install": "-m --mode -o --owner -g --group -t --target-directory",
@@ -6099,6 +6166,20 @@ CONFLICT = re.compile(CONFLICT_LINES + r"|^fatal: (?:Not possible to fast-forwar
 SHOWS_OTHERS = re.compile(r"(?:^|[^a-z])(?:show|print|view|dump|read|list|answers?|report|log|cat|tail|excerpt|transcript|session)", re.I)
 
 
+OR_ANOTHER = "it or another script of the line: "
+
+
+def red_of_scripts(found: list[Leaf], ends: dict, out: dict, own: set[int], text: str) -> dict[int, str]:
+    """By script: a red summary of tests that no run of the line tells. Beside green tests with a summary of their own it belonged to nobody, and the sheet said nothing of it."""
+    tests = {n: run for (n, _), run in out.items() if run.kind == "test"}
+    if not tests or any(older(x, found) for x in found):
+        return {}
+    lost = [s for s in test_signs(text) if s.ok is False and s.failed and not any(s.line in run.tell for run in out.values())]
+    gave = {id(x): s.line for s in reversed(lost) for n, x in enumerate(found) if n in own and ends[id(x)].could != {"not started"} and s.line in (ends[id(x)].part or ("", ""))[1] and
+            (n not in tests or tests[n].state in ("ended", "unclear")) and not SHOWS_OTHERS.search(" ".join(map(base, x.argv[:2])))}
+    return {x: OR_ANOTHER * (len(gave) > 1) + line for x, line in gave.items()}
+
+
 A_CASE = re.compile(r"^\s*(?:\[?(?:PASS(?:ED)?|FAIL(?:ED)?|OK|ok|not ok)\]?(?=[:\s]+\S)|[✓✔✗✘×√] ?\S)", re.M)  # what a script prints for each of its tests
 
 
@@ -6128,6 +6209,35 @@ def compiled_there(log: Log, j: int, program_: str) -> bool:
     return False
 
 
+THROWN = re.compile(r"^(?:Traceback \(most recent call last\)|(?:Uncaught )?(?:[\w.]+\.)?\w*(?:Error|Exception)\b)", re.M)
+
+
+def broke_off(x: Leaf, text: str) -> bool:
+    """Does the output hold the last words of this program, a traceback that names it? How far it had got nobody knows."""
+    if not x.argv or not INTERPRETER.fullmatch(base(x.argv[0])) and not re.search(r"\.\w+$", x.argv[0]) or not THROWN.search(text):
+        return False
+    name = program(x.argv)[0]
+    itself = r"<stdin>|\[stdin\]" if x.body else r"<string>|\[eval\]" if INTERPRETER.fullmatch(name) else re.escape(base(name))
+    return bool(re.search(rf"(?:File \"|\bat |\(|://)[^\n\"]*(?:{itself})", text)) or bool(x.readers) and "Traceback (most" not in text  # `| tail -1` left the last line of it
+
+
+def was_broken_off(call: Ev, r: Ev | None, text: str) -> bool:
+    """Did a line not come to its end: it ran out of time, or something stopped it?"""
+    code = re.match(r"\s*(?:<error>)?\s*Exit code (\d+)\n?", text)
+    return "Command was aborted before completion" in text or bool(r and r.error and re.search(r"(?:Waiting|Watching) for file changes", text)) or bool(re.match(r"\s*(?:<error>)?\s*Command timed out", text)) or bool(code) and (
+        code.group(1) in ("130", "137", "143") or code.group(1) == "124" and bool(re.search(r"\bg?timeout\b", call.command)))
+
+
+def at_once(x: Leaf) -> bool:
+    """A command that is over as soon as it has begun, so the one behind it had its turn also in a line that was broken off later."""
+    return not x.argv or x.argv[0] in (SURE | NOISY | {"sed", "gsed"}) - {"sleep"}
+
+
+def logs_a_run(found: list[Leaf], n: int) -> bool:
+    """pytest | tee test.log"""
+    return bool(n and found[n].argv[:1] == ["tee"] and found[n - 1].piped and kinds(found[n - 1]))
+
+
 def of_command(log: Log, j: int, call: Ev, then: tuple | None = None) -> list[Run | Change | Look]:
     """then: one of the looks at a command in the background, an earlier one than the last: only its runs, as they were known then."""
     r = log.results.get(call.id)
@@ -6154,8 +6264,7 @@ def of_command(log: Log, j: int, call: Ev, then: tuple | None = None) -> list[Ru
     else:
         code = re.search(r"^\s*(?:<error>)?\s*Exit code (\d+)\n?", text)
         no_slot = bool(code and code.group(1) == "75" and re.search(r"\bslot\b", text))
-        broken_off = "Command was aborted before completion" in text or bool(r and r.error and re.search(r"(?:Waiting|Watching) for file changes", text)) or bool(re.match(r"\s*(?:<error>)?\s*Command timed out", text)) or bool(code) and (
-            code.group(1) in ("130", "137", "143") or code.group(1) == "124" and bool(re.search(r"\bg?timeout\b", call.command)))
+        broken_off = was_broken_off(call, r, text)
         stages = [(next((k for k, e in enumerate(log.evs[j:], j) if e is r), j), text[code.end():] if code else text, None if r is None or broken_off and not code or call.who == "user" or in_doubt(r, found, text) else r.failed, "")]
     out: dict[tuple[int, str], Run] = {}
     history: dict[tuple[int, str], list[tuple]] = defaultdict(list)
@@ -6172,7 +6281,7 @@ def of_command(log: Log, j: int, call: Ev, then: tuple | None = None) -> list[Ru
             mine = kinds(leaf)
             if leaf.argv[:1] == ["git"] and (parted := git_args(leaf.argv[1:]))[0] in ("pull", "rebase", "cherry-pick") and not mine and CONFLICT.search(seen):  # it went wrong, or left a merge behind
                 mine = [("merge" if parted[0] == "pull" else "conflict", f"git {parted[0]}", (), resolve(leaf.cwd, parted[2]))]
-            if "test" in end.signs and leaf.argv and n not in aside and not any(k == "test" for k, *_ in mine) and not (scripts.get(n) and not TESTS_SOMETHING.search(scripts[n])) and says_it_itself(log, j, leaf, scripts.get(n) or "", end.signs["test"], seen):  # a program that isn't known here, with the summary of a test run
+            if "test" in end.signs and leaf.argv and n not in aside and not any(k == "test" for k, *_ in mine) and not (scripts.get(n) and not TESTS_SOMETHING.search(scripts[n])) and not A_SESSION.search(seen) and says_it_itself(log, j, leaf, scripts.get(n) or "", end.signs["test"], seen):  # a program that isn't known here, with the summary of a test run
                 mine = [("test", " ".join(leaf.argv), (), leaf.cwd), *mine]
             for kind, tool, rest, folder in mine:
                 if any(e.instead is leaf for e in ends.values()) or kind == "ci" and "total_count" in value_of(leaf.argv, "--jq", "-q") and not (end.signs.get("ci") and end.signs["ci"].line):
@@ -6265,25 +6374,31 @@ def of_command(log: Log, j: int, call: Ev, then: tuple | None = None) -> list[Ru
         if run.kind == "merge" and run.tool == "gh pr merge" and run.state in ("ended", "unclear") and (shown_at := merge_shown(log, j, leaf, stages[-1][1]))[1]:
             out[key] = replace(run, state="passed", tell=shown_at[1], known=max(shown_at[0], run.known))
             history[key].append((out[key].known, lambda run=out[key]: run))
+    red = red_of_scripts(found, ends, out, own, stages[-1][1]) if own and len(found) > 1 else {}
+    for key, run in out.items():
+        if run.kind == "test" and (line := red.get(id(found[key[0]]))):
+            out[key] = replace(run, state="unclear" if line.startswith(OR_ANOTHER) else "failed", tell=line)
+            history[key].append((run.known, lambda run=out[key]: run))
     result: list[Run | Change | Look] = [replace(run, stages=tuple(history[key])) for key, run in out.items()]
     whole_text, still = stages[-1][1], log.cut_off.get(call.id, OPEN_END["lost"]) if r is None else (stages[-1][3] or "in the background, its end isn't in the log") if away else "ended"
     end_of = lambda leaf: last_word(ends[id(leaf)], leaf) if still == "ended" or ends[id(leaf)].over else f"  [{'the call was ' * (len(found) > 1 and still == OPEN_END['cut'])}{still}]"
+    of_script = lambda leaf: end_of(leaf) if id(leaf) not in red or red[id(leaf)] in end_of(leaf) else red[id(leaf)]
     trees = sum(leaf.argv[:1] == ["git"] for leaf in found), sum(any(k == "lint" for k, *_ in kinds(leaf)) for leaf in found)
+    halfway = broken_off or bool(away) and stages[-1][3] != "ended"  # nobody knows how far the line got
     for n, leaf in enumerate(found):
         could = ends[id(leaf)].could
         if could == {"not started"} or ends[id(leaf)].dead or never_compiled(leaf, whole_text):
             continue
         one = lambda x, subs: x.argv[:1] == ["git"] and git_args(x.argv[1:])[0] in subs
         alone = trees[leaf.argv[:1] != ["git"]] < 2 or any(one(leaf, subs) and sum(one(x, subs) for x in found) == 1 for subs in (("pull", "merge", "rebase"), ("checkout", "switch"))) or leaf.argv[:1] == ["git"] and len(re.findall(r"^Already up.to.date|^Already on '", whole_text, re.M)) >= trees[0]
-        logged = leaf.argv and leaf.argv[0] == "tee" and n and found[n - 1].piped and kinds(found[n - 1])  # the log of a run
         script = scripts.get(n, "")
         own_text = ends[id(leaf)].part[1] if leaf.argv[:1] == ["git"] and ends[id(leaf)].part else whole_text
         its = list(changes_of(leaf, own_text, could == {"failed"}, alone, script or ""))
         if n in own and (script or not any(how in ("tree", "format") for _, how in its)):  # what it did nobody can see
-            result.append(Change((j, n), call, (), "ran" if script else "unknown", leaf.text, folder=leaf.cwd, home=log.home, tell=end_of(leaf), known=stages[-1][0]))
+            result.append(Change((j, n), call, (), "ran" if script else "unknown", leaf.text, folder=leaf.cwd, home=log.home, tell=of_script(leaf), known=stages[-1][0]))
         for files, how in its:
-            result.append(Change((j, n), call, tuple(dict.fromkeys(g for f in files if f for g in named_files(leaf.cwd, f))), "output" if logged else how, leaf.text, folder=resolve(leaf.cwd, git_args(leaf.argv[1:])[2]) if leaf.argv[:1] == ["git"] else leaf.cwd, home=log.home,
-                                 sure="not started" not in could and call.id not in log.cut_off and not any(f.startswith("…/") for f in files) and not (could == {"failed"} and not leaf.writes and how == "shell" and leaf.argv and leaf.argv[0] not in NOISY)))
+            result.append(Change((j, n), call, tuple(dict.fromkeys(g for f in files if f for g in named_files(leaf.cwd, f))), "output" if logs_a_run(found, n) else how, leaf.text, folder=resolve(leaf.cwd, git_args(leaf.argv[1:])[2]) if leaf.argv[:1] == ["git"] else leaf.cwd, home=log.home,
+                                 sure="not started" not in could and call.id not in log.cut_off and not any(f.startswith("…/") for f in files) and not (not leaf.writes and how == "shell" and leaf.argv and leaf.argv[0] not in NOISY and (could == {"failed"} or broke_off(leaf, whole_text))) and (not halfway or ends[id(leaf)].over or all(map(at_once, found[: n + (not leaf.writes)])))))
             if any(not f or not named_files(leaf.cwd, f) for f in files) and result[-1].files:  # it changed others that it doesn't name
                 result.append(replace(result[-1], files=()))
         if r and (could != {"failed"} or leaf.argv and leaf.argv[0] in SEARCH):
@@ -7425,9 +7540,9 @@ def open_todos(log: Log, before: int) -> tuple[str, list[str]]:
 # ------------------------------------------------------------------------------------------------ the fact sheet
 
 
-def last_ones(items: list[str], limit: int) -> str:
+def last_ones(items: list[str], limit: int, between: str = "; ") -> str:
     """The last few, and how many came before them."""
-    return "; ".join(items[-limit:]) + (f" (and {len(items) - limit} earlier)" if len(items) > limit else "")
+    return between.join(items[-limit:]) + (f" (and {len(items) - limit} earlier)" if len(items) > limit else "")
 
 
 MARKS_OF = {"failed": "FAILED", "nothing": "NOTHING RAN", "unclear": "result not visible"}
@@ -8027,103 +8142,183 @@ OF_OTHERS = re.compile(r"^From \S+\n(?:[ \t]+.*\n?)*|\balready exists:\n\S+$", r
 
 
 A_RED_SUM = re.compile(r"\b[1-9]\d* (?:tests? )?(?:fail(?:ed|ing|ures?)?|errors?)\b|\bfail(?:ed|ures?)?[:=] *[1-9]|^\W*(?:fail [1-9]\d*$|not ok \d)|(?-i:\bFAIL(?:ED)?\b)", re.I | re.M)
-ENDS_BADLY = re.compile(r"(?<!\b0 )(?<!\bno )(?<!\bzero )(?<!\bwithout )(?<!\bkeine )\b(?:fail(?:ed|ures?)?|errors?)\b(?!(?:[^:=]*[:=])? *(?:0|none)\b)|\b(?:exit\w*|rc)\W{1,3}(?:(?:with|code|status)\W{1,2}){0,2}[1-9]", re.I)  # echo "exit=$?"
+ENDS_BADLY = re.compile(r"(?<![\w./-])(?:fail(?:ed|ures?)?|errors?)(?![\w/-]|\.\w)(?!(?:[^:=]*[:=])? *(?:0|none)\b)|\b(?:exit\w*|rc)\W{1,3}(?:(?:with|code|status)\W{1,2}){0,2}[1-9]", re.I)  # echo "exit=$?"; src/errors.py is a name
+NONE_FAILED = re.compile(r"\b(?:no|0|zero|none|nothing|never|without|keine)(?: (?!\d)[\w-]+){0,3} (?:fail\w*|errors?)\b", re.I)  # no warnings or errors
 # So many of the newest commands in a recall are worked out, not counting those that have no end to work out, and so many more are looked at. Numbers and no clock, so that the same log always gives the same
 # text. With them a log of 140 MB takes about 5 s on the efficiency cores, where a command costs 20 ms to work out and 2 ms to look at, long outputs and lines of several commands more: a hook runs recall after every compaction.
 WORKED_OUT, LOOKED_AT = 40, 200
-SEEN, LATER = "looked at", "not worked out (--runs)"  # the state of a run that was only looked at, and what recall says of it
+HELPERS, THEIR_BYTES = 10, 2_000_000  # so many of the newest subagents are looked into, and so much of each one's log
+A_STEP = re.compile(r"\b(?:commit|push|merge|rebase|pull|pr|mr|revert|cherry-pick|api)\b")  # a command without one of these words makes none of what MADE names
+SEEN, LATER, PERHAPS = "looked at", "not worked out (--runs)", "whether it ran is not worked out (--runs)"  # the state of a run that was only looked at, and what recall says of it
 SHOWN = "shown, not run here"  # of a test run
 HANDS = {"user": "the user", "hook": "a hook"}
 SYSTEM = (PLAIN | SURE) - {"docker", "podman", "kubectl", "ssh"}  # these four may run the tests somewhere else
 
 
-def told_files(files: Counter, most: int) -> str:
-    """Files with how often each was changed, the long paths cut to their end; two that would look the same then are written out."""
-    alike = Counter(brief(f, 60) for f in files)
-    return ", ".join((brief(f, 60) if alike[brief(f, 60)] < 2 else f) + f" ({n}x)" * (n > 1) for f, n in files.most_common(most)) + f" and {len(files) - most} more" * (len(files) > most)
+def told_files(files: dict[str, str], most: int) -> str:
+    """Files with what is said about each, the long paths cut to their end, as much of it as tells them apart."""
+    names = {f: brief(f, 60) for f in files}
+    for k in range(2, 20):
+        alike = Counter(names.values())
+        names = {f: name if alike[name] < 2 else f if f.count("/") < k else "…/" + "/".join(f.split("/")[-k:]) for f, name in names.items()}
+    return ", ".join(names[f] + f" ({mark})" * bool(mark) for f, mark in itertools.islice(files.items(), most)) + f" and {len(files) - most} more" * (len(files) > most)
 
 
-def looks_red(parts: tuple[Leaf, ...], tools: list[str], text: str, error: bool, signs: list[Sign]) -> str:
-    """What looks red in the output of a line that runs tests: a summary, what did not compile, or how the line ended. Nothing: that doesn't mean that it went well."""
-    if red := [s.line for s in signs if s.ok is False]:
+def looks_red(parts: list[Leaf], tests: list[Leaf], text: str, error: bool, signs: list[Sign], dead: dict[int, str], elsewhere: bool) -> str:
+    """What looks red in the output of a line that runs tests: a summary, what did not compile, or how the line ended. Nothing: that doesn't mean that it went well.
+    elsewhere: another command of the line is known to have failed."""
+    if red := [dead[id(x)] for x in tests if id(x) in dead] + [s.line for s in signs if s.ok is False]:
         return "; ".join(short(x, 80) for x in red[-3:])
-    if tools and not signs and COMPILES & {x.split()[0] for x in tools} and (m := COMPILING.search(text)):  # it prints no summary
-        return short(m.group().strip(), 80)
     last = next((x.strip() for x in reversed(ADDED.sub("", text).splitlines()) if x.strip()), "")
     last = "" if signs and last in signs[-1].line else last  # 0 tests failed
-    if not tools or error:
-        return "the line ended with an error" + f": {short(last, 60)}" * bool(last) if tools else ""
-    end = next((x for x in reversed(parts) if x.argv and not x.fed), None)
-    quoted = end and not reads_fresh(end, parts) and (base(end.argv[0]) in READERS or end.argv[0] == "git" and git_args(end.argv[1:])[0] in LOOKING_GIT)  # `git log` behind the tests names the errors that somebody mended
-    return f"the last line tells of a failure: {short(last, 60)}" if ENDS_BADLY.search(last) and not quoted else ""
+    if error:
+        return "" if signs and elsewhere else "the line ended with an error" + f": {short(last, 60)}" * bool(last)
+    if not ENDS_BADLY.search(NONE_FAILED.sub("", last)):
+        return ""
+    whose = next((x for x in reversed(parts) if x.argv and not x.fed and (may_say(x, last) or BY_HEAVY.match(x.text) and HEAVY_ENDED.fullmatch(last))), None)  # `git log` behind the tests names the errors that somebody mended
+    return f"the last line tells of a failure: {short(last, 60)}" if whose and (whose in tests or whose.argv[0] in ("echo", "printf") or reads_fresh(whose, parts)) else ""
 
 
 def by_looks(log: Log, j: int, call: Ev) -> list[Run | Change]:
     """What a shell command did, read off its words and its output. It doesn't work out which of them belong together, as happened() does with ten times the effort, so nothing in it says that
-    something went well: test runs are only counted, with what looks red in their line, and of a commit, a push or a pull request there is what git or gh print about one that they made."""
+    something went well: test runs are only counted, with what looks red in their line, and of a commit, a push or a pull request there is what git or gh print about one that they made.
+    What may have been passed over, or was broken off, isn't sure."""
     if call.id in log.echoes or own_call(call):
         return []
-    r, parts, out = log.results.get(call.id), shell(call.command, call.cwd, call.tool), []
+    r, out = log.results.get(call.id), []
     text, error, by = beside_px(call, r.text) if r else "", bool(r and r.error), HANDS.get(call.who, "")
     text = "\n".join(x for x in text.splitlines() if len(x) < 2000) if len(text) > 2000 else text  # nothing that is looked for here stands in a longer line
-    for n, x in enumerate(parts):  # of several commands in a line that ended with an error nobody knows here how far it got
+    node = tree_of(log, j, call, text)
+    parts = [x for x in leaves_of(node) if x.argv or x.writes]
+    groups, dead, _ = blamed(parts, text)
+    failed, doubted = {i for g in groups if len(g) == 1 for i in g} | {id(x) for x in parts if error and len(parts) < 2}, {i for g in groups for i in g}
+    mine = [(n, kind, tool, folder) for n, x in enumerate(parts) for kind, tool, _, folder in kinds(x)]
+    single = {kind for kind, many in Counter(kind for _, kind, *_ in mine).items() if many == 1 and kind != "test"}  # of two pushes in a line nobody knows here which one printed what
+    away = bool(BACKGROUND.match(text) or MOVED.search(text))
+    reached = lambda shown=frozenset(): ran_anyway(node, bool(r) and not error and not away, lambda x: x.argv and (x.argv[0] not in SURE | NOISY or id(x) in doubted), shown) if r else set()
+    ran = reached()
+    good = {kind: [m.group().strip() for m in re.finditer(line, OF_OTHERS.sub("", text), re.M)] for kind, line in MADE.items() if any(x[1] == kind and (shows(parts[x[0]]) or id(parts[x[0]]) in ran) for x in mine)}  # not out of a file that an earlier commit may have filled
+    ran |= reached({id(parts[n]) for n, kind, *_ in mine if kind in single and good.get(kind)}) if any(good.values()) else set()
+    halfway = away or was_broken_off(call, r, text)  # nobody knows how far the line got
+    ran -= {id(x) for n, x in enumerate(parts) if not all(map(at_once, parts[:n]))} if halfway else set()
+    for n, x in enumerate(parts):
         if never_compiled(x, text):
             continue
-        out += [Change((j, n), call, tuple(g for f in files if f for g in named_files(x.cwd, f)), how, x.text, folder=x.cwd, home=log.home, sure=not error, by=by) for files, how in changes_of(x, text, error and len(parts) < 2, False)]
-    mine = [(n, kind, tool) for n, x in enumerate(parts) for kind, tool, *_ in kinds(x)]
-    single = {kind for kind, many in Counter(kind for _, kind, _ in mine).items() if many == 1 and kind != "test"}  # of two pushes in a line nobody knows here which one printed what
-    run = lambda n, kind, tool, tell, state=SEEN: Run(kind, (j, n), call, parts[n].text if kind in single else call.command, tool, resolve(call.cwd, "") if call.cwd else log.home, (), state, tell, by=by)
+        speaks_up = not x.argv or x.argv[0] in SURE | NOISY | {"sed"}  # when it fails; of the others nobody knows whether the error of the line is theirs
+        sure, script = id(x) in ran - doubted and (speaks_up or not error) and (bool(x.writes) or not broke_off(x, text) and (not halfway or at_once(x))), log.script(x, (j, n)) or "" if x.argv else ""
+        out += [Change((j, n), call, tuple(g for f in files if f for g in named_files(x.cwd, f)), "output" if logs_a_run(parts, n) else how, x.text, folder=x.cwd, home=log.home, sure=sure, by=by) for files, how in (changes_of(x, text, id(x) in failed, False, script) if id(x) not in dead else ())]
+    run = lambda n, kind, tool, folder, tell, state=SEEN: Run(kind, (j, n), call, parts[n].text if kind in single else call.command, tool, folder, (), state, tell, by=by)
     stuck = min((x.strip() for x in text.splitlines() if CONFLICT.search(x)), key=lambda x: not x.startswith("CONFLICT"), default="")
-    out += [run(n, "merge" if sub == "pull" else "conflict", f"git {sub}", stuck, "failed") for n, x in enumerate(parts) if stuck and x.argv[:1] == ["git"] for sub in [git_args(x.argv[1:])[0]] if sub in ("pull", "rebase")]
-    for step in dict.fromkeys(kind for _, kind, _ in mine if kind in MADE):
-        its = [(n, tool) for n, kind, tool in mine if kind == step]
-        n, tool = its[0]
-        told = [run(n, step, tool, m.group().strip(), "passed") for m in re.finditer(MADE[step], OF_OTHERS.sub("", text), re.M)] + [run(n, step, tool, s.line, "failed") for s in signs_of(step, tool, text) if s.ok is False and not s.loose]
-        out += told or [run(n, step, tool, f"the line ended with an error, {LATER}" if error else LATER) for n, tool in its]
-    tests = [(n, "test", tool) for n, kind, tool in mine if kind == "test"]
-    signs = test_signs(text if A_RED_SUM.search(text[:-3000]) else text[-3000:]) if tests or A_RED_SUM.search(text) or re.search(r"\b\d+ (?:tests? )?pass|\bsucceeded: \d", text) else []  # to go through all of a long output takes time
-    if not tests and (signs := [s for s in signs if s.passed + s.failed + s.total and re.search(r"pass|fail|succe|tests?\b", s.line, re.I)]):  # "1 error" is the word of a build, and an example in a document is no run
-        tests = [(n, SHOWN, "") for n, x in enumerate(parts) if x.argv and shows_a_log(x)][:1] or \
-            [(n, "test", "") for n, x in enumerate(parts) if x.argv and not x.fed and (any(k != "ci" for k, *_ in kinds(x)) if kinds(x) else program(x.argv)[0] not in SYSTEM)][:1]
-    red = looks_red(parts, [tool for *_, tool in tests if tool.strip()], text, error, signs) if tests else ""
-    return out + [run(n, kind, tool, red * (not k)) for k, (n, kind, tool) in enumerate(tests) if red or kind == "test"]
+    out += [run(n, "merge" if sub == "pull" else "conflict", f"git {sub}", resolve(x.cwd, at), stuck, "failed") for n, x in enumerate(parts) if stuck and x.argv[:1] == ["git"] for sub, _, at in [git_args(x.argv[1:])] if sub in ("pull", "rebase")]
+    for step in dict.fromkeys(kind for _, kind, *_ in mine if kind in MADE):
+        its = [x for x in mine if x[1] == step]
+        told = [run(*its[0], line, "passed") for line in good.get(step, ())] + [run(*its[0], s.line, "failed") for s in signs_of(step, its[0][2], text) if s.ok is False and not s.loose]
+        out += told or [run(*x, f"the line ended with an error, {LATER}" if error else LATER if id(parts[x[0]]) in ran else PERHAPS) for x in its]
+        out += [run(*its[0], f"{len(its) - len(told)} of the {len(its)} in this line {LATER}")] if 0 < len(told) < len(its) else []
+    tests, beside = [x for x in mine if x[1] == "test"], [x for x in parts if x.argv and not x.fed and x.argv[0] not in NO_WORDS | {"cd"} and shows(x) and not any(k == "test" for k, *_ in kinds(x))]
+    seen = bare(text, parts)
+    seen = seen if A_RED_SUM.search(seen[:-3000]) else seen[-3000:]  # to go through all of a long output takes time
+    signs = list({s.line: s for tool in dict.fromkeys(x[2] for x in tests) for s in signs_of("test", tool, seen) if not (s.loose and beside)}.values()) if tests else test_signs(seen) if A_RED_SUM.search(text) or re.search(r"\b\d+ (?:tests? )?pass|\bsucceeded: \d", text) else []
+    if not tests and (signs := [s for s in signs if s.passed + s.failed + s.total and re.search(r"pass|fail|succe|tests?\b", s.line, re.I)]) and not A_SESSION.search(text):  # "1 error" is the word of a build, and an example in a document is no run
+        tests = [(n, SHOWN, "", x.cwd) for n, x in enumerate(parts) if x.argv and shows_a_log(x)][:1] or \
+            [(n, "test", "", x.cwd) for n, x in enumerate(parts) if x.argv and not x.fed and (any(k != "ci" for k, *_ in kinds(x)) if kinds(x) else program(x.argv)[0] not in SYSTEM)][:1]
+        red = "; ".join(short(s.line, 80) for s in signs[-3:] if s.ok is False)
+    else:
+        its = [parts[n] for n, *_ in tests]
+        red = looks_red(parts, its, seen, error, signs, dead, any(not g & {*map(id, its)} for g in groups) or any(isinstance(x, Run) and x.state == "failed" for x in out)) if tests else ""
+    return out + [run(*x, red * (not k)) for k, x in enumerate(tests) if red or x[1] == "test"]
 
 
-def by_runs(log: Log, much: bool) -> list[str]:
-    """What was run and changed between two messages, and how each of it ended, as far as that was worked out. log: one whose timeline holds just that."""
+REMOVES = re.compile(r"(?:\w+=\S*\s+)*(?:(?:git )?rm|rmdir|trash|unlink)\b")
+WITHOUT_A_WORD = re.compile(r"no output$|it (?:ended without an|printed no) error$|what follows in the line shows that it ended well$")
+
+
+def by_runs(log: Log, much: int, so_far: Log | None = None) -> list[str]:
+    """What was run and changed between two messages, and how each of it ended, as far as that was worked out. log: one whose timeline holds just that. much: 2, 1 or 0, in how much detail.
+    so_far: the log with all that is worked out up to there. A test that had failed in an earlier chapter may have been changed until it passed."""
     things, near = [x for x in log.timeline if not (isinstance(x, Run) and x.state == "not started")], lambda f: f.removeprefix(log.home + "/" if log.home else "")
     idle, tested, out = [x for x in log.timeline if isinstance(x, Run) and x.state == "not started"], {x.at for x in things if isinstance(x, Run) and x.kind == "test"}, []
-    where = lambda r: f" in {brief(near(r.folder), 40)}" * (r.kind in CHECKED and r.folder not in ("", log.home))  # the same words in another folder are another run
+    tells = lambda r: not (r.tell in (LATER, PERHAPS) or r.state == "ended" and WITHOUT_A_WORD.match(r.tell))
+    before = [x for x in (so_far or log).timeline if isinstance(x, Run)]
+    changed_until = lru_cache(None)(lambda r: eased(so_far or log, r, before) if r.kind in ("test", "lint") and r.state in ("passed", "ended") else "")
 
-    def one(r: Run) -> str:
-        """A run with its end, and what came behind it in the same chapter that makes it say less, or no longer the worst."""
+    def where(r: Run) -> str:
+        """The same words in another folder are another run, and a commit in another repository is none of this one."""
+        at = r.folder if r.kind in CHECKED else log.top(r.folder) if r.kind in (*MADE, "conflict") and (r.folder[:1] == "/" or log.home and r.folder) else ""
+        return f" in {brief(near(at), 40)}" * (at not in ("", log.home if r.kind in CHECKED else log.top(log.home)))
+
+    def one(r: Run) -> tuple[str, str, str, str]:
+        """(the line of a run, its words, its folder, its end), the end with what came behind it in the same chapter that makes it say less, or no longer the worst."""
         if r.kind == "commit" and COMMITTED.match(r.tell):
-            return f"{place(r)} {short(r.tell, 110)}"
-        notes = [mark_of(r), f"what failed in it passed later ({place(x)})" if r.state == "failed" and (x := healed(r, [y for y in things if isinstance(y, Run)])) else "",
+            return place(r), short(r.tell, 110), where(r), ""
+        notes = [mark_of(r), changed_until(r), f"what failed in it passed later ({place(x)})" if r.state == "failed" and (x := healed(r, [y for y in things if isinstance(y, Run)])) else "",
                  newer_push(log, r, len(log.evs)) if r.kind == "ci" else f"code changed after it ({place(x)})" if r.kind in CHECKED and (x := log.code_change(len(log.evs), r)) else ""]
-        return f"{place(r)} {brief(r.text, 60)}{where(r)} → {result(r, 90)}" + f"  [{'; '.join(filter(None, notes))}]" * any(notes)
+        return place(r), brief(r.text, 60), where(r), result(r, 90) + f"  [{'; '.join(filter(None, notes))}]" * any(notes)
 
-    pushes = [x for x in things if isinstance(x, Run) and x.kind == "push"]
-    for kind in dict.fromkeys(("test", SHOWN, "build", "lint", "ci", *(x.kind for x in things if isinstance(x, Run)))):
+    def joined(runs: list[Run], most: int = 9) -> str:
+        """Each run with its end; those without a word of their own that ended alike share it, so that they take no room from the others: L4 git commit -qm x, git push -q (L4, L6 in docs) → no output. most: so many of these."""
+        ends: dict[tuple, dict[str, dict[str, str]]] = defaultdict(lambda: defaultdict(dict))
+        for r in runs:
+            at, words, folder, end = one(r)
+            ends[(end, at, words, folder) if tells(r) else (end,)][words][at + folder] = f"{at} {words}{folder}"
+        return last_ones([last_ones([f"{words} ({last_ones([*places], 4, ', ')})" if len(places) > 1 else next(iter(places.values())) for words, places in some.items()], most, ", ") + f" → {end}" * bool(end) for (end, *_), some in ends.items()], 5 if most < 9 else 9)
+
+    def in_short(steps: list[Run]) -> list[str]:
+        """The steps that nothing is known about but how they ended, or not even that: commit, push: L4, L6 in docs → not worked out (--runs)."""
+        at: dict[tuple[str, str], dict[str, None]] = defaultdict(dict)
+        for r in steps:
+            at[r.kind, r.tell if r.state == SEEN else mark_of(r) or "no error"][place(r) + where(r)] = None
+        together: dict[tuple[str, str], list[str]] = defaultdict(list)
+        for (kind, end), places in at.items():
+            together[last_ones([*places], 6, ", "), end].append(kind)
+        return [f"   {', '.join(some)}: {places} → {end}" for (places, end), some in together.items()]
+
+    pushes, nameless = [x for x in things if isinstance(x, Run) and x.kind == "push"], {x.at for x in things if isinstance(x, Change) and not x.files}
+    steps = [x for x in things if isinstance(x, Run) and x.kind not in (*CHECKED, "ci", SHOWN) and not (x.kind == "delete" and x.state != "failed" and REMOVES.match(x.text) and x.at not in nameless)]  # what rm removed stands among the files
+    quiet = {id(r) for r in steps if not tells(r) and (much < 1 or much < 2 and sum(x.kind == r.kind and not tells(x) for x in steps) > 1)}
+    for kind in dict.fromkeys(("test", SHOWN, "build", "lint", "ci", *(x.kind for x in steps))):
         runs = [x for x in things if isinstance(x, Run) and x.kind == kind and not (kind == "build" and x.at in tested)]
         if kind not in (*CHECKED, "ci"):
-            out += [f"   {kind}: {last_ones(list(dict.fromkeys(map(one, runs))), 5)}"] * bool(runs)
+            some = [r for r in runs if r.kind == SHOWN] if kind == SHOWN else [r for r in steps if r.kind == kind and id(r) not in quiet]
+            out += [f"   {kind}: {joined(some, 4 if much > 1 else 2)}"] * bool(some)
             continue
         seen, runs = [r for r in runs if r.state == SEEN], [r for r in runs if r.state != SEEN]
         looks = [f"{place(r)} {brief(r.text, 50)}{where(r)}: {r.tell}" for r in seen if r.tell]
-        told = [f"{len(seen)} run{'s' * (len(seen) > 1)} up to L{seen[-1].call.line}, {LATER}" + f"; looks red: {last_ones(looks, 4 if much else 2)}" * bool(looks)] if seen else []
+        told = [f"{len(seen)} run{'s' * (len(seen) > 1)} up to L{seen[-1].call.line}, {LATER}" + f"; looks red: {last_ones(looks, 4 if much > 1 else 2)}" * bool(looks)] if seen else []
         if runs:
             stands = {id(r) for r in standing(runs, pushes)}  # no later run speaks for these
             count = Counter(mark_of(r) + " and repeated since" * (id(r) not in stands) if mark_of(r) else "showed no run" if r.state == "nothing" else "fine" for r in runs)
-            bad = sorted((r for r in runs if mark_of(r) and id(r) in stands), key=lambda r: (r.state == "failed", r.at))[-6 if much else -3:]
-            named = [r for r in runs if r is runs[-1] or any(r is x for x in bad)]
-            told.append(f"{len(runs)} runs ({', '.join(f'{n} {w}' for w, n in count.items())}); " * (len(runs) > len(named)) + "; ".join(dict.fromkeys(map(one, named))))
+            bad = sorted((r for r in runs if mark_of(r) and id(r) in stands), key=lambda r: (r.state == "failed", r.at))[-6 if much > 1 else -3:]
+            named = [r for r in runs if r is runs[-1] or any(r is x for x in bad) or changed_until(r)]
+            told.append(f"{len(runs)} runs ({', '.join(f'{n} {w}' for w, n in count.items())}); " * (len(runs) > len(named)) + joined(named))
         out += [f"   {kind}: {'; then '.join(told)}"] * bool(told)
+    out += in_short([r for r in steps if id(r) in quiet])
     out += [f"   did not start: {last_ones(list(dict.fromkeys(f'{place(x)} {brief(x.text, 60)}' for x in idle)), 4)}"] * bool(idle)
-    changed = [x for x in things if isinstance(x, Change) and x.how not in ("ran", "unknown", "sync", "output")]
-    sure, gone = {f for x in changed if x.sure for f in x.files}, lambda x: " (deleted)" * bool(re.match(r"(?:\w+=\S*\s+)*(?:(?:git )?rm|trash|unlink)\b", x.text))
-    names = Counter(near(f) + gone(x) + " (perhaps)" * (f not in sure) for x in changed for f in x.files if not x.outside(f))
-    return out + [f"   changed: {told_files(names, 12)}"] * bool(names)
+    changes: dict[str, list[Change]] = defaultdict(list)
+    for x in things:
+        for f in x.files if isinstance(x, Change) and x.how not in ("ran", "unknown", "sync", "output") else ():
+            changes[near(f)] += [x] * (not x.outside(f))
+    often = sorted((f for f, its in changes.items() if its), key=lambda f: -len(changes[f]))
+    return out + [f"   changed: {told_files({f: became(changes[f]) for f in often}, 12 if much else 6)}"] * bool(often)
+
+
+def became(changes: list[Change]) -> str:
+    """What came of a file: that it is gone, how often it was changed, that nobody knows whether it was. One that was removed and written again is there."""
+    last, sure = changes[-1], any(x.sure for x in changes)
+    if REMOVES.match(last.text):
+        return "perhaps " * (not last.sure) + "deleted"
+    return ", ".join([f"{len(changes)}x"] * (len(changes) > 1) + ["perhaps"] * (not sure))
+
+
+def by_helper(path: Path) -> str:
+    """What stands out in the work of a subagent, read off its newest commands at the end of its log: what it committed, pushed or merged, and which of its tests look red."""
+    log = Log(path, evs=read_log(path, THEIR_BYTES)[0], name=path.stem)
+    newest = [(j, c, log.results.get(c.id)) for j, c in log.calls if c.command][-WORKED_OUT:]
+    runs = [x for j, c, r in newest if A_STEP.search(c.command) or r and (r.error or A_RED_SUM.search(r.text)) for x in by_looks(log, j, c) if isinstance(x, Run)]
+    log.timeline, red = [x for x in runs if x.kind in (*MADE, "conflict")], [x for x in runs if x.kind == "test" and x.tell]
+    again = [c.line for j, c, _ in newest if red and j > red[-1].at[0] and any(k == "test" for x in shell(c.command, c.cwd, c.tool) for k, *_ in kinds(x))]
+    looks = [f"{place(x)} {brief(x.text, 50)}: {x.tell}" for x in red]
+    return short("; ".join([f"looks red: {last_ones(looks, 2)}" + (f", tests ran again up to L{again[-1]}" if again else "")] * bool(red) + [x.strip() for x in by_runs(log, 1)]), 500)
 
 
 POLITE = re.compile(r"\b(?:let me know|feel free|happy to|glad to|hope (?:this|that)|anything else|(?:sag|gib)t? (?:mir )?(?:einfach |gern )?Bescheid|melde dich|viel (?:Spaß|Erfolg))\b", re.I)
@@ -8140,10 +8335,13 @@ def last_words(text: str, room: int) -> str:
     head = re.sub(r"\s+\S*$", "", flat[: room * 2 // 5])
     tail, left = [], room - len(head) - 3
     marked = re.sub(r"^([ \t]*)((?:[-*+•–—]|\d+[.)])[ \t]+)?([✅✓✔☑❌✗✘])", lambda m: f"{m[1]}{m[2] or '- '}({m[3]})", text, flags=re.M)  # a mark is no list sign
-    for s in reversed(sentences(marked)):
+    for s, fenced in reversed(pieces(marked)):
+        if fenced:  # a command for the user, a list of what is open
+            lines = [x.strip() for x in s.strip().splitlines()[1:] if x.strip(" \t`~")]
+            s = f"`{short(' / '.join(lines), 150)}`" + f" ({len(lines)} lines)" * (len(lines) > 1) if lines else ""
         s = " ".join(s.split())
-        s += ";" * (bool(tail) and s[-1:] not in ".!?:;,…")  # a row of a table, an item of a list
-        if POLITE.search(s) and len(s) < 160 and not LEFT_TO_THEM.search(s):
+        s += ";" * (bool(tail) and not fenced and s.rstrip("\"'“”)]`*_")[-1:] not in ".!?:;,…")  # a row of a table, an item of a list
+        if not s or not fenced and POLITE.search(s) and len(s) < 160 and not LEFT_TO_THEM.search(s):
             continue
         if len(s) + 1 > left:
             tail = tail or [re.sub(r"^\S*\s+", "", s[-left:])]
@@ -8152,22 +8350,34 @@ def last_words(text: str, room: int) -> str:
     return f"{head} … {' '.join(tail)}"
 
 
-def chapter(log: Log, words: list[Ev], back: list[Ev], work: list[str], final: list[tuple[int, str]], way: list[tuple[int, int, str]], detail: tuple[int, int, int], day: str, space: int) -> str:
-    """What the user said, what was done until they spoke again, and what the agent said to it. back: what they took back. final: the agent's last words with their line; when
-    something woke it again, those before that and the last ones. space: how much all chapters have."""
+def share(lengths: list[int], space: int) -> int:
+    """How much each of several texts may have so that all stay within a space: what the short ones don't need the long ones get."""
+    for n, length in enumerate(sorted(lengths)):
+        if length * (len(lengths) - n) > space:
+            return space // (len(lengths) - n)
+        space -= length
+    return max(lengths, default=0)
+
+
+def chapter(log: Log, words: list[Ev], work: list[str], final: list[tuple[int, str, str]], way: list[tuple[int, int, str]], detail: tuple[int, int, int], day: str, space: int) -> str:
+    """What the user said, what was done until they spoke again, and what the agent said to it. final: the agent's last words, each with
+    its line and what to say about it. space: how much all chapters have."""
     told, said, most = detail
     out, half = [], max(3, space // 800)  # so many words in passing at the beginning and at the end of a chapter; with all of them nothing else would find room
+    texts = {n: answered(log, x) for n, x in enumerate(words) if n < half or n >= len(words) - half}
+    each = share([len(text) for n, text in texts.items() if n], space // 4)
     for n, x in enumerate(words):
-        if half <= n < len(words) - half:
+        if n not in texts:
             out += [f"   … and {len(words) - 2 * half} more in passing, L{x.line} to L{words[-half - 1].line}; `show` has each of them whole"] * (n == half)
             continue
-        at, text = local(x.time), answered(log, x)
+        at, text = local(x.time), texts[n]
         room = max(told if not n else told // 2, 400 if AGAINST.search(x.text) else 0, 900 if text != x.text else 0)  # a no, a rule, an answer with its question stay whole
-        room = min(room, max(60, space // 4 // min(len(words), 2 * half))) if n else room  # unless there are many of them
-        who = ("user" if x.kind == "say" or not n else "(in passing)") + ", taken back by going back in the chat" * any(x is y for y in back)
+        room = min(room, max(60, each)) if n else room  # unless there are many of them
+        resent = log.withdrawn.get(id(x), -1)
+        room, who = min(room, 60) if resent > 0 else room, ("user" if x.kind == "say" or not n else "(in passing)") + (f", sent again at L{resent}" if resent > 0 else ", taken back by going back in the chat" * (not resent))
         out.append(" ".join(w for w in (f"{'   ' * bool(n)}L{x.line}", at[11:] if at[:10] == day else at, f"{who}:", gist(text, room)) if w))
     out += work if said else []
-    ends = [f"   agent, L{line}{', before something woke it again' * (k + 1 < len(final))}: {last_words(text, said)}" for k, (line, text) in enumerate(final) if said and text]
+    ends = [f"   agent, L{line}{then}: {last_words(text, said)}" for line, text, then in final if said and text]
     best = sorted((x for x in way if not any(x[2][:60] in y for y in ends)), key=lambda x: (-x[0], -x[1]))
     if best:
         out.append(f"   agent, on the way: {'; '.join(f'L{n} “{short(s, 260)}”' for _, n, s in sorted(best[:most], key=way.index))}" + f" (and {len(best) - most} more)" * (len(best) > most))
@@ -8181,9 +8391,7 @@ def recall(log: Log, a: int = 0, b: int = 0, size: int = 24000, runs: bool = Fal
     """The session in chapters, each with the user's words and what came of them. a, b: from this line to that one. size: about how many characters. runs: work out how
     every command ended and not only the newest ones, which takes long in a big log."""
     heard, stop = log.words, len(log.evs)
-    held = {id(e) for _, e in log.heard(stop)}
-    back = [e for _, e in heard if id(e) not in held]  # taken back by going back in the chat; what was done for it may still stand
-    idle = lambda j, e: re.fullmatch(r"/[\w:-]+", e.text.strip()) and all(x.who == "meta" for x in log.evs[j + 1: next((k for k, x in heard if x.kind == "say" and k > j), stop)])  # /model
+    idle = lambda j, e: (re.fullmatch(r"/[\w:-]+", e.text.strip()) or log.withdrawn.get(id(e))) and all(x.who == "meta" for x in log.evs[j + 1: next((k for k, x in heard if x.kind == "say" and k > j), stop)])  # /model, or words that were sent again at once
     opens = lambda j, e: e.kind == "say" or j == heard[0][0]  # a session can begin with a message that came in passing
     a = max((e.line for j, e in heard if e.line <= a and opens(j, e) and not idle(j, e)), default=a)  # the chapter that is still running at this line
     starts = [(j, e) for j, e in heard if opens(j, e) and a <= e.line and (not b or e.line <= b) and not idle(j, e)]
@@ -8198,22 +8406,40 @@ def recall(log: Log, a: int = 0, b: int = 0, size: int = 24000, runs: bool = Fal
         for k, x in all_:
             if (n := bisect_right(firsts, k) - 1) >= 0 and k < ends[n]:
                 into[n].append((k, x) if into is calls else x)
-    finals = [[(log.evs[k].line, log.told(k)) for k in dict.fromkeys((x[0], x[-1]))] if x else [] for x in ended]
+
+    def final(ks: list[int]) -> list[tuple[int, str, str]]:
+        """The agent's last words in a chapter with their line, and whether something woke it after them. When it had gone on after such words, also the longest of those before."""
+        some = dict.fromkeys((*sorted(ks[:-1], key=lambda k: -len(log.told(k)))[:1], *ks[-1:]))
+        woken = lambda k: k != ks[-1] and log.evs[bisect_right(log.stretch, log.stretch[k])].who != "user"  # the first event of the stretch behind it
+        return [(log.evs[k].line, log.told(k), ", before something woke it again" * woken(k)) for k in some]
+
+    finals = [final(x) for x in ended]
     down = [[f"L{x.line} {brief(x.command or f'{x.tool} {path_of(x)}'.strip(), 60)}" for x in log.evs[j: end] if x.kind == "call" and x.id in log.refused] for j, end in zip(firsts, ends)]
     alone = copy.copy(log)
     alone.nested = True  # without its subagents: to read all their logs takes longer than the rest, and nothing here tells of them
     for name in ("timeline", "sorted_out", "undone"):  # each chapter has its own
         alone.__dict__.pop(name, None)
+    alone.top("")  # all chapters share what is known of the repositories
 
-    def has_end(j: int, c: Ev) -> bool:
+    looked = lru_cache(None)(lambda j: by_looks(alone, j, log.evs[j]))
+
+
+    @lru_cache(None)
+    def has_end(j: int) -> bool:
         """Is there anything to work out? A command that only shows a file or copies one has said by its words what it did."""
-        return any(x.argv and (kinds(x) or program(x.argv)[0] not in SYSTEM) for x in shell(c.command, c.cwd, c.tool)) or any(isinstance(x, Run) or not x.sure for x in by_looks(alone, j, c))
+        c = log.evs[j]
+        return any(x.argv and (kinds(x) or program(x.argv)[0] not in SYSTEM) for x in shell(c.command, c.cwd, c.tool)) or any(isinstance(x, Run) or not x.sure for x in looked(j))
 
     commands = [(j, c) for some in calls for j, c in some if c.command and c.who != "hook"]
-    seen = 0 if runs or len(commands) <= WORKED_OUT + LOOKED_AT else commands[-WORKED_OUT - LOOKED_AT][0]
-    ending = [] if runs else list(itertools.islice((j for j, c in reversed(commands) if j >= seen and has_end(j, c)), WORKED_OUT + 1))
-    since = ending[-2] if len(ending) > WORKED_OUT else seen
-    works: dict[tuple[int, bool], list[str]] = {}
+    called = lambda c: next(iter(re.findall(r"\bagentId: ([\w-]+)", log.results[c.id].text)), "") if c.id in log.results else ""
+    lately = {c.id for c in [c for some in calls for _, c in some if c.tool in ("Agent", "Task") and called(c)][-HELPERS:]}
+    helped = lru_cache(None)(lambda c: by_helper(p) if c.id in lately and (p := log.their_files.get(f"agent-{called(c)}")) and can_be_opened(p) else None)
+    recent = 0 if len(commands) <= WORKED_OUT + LOOKED_AT else commands[-WORKED_OUT - LOOKED_AT][0]
+    seen = 0 if runs else recent
+    ending = list(itertools.islice((j for j, c in reversed(commands) if j >= recent and has_end(j)), WORKED_OUT + 1))
+    border = ending[-2] if len(ending) > WORKED_OUT else recent
+    since = 0 if runs else border
+    works: dict[tuple[int, int], list[str]] = {}
     done: dict[int, Log] = {}
     ways_: dict[int, list[tuple[int, int, str]]] = {}
     told: dict[int, int] = {}
@@ -8222,54 +8448,77 @@ def recall(log: Log, a: int = 0, b: int = 0, size: int = 24000, runs: bool = Fal
         """The log with what was run and changed in one chapter as its timeline: worked out from one command on, looked at before it, and what lies still further back left alone."""
         if n not in done:
             some = [(j, c) for j, c in calls[n] if (j >= seen or not c.command) and c.tool not in ("Read", "Grep")]  # these change nothing
-            things = without_passing([x for j, c in some for x in (by_looks if c.command and (j < since or not has_end(j, c)) else happened)(alone, j, c)])
+            things = without_passing([x for j, c in some for x in (looked(j) if c.command and (j < since or not has_end(j)) else happened(alone, j, c))])
             things += [Run(SHOWN, (k, 0), c, c.command or path_of(c), "", "", (), SEEN, s.said, by=HANDS.get(c.who, "")) for k, c, s in alone.only_shown(things, max(firsts[n], since), ends[n])
                        if not any(isinstance(x, Run) and x.call is c and s.line in x.tell for x in things)]
             done[n] = copy.copy(alone)
             done[n].timeline = things
         return done[n]
 
+    def so_far(n: int) -> Log:
+        """The log with all that is worked out up to the end of a chapter."""
+        whole = copy.copy(did(n))
+        whole.timeline = [x for m in range(min(bisect_right(ends, border), n), n + 1) for x in did(m).timeline if x.at[0] >= since]  # with --runs, too, the chapters before the border stand alone: to work out all of a long log for this takes minutes
+        for name in ("sorted_out", "undone"):
+            whole.__dict__.pop(name, None)
+        return whole
+
     def of(n: int, level: int, first: bool = False) -> str:
-        much = level < 2
+        much = 0 if level > 2 else 2 if not level or n == len(starts) - 1 else 1
         if (n, much) not in works and level < len(DETAIL) - 1:
-            called = lambda c: next(iter(re.findall(r"\bagentId: ([\w-]+)", log.results[c.id].text)), "") if c.id in log.results else ""
-            helpers = [f"L{c.line} {short(str((c.data or {}).get('description') or c.text), 60)}" + f" (ID {called(c)})" * bool(called(c)) for _, c in calls[n] if c.tool in ("Agent", "Task") and isinstance(c.data, dict)]
+            mine = [c for _, c in calls[n] if c.tool in ("Agent", "Task") and isinstance(c.data, dict)]
+            helpers = [f"L{c.line} {short(str(c.data.get('description') or c.text), 60)}" + (f" (ID {called(c)}{', not looked into' * (helped(c) is None)})" if called(c) else "") for c in mine]
+            theirs = [f"      ID {called(c)}, in its own log: {helped(c)}" for c in mine[-6:] if helped(c)]
             before = [c.line for j, c in calls[n] if c.command and c.who != "hook" and j < seen]
-            works[n, much] = [f"   {len(before)} command{'s' * (len(before) > 1)} up to L{before[-1]}, not looked at (--runs)" for _ in before[:1]] + by_runs(did(n), much) + [f"   turned down or blocked, never ran: {last_ones(down[n], 4)}"] * bool(down[n]) + \
-                [f"   subagents: {last_ones(helpers, 6)}; what they changed and ran is not told here, `recall ID` shows it"] * bool(helpers)
+            works[n, much] = [f"   {len(before)} command{'s' * (len(before) > 1)} up to L{before[-1]}, not looked at (--runs)" for _ in before[:1]] + by_runs(did(n), much, so_far(n)) + [f"   turned down or blocked, never ran: {last_ones(down[n], 4)}"] * bool(down[n]) + \
+                [f"   subagents: {last_ones(helpers, 6)}; `recall ID` tells the work of one, here stands only what they committed or pushed and what looks red"] * bool(helpers) + theirs
         told[n], ways_[n] = level, ways_[n] if n in ways_ else on_the_way(says[n])
-        return chapter(log, words[n], back, works.get((n, much), []), finals[n], ways_[n], DETAIL[level], days[n - 1] if n and not first else "", size)
+        return chapter(log, words[n], works.get((n, much), []), finals[n], ways_[n], DETAIL[level], days[n - 1] if n and not first else "", size)
 
     compacted = log.evs_of(COMPACTED)
     shortened = [f"L{e.line}" for _, e in compacted]
     last = log.evs[ends[-1] - 1]
     zone = " (local time)" if starts[0][1].time else ""
 
+    def failed_in(n: int) -> list[str]:
+        """Where something failed or looks red in a chapter that shows none of its work, and no later run in it speaks for that."""
+        runs = [x for x in did(n).timeline if isinstance(x, Run)] if any(c.command and j >= recent for j, c in calls[n]) else []
+        known = [x for x in runs if x.state != SEEN]
+        failed = {id(x) for x in standing(known) if x.state == "failed" and not healed(x, known)}
+        return [place(x) for x in runs if id(x) in failed or x.state == SEEN and x.kind == "test" and x.tell]
+
     def filled(space: int) -> str:
         """As many chapters as fit into a space, the newest ones with the most detail."""
-        texts, room, least = {}, space, len(DETAIL) - 1
+        texts, room, least, newest = {}, space, len(DETAIL) - 1, list(range(len(starts) - 1, -1, -1))
         told.clear()
-        for level, keep in ((least, space * 4 // 10), *((k, 0) for k in range(least - 1, -1, -1)), (least, 0)):  # first many of them in short, then more of the newest, then still older ones
-            for n in range(len(starts) - 1, -1, -1):
-                if (n in texts) == (level == least):
-                    continue
-                before = told.get(n)
-                text = of(n, level)
-                if len(text) - len(texts.get(n, "")) <= room - keep:
-                    room -= len(text) - len(texts.get(n, ""))
-                    texts[n] = text
-                    continue
+
+        def put(n: int, level: int, keep: int = 0) -> bool:
+            """Tells a chapter in this much detail, if there is room for it."""
+            nonlocal room
+            before, text = told.get(n), of(n, level)
+            if (more := len(text) - len(texts.get(n, ""))) > room - keep:
                 told[n] = before
-                if level == least or room < space // 50:
+                return False
+            room, texts[n] = room - more, text
+            return True
+
+        all(put(n, least, space * 4 // 10) for n in newest)  # first many of them in short, then what came last, which is still going on, then more of the others, then still older ones
+        for n, best in zip(newest, (1, 2, 2)):
+            any(put(n, level) for level in range(best, least)) if n in texts else None
+        for level in range(least - 1, -1, -1):
+            for n in newest:
+                if n in texts and told[n] > level and not put(n, level) and room < space // 50:
                     break
+        all(put(n, least) for n in newest if n not in texts)
         out = [f"{len(starts)} messages of the user, {local(starts[0][1].time) or 'L' + str(starts[0][1].line)} to {local(last.time) or 'L' + str(last.line)}{zone}" + (f"; compacted at {', '.join(shortened)}" if shortened else "") + (f"; can't be read: {lost}" if (lost := unread(log, helpers=False)) else "")]
         if any(j < since and c.command for n in texts if told[n] < least for j, c in calls[n]):
-            out.append(f"(how each command ended is worked out from L{log.evs[since].line} on. Before that test runs are only counted and those that look red named, commits and pushes are told by what git printed, and builds, checks and deploys are left out; --runs works out everything)")
+            out.append(f"(how each command ended is worked out from L{log.evs[since].line} on. Before that test runs are only counted and those that look red named, commits and pushes are told by what git printed, and builds, checks, deploys and deleted branches are left out; --runs works out everything)")
         if gone := len(starts) - len(texts):
-            rules = [f"L{e.line} “{short(s, 160)}”" for n in range(gone) for e in words[n] if not any(e is y for y in back) for s in wishes(e.text) if A_RULE.search(s) or any(p.search(s) for p in (KEEP, MUST_STAY, STAYS_HERE))]
+            rules = [f"L{e.line} “{short(s, 160)}”" for n in range(gone) for e in words[n] if id(e) not in log.withdrawn for s in wishes(e.text) if A_RULE.search(s) or any(p.search(s) for p in (KEEP, MUST_STAY, STAYS_HERE))]
             out.append(f"({gone} earlier chapters left out; `recall --to {starts[gone - 1][1].line}` shows them" + (f". The user's rules in them: {last_ones(rules, max(3, min(10, size // 900)))}" if rules else "") + ")")
-        if bare_ones := [n for n in texts if told[n] == least and (calls[n] or finals[n])]:
-            out.append(f"(up to L{starts[max(bare_ones)][1].line} mostly the user's words alone; `recall --to {starts[max(bare_ones)][1].line}` shows what was done and answered there)")
+        if bare_ones := [n for n in sorted(texts) if told[n] == least and (calls[n] or finals[n])]:
+            failed = [at for n in bare_ones for at in dict.fromkeys(failed_in(n))]
+            out.append(f"(up to L{starts[bare_ones[-1]][1].line} mostly the user's words alone; " + f"what failed or looks red there: {last_ones(failed, 8, ', ')}; " * bool(failed) + f"`recall --to {starts[bare_ones[-1]][1].line}` shows what was done and answered there)")
         for n in sorted(texts):
             out.append(texts[n] if n > min(texts) else of(n, told[n], True))  # the first one says the day, whatever was left out before it
             out += [f"--- compacted here (L{e.line}) ---" for k, e in compacted if starts[n][0] <= k < ends[n]]
@@ -8298,7 +8547,7 @@ def find_in(log: Log, wanted: list[str], every: bool = False) -> str:
     for one in dict.fromkeys((tuple(whole), tuple(bare_))):
         hits: dict[str, list[list[str]]] = {k: [] for k in KINDS_OF_PLACES}
         for source in (log, *log.children):
-            calls, valid = {c.id: c for _, c in source.calls}, {id(x) for _, x in source.heard(len(source.evs))}
+            calls = {c.id: c for _, c in source.calls}
             for e in source.evs:
                 c = calls.get(e.id) if e.kind == "result" else e if e.kind == "call" else None
                 if c and (e is not c and c.tool in EDITS | {"ExitPlanMode"} and not e.error or own_call(c)):
@@ -8313,7 +8562,7 @@ def find_in(log: Log, wanted: list[str], every: bool = False) -> str:
                 theirs, ordered = e.who == "user" and (source is log or e.tool == "typed"), e.who == "user" and e.text.startswith("(the coordinator) ")
                 other = PASSED_ON.match(e.text) if e.who == "meta" else None
                 by = "the coordinator" if ordered else "the agent that started it" if e.who == "user" and not theirs else ("another agent" if other.group(1) else "a notification") if other else "Claude Code" if e.who == "meta" else e.who
-                by += " (taken back, by going back in the chat)" * (e.who == "user" and e.kind in ("say", "aside") and id(e) not in valid)
+                by += "" if (resent := source.withdrawn.get(id(e))) is None else f" (taken back, by going back in the chat{f'; sent again at L{resent}' * bool(resent)})"
                 who = {"say": by, "aside": f"{by} (in passing)", "call": f"{e.tool or 'call'} {'' if e.command else brief(path_of(e), 50)}".strip(), "file": f"file {brief(path_of(e), 50)}"}.get(e.kind, f"output of L{c.line} {brief(c.command or c.tool + ' ' + path_of(c), 50)}" if c else e.kind)
                 more, before, behind = len(spots[0]) - 1, *((90, 170) if e.kind in ("call", "result") else (150, 350))
                 kind = KINDS_OF_PLACES[2 if ordered or other else 0 if theirs else 3 if e.kind in ("call", "result") or e.kind == "file" and e.data["by"] != "loaded by Claude Code" else 4 if e.who == "meta" else 1]

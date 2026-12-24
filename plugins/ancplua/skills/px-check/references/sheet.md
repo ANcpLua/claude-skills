@@ -58,7 +58,11 @@ trained the matrix W that would give them.
 - `test by agent-ID: L2`: line 2 of that subagent's own log, so open it with `show agent-ID 2`.
 - `recall` uses the same marks; what came after a run it looks for in the same chapter. Three marks are its own.
   `FAILED and repeated since`: a later run there looked at everything that this one had looked at. `not worked out (--runs)`:
-  it has only looked at that command and doesn't know how it ended. `shown, not run here`: somebody opened a log of tests.
+  it has only looked at that command and doesn't know how it ended, or `whether it ran`, where one in front of it may have
+  failed. `shown, not run here`: somebody opened a log of tests. A changed file stands there once: `2x`, `deleted`, or
+  `perhaps`, when its command may not have run or broke off.
+  What ended alike shares its end: `git push -q (L4, L6) → no error` holds for both lines. In short chapters steps
+  without a word of their own have only their lines: `commit, push: L4, L6 → no error`.
 - `ci` stands as the checks looked at that moment: `not finished`, a tally when they didn't all end alike, and `it only
   asks for what succeeded` when the query couldn't have shown a failure.
 
@@ -67,6 +71,8 @@ code or a test does.
 
 What it can miss or get wrong:
 
+- No line `details with no source in the log` means that each number, version and link of the report stood somewhere in an
+  output before it, not that it was measured for this.
 - What `px.py` knows of how tools speak was held against recordings of real runs on 2026-12-23. A tool that speaks
   differently can mislead it, so open the line when something looks odd.
 - What a script runs inside stands under `other scripts` with the last line it printed, unless the agent wrote the script
