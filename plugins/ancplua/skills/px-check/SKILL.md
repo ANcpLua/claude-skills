@@ -20,13 +20,19 @@ A compaction leaves a summary, and what the summary leaves out feels as if it ha
 it. Read `recall` once after a compaction or a resume, before going on with the work: it costs a few thousand tokens.
 
 ```sh
-python3 -B ${CLAUDE_SKILL_DIR}/px.py recall                   # this session in chapters: each message of Alexander's, files edited and commits until the next one, what Claude decided or left open on the way, and its last words
+python3 -B ${CLAUDE_SKILL_DIR}/px.py recall                   # this session in chapters: each message of Alexander's, what ran and how it ended, files changed and commits until the next one, what Claude decided or left open on the way, and its last words
 python3 -B ${CLAUDE_SKILL_DIR}/px.py recall --to 900          # the older part in more detail; also --from, and --size 28000, which is about what one call can show
-python3 -B ${CLAUDE_SKILL_DIR}/px.py recall --from 900 --runs # also how every test, build and push ended; slow in a big log
+python3 -B ${CLAUDE_SKILL_DIR}/px.py recall --from 900 --runs # also how the older commands ended; slow in a big log
 python3 -B ${CLAUDE_SKILL_DIR}/px.py find NU1605 restore      # the places where these texts stand together: first in Alexander's words, then in Claude's, then in commands and output
 python3 -B ${CLAUDE_SKILL_DIR}/px.py show LOG 812 845         # these two lines of the log, whole; 812-845 for all from one to the other
 ```
 
+- How a command ended is worked out for the newest 40, as `facts` does it, and a line on top says from which line on; one
+  that only shows a file doesn't count. Of those before them `recall` counts the test runs, names the ones that look red,
+  and gives what git or gh printed about a commit, a push or a pull request. `not worked out` doesn't mean that it went
+  well. `--to 900` works out the newest 40 up to that line, `--runs` all of them.
+- Of the newest 10 subagents it tells what they committed or pushed and which of their tests look red, by the lines of
+  their own logs; `recall agent-ID` tells the rest.
 - Old chapters are short. For a list of what still holds, go through `recall` once from the start (`--to`, then `--from`)
   and open with `show` what is cut off, above all orders with several steps.
 - Before a sentence such as "you said", "we decided" or "we already tried", look the words up with `find` and quote them.
@@ -38,10 +44,16 @@ python3 -B ${CLAUDE_SKILL_DIR}/px.py show LOG 812 845         # these two lines 
   before saying that it never came up. Skills, reminders and summaries are only counted; `--all` shows them, too.
 - For another session name its log: `recall LOG`, `find TEXT --log LOG`. `px.py logs TEXT` finds it by the project folder.
 
-Measured on 2026-12-23 with compacted sessions from Alexander's Mac: of 40 questions about the time before the
-compaction, most of them about things that the summary had dropped, the summary alone answered 7 and this script 40. Of
-74 wishes, decisions and open points that still held, the summary had 58, with the script it was 71, with the raw log 74.
-The script cost about two thirds of what the raw log did.
+What brings the past back is that Claude looks into the log at all. Measured on 2026-12-24 with Opus 5.6 on five compacted
+sessions from Alexander's Mac, logs of 10 to 35 MB, one run for each way, scored blind:
+
+| What Opus had | Of 40 questions about the time before, right | Of 74 wishes, decisions and open points that still held, named | Cost of a run |
+| --- | --- | --- | --- |
+| the summary alone | 8 | 45 | 0.13 $ |
+| the summary and the raw log | 40 | 70 | 1.35 $ |
+| the summary and this skill | 40 | 71 | 1.20 $ |
+
+The last two are the same: one set of answers, scored three times, got 65, 68 and 71 of the 74.
 
 ## Check a report
 
@@ -66,18 +78,22 @@ In a long session a fresh subagent is the better reader for the first question t
 reads the whole context again: "Load the skill px-check and check the last report in LOG. Answer with what is contradicted
 and what is open, each with its line."
 
-Measured on 2026-12-23 with Opus 5.6 on reports from Alexander's Mac, logs of 0.5 to 10 MB. In ten reports 38 of 80
-sentences had been made wrong on purpose:
+Measured on 2026-12-24 with Opus 5.6 on ten reports from Alexander's Mac, logs of 0.5 to 2.3 MB. 38 of their 80 sentences
+had been made wrong on purpose:
 
 | What Opus used | Judged rightly | Left open | Judged wrongly | Cost of one report |
 | --- | --- | --- | --- | --- |
-| the raw log, without this skill | 80 | 0 | 0 | 1.67 $ |
-| this skill | 80 | 0 | 0 | 0.66 $ |
-| the sheet alone, no line opened | 52 | 28 | 0 | 0.07 $ |
+| the raw log, without this skill | 80 | 0 | 0 | 0.64 $ |
+| this skill | 80 | 0 | 0 | 0.62 $ |
+| the sheet alone, no line opened | 55 | 25 | 0 | 0.12 $ |
 
-Ten other reports had left out 32 things that mattered. In the raw log Opus found 22 of them, for about 2 $ a report, and
-with the sheet beside it 23. With a smaller model as the first reader it found 12 (the question was worded differently,
-too), so put none in front.
+So the sheet is the quick look: it settles two thirds of the sentences and none of them wrongly, and it names the lines to
+open for the rest. Ten other reports had left out 32 things that mattered. In the raw log Opus found 22 of them, for about
+2 $ a report, and with the sheet beside it 23 (2026-12-23).
+
+Whoever reads the whole log anyway doesn't need the sheet. On 2026-12-24 three Opus with this skill and three without it
+checked nine reports from sessions that nobody had seen: both found 6 of the 7 false sentences, and 12 and 14 of the 15
+gaps that mattered. So take `facts` for the quick question and a reader with `brief` for the thorough one, not both.
 
 ## Say what came out
 

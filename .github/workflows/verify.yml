@@ -200,7 +200,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest]  # macOS brings the oldest Python that px.py promises, 3.9 from Xcode's tools
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+    timeout-minutes: 25
     defaults:
       run:
         working-directory: plugins/ancplua/skills/px-check
@@ -208,6 +208,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Run px.py over made-up session logs with known answers
         run: /usr/bin/python3 --version && /usr/bin/python3 -B tests/test_px.py
+      - name: Two recorded runs in one line, 30,000 times
+        run: /usr/bin/python3 -B "$GITHUB_WORKSPACE/scripts/px-check/pairs.py" --most 2 --show 20  # lower it with each version that gets more of them right
+      # The next three hold what they know to be wrong in KNOWN, and fail when there is more of it.
+      - name: What has to hold for every log
+        if: runner.os == 'Linux'
+        run: /usr/bin/python3 -B "$GITHUB_WORKSPACE/scripts/px-check/invariants.py"
+      - name: Something harmless beside a run doesn't change its result
+        if: runner.os == 'Linux'
+        run: /usr/bin/python3 -B "$GITHUB_WORKSPACE/scripts/px-check/neighbours.py"
+      - name: 1,128 recorded runs of real tools, each in 30 lines
+        if: runner.os == 'Linux'
+        run: /usr/bin/python3 -B "$GITHUB_WORKSPACE/scripts/px-check/recorded_tools.py"
 
   crew:
     needs: changes
