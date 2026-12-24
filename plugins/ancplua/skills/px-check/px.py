@@ -791,7 +791,7 @@ class Log:
             lost = tells and self.torn and e.id not in self.by_id  # its call stood in a line that can't be read
             call = replace(e, kind="call", tool="Bash", data={"command": "(a call that can't be read)"}) if lost else self.by_id.get(e.id) if tells and not e.error else None
             if call and call.id not in self.echoes and (lost or call.tool == "Read" and STORED.search(path_of(call)) or call.command and any(map(shows_a_log, shell(call.command, call.cwd, call.tool)))):
-                signs = [s for s in test_signs(squeezed(beside_px(call, NUMBERED.sub("", ANSI.sub("", e.text)), True))) if s.passed + s.failed + s.total and not (s.part == "count" and not s.passed + s.failed)]
+                signs = [s for s in test_signs(squeezed(beside_px(call, NUMBERED.sub("", ANSI.sub("", e.text)), True))) if s.passed + s.failed + s.total and not (s.part == "count" and not s.passed + s.failed) and (s.failed or call.id not in self.repeated[1])]
                 fresh = call.line in known and call.command and not any(older(x, xs) for xs in [shell(call.command, call.cwd, call.tool)] for x in xs)
                 if not signs or fresh:
                     continue
@@ -877,9 +877,14 @@ class Log:
     def echoes(self) -> set[str]:
         """The calls that only show what this program said about the log: its own ones, and looks into a file that holds its output, because Claude Code stored a
         long one there or the line wrote it. Once something else writes into that file, it is a file like any other."""
-        out, held = set(), set()
+        return self.repeated[0]
+
+    @cached_property
+    def repeated(self) -> tuple[set[str], dict[str, list[str]]]:
+        """(echoes; the calls that may show it beside something else, each with the commands that do: a look at several files, or at one that a script was given since and may have written anew)"""
+        out, mixed, held, given = set(), {}, set(), set()
         for _, c in self.calls:
-            some = [x for x in shell(c.command, c.cwd, c.tool) if x.argv] if "px.py" in c.command or any(base(p) in c.command for p in held) else []
+            some = [x for x in shell(c.command, c.cwd, c.tool) if x.argv] if "px.py" in c.command or any(base(p) in c.command for p in held | given) else []
             made = {resolve(x.cwd, w) for x in some for w in (*x.writes, *(w for w in x.argv[1:] if x.argv[0] == "tee" and w[:1] != "-"))}
             if c.tool in ("Agent", "Task") and SENT_TO_CHECK.search(order_ := "\n".join(leaves(c.data))) and all(n in self.path.name for n in A_LOG.findall(order_)):  # it repeats what it checks
                 out.add(c.id)
@@ -888,10 +893,22 @@ class Log:
                 note = re.match(r"\s*(?:<persisted-output>\s*Output too large \([^)]*\)\. Full output saved to: ([^\n]+)|Command [^\n]*\bbackground\b[^\n]*Output is being written to: (\S+?)\.?(?=\s|$))", self.results[c.id].text if c.id in self.results else "")
                 held |= made | ({resolve("", note.group(1) or note.group(2))} if note else set())  # a notice further down is that of a call that it showed
                 continue
-            if held and (path_of(c) in held if c.tool == "Read" else bool(some) and all(lets_pass(x) or x.argv[0] == "cd" or x.argv[0] in READERS and held & {resolve(x.cwd, w) for w in x.argv[1:]} for x in some)):
+            files = lambda x: {resolve(x.cwd, w) for w in words_of(x.argv[1:], VALUES.get(base(x.argv[0]), "")) if re.search(r"/|\w\.\w+$", w)}
+            looks = [x for x in some if base(x.argv[0]) in READERS and not x.fed and files(x) & (held | given)]
+            if path_of(c) in held and c.tool == "Read" or looks and all(lets_pass(x) or x.argv[0] == "cd" or any(x is y for y in looks) and files(x) <= held for x in some):
                 out.add(c.id)
-            held -= made | {resolve(x.cwd, f) for x in some for files, _ in changes_of(x, "") for f in files if f} | ({path_of(c)} if c.tool in EDITS else set())
-        return out
+            elif looks or path_of(c) in given and c.tool == "Read":
+                mixed[c.id] = [x.text for x in looks]
+            anew = made | {resolve(x.cwd, f) for x in some for fs, _ in changes_of(x, "") for f in fs if f} | ({path_of(c)} if c.tool in EDITS else set())
+            told_ = {p for x in some if base(x.argv[0]) not in READERS | SURE | NOISY | {"git", "rm"} for w in x.argv[1:] for p in held if p in (resolve(x.cwd, w), resolve(x.cwd, w.partition("=")[2] or w))}
+            held, given = held - anew - told_, (given | told_) - anew
+        return out, mixed
+
+    def beside_a_sheet(self, call: Ev, said: Ev) -> str:
+        """What such a mixed call printed that can't stand in the file which may hold a sheet."""
+        found, ends, text = dealt_out(self, call, said) if call.command else ([], {}, "")
+        maybe = {y for x in found if x.text in self.repeated[1][call.id] for y in (ends[id(x)].part or ("", text))[1].splitlines()}
+        return "\n".join(y for y in text.splitlines() if y not in maybe)
 
     @cached_property
     def sources(self) -> dict[str, int]:
@@ -921,7 +938,7 @@ class Log:
                     continue  # the echo of an edit, a sheet of this very program, the draft of this report
                 numbered = NUMBERED.findall(e.text) if call and call.tool == "Read" else []  # where a line stands; no amount of anything, but for the last one of a file
                 text = NUMBERED.sub("", e.text) if numbered else e.text
-                text = self.beside_px(call, text)
+                text = self.beside_a_sheet(call, e) if call and call.id in self.repeated[1] else self.beside_px(call, text)
                 add_lines(numbered, i)
                 if numbered and any(x.how == "all" or x.how.endswith(f" of {numbered[-1]}") for x in self.looks_at.get(i, ())):
                     first[numbered[-1]] = min(first.get(numbered[-1], i), i)
@@ -7317,7 +7334,7 @@ def outputs(log: Log, before: int) -> tuple[list[str], list[str]]:
                 continue
             own = {flat(line) for w in (without_prose(call.command, call.cwd, call.tool)[1] if call and call.command else leaves(call.data) if call and call.tool in EDITS else []) for line in w.splitlines()}
             text = NUMBERED.sub("", e.text) if call and call.tool == "Read" else e.text
-            printed += [x for line in log.beside_px(call, text).splitlines() if (x := flat(line)) and x not in own]
+            printed += [x for line in (log.beside_a_sheet(call, e) if call and call.id in log.repeated[1] else log.beside_px(call, text)).splitlines() if (x := flat(line)) and x not in own]
         elif e.who == "user":
             said += [flat(line) for line in e.text.splitlines()]
     return printed, said

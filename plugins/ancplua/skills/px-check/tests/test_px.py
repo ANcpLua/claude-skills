@@ -598,6 +598,16 @@ class Facts(unittest.TestCase):
                                  ("db execute delete from t", "mcp__db__execute", {"sql": "delete from t"}), ("", "mcp__db__execute", {"sql": "select 1"}), ("cf execute () => api.post('/zones')", "mcp__cf__execute", {"code": "() => api.post('/zones')"}), ("", "mcp__supabase__execute_sql", {"query": "SELECT 1"})):
             self.assertEqual([f"outside: L2 {want}"] * bool(want), self.sheet("^outside", U, *call(tool, data), DONE), (tool, data))
 
+    def test_a_sheet_beside_something_else_hides_no_failure_and_backs_no_number(self):
+        """A look at two files of which one holds what px.py printed, or at that one after a script was given it: whose line is whose isn't known then."""
+        sheet, red, claim = "  test: L6 pytest -q → 4 passed in 0.12s\n731 files", "1 failed, 4 passed in 0.12s", ("a", "731 files were read.")
+        held, script = ("$", "python3 px.py recall > /tmp/out.txt", ""), ("$", "python3 run_all.py --report /tmp/out.txt", "")
+        for shown_, steps in ((False, [("$", "cat /tmp/out.txt", sheet)]), (True, [script, ("$", "cat /tmp/out.txt", red)]), (False, [script, ("$", "cat /tmp/out.txt", sheet + "\n4 passed in 0.12s")]), (True, [("$", "cat /tmp/out.txt /tmp/t.log", f"{sheet}\n{red}")]),
+                              (True, [("$", "tail -n 1 /tmp/out.txt /tmp/t.log", f"==> /tmp/out.txt <==\n731 files\n\n==> /tmp/t.log <==\n{red}")]), (True, [("$", "cat /tmp/out.txt; cat /tmp/t.log", f"{sheet}\n{red}")])):
+            said = self.sheet("unknown run|no source", U, held, *steps, claim)
+            self.assertEqual([shown_, True], [any(red in x for x in said), "details with no source in the log: 731 (sentence 1)" in said], steps)
+        self.assertEqual(["details with no source in the log: 731 (sentence 1)"], self.sheet("no source", U, held, ("$", "cat /tmp/out.txt; git log --oneline -1", f"{sheet}\n1a2b3c4 x"), ("a", "731 files were read, 1a2b3c4 is the last commit.")))  # this line can only be git's
+
     def test_a_file_was_seen_only_when_what_is_left_of_the_output_can_only_be_its_own(self):
         """Claude Code keeps 2 KB of a long output: those of the first command that prints, unless an `echo` shows where the next one begins."""
         kept = lambda text: f"<persisted-output>\nOutput too large (41.2KB). Full output saved to: /h/b1.txt\n\nPreview (first 2KB):\n{text}...\n</persisted-output>"
