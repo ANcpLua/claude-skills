@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Real sessions of other people, who gave them out under a free licence: the way to see px.py on sessions that aren't Alexander's, and away from the Mac.
 
-  python3 -B scripts/px-check/public.py get            the sessions with hand notes, about 60 MB, into ~/px-public (or the folder in PX_PUBLIC)
+  python3 -B scripts/px-check/public.py get            the sessions with hand notes (21, about 60 MB), into ~/px-public (or the folder in PX_PUBLIC)
   python3 -B scripts/px-check/public.py get --all      every session of every set, about 440 MB
   python3 -B scripts/px-check/public.py score [PX.py]  against public_notes.json: what somebody wrote down by hand who read the raw logs
   python3 -B scripts/px-check/public.py run [PX.py]    facts, recall, recall --runs, find and brief on all that is there: crashes, and what takes long
@@ -45,6 +45,16 @@ SETS = {  # name: (dataset on huggingface.co, licence, revision, only what begin
     "mlintern": ("Neurips-2026-MLIntern-Repro/neurips26-repro-agent-traces-claude-code", "CC-BY-4.0", "b84172970bd33236575e469b8e4a8b2aab1908e7", ""),
     "repro": ("mucahitrtn/repro-agent-traces-claude-codex", "MIT", "cecb3bb6654e925076fc01a0a375c70149eaa311", ""),
     "mimo": ("choucsan/mimo-claude-code-traces-1k", "MIT", "39cc3fc3ed608fff800220445bad9eb1738516f8", "session"),  # 984 small ones, by another model and without toolUseResult
+    # one session each has notes, read on 2026-12-24 before px.py had seen it
+    "loraq": ("0x-74/loraq-repro-traces", "CC-BY-4.0", "f3c9816fef3e3a85b876d50be0dc102e60d549cf", ""),
+    "rcaux": ("Neurips-2026-MLIntern-Repro/rcaux-doorway-trace", "MIT", "5e78b0d9f4d1761c6839002ca450cd4de311b30d", ""),
+    "effort": ("Neurips-2026-MLIntern-Repro/repro-2605.07806-agent-trace", "Apache-2.0", "cf1be3dde2248accfd958e7560d3e6f7f10a5879", ""),
+    "dplora": ("sadraetaei/neurips26-dplora-2510.01137-traces", "MIT", "9b95b0105aaef21ddf168e0b2277cb298b3da070", ""),
+    "loralr": ("enseven/repro-2602.04998-lora-lr-trace", "MIT", "e94161f1ebc5d80b4333caecc5d94b972c08834d", ""),
+    "cando": ("Neurips-2026-MLIntern-Repro/neurips26-trace-2611.06438-2610.10044-claude-code", "CC-BY-4.0", "bd6acae8d5d6a424b49815d5324d4fe3cf0c83ae", ""),
+    "controls": ("Neurips-2026-MLIntern-Repro/agent-trace-missing-controls", "CC-BY-4.0", "7facf16d81b0eb8a86c2085c3f6e0ad600aaed02", ""),
+    "fna12": ("Neurips-2026-MLIntern-Repro/trace-2509-22818-claude-code-fna12", "MIT", "734183538dc0d630ac65ae1ed493b97b062ee7ff", ""),
+    "anchors": ("mutaician/norm-anchors-repro-trace", "Apache-2.0", "c03efa5dab7e802ea90fd099c8b8634629cfcac8", ""),
 }
 
 

@@ -96,7 +96,7 @@ Something on a sheet is wrong. Then:
 | `python3 -B scripts/px-check/recorded_tools.py` (Linux) | the output of a real tool misread, behind `\| tail -3`, `> log; tail log` and 28 more | 4 minutes | 1,128 recorded runs in 33,128 lines: 113 wrong, all of them known |
 | `python3 -B scripts/px-check/neighbours.py` | a verdict that changes with what stands beside the command | 40 seconds | 17,406 changes: 39 greener, 11 redder, each looked at |
 | `python3 -B scripts/px-check/real_bash.py --seed N` | a way of a line that was ruled out too early | 20 seconds | more than 100,000 random lines in a real bash, none wrong |
-| `python3 -B scripts/px-check/public.py get`, then `score`, `run`, `bans` | what it misses in sessions that aren't Alexander's; crashes; what the user forbade and recall lost | 5 minutes | «» |
+| `python3 -B scripts/px-check/public.py get`, then `score`, `run`, `bans` | what it misses in sessions that aren't Alexander's; crashes; what the user forbade and recall lost | 5 minutes | 21 sessions, 202 runs: «» right, «» as a script, «» not visible, «» missing, none wrong; 1,312 sessions without a crash; «» of 223 sentences that rule something out kept |
 | `python3 -B scripts/px-check/handnotes.py score` (Alexander's Mac only) | what a person reads in 41 real logs and px.py doesn't | 3 minutes | 764 runs: «» right, 0 wrong green, 0 wrong red |
 | `python3 -B scripts/px-check/compare.py OLD/px.py NEW/px.py` (a machine with logs) | what nobody thought of, crashes, time | «» | «» |
 | fresh reviewers, then a second agent that rebuilds each finding | whole kinds of mistakes | hours | «» |
