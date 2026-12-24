@@ -4520,11 +4520,14 @@ def endings(node: tuple, text: str, failed: bool | None, deal: bool = False, who
     (failed; None when it is not known) and the output. deal: tell also whose the lines are when nothing in the line is a run. whole_: this is all that it printed,
     although its status isn't known. kept: files that it wrote, and what was seen of them. unseen: what it printed isn't in the log."""
     found = leaves_of(node)
-    if (failed is not None or whole_) and not kept and len(unsure(node)) > 8 and not re.search(r"truncated\]|Output too large", text) and (pieces_ := stretches(node, text)):
-        return {i: e for k, (sub, said) in enumerate(pieces_) for i, e in endings(sub, said, failed if k + 1 == len(pieces_) else None, deal, True, unseen=unseen).items()}
     ends = {id(x): End(set()) for x in (*found, *(f for f, _ in frames(node)))}
     if failed and SHELL_REFUSED.match(text):
         return {i: End({"not started"}) for i in ends}
+    if (failed is not None or whole_) and not kept and len(unsure(node)) > 8 and not re.search(r"truncated\]|Output too large", text) and (pieces_ := stretches(node, text)):
+        for k, (sub, said) in enumerate(pieces_):
+            behind, beside = (any(t.strip() for n, (_, t) in enumerate(pieces_) if n > k or n < k and both) for both in (False, True))
+            ends.update({i: replace(e, last=e.last and not behind, alone=e.alone and not beside) for i, e in endings(sub, said, failed if k + 1 == len(pieces_) else None, deal, True, unseen=unseen).items()})
+        return ends
     waits = [n for n, (sub, gone) in enumerate(node[1]) if not gone and any(x.argv[:1] == ["wait"] for x in leaves_of(sub))] if node[0] == "list" else []
     away = {id(x) for n, (sub, gone) in enumerate(node[1] if node[0] == "list" else []) if gone and not any(k > n for k in waits) for x in leaves_of(sub)}
     raw, text = text, bare(text, found)

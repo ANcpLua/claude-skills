@@ -429,6 +429,16 @@ class Results(unittest.TestCase):
                                       ("python3 app.py --self-test 2>&1 | tail -1", "app self-test: ok", "test passed: app self-test: ok"), ("python3 app.py --self-test 2>&1 | tail -1", "app self-test: FAILED (2 of 9)", "test failed: app self-test: FAILED (2 of 9)")):
             self.assertEqual([want], told(command, output))
 
+    def test_the_last_line_is_not_that_of_a_loop_in_front(self):
+        """A line of many commands is read in pieces, and in its own piece each one is the last."""
+        for files in ("a.js b.js c.js", "a.js b.js c.js d.js e.js"):
+            line = f'for f in {files}; do cp "$f" /tmp/check.mjs && node --check /tmp/check.mjs || echo "FAIL $f"; done; echo "syntax all OK"; node /tmp/ui-test.js 2>&1 | tail -1'
+            self.assertEqual({"lint ended: what follows in the line shows that it ended well"}, set(told(line, "syntax all OK\nConsole/page errors captured: none")))
+
+    def test_a_line_that_the_shell_refuses_runs_nothing(self):
+        line = 'out=$(ruff check . 2>&1); echo "$out" | tail -2; mypy a.py && ls && bun test || git commit -m x |& tail -3 && if cargo build; then npm test; else ruff check --fix .; fi && pytest a.py'
+        self.assertEqual({"not started"}, {x.split(": ")[0].split(" ", 1)[1] for x in told(line, "/bin/bash: -c: line 0: syntax error near unexpected token `&'\n/bin/bash: -c: line 0: `" + line + "'", True)})
+
 
 class Every(unittest.TestCase):
     """What holds for all logs."""
