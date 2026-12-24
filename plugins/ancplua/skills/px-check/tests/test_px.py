@@ -857,6 +857,17 @@ class Odd(unittest.TestCase):
                 self.assertIn(told, px.recall(log))
                 self.assertIn("Fix it.", px.find_in(log, ["fix"]))
 
+    def test_nested_deeper_than_a_function_may_call_itself(self):
+        for depth in (300, 700, 990, 5000):
+            tree, brackets = f'{{"tree": {"[" * depth}"leaf"{"]" * depth}}}', "$(echo " * (depth // 10) + "x" + ")" * (depth // 10)
+            result = f'{{"type":"user","message":{{"content":[{{"type":"tool_result","tool_use_id":"t1","content":{tree}}}]}}}}'
+            use = f'{{"type":"assistant","message":{{"content":[{{"type":"tool_use","id":"t1","name":"mcp__x__draw","input":{tree}}}]}}}}'
+            for lines in ([use, result], self.ran("t1", "x", f"echo {brackets}"), self.ran("t1", "x", f"grep -E '{'(' * depth}a{')' * depth}' x; pytest")):
+                with self.subTest(str(lines[0])[:90], depth=depth):
+                    log = self.log(self.USER, *lines, self.END)
+                    for said in (px.facts(log), px.recall(log, runs=True), px.find_in(log, ["pass"]), self.show("show", "2", "3")):
+                        self.assertTrue(said)
+
 
 if __name__ == "__main__":
     if "--accept" in sys.argv:

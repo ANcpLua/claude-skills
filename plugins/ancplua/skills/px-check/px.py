@@ -136,12 +136,22 @@ def blocks(content: object) -> list[dict]:
 
 
 def leaves(data: object) -> list[str]:
-    """Every string inside a JSON value, unescaped."""
-    if isinstance(data, dict):
-        return [s for v in data.values() for s in leaves(v)]
-    if isinstance(data, list):
-        return [s for v in data for s in leaves(v)]
-    return [] if data is None or isinstance(data, bool) else [str(data)]
+    """Every string inside a JSON value, unescaped. A value can be nested deeper than a function may call itself."""
+    out, rest = [], [data]
+    while rest:
+        x = rest.pop()
+        if isinstance(x, (dict, list)):
+            rest += reversed([*x.values()] if isinstance(x, dict) else x)
+        elif x is not None and not isinstance(x, bool):
+            out.append(str(x))
+    return out
+
+
+def as_json(data: object, indent: int | None = None) -> str:
+    try:
+        return json.dumps(data, ensure_ascii=False, indent=indent)
+    except RecursionError:
+        return as_json(data) if indent else "\n".join(leaves(data))
 
 
 def plain(content: object) -> str:
@@ -231,13 +241,13 @@ def record(line: int, rec: dict) -> list[Ev]:
                 own = not synthetic and (bool(model) or not re.match(r"\s*(?:No response requested\.?\s*$|API Error(?:: \d{3}\s*(?:\{|$)| \((?:Request|Connection)\b))", b["text"]))
                 out.append(Ev(who="agent" if own else "meta", kind="say", text=straight(b["text"]), **at))  # the rest is written by the harness
             elif b.get("type") == "tool_use" and tool in HANDBACK:
-                report = max(leaves(data), key=len, default="") if tool == "SubagentHandback" else "\n".join(f"{k}: {v if isinstance(v, str) else json.dumps(v, ensure_ascii=False)}" for k, v in
+                report = max(leaves(data), key=len, default="") if tool == "SubagentHandback" else "\n".join(f"{k}: {v if isinstance(v, str) else as_json(v)}" for k, v in
                                                                                                           (data.items() if isinstance(data, dict) else ()))
                 if report.strip():
                     out.append(Ev(who="agent", kind="say", text=straight(report), tool=tool, **at))
             elif b.get("type") == "tool_use":
                 command = data.get("command") if isinstance(data, dict) else None
-                out.append(Ev(who="agent", kind="call", text=command if isinstance(command, str) else json.dumps(data, ensure_ascii=False), tool=tool, id=str(b.get("id")), data=data, **at))
+                out.append(Ev(who="agent", kind="call", text=command if isinstance(command, str) else as_json(data), tool=tool, id=str(b.get("id")), data=data, **at))
     elif kind == "user":
         said = []
         for b in blocks(content):
@@ -1203,6 +1213,7 @@ class Tree:
         self.functions: dict[str, tuple] = outer.functions if outer else {}
         self.unroll: bool | int = outer.unroll if outer else unroll          # reads the body of `for x in a b` once for each value; 1: not those of loops inside loops
         self.within: int = outer.within if outer else 0                      # how many loops stand around this place
+        self.times: int = outer.times if outer else 1                        # how often it is read for them; four loops of eight rounds would make that 4,096 times
 
     def worth(self, m: re.Match) -> str:
         """The value of $NAME, or of ${NAME%.txt}, ${NAME##*/} and ${NAME:-x}, as far as the line sets it; else what stands there."""
@@ -1402,13 +1413,13 @@ class Tree:
             passed_on(x, {"1": "held"})
         if word == "for" and len(head) > 2 and head[1][1] == "in" and not inner:
             values = [x for t in head[2:] for x in self.expand(t[1], t[0] == "q")]
-            if (self.unroll is True or self.unroll and not self.within) and len(values) <= 8 and not any(re.search(r"[$`{]", x) for x in values) and not any(t[1] in ("break", "continue") for t in rest):
-                bodies = []
+            if (self.unroll is True or self.unroll and not self.within) and len(values) <= 8 and self.times * len(values) <= 64 and not any(re.search(r"[$`{]", x) for x in values) and not any(t[1] in ("break", "continue") for t in rest):
+                bodies, before, self.within, self.times = [], (self.within, self.times), self.within + 1, self.times * len(values)
                 for value in values:
-                    self.k, self.known[head[0][1]], self.within = start, value, self.within + 1
+                    self.k, self.known[head[0][1]] = start, value
                     body = self.closed(done)
-                    self.within -= 1
                     bodies.append((("loop", EMPTY, body, True, False) if re.search(r"[*?\[]", value) else body, False))
+                self.within, self.times = before
                 return "list", bodies
             every = "{" + ",".join(values) + "}" if len(values) > 1 and all(re.fullmatch(r"[\w./@:+-]+", x) for x in values) and len(values) <= 40 else ""
         else:
@@ -1432,14 +1443,13 @@ class Tree:
             lines = [x for x in self.t[self.k][1].splitlines() if x.strip()] if self.k < len(self.t) and self.t[self.k][0] == "here" else []
             names = words_of(reads[0].argv[1:], "-d -n -t -p -u -a -N") or ["REPLY"]
             by = m.group(1) if (m := re.search(r"\bIFS=[\"']?([^\s\"'])", reads[0].text)) else None
-            if 0 < len(lines) <= 12 and all(re.fullmatch(r"\w+", n) for n in names) and not any(re.search(r"[$`]", x) for x in lines):
-                bodies = []
+            if 0 < len(lines) <= 12 and self.times * len(lines) <= 64 and all(re.fullmatch(r"\w+", n) for n in names) and not any(re.search(r"[$`]", x) for x in lines):
+                bodies, before, self.within, self.times = [], (self.within, self.times), self.within + 1, self.times * len(lines)
                 for line in lines:
                     self.k = start
                     self.known.update(zip(names, [x.strip() for x in line.split(by, len(names) - 1)] + [""] * len(names)))
-                    self.within += 1
                     bodies.append((self.closed(done), False))
-                    self.within -= 1
+                self.within, self.times = before
                 return "list", bodies
             self.k = first
             condition = self.closed(do)
@@ -1756,6 +1766,14 @@ def inside(node: tuple) -> list[tuple]:
         [*(x for pair in node[1] for x in pair), node[2]] if kind == "if" else [node[1], node[2]] if kind == "loop" else [node[1]] if kind in ("shut", "aside", "called") else []
 
 
+def too_deep(node: tuple) -> bool:
+    """Is a tree nested so deep that what goes through it level by level would run into Python's limit? No line that anybody types is."""
+    level, n = [node], 0
+    while level and n < 150:
+        level, n = [x for y in level for x in inside(y)], n + 1
+    return bool(level)
+
+
 def leaves_of(node: tuple) -> list[Leaf]:
     return [node[1]] if node[0] == "cmd" else [leaf for x in inside(node) for leaf in leaves_of(x)]
 
@@ -1823,6 +1841,8 @@ def grown(command: str, cwd: str = "", tool: str = "", lost: frozenset = frozens
     try:
         tokens = Lexer(command, "powershell" in tool.lower()).tokens()
         node = Tree(tokens, command, tool, scripts=dict(scripts)).block()
+        if too_deep(node):
+            return EMPTY
         if len(unsure(node)) > MANY:
             node = Tree(tokens, command, tool, unroll=1, scripts=dict(scripts)).block()  # only the outer loops round by round
             node = node if 0 < len(unsure(node)) <= 3 * MANY else Tree(tokens, command, tool, unroll=False, scripts=dict(scripts)).block()
@@ -6843,7 +6863,7 @@ def shown(e: Ev) -> str:
     if data is None or e.tool not in EDITS:
         return e.text + "".join(f"\n{k}: {v}" for k, v in (data or {}).items() if e.command and k != "command")
     edits = data.get("edits")
-    text = lambda x, *keys: next((x[k] if isinstance(x[k], str) else json.dumps(x[k], ensure_ascii=False) for k in keys if x.get(k)), "")
+    text = lambda x, *keys: next((x[k] if isinstance(x[k], str) else as_json(x[k]) for k in keys if x.get(k)), "")
     more = "".join(f"\n{k}: {data[k]}" for k in ("edit_mode", "cell_id") if data.get(k)) + (f"\n{edits}" if isinstance(edits, str) else "")
     return path_of(e) + more + "".join((f"\n--- before{' (every occurrence)' if x.get('replace_all') else ''}\n{text(x, 'old_string')}" if e.tool != "Write" else "") +
                                        f"\n+++ {'after' if e.tool != 'Write' else 'the whole file now'}\n{text(x, 'new_string', 'content', 'new_source')}" for x in (edits if isinstance(edits, list) else [] if edits else [data]) if isinstance(x, dict))
@@ -7404,7 +7424,7 @@ def one_record(line: int, rec: dict, behind: list[str]) -> str:
                 out.append(f"[L{n} result{' error' if answer[0].error else ''}]\n{answer[0].text}\n")
                 break
     if not found or HIDDEN.search(plain((rec.get("message") or {}).get("content") if isinstance(rec.get("message"), dict) else "")):  # a thought, a picture, what the program hid in a message: as it stands in the log
-        out.append(json.dumps(rec, ensure_ascii=False, indent=1))
+        out.append(as_json(rec, 1))
     return "\n".join(out)
 
 
