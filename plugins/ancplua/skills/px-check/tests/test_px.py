@@ -468,6 +468,12 @@ class Results(unittest.TestCase):
             self.assertEqual(["test passed: 669 passed, 2 skipped in 8.33s", f"test {state}: {last}"], told("uv run python -m pytest -q 2>&1 | tail -3; uv run python src/app.py --self-test 2>&1 | tail -2; git status --short", f"...   [100%]\n669 passed, 2 skipped in 8.33s\n{last}\n M README.md"))
         self.assertEqual("test not started: a command before it decided that", told("python3 -m unittest -q 2> err.log || dotnet test")[1])  # it would have said something
 
+    def test_what_goes_through_a_pipe_into_a_file_is_read_where_the_line_shows_it(self):
+        build = "dotnet build Core 2>&1 | grep -E '(error|warning) ' | awk '!seen[$0]++' > new.out; "
+        self.assertEqual(["build failed: > A.cs(9,76): error CS0103: x"], told(build + "diff old.out new.out && echo SAME; wc -l new.out", "3a3\n> A.cs(9,76): error CS0103: x\n       3 new.out"))
+        for shown in ("3d2\n< A.cs(9,76): error CS0103: x\n       2 new.out", "SAME\n       3 new.out"):  # what stands in the old file proves nothing
+            self.assertEqual(["build unclear: the exit status is that of another command"], told(build + "diff old.out new.out && echo SAME; wc -l new.out", shown))
+
 
 class Every(unittest.TestCase):
     """What holds for all logs."""

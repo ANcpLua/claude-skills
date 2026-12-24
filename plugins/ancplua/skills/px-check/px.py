@@ -1762,6 +1762,9 @@ def settle_folders(node: tuple, way: list[tuple[str, tuple]], lost: frozenset = 
             leaf.piped, leaf.fed = leaf.piped or bool(readers), leaf.fed or kind == "pipe" and n > 0
             leaf.mixed = leaf.mixed or bool(readers) and sum(bool(y.argv) for y in leaves_of(x)) > 1
             leaf.readers += readers
+            if readers and (end := readers[-1]).flow["1"] not in "12" and end.argv and not any({"/dev/stderr", "/dev/tty"} & set(y.argv) for y in readers):  # a | grep x > a.log: what a says ends up there
+                leaf.into = leaf.into or next((w for w in (*end.writes, end.into, *(end.argv[1:] if end.argv[0] == "tee" else ())) if w and w[:1] != "-"), "")
+                leaf.flow = {k: ("held" if leaf.into else end.flow["1"]) if way == "1" else way for k, way in leaf.flow.items()}
 
 
 def grown(command: str, cwd: str = "", tool: str = "", lost: frozenset = frozenset(), scripts: tuple = ()) -> tuple:
@@ -4314,6 +4317,12 @@ def reads_fresh(x: Leaf, found: list[Leaf]) -> bool:
     return any(w in fresh or resolve(x.cwd, w) in fresh for w in x.argv[1:])
 
 
+def in_the_new(x: Leaf, line: str, found: list[Leaf]) -> bool:
+    """`diff old.log new.log`: does a line of it stand in the second file, which the line has just written?"""
+    files = words_of(x.argv[1:]) if x.argv[:1] == ["diff"] and line[:1] in (">", "+") else []
+    return len(files) == 2 and bool({files[1], resolve(x.cwd, files[1])} & written_before(x, found))
+
+
 def in_place(x: Leaf) -> bool:
     return x.argv[0] in ("sed", "gsed", "perl") and any(re.match(r"-[a-zA-Z0-9]*i|--in-place", a) for a in x.argv)
 
@@ -4712,7 +4721,7 @@ def endings(node: tuple, text: str, failed: bool | None, deal: bool = False, who
         if got and shows_stored and v[0] != "merge" and (key := frozenset(id(x) for x in ran)) not in stored_in:
             stored_in[key] = [x for x in ran if id(x) in shows_stored and older(x, ran)]
         if got and shows_stored and v[0] != "merge" and (old := stored_in[key]):
-            sure = [s for s in got if all(lets_through(x, re.sub(r"^(Ran \d+ tests?): .*", r"\1 in 0.001s", s.line)) is False for x in old) or not_from(s, old)]
+            sure = [s for s in got if all(lets_through(x, re.sub(r"^(Ran \d+ tests?): .*", r"\1 in 0.001s", s.line)) is False or in_the_new(x, s.line, found) for x in old) or not_from(s, old)]
             if len(sure) < len(got) and not sure:
                 return None
             if len(sure) < len(got) and all(any(found[n] is x for x in old) for n in strange) and not (v[0] == "test" and all(s.ok for s in sure) and any(beside_it(s, x) for x in up for s in sure)):
