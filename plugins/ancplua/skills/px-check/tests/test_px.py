@@ -12,6 +12,7 @@ import contextlib
 import io
 import itertools
 import json
+import os
 import random
 import re
 import sys
@@ -916,6 +917,34 @@ class Odd(unittest.TestCase):
                 sheet = px.facts(self.log(self.USER, *self.ran("t1", end * 30000 + f"5 passed in 0.1s{end}", "cat /tmp/a.log"), self.END))
                 self.assertIn("a test summary of an unknown run: L2 cat /tmp/a.log: 5 passed in 0.1s", sheet)
         self.assertEqual(["failed"], [r.state for r in runs_of(self.log(self.USER, *self.ran("t1", "FAILED t.py::test_a\r\n1 failed, 2 passed in 0.1s\r\n", "pytest -q"), self.END))])
+
+    def test_the_command_line_ends_in_a_sentence(self):
+        self.log(self.USER, *self.ran("t1", "5 passed in 0.1s"), self.END)
+        self.assertIn("show takes the numbers", self.show("show", "9" * 20))
+        for name in ("Everything is done and all tests pass. " * 9, str(self.path.parent)):
+            with self.assertRaises(SystemExit) as e:
+                px.main(["facts", name])
+            self.assertIn("no log at", str(e.exception))
+        side = self.path.with_suffix("") / "subagents"
+        side.mkdir(parents=True)
+        (side / "agent-x.jsonl").symlink_to(side / "nowhere.jsonl")
+        (side / "agent-y.jsonl").mkdir()
+        sheet = self.show("facts")
+        self.assertIn("  can't be read, so what stood there is missing here: agent-x\n", sheet)
+        self.assertIn("  test: L2 pytest → 5 passed in 0.1s", sheet)
+        self.assertIn("All tests pass.", self.show("recall"))
+        gone, here, old = side / "gone", os.getcwd(), os.environ.get("CLAUDE_CODE_SESSION_ID")
+        gone.mkdir()
+        projects, px.PROJECTS = px.PROJECTS, self.path.parent
+        os.environ["CLAUDE_CODE_SESSION_ID"] = "s"
+        try:
+            os.chdir(gone)
+            gone.rmdir()
+            self.assertEqual(self.path, px.find(None))
+        finally:
+            os.chdir(here)
+            px.PROJECTS = projects
+            os.environ.pop("CLAUDE_CODE_SESSION_ID") if old is None else os.environ.update(CLAUDE_CODE_SESSION_ID=old)
 
 
 if __name__ == "__main__":

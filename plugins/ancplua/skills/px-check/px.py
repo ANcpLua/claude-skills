@@ -389,11 +389,16 @@ def session_of(path: Path) -> str:
         return ""
 
 
+def can_be_opened(path: Path) -> bool:
+    return os.path.isfile(path) and os.access(path, os.R_OK)
+
+
 class Log:
     depth = 0  # how many agents stand between the one that was asked for and this one
 
     def __init__(self, path: Path, draft: str = "", evs: list[Ev] | None = None, name: str = ""):
         self.dealt: dict = {}  # the parts of the outputs that were looked through for a stored file
+        self.closed: list[str] = []  # the subagents whose logs can't be opened
         self.path, self.name, self.draft, self.nested = path, name or path.stem, draft, bool(evs and name)
         found, self.inner, self.parents, self.torn = (list(evs), {}, {}, []) if evs is not None else read_log(path)
         # Whoever wrote the first message gives the orders in this log: the user, in an agent's own log the agent that started it.
@@ -441,7 +446,9 @@ class Log:
             files += [p for p in beside_it if session_of(p) == self.path.stem]
         elif self.depth < 4:
             files += [p for p in beside_it if p.stem in self.started and p != self.path]
-        found = [Log(self.path, evs=g, name=f"subagent {k}") for k, g in self.inner.items()] + [Log(p) for p in {p.name: p for p in reversed(files)}.values() if not p.name.startswith("agent-acompact-")]
+        own = [p for p in {p.name: p for p in reversed(files)}.values() if not p.name.startswith("agent-acompact-") and not os.path.isdir(p)]
+        self.closed += [p.stem for p in own if not can_be_opened(p)]
+        found = [Log(self.path, evs=g, name=f"subagent {k}") for k, g in self.inner.items()] + [Log(p) for p in own if can_be_opened(p)]
         for c in found:
             c.depth = self.depth + 1
         return found
@@ -634,7 +641,7 @@ class Log:
     @cached_property
     def words(self) -> list[tuple[int, Ev]]:
         """Everything the user said, also in passing, or to a subagent in its own view, which stands only in the log of that one."""
-        files = [] if self.nested else [p for p in sorted((self.path.with_suffix("") / "subagents").rglob("agent-*.jsonl")) if not p.name.startswith("agent-acompact-") and re.search(rb'"kind": ?"human"', p.read_bytes())]  # to read all of them as logs takes long
+        files = [] if self.nested else [p for p in sorted((self.path.with_suffix("") / "subagents").rglob("agent-*.jsonl")) if not p.name.startswith("agent-acompact-") and can_be_opened(p) and re.search(rb'"kind": ?"human"', p.read_bytes())]  # to read all of them as logs takes long
         to_helpers = [(self.moment(e.time), replace(e, kind="aside", text=f"(to {p.stem}, L{e.line} of its log) {e.text}")) for p in files for e in Log(p).evs if e.tool == "typed"]
         return sorted([(i, e) for i, e in enumerate(self.evs) if e.who == "user" and e.kind in ("say", "aside")] + to_helpers, key=lambda x: x[0])
 
@@ -6921,7 +6928,7 @@ def order(log: Log, line: int = 0) -> str:
 
 def unread(log: Log, line: int = 0, helpers: bool = True) -> str:
     """What can't be read of a log, up to a line, and of its subagents' logs."""
-    theirs = [f"{c.name} L{n}" for c in log.children for n in c.torn] if helpers else []
+    theirs = [*(f"{c.name} L{n}" for c in log.children for n in c.torn), *log.closed] if helpers else []
     return last_ones([*(f"L{n}" for n in log.torn if not line or n <= line), *theirs], 6)
 
 
@@ -7405,7 +7412,7 @@ def logs() -> list[Path]:
 
 def find(name: str | None, fail=sys.exit) -> Path | None:
     if name:
-        if Path(name).is_file():
+        if os.path.isfile(name):  # False also for a name that is too long
             return Path(name) if Path(name).resolve().suffix == ".jsonl" else fail(f"{name} is no session log; those end with .jsonl")  # Claude Code names a link to a subagent's log
         hits = [p for p in logs() if name in p.name]
         hits = [p for p in hits if p.stem in (name, f"agent-{name}") or p.name == name] or (hits if not re.fullmatch(r"\d{1,7}", name) else [])  # 812 is a line and stands in many names
@@ -7414,7 +7421,11 @@ def find(name: str | None, fail=sys.exit) -> Path | None:
         if len(hits) > 1:
             print(f"{len(hits)} logs have {name} in their name; this is the newest", file=sys.stderr)
         return hits[0]
-    sid, slug = os.environ.get("CLAUDE_CODE_SESSION_ID"), re.sub(r"[^A-Za-z0-9]", "-", os.getcwd())
+    try:
+        here = os.getcwd()
+    except OSError:  # somebody deleted it
+        here = os.environ.get("PWD", "")
+    sid, slug = os.environ.get("CLAUDE_CODE_SESSION_ID"), re.sub(r"[^A-Za-z0-9]", "-", here)
     own = [p for p in logs() if p.stem == sid]
     mine = own or [p for p in logs() if p.parent.name == slug and not p.name.startswith("agent-")]
     if sid and mine and not own:
@@ -7479,6 +7490,10 @@ def main(argv: list[str] | None = None) -> int:
     li.add_argument("text", nargs="?", default="")
     a = ap.parse_args(argv)
 
+    def log_at(name: str | None) -> Path:
+        path = find(name)
+        return path if can_be_opened(path) else sys.exit(f"{path} can't be opened: no permission")
+
     if a.cmd == "logs":
         slug = re.sub(r"[^A-Za-z0-9]", "-", a.text).casefold()  # as Claude Code writes the path of a project
         hits = [p for p in logs() if a.text.casefold() in (where := str(p.relative_to(PROJECTS)).casefold()) or slug in where]
@@ -7491,9 +7506,9 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if hits else 1
     if a.cmd == "show":
         name, *lines = a.line if not re.fullmatch(r"L?\d{1,7},?", a.line[0]) else [None, *a.line]  # an id can begin with eight digits
-        if not lines or not all(re.fullmatch(r"L?\d+,?", x) for x in lines):
+        if not lines or not all(re.fullmatch(r"L?\d{1,18},?", x) for x in lines):
             ap.error("show takes the numbers of the lines, behind the log when it isn't the running session's")
-        path, missing = find(name), 0
+        path, missing = log_at(name), 0
         print(f"{path}\n")
         for n in (int(x.strip("L,")) for x in lines):
             try:
@@ -7505,7 +7520,7 @@ def main(argv: list[str] | None = None) -> int:
                 missing = 1
         return missing
     if a.cmd in ("recall", "find"):
-        path = find(a.log)
+        path = log_at(a.log)
         print(f"{path}\n\n{recall(Log(path), a.first, a.last, a.size, a.runs) if a.cmd == 'recall' else find_in(Log(path), a.text, a.all)}")
         return 0
     try:
@@ -7514,7 +7529,7 @@ def main(argv: list[str] | None = None) -> int:
         sys.exit(f"the draft can't be read: {problem}")
     if a.draft is not None and not draft.strip():
         sys.exit("the draft is empty")
-    path = find(a.log)
+    path = log_at(a.log)
     log = Log(path, draft)
     if not log.says:
         sys.exit(f"{path}: no agent messages in it, so there is no report")
