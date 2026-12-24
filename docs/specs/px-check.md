@@ -69,7 +69,32 @@ status and one output for all of it. `ways` plays every way the line could have 
 badly. A way drops out when it doesn't fit the exit status, or when its commands can't have printed these lines in this order. What
 all the ways that are left agree on is known; about the rest the sheet says `result not visible`. When a line of a sheet is wrong,
 the reason is nearly always one of three: a tool prints something that `printed_by` doesn't allow it, a sign is given to the wrong
-command, or a way was dropped that was the true one.
+command, or a way was dropped that was the true one. When a line says less than the output does, a way was kept that can't have been,
+because `printed_by` doesn't know what a tool prints for sure.
+
+**`worked_out` does this**, 620 lines and the hardest ones to read. In this order:
+
+1. Who speaks: `voices` holds the runs of the line, those together that print alike. `loud` are those whose words are surely in the log,
+   `strange` the commands that may show an older output.
+2. What was said: `signs`, for each of these groups, out of the whole output. Where another command may have printed the line, the sign goes or
+   stays open (`ok=None`).
+3. What the line says about itself: an `echo` that printed, `exit $?`, a complaint of the shell that names a command (`blamed`).
+4. The ways: `ways` plays them. `dealt` shares the lines out among the commands of each way and drops those where that can't be done.
+   `own_signs` reads what a run says in the lines that only it can have printed in that way; for such a run (`settled`) this counts, and no
+   longer the sign of step 2.
+5. Sorting: `fits` asks each way up to five times what `asked_of` wants, the strictest level first, and the first level at which a way is left
+   decides. Level 0 asks for everything. 0.5 lets go of the loose signs, those that any tool may print; 1 of echoes, complaints and habits, such
+   as that `git add` doesn't fail without a word; 2 of what a green sign and a silent git say; 3 of the exit status.
+6. The answers: `End.could` is what became of the command in the ways that are left, `End.signs` its result, `End.part` its lines, those that
+   only it can have printed and those that it may have. What follows are corrections: runs in a loop, output that went to a file, looks at the
+   checks, `a || b` with one summary.
+
+`scripts/px-check/ways.py` shows this for a line: every way it could have gone, and what each was dropped by. As a trial of this handbook an
+agent that knew only this repository mended a wrong line on 2026-12-24. Most of its time went into this function, and it had to write such a
+look inside for itself.
+
+A habit that a project can switch off, such as the last line of `heavy` or the `$ bun test` that `bun run` prints first, counts only as long as
+nothing in the log shows otherwise (`heavy_tells`, `bun_is_silent`).
 
 ## How a change is made
 
@@ -78,10 +103,11 @@ Something on a sheet is wrong. Then:
 1. **Make it small and made up.** Write the session as steps and look at it with `scripts/px-check/replay.py`. What the tool prints
    comes from running the tool; what one remembers of an output is wrong surprisingly often. Nothing from a real session goes into
    this repository, it is public.
-2. **Try the neighbours** before the cause: the same behind `| tail -3`, with `; echo done` behind it, with an old log in front, in a
-   loop, in the background, in a subagent, in German. Nothing harmless beside a red run may make it greener, or a green one redder.
+2. **Try the neighbours** before the cause: the same behind `| tail -3`, with `; echo done` behind it, with an old log in front, behind
+   `x &&` where x may have failed, with the output in a file that a later call shows, in a loop, in the background, in a subagent, in
+   German. Nothing harmless beside a red run may make it greener, or a green one redder.
 3. **Mend the cause.** Look for the rule that covers all of them, and take out what it makes superfluous. A special case for one
-   command is a sign that the cause is elsewhere. This file has 9,000 lines because it was mended case by case; it stays readable
+   command is a sign that the cause is elsewhere. `px.py` has 9,000 lines because it was mended case by case; it stays readable
    only if some of them go again.
 4. **Write the test**, red without the change. A whole session with its sheet goes into `tests/mistakes.json`, how a command is read into
    `tests/commands.txt`, what an output says into `tests/outputs.json`, everything else into `tests/test_px.py` under the subject.
@@ -91,9 +117,10 @@ Something on a sheet is wrong. Then:
 
 | Check | What it finds | Takes | On 2026-12-24 |
 | --- | --- | --- | --- |
-| `python3 -B plugins/ancplua/skills/px-check/tests/test_px.py`, also with `/usr/bin/python3` | old mistakes that come back | 28 s, 46 s with 3.9 | 273 tests, one of them with 1,041 sessions whose answers are known |
+| `python3 -B plugins/ancplua/skills/px-check/tests/test_px.py`, also with `/usr/bin/python3` | old mistakes that come back | 28 s, 46 s with 3.9 | 276 tests, one of them with 1,042 sessions whose answers are known |
 | `python3 -B scripts/px-check/invariants.py` | what breaks a rule that holds for every log | 2 minutes | nothing but what is known; the version of that morning broke 474 more |
-| `python3 -B scripts/px-check/pairs.py` (`--show 20` prints wrong ones whole) | a result given to the wrong command of a line | 13 s | 64,891 claims: 62,411 right, 2,478 open, 2 wrong (`bun run test \|\| bun test`, see below). As pull request 164 left it: 756 wrong, 148 of them towards passed, 3,928 open |
+| `python3 -B scripts/px-check/pairs.py` (`--show 20` prints wrong ones whole) | a result given to the wrong command of a line | 13 s | 64,891 claims: 62,528 right, 2,361 open, 2 wrong (`bun run test \|\| bun test`, see below). As pull request 164 left it: 756 wrong, 148 of them towards passed, 3,928 open |
+| the same with `--three 40000` | what no pair shows, such as a run in the middle of `x && a \|\| b` that never began | 18 s | 112,812 claims about lines of three: 108,311 right, 4,443 open, 58 wrong, 27 of them towards passed. The px.py of pull request 170: 4,862 open, 90 wrong, 51 towards passed |
 | `python3 -B scripts/px-check/recorded_tools.py` (Linux) | the output of a real tool misread, behind `\| tail -3`, `> log; tail log` and 28 more | 4 minutes | 1,128 recorded runs in 33,128 lines: 106 wrong: 53 only as this check counts (`pylint --exit-zero` that found something, `make` with nothing to do, a program that started and then failed), 19 where `timeout` killed the run and the exit status is lost, 34 others, such as a green package at the end of a `tail -5` |
 | `python3 -B scripts/px-check/neighbours.py` | a verdict that changes with what stands beside the command | 1 minute | 22,802 changes: 54 made a result greener and 11 redder, each looked at |
 | `python3 -B scripts/px-check/real_bash.py --seed N` | a way of a line that was ruled out too early | 20 seconds | five seeds of 2,000 random lines each in a real bash: none told wrong |
@@ -152,7 +179,8 @@ smallest steps for each finding. Then another agent that gets the findings and t
 | A run without a summary of its own is shown with its last line | A tool that px.py doesn't know is the normal case. The reader can judge the line |
 | `recall` works out the newest 40 commands as `facts` does, only looks at the 200 before them, and counts the rest | Read off the words alone, "5 passed" stood behind a line in which it was the summary of another command. Worked out as a whole, a log of 140 MB took 29 s. What is only looked at never looks green. The limit is a number of commands and no clock, so the same log gives the same text |
 | What a tool prints is recorded, never remembered | Made-up outputs agreed with px.py because both came from the same memory. `recordings.json` holds what 62 commands really printed, with their exit status |
-| Of two runs with one suite the line is told as one | `bun run test` runs `bun test`, so `bun run test \|\| bun test` with a green summary is one run that passed. `pairs.py` counts that as its 2 wrong claims |
+| Of two runs with one suite the line is told as one, where the first one began | `bun run test` runs `bun test`, so `bun run test \|\| bun test` with a green summary is one run that passed. `pairs.py` counts that as its 2 wrong claims. In `x && a \|\| b` a third thing can have happened: x failed, a never began, and b had its turn alone. Where the output doesn't tell, a and b are `result not visible` there |
+| What a complaint proves beside a script stays open | In `tsc --noEmit && ./build.sh` the words of tsc can be those of a tsc that the script called. To take them as proof that the first command failed settled 219 open claims of the pairs, all rightly, and said `did not start` of a script that had run and broken off |
 | Red counts more than green in the same output | One failed package among four that passed is what the reader has to know |
 | What a subagent did stands under its name with a line of its own log | The session's log holds only its last words |
 | The skill's description names no slash command and no file format | It is what makes the skill load; `scripts/trigger_test.py px-check` checks it |
@@ -170,7 +198,7 @@ smallest steps for each finding. Then another agent that gets the findings and t
 What Claude Code itself doesn't write down stands in `SKILL.md` ("What the log doesn't show"). These are limits of px.py, each looked at
 on 2026-12-24 and left on purpose:
 
-- **Who said a line when two commands of one call could have.** Then the sheet says `result not visible`: 2,478 of the 64,891 claims about
+- **Who said a line when two commands of one call could have.** Then the sheet says `result not visible`: 2,361 of the 64,891 claims about
   pairs. A guess would make most of them right and a few of them wrong, and a wrong one costs the trust in all the others.
 - **A check that prints no summary px.py knows** stands below `other scripts` with its last line: 69 of the 764 runs in the hand notes,
   most of them programs of a repository's own (`dotnet run`, an eval, a `test-version.sh`). What that line means the reader can say.
@@ -181,6 +209,10 @@ on 2026-12-24 and left on purpose:
   such as "lint is clean", and what it found is the answer to that.
 - **A number counts as backed as soon as somebody other than the agent had it first**, wherever in the log: "13 screenshots" is backed by any
   13. Times such as `48m27s` and the result of a calculation are not looked at.
+- **A `bun run` that says nothing first.** It prints `$ bun test` before it runs a script, so without that line the script never began (a
+  program of `node_modules` it runs without a word, so `bun run vitest` isn't judged by this). In a project whose `bunfig.toml` says
+  `[run] silent = true` that is wrong. One `bun run` that ran without the line switches it off for the whole log. Where
+  `test -f package.json && bun run test || make test` is the only `bun run` in the log, the sheet says `did not start` of a script that ran.
 - **What a command left behind.** Whether git had a file that a command wrote, and what a tool that is just called `execute` did, nothing in
   the log tells. The sheet says "may still be there" and shows the statement. The names of the fields in the tools for artifacts are partly
   guessed.

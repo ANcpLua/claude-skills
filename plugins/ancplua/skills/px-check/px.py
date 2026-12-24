@@ -544,6 +544,19 @@ class Log:
         """The line from which on `heavy` is known to say how a command under it failed, so that its silence says that it went well."""
         return next((e.line for e in self.evs if e.kind == "result" and "heavy: e" in e.text and any(HEAVY_ENDED.fullmatch(x) for x in e.text.splitlines())), 0)
 
+    @cached_property
+    def bun_is_silent(self) -> bool:
+        """Did a `bun run test` that surely ran not name the command of its script? bunfig.toml can ask for that (`[run] silent = true`), and then it says nothing that this line is missing.
+        One such call speaks for the whole log, also for what stands before it: else the sheet would claim there what the log itself refutes."""
+        for _, c in self.calls:
+            r = self.results.get(c.id) if "bun run " in c.command and c.id not in self.refused else None
+            if r and not r.stopped and not BACKGROUND.match(r.text) and (text := printed_of(r)).strip() and not SAYS_FIRST.search(text):
+                node = grown(c.command, c.cwd, c.tool)
+                began, n = ran_anyway(node, False, lambda x: x.argv[:1] != ["cd"]), len(text.splitlines())
+                if any(id(x) in began and names_its_script(x) and x.flow["2"] in "12" and all(y.argv[:1] == ["tail"] and last_lines(y.argv) > n for y in x.readers) for x in leaves_of(node)):
+                    return True
+        return False
+
     def shown_later(self, path: str, j: int) -> list[tuple[int, str, list[Leaf]]]:
         """What later calls showed of a file that a run at an event wrote, until something writes it anew: (event of the result, its text, the commands that showed it)."""
         out, name = [], base(path)
@@ -1198,6 +1211,7 @@ class Leaf:
     died: str = ""             # the line that says it never began
     struck: str = ""           # why `timeout` may have broken it off
     signs_off: bool = False    # run by `heavy`, which says at the end how it failed; earlier versions said nothing
+    hushed: bool = False       # `bun run`, in a project where it doesn't name the command of a script
     aside: bool = False        # a script in a temporary folder, whatever it is called
     into: str = ""             # the file that a group or a function around it writes its output to
     source: str = ""           # the script that it stands in, when the line runs one that the agent wrote
@@ -3962,9 +3976,23 @@ BY_HEAVY = re.compile(r"\s*(?:\w+=\S* +)*heavy\b")  # Alexander's wrapper that l
 HEAVY_ENDED = re.compile(r"\s*heavy: (?:exit [1-9]\d*|ended by signal \d+) after [\d.]+ s\s*")  # its last line when the command failed, also behind `| tail -20`, since 2026-12-23
 
 
+BARE_BUN = re.compile(r"\s*(?:\w+=\S* +)*bun\b")
+SAYS_FIRST = re.compile(r"^(?:\$|error: (?:Script not found|\"\S+\" exited with)) .*", re.M)  # the command of the script, `$ tsc --noEmit`, or that there is none (bun 1.5.0, tried on 2026-12-24)
+
+
+def names_its_script(x: Leaf) -> bool:
+    """`bun run test` prints on stderr what the script is before it runs it. Not for a file, not behind --silent or --filter, and not for a program of node_modules: `bun run vitest` says nothing first."""
+    return not x.hushed and x.argv[:2] == ["bun", "run"] and any(t == f"js {w}" for _, t, *_ in kinds(x) for w in x.argv[2:3])
+
+
 def speech(x: Leaf, good: bool | None, answer: object, strict: bool) -> Speech:
     """What a command with what reads its output may print. good: did it go well; None when nothing in the line depends on that, which counts as a yes."""
     p, good = printed_by(x, good, answer, strict), good is not False
+    if strict and p.most and not x.readers and x.flow["2"] in "12" and names_its_script(x):
+        if BARE_BUN.match(x.text):
+            p.first = (SAYS_FIRST, *p.first)
+        else:  # what it is called by may say something before it: `heavy: slot 2 (2.1 of 10 cores busy)`, `mise WARN …`
+            p.needs = p.needs or SAYS_FIRST
     if (good if BY_HEAVY.match(x.text) else kinds(x) and not manages(x)) and p.most:  # nor does a tool that it doesn't stand in front of
         p.checks = (*p.checks, lambda s: not HEAVY_ENDED.fullmatch(s))
     elif BY_HEAVY.match(x.text) and not good:
@@ -4889,7 +4917,7 @@ class End:
     alone: bool = False  # nothing else in the line prints
     own: str = ""       # for a look at the checks: its own part of the output
     part: tuple = ()    # the lines that only it can have printed, and those that it may have printed
-    instead: Leaf | None = None  # a || b, where one of them printed the only result: b
+    instead: Leaf | None = None  # a || b, where a began and one of them printed the only result: b
     among: str = ""     # what runs side by side printed, where nobody knows which of them did
     quiet: bool = False  # only that it printed no error speaks for it
     unsaid: bool = False  # only that git printed no line about it speaks against it
@@ -5232,7 +5260,7 @@ def shown_by(x: Leaf, found: list[Leaf]) -> list[Leaf]:
 ONE_OF_MANY = re.compile(r"^\W*(?:\S+[ \t]+)?(?:PASS(?:ED)?|OK|Succeeded)\b:?[ \t]+[\w./\[]|^\S*[./]\S*: |\b(\d+) of (?!\1\b)\d+\b")  # a line about one test or file
 
 
-ONE_PART = re.compile(r"\bdotnet test\b.*(?:\.(?:cs|fs|vb)proj\b|\w[\w.]*Tests?(?: |$))|\bcargo test\b.* --(?:lib|doc|test|bin|example)\b|\bgo test(?: -\S+)*(?: \./[\w./-]*[\w-])? *$")  # one project, one crate, one package: it prints one summary
+ONE_PART = re.compile(r"\bdotnet test\b.*(?:\.(?:cs|fs|vb)proj\b|\w[\w.]*Tests?(?: |$))|\bcargo test\b.* --(?:lib|doc|test|bin|example)\b|\bgo test(?: -\S+)*(?: \./[\w./-]*[\w-])? *$|\bbun test\b")  # one project, one crate, one package, or bun, which counts all files together: it prints one summary
 
 
 ALL_THE_SAME = re.compile(r"^FAIL Required test coverage|^(?:ERROR: )?Coverage failure: |KeyboardInterrupt|allowed warnings exceeded|--snapshot-update\b|\d rerun\b", re.M)
@@ -5365,6 +5393,9 @@ def denied(kind: str, leaf: Leaf, found: list[Leaf], text: str) -> str:
     return f"the log after it begins with another commit: {first}" if first and len(words[0] & words[1]) * 2 < len(words[0]) else ""
 
 
+GREEN_ABOVE_RED = re.compile(r"^[ \t]*\d+ pass\n(?:[ \t]*\d+ (?:skip|todo)\n)*(?=[ \t]*[1-9]\d* fail[ \t]*$)", re.M)  # bun writes a line for each, and both are about one run
+
+
 def shared(ls: list[Leaf], text: str, taken: set[str]) -> list[Sign]:
     """One sign for each of several test runs of a line, when some of them print no summary that is known: `make check` says "check passed", unittest "OK".
     Nothing if they can't be told apart. taken: lines of others."""
@@ -5374,14 +5405,15 @@ def shared(ls: list[Leaf], text: str, taken: set[str]) -> list[Sign]:
         return []
     good, bad = FOR_ANY["test"][:2]
     lines = []  # every line that says how something ended: (its sign, does only a script print it)
-    for x in text.splitlines():
+    for x in GREEN_ABOVE_RED.sub("", text).splitlines():
         if x.strip() in taken or NAMED.match(x) or re.match(r"\s*Test (?:Files|Suites)\b", x):  # the next line says the same of the tests
             continue
         if known := test_signs(x):  # `7 deselected in 0.01s` ends a run, too
             lines.append((known[0], False))
         elif good.search(x) or bad.search(x):
             lines.append((Sign(not bad.search(x), x.strip(), loose=True), True))
-    if len(lines) != len(ls) or any(only and not plain_(t) for (_, only), t in zip(lines, tools)):
+    if len(lines) != len(ls) or any(only and not plain_(t) for (_, only), t in zip(lines, tools)) or \
+            any(a.part == b.part in FAILS_LIKE and not ONE_PART.search(x.text) for (a, _), (b, _), x in zip(lines, lines[1:], ls)):  # cargo test prints one for each crate
         return []
     whole = [s for s in test_signs(text) if s.ok is not None]
     return [next((w for w in whole if w.line == s.line or s.line in w.line), s) if not only else replace(s, loose=False) for s, only in lines]
@@ -6032,7 +6064,9 @@ def worked_out(node: tuple, text: str, failed: bool | None, deal: bool, whole_: 
                 if v[0] == "test" and test_tool(a[0]).split()[0] in COMPILES and (m := not_compiled(test_tool(a[0]), text)):  # the first did not compile, so the summary is that of the second
                     ends[id(a[0])].signs[v[0]], ends[id(b[0])].signs[v[0]] = Sign(False, m.group().strip(), part="compile"), signs[v][0]
                     continue
-                ends[id(a[0])].signs[v[0]], ends[id(a[0])].instead = signs[v][0], b[0]
+                first = ends[id(a[0])]  # in `x && a || b` it never began when x failed, and then b is the one. Of a line with too many ways nobody knows how anything ended
+                if "not started" not in first.could and (first.could or id(a[0]) in ran_anyway(node, False, lambda _: True)):
+                    first.signs[v[0]], first.instead = signs[v][0], b[0]
     for x in found:
         ends[id(x)].dead = dead.get(id(x), "")
         ends[id(x)].alone = len(found) == 1 or all(y is x or y.argv[0] in ("echo", "printf", "date", "pwd") and trimmed(" ".join(y.argv[1:])) != end_line for y in speaking)
@@ -6382,7 +6416,10 @@ def in_doubt(said: Ev, found: list[Leaf], text: str) -> bool:
 
 def tree_of(log: Log, j: int, call: Ev, text: str) -> tuple:
     """The commands of a call, with those of the agent's own scripts, each in its folder: behind a `cd` that failed the old one still holds."""
-    return grown(call.command, call.cwd, call.tool, scripts=log.scripts_of(call, j), lost=frozenset(re.findall(r"\bcd: (?:no such file or directory: )?([^\s:]+)", text)))
+    node = grown(call.command, call.cwd, call.tool, scripts=log.scripts_of(call, j), lost=frozenset(re.findall(r"\bcd: (?:no such file or directory: )?([^\s:]+)", text)))
+    for x in leaves_of(node) if log.bun_is_silent else ():
+        x.hushed = True
+    return node
 
 
 def untimed(call: Ev, text: str) -> str:

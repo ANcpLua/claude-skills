@@ -939,6 +939,46 @@ class Endings(OnALog):
                   ("cargo test || pytest -q", CARGO.format("ok", 2, 0, 0), False, {"cargo test": FINE, "pytest -q": IDLE}))
         self.assertIn("could not compile", self.recall(U, ("$", "cargo test || pytest -q", f"{NO_COMPILE}\n7 passed in 0.02s"), DONE, runs=True))
 
+    MADE = "pytest -q\n7 passed in 0.02s"  # what make test prints
+
+    def test_a_fallback_is_told_as_one_run_only_where_the_first_began(self):
+        """`a || b` with one summary is one run that passed, whichever it was. In `x && a || b` there is a third way: x failed, a never began, and b had its turn alone."""
+        many = "; ".join(f"shellcheck s{k}.sh" for k in range(16))  # more ways than are played
+        one = ("npm test || make test", "cd app && npm test || make test", "cd app && (npm test || make test) 2>&1 | tail -5", f"{many}; npm test || make test")  # cd says so when it fails
+        two = [f"{x} && npm test || make test" for x in ("test -f package.json", "[ -f package.json ]", "command -v npm >/dev/null", "./setup.sh", f"({many})")]
+        for lines, right in ((one, {"npm test": rf"npm test \|\| make test.* → 7 passed.*{FINE}"}), ((*two, *(f"({x}) 2>&1 | tail -20" for x in two)), {"npm test": OPEN, "make test": OPEN})):
+            self.says(*(row for x in lines for row in ((x, self.MADE, False, right), (f"{x}; echo done", f"{self.MADE}\ndone", False, right))))
+        self.says(("shellcheck run.sh && npm test || make test", SHELLCHECK + self.MADE, False, {"shellcheck run.sh": RED, "npm test": OPEN, "make test": OPEN}),
+                  ("shellcheck run.sh && ./test.sh || make test", f"{SHELLCHECK}7 passed in 0.02s", False, {"./test.sh": OPEN, "make test": OPEN}),  # the script may have called shellcheck itself, and then make never began
+                  ("test -f a.py && ruff check a.py || ruff check .", "All checks passed!", False, {"ruff check a.py": OPEN, "ruff check .": OPEN}))
+        self.assertNotIn("||", self.recall(U, ("$", two[0], self.MADE), DONE))
+
+    def test_bun_run_names_the_command_of_a_script_before_it_runs_it(self):
+        """`$ tsc --noEmit`, on stderr (bun 1.5.0, tried on 2026-12-24). Where no such line can be its own, the script never began, although a task runner may print anything."""
+        alone, wrong_type = {"bun run test": IDLE, "make test": rf"7 passed.*{FINE}"}, "index.ts(1,53): error TS2322: Type 'number' is not assignable to type 'string'.\n"
+        self.says(*((f"{x} && bun run test || make test", said + self.MADE, False, alone) for x, said in (("shellcheck run.sh", SHELLCHECK), ("tsc --noEmit", wrong_type), ("test -f package.json", ""), ("tail -2 /tmp/old.log; shellcheck run.sh", f"{FIVE_PASS}\n{SHELLCHECK}"))),
+                  ("shellcheck run.sh && bun run test", SHELLCHECK, True, {"shellcheck run.sh": RED, "bun run test": IDLE}), ("tsc --noEmit && bun run build && bun run test", wrong_type, True, {"tsc --noEmit": RED, "bun run build": IDLE, "bun run test": IDLE}),
+                  *((f"test -f package.json && {x} || make test", said + self.MADE, False, {x: OPEN, "make test": OPEN}) for x, said in (("bun run test", "$ bun test\n"), ("bun run test 2>/dev/null", ""), ("bun run --silent test", ""), ("bun run ./test.ts", ""), ("npm run test", ""))),
+                  ("bun run test || make test", f"error: Script not found \"test\"\n{self.MADE}", False, {"bun run test": RED, "make test": WELL}),
+                  ("bun run build && cargo build || bun run test", "$ bun build ./index.ts\nerror: Unexpected ;\nerror: script \"build\" exited with code 1\n$ bun test\n 3 pass\n 0 fail", False, {"bun run build": rf"Unexpected.*{RED}", "cargo build": IDLE, "bun run test": rf"3 pass.*{FINE}"}),  # what stands above it is not its own
+                  ("bun run typecheck && bun run test", f"bun test v1.5.0 (9749a871a)\n\n{RED_BUN}\nerror: script \"test\" exited with code 1", True, {"bun run typecheck": FINE, "bun run test": RED}))  # `[run] silent = true` in bunfig.toml: the first one did run
+        self.says(*((f"test -f package.json && bun run {x} || make test", said, False, {f"bun run {x}": OPEN, "make test": OPEN}) for x, said in (  # a program of node_modules is run without a word
+            ("vitest run", " Test Files  1 passed (1)\n      Tests  3 passed (3)"), ("jest", "Test Suites: 1 passed, 1 total\nTests:       3 passed, 3 total"))))
+        self.says(*((f"test -f package.json && {x} bun run test || make test", f"{said}$ bun test\n 3 pass\n 0 fail", False, {f"{x} bun run test": OPEN, "make test": OPEN}) for x, said in (  # what calls it may speak before it does; make may have run it, too
+            ("heavy", "heavy: slot 2 (2.1 of 10 cores busy)\n"), ("mise exec --", "mise WARN  missing: node@24\n"), ("CI=1", ""))))
+        line = ("$", "test -f package.json && bun run test || make test", " 3 pass\n 0 fail")
+        for before, right in ((f"$ tsc --noEmit\n{wrong_type}", IDLE), (wrong_type, OPEN)):  # another call shows whether it is silent here
+            for look in ("bun run typecheck", "cd /w && bun run typecheck 2>&1 | tail -20"):
+                self.assertRegex(said(self.facts(U, ("$", look, before, True), line, DONE), "bun run test"), right, look)
+
+    def test_the_lines_of_one_summary_are_not_those_of_two_runs(self):
+        """bun writes `2 pass` and below it `1 fail`, cargo a line for each crate. Counted as two runs they let the red one end well, and a make behind it that never began."""
+        never, none = rf"{IDLE}|{OPEN}", CARGO.format("ok", 0, 0, 1)
+        self.says(("bun test && make check && bun run typecheck", RED_BUN, True, {"bun test": rf"1 fail.*{RED}", "make check": never, "bun run typecheck": never}),
+                  ("bun test || bun run build || make test", f"{RED_BUN}\n$ bun build ./index.ts --outdir dist\nBundled 1 module in 6ms", False, {"bun test": rf"1 fail.*{RED}", "make test": never}),
+                  ("bun test a; bun test b; make check", f"{RED_BUN}\n\n 3 pass\n 0 fail\ncheck passed", False, {"bun test a": rf"1 fail.*{RED}", "bun test b": rf"3 pass.*{FINE}", "make check": FINE}),
+                  ("cargo test nope && { bun run typecheck || make check; }", f"{none}\n\n{none}\n\n$ tsc --noEmit", False, {"cargo test nope": NONE, "make check": never}))
+
     def test_what_did_not_compile_before_a_test_run_is_not_its_result(self):
         """dotnet test --no-build runs the old binaries, and what did not compile may be another project."""
         both, other = "dotnet build; dotnet test --no-build", "dotnet build tools/Gen.csproj; dotnet test tests/Calc.Tests.csproj"

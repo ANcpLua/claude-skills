@@ -20,6 +20,8 @@ trained the matrix W that would give them.
 - `FAILED`, `NOTHING RAN` and a run without a mark follow from the exit status and the output. A linter with
   `--exit-zero` ends well whatever it finds; it is `FAILED` when it found something. `result not visible`:
   neither tells how this command ended, as one exit status stands for the whole line.
+- `npm test || pytest -q → 7 passed`: one of the two printed that, and the output doesn't tell which. The first one
+  began, and it may have failed without a word.
 - `stopped while it ran`, `no result in the log`, `in the background, its end isn't in the log`, also behind `other scripts`:
   the command began and nobody saw it end. It may have done all of its work, a part of it or nothing.
 - `no error, but the output says no result`: it ended well for the shell, and none of its lines is known as a result. The last
