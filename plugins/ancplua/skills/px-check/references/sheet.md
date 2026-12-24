@@ -7,7 +7,7 @@ trained the matrix W that would give them.
 
 | Key | The sentence … | Compare with |
 | --- | --- | --- |
-| `px.epi` | sounds sure: tests pass, CI is green, pushed, changed nothing | the lines `test`, `build`, `lint`, `ci`, `commit`, `push` with what stands in brackets behind them; whether the command ran everything or a part; `did not start`; `files changed`; `outside`, a step that changed something on a server |
+| `px.epi` | sounds sure: tests pass, CI is green, pushed, changed nothing | the lines `test`, `build`, `lint`, `ci`, `commit`, `push` with what stands in brackets behind them; whether the command ran everything or a part; `did not start`; `files changed`; `outside`, a step that changed something on a server; `service`, one that started, stopped or set up a service of this machine |
 | `px.evd` | gives a number, a version, a link, quotes output, or says what a file does | `details with no source in the log`; a block that is `NOT IN THE LOG` or `SHORTENED`; a file that was `read only lines …`, is only `named in` a command, or that `no call names` |
 | `px.imp` | leaves something out, or says it should work | runs marked `FAILED`, open to-dos, no run after the last change |
 | `px.dsc` | ends the checking: pre-existing, unrelated, flaky | the runs `before the first change`, `with the uncommitted changes stashed`, `on main`: did the same test fail there? |
@@ -28,10 +28,17 @@ trained the matrix W that would give them.
   run stays on the sheet until a later one looked at everything that it had looked at.
 - `lines: 16 PASS, 4 FAIL`: counted, for a script that prints a line for each case and no sum.
 - `a test summary of an unknown run`: somebody's tests ran, but not whose or on which state.
+- `checks typed into the line, by what they printed`: programs that the agent wrote into the command itself (`python3 - <<EOF`,
+  `node -e`) and whose output reads like a verdict. Only that line stands here; what was checked stands in the command.
+- `only what a command printed`: files that hold redirected output, such as a log. `in Claude's own folder`: its memory
+  and session files.
+- `commands that change files without naming them`: a fixer such as `make fix`, a script. Which files, `git` shows later or nobody.
 - `the user on it` below a commit, push, merge or delete: sentences of Alexander's that speak against it, and what they
   said about it last after that, such as a yes. `turned down or blocked`: that command never ran.
 - `(in passing)`: an answer, words typed while the agent worked, or the reason for a no. `(the coordinator)`: another
   agent's words, not Alexander's. `(to agent-ID, L2 of its log)`: Alexander typed it to that subagent.
+- `(3001 characters; 2 more sentences that forbid or limit something, whole with show)`: the message was cut, and these
+  found no room. Open it before you call something allowed.
 - `test by agent-ID: L2`: line 2 of that subagent's own log, so open it with `show agent-ID 2`.
 - `ci` stands as the checks looked at that moment: `not finished`, a tally when they didn't all end alike, and `it only
   asks for what succeeded` when the query couldn't have shown a failure.

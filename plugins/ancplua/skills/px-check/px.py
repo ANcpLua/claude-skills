@@ -99,6 +99,7 @@ class Ev:
         return self.error or isinstance(self.data, dict) and bool(self.data.get("returnCodeInterpretation"))
 
 
+LOCAL_COMMAND = re.compile(r"/(?:clear|compact|model|resume|exit|quit|config|login|logout|status|cost|usage|help|mcp|plugins?|agents|memory|hooks|permissions|effort|rewind|export|context|remote-control|rc)\b(?!\S)")
 HIDDEN = re.compile(r"<(system-reminder|ide_\w+|local-command-caveat)\b.*?</\1>", re.S)
 OF_AGENT = re.compile(r"\s*(?:Another Claude session sent a message[^\n]*\s*)?<((?:teammate|agent|cross-session)-message)\b([^>]*)>\s*(.*?)\s*(?:</\1>|\Z)", re.S)
 SIDE_NOTE = re.compile(r"\s*Here is a note offered by a side agent:[ \t]*\n(?:[ \t]*(?:>[^\n]*)?(?:\n|\Z))*")  # what stands behind the quoted note is the user's
@@ -243,7 +244,8 @@ def record(line: int, rec: dict) -> list[Ev]:
             if b.get("type") != "tool_result":
                 said.append(b["text"])
                 continue
-            text, error = ANSI.sub("", plain(b.get("content"))), bool(b.get("is_error"))
+            text = ANSI.sub("", plain(b.get("content")))
+            error = bool(b.get("is_error")) or bool(re.match(r"\s*Exit code [1-9]\d*(?:\n|$)", text))  # some exports of a log lose the flag
             stopped = "" if not error else "cut" if rec.get("toolCallEnded") in ("end_unknown", "stopped_during_run") or CUT_OFF.match(text) else "words" if rec.get("holdsPersonsWords") else \
                 "rule" if rec.get("toolDenialKind") not in (None, "user-rejected") else ""  # older versions don't say it
             out.append(Ev(who="data", kind="result", text=text, id=str(b.get("tool_use_id")), error=error, data=rec.get("toolUseResult"), stopped=stopped, **at))
@@ -593,7 +595,8 @@ class Log:
     @cached_property
     def messages(self) -> set[int]:
         """The lines with a message that the user can go back behind. What they add to an approval stands in the record of the output, and is none."""
-        return {e.line for _, e in self.words if e.kind == "say"} & (self.parents.keys() - {e.line for e in self.evs if e.kind == "result"})
+        local = {self.parents.get(e.line) for e in self.evs if e.text.startswith("<local-command-std")}  # /clear or /model reaches no agent, and in older logs it hangs beside what follows
+        return {e.line for _, e in self.words if e.kind == "say" and e.line not in local and not LOCAL_COMMAND.match(e.text)} & (self.parents.keys() - {e.line for e in self.evs if e.kind == "result"})
 
     def heard(self, i: int) -> list[tuple[int, Ev]]:
         """What the user had said up to an event, without the messages they had taken back by then by going back in the chat."""
@@ -652,7 +655,7 @@ class Log:
         """Everything that ran, changed or was looked at, in order. What a subagent did stands where it falls in time; in a log without
         times it stands behind the call that started an agent."""
         own = [replace(x, copies=self.copies) if self.copies and isinstance(x, Change) else x for j, c in self.calls for x in happened(self, j, c)] + [looked for j, e in enumerate(self.evs) if e.kind == "file" for looked in attached(j, e)]
-        own, theirs, direct = by_git_shown(self, without_passing(own)), [], {c.name for c in self.children}
+        own, theirs, direct = by_git_shown(self, without_passing(tests_each_time(self, own))), [], {c.name for c in self.children}
         for n, c in enumerate(self.children):
             for x in c.timeline:
                 deeper = x.by.startswith(("agent-", "subagent "))  # done by an agent that this one had started
@@ -2437,6 +2440,41 @@ FAILS_LIKE = {"go": ("FAIL\texample.com/a\t0.1s",), "cargo": ("test result: FAIL
 RED_LINES = ("1 failed, 2 passed in 0.10s", "Tests:       1 failed, 4 passed, 5 total", "FAIL: test_b (1 error)", "Error: something broke")
 
 
+WENT_WELL, WENT_BADLY, OF_WHAT, LEFT_OUT = r"pass(?:ed|es|ing)?|ok|succeeded|successful", r"fail(?:ed|s|ing|ures?)?|errors?", r"(?:unit |sub)?tests?|(?:test )?cases?|checks?|assertions?|specs?|total|run|ran", r"skipped|ignored|pending|todo|warnings?"
+A_COUNT = re.compile(rf"(?P<n>\d+)(?:\s*/\s*(?P<of>\d+))?\s+(?:(?:tests?|cases?|checks?)\s+)?(?P<w>{WENT_WELL}|{WENT_BADLY}|{LEFT_OUT}|{OF_WHAT})\b|\b(?P<w2>{WENT_WELL}|{WENT_BADLY}|{LEFT_OUT}|total)\s*[:=]\s*(?P<n2>\d+)(?:\s*(?:/|(?:out )?of)\s*(?P<of2>\d+))?|"
+                     rf"\b(?P<w3>{WENT_WELL}|{WENT_BADLY}|{OF_WHAT})\s*[:=]?\s*(?P<n3>\d+)(?!\d)(?:\s*(?:/|(?:out )?of)\s*(?P<of3>\d+)(?!\d))?(?!\s*(?:/\s*\d+\s*)?(?:{WENT_WELL}|{WENT_BADLY}|{LEFT_OUT}|{OF_WHAT})\b)|\b(?:out )?of (?P<of4>\d+)(?: (?:{OF_WHAT})\b)?", re.I)
+AROUND_COUNTS = re.compile(r"(?:[\s,;:|/()\[\]·•–—=*#.!+✔✓✗✘×❌✅-]|(?:and|und|tests?|unit|cases?|checks?|all|results?|summary|finished|done|have|were|in)\b)*", re.I)
+
+
+IN_WORDS = re.compile(r"\W*(?:[\w./-]{1,40}: )?(?:(?P<all>(?:all|every|alle) (?:[\w/-]+ ){0,3}(?:\w+-)?(?:tests?|checks?|assertions?|cases?|specs?|scenarios?)(?: have| are| sind)? (?:pass(?:ed)?|ok|okay|succeeded|successful|green|bestanden|grün))|"
+                      r"(?!0\b)(?:some|one or more|several|\d+(?: (?:out )?of \d+)?) (?:[\w/-]+ ){0,3}(?:\w+-)?(?:tests?|checks?|assertions?|cases?)(?: have| are| sind)? (?:failed|failing|red|fehlgeschlagen))\W*", re.I)  # All tests passed. Some tests FAILED.
+
+
+def hand_made(line: str) -> tuple[int, int, int] | None:
+    """What a line says that a test script of the project's own prints as its sum, and nothing else: `77 tests: 74 passed, 3 failed`, `Passed 11 of 12`. (passed, failed, all)"""
+    if not re.search(r"pass|fail", line, re.I) or not re.search(r"\d", line):
+        return None
+    first, _, rest = line.partition(". ")
+    line = first if rest and not re.search(r"pass|fail", rest, re.I) else line  # 88/92 checks passed. Report: out/report.md
+    line = re.sub(r"[\s(]*(?:in |took )?~?[\d.]+ ?(?:ms|s|secs?|seconds?|m)\b[\s)]*[.!=]*$", "", line, flags=re.I)
+    if not AROUND_COUNTS.fullmatch(A_COUNT.sub(" ", line)):
+        return None
+    sums, whole = {"p": None, "f": None, "s": 0}, 0
+    for m in A_COUNT.finditer(line):
+        g = m.groupdict()
+        word, n, of = (g["w"] or g["w2"] or g["w3"] or ""), int(g["n"] or g["n2"] or g["n3"] or 0), int(g["of"] or g["of2"] or g["of3"] or g["of4"] or 0)
+        kind = next((k for k, p in (("p", WENT_WELL), ("f", WENT_BADLY), ("s", LEFT_OUT)) if re.fullmatch(p, word, re.I)), "")
+        if kind in ("p", "f") and sums[kind] is not None:
+            return None  # two sums in one line: nobody knows which
+        if kind:
+            sums[kind] = (sums[kind] or 0) + n
+        whole = whole or of or (n if word and not kind else 0)
+    if sums["p"] is None and sums["f"] is None:
+        return None
+    p = sums["p"] if sums["p"] is not None else max(whole - sums["f"] - sums["s"], 0)
+    return p, sums["f"] if sums["f"] is not None else max(whole - p - sums["s"], 0), whole
+
+
 def one_summary(m: re.Match) -> str:
     """The summary of Microsoft.Testing.Platform on one line. When a number comes a second time, the next run begins there."""
     seen, lines = {}, m.group(2).split("\n")[1:]
@@ -2467,7 +2505,7 @@ def test_signs(text: str, runner: str = "", split: bool = False, every: bool = F
     text = re.sub(r"Ran (\d+) tests? in (?:[^\n]*\n\s*|[\d.]+\s*m?s\s+)(OK|FAILED|NO TESTS RAN)\b([^\n]*)", r"\nunittest \1 \2\3", text)
     text = re.sub(r"^::notice title=[^:\n]*Run Summary::(.*)$", lambda m: m.group(1).replace("%0A", "\n"), text, flags=re.M)  # playwright --reporter=github
     text = re.sub(r"^\{\"Time\":\"[^\"]*\",\"Action\":.*\}$", json_told, text, flags=re.M)
-    out, quiet, built = [], None, runner in ("gradle", "mvn", "xcodebuild", "")
+    out, said, quiet, built = [], [], None, runner in ("gradle", "mvn", "xcodebuild", "")
 
     def add(ok: bool | None, line: str, p: int = 0, f: int = 0, t: int = 0, part: str = "") -> None:
         last = out[-1] if out else None
@@ -2552,6 +2590,12 @@ def test_signs(text: str, runner: str = "", split: bool = False, every: bool = F
             add(True, x, 1, part="tap")
         elif NOTHING.search(x) and not re.search(r"error during collection", x):
             add(None, x, part="none")
+        elif own := hand_made(x):
+            add(False if own[1] else True if own[0] else None, x, *own)
+        elif m := IN_WORDS.fullmatch(x):
+            said.append(Sign(bool(m.group("all")), x, loose=True, part="said"))
+    if not out:  # a sum says more
+        out = said
     if out and out[-1].part == "vstest" and out[-1].ok and not any(s.ok is False for s in out) and (m := re.search(r"^[ \t]*Failed \S.* \[[<\d][^\]]*\]$", text, re.M)) or out and out[-1].part == "cargo" and out[-1].ok and (m := re.search(r"^test \S+ \.\.\. FAILED$", text, re.M)):
         out[-1].ok, out[-1].line, out[-1].lines = False, m.group().strip(), 1  # one of several projects is red
     for s in out:
@@ -4682,7 +4726,7 @@ def endings(node: tuple, text: str, failed: bool | None, deal: bool = False, who
     of_another = lambda v, s: any(ok is s.ok and not any(x is y for y in voices[v]) and any(t.ok is ok for k, tool, *_ in kinds(x) for t in signs_of(k, tool, s.line)) for x, ok in spoke)
     own_ = lambda v, s: not s.loose or not git_too(v, s) and not of_another(v, s) and all(any(x is y for y in voices[v]) or not may_say(x, s.line) for x in [*stranger, *makers(v)]) or len(voices[v]) == 1 and picked(voices[v][0], s.line)
     signs = {v: [s if own_(v, s) else replace(s, ok=None, part="lines") for s in got if own_(v, s) or s.ok is False and any(y.flow["1"] in "12" for y in voices[v])] for v, got in signs.items()}  # a red line that another one may have printed leaves it open
-    if not any(k == "test" for x in found for k, *_ in kinds(x)) and (summary := [s for s in test_signs(re.sub(r"^.*\b(?:user|assistant|agent): .*$", "", text, flags=re.M)) if s.part != "lines" and s.passed + s.failed + s.total and re.search(r"pass|fail|succe|tests?\b", s.line, re.I)]):  # a runner this program doesn't know by its name
+    if not any(k == "test" for x in found for k, *_ in kinds(x)) and (summary := [s for s in test_signs(re.sub(r"^.*\b(?:user|assistant|agent): .*$", "", text, flags=re.M)) if s.part == "said" and not any(signs_of(k, tool, s.line) for x in found for k, tool, *_ in kinds(x)) or s.part not in ("lines", "said") and s.passed + s.failed + s.total and re.search(r"pass|fail|succe|tests?\b", s.line, re.I)]):  # a runner this program doesn't know by its name
         opaque = [x for x in found if x.argv and x.argv[0].strip() and not asks_px(x) and x.argv[0] not in NO_WORDS and program(x.argv)[0] not in ALONE and program(x.argv)[0] not in PLAIN - {"docker", "podman", "kubectl", "ssh"} | TALKERS and x.argv[0] not in SURE | {"source", "."} and not re.search(r"\bcompose (?:up|down|start|stop)\b", x.text) and
                   (not kinds(x) or any(t == "dotnet run" for _, t, *_ in kinds(x)) or manages(x) and program(x.argv)[0] in TASKS | JS)]
         clear = {id(x): 0 if x.flow["1"] not in "12" and not x.writes else min([2 if (let := lets_through(y, summary[-1].line)) is None else 3 if let else any(re.match(r"-\d*[ABC]", w) for w in y.argv) for y in x.readers] or [3]) - (x.flow["1"] not in "12") for x in opaque}
@@ -5510,6 +5554,19 @@ CONFLICT_LINES = r"^CONFLICT \(|^error: could not apply|^Automatic merge failed"
 CONFLICT = re.compile(CONFLICT_LINES + r"|^fatal: (?:Not possible to fast-forward|Need to specify how to reconcile|refusing to merge)", re.M)
 
 
+COMPILER = re.compile(r"\b(?:rustc|gcc|g\+\+|clang(?:\+\+)?|cc|c\+\+|go (?:test|build)|swiftc|nim|zig|ghc)\b")
+
+
+def compiled_there(log: Log, j: int, program_: str) -> bool:
+    """Was a program in a temporary folder built from a source of the project? rustc --test src/roman.rs -o /tmp/roman_test"""
+    for k, c in log.calls:
+        if k <= j and program_ in c.command and COMPILER.search(c.command):
+            for x in shell(c.command, c.cwd, c.tool):
+                if COMPILER.match(" ".join(x.argv)) and any(a == "-o" and resolve(x.cwd, b) == program_ for a, b in zip(x.argv, x.argv[1:])):
+                    return any(re.search(r"\.(?:rs|c|cc|cpp|cxx|go|swift|nim|zig|hs)$", w) and not log.temporary(resolve(x.cwd, w)) for w in x.argv)
+    return False
+
+
 def of_command(log: Log, j: int, call: Ev) -> list[Run | Change | Look]:
     r = log.results.get(call.id)
     text = re.sub(r"^([.FEsx]{1,3})(?=Ran \d+ tests? in )", r"\1\n", squeezed(ADDED.sub("", ANSI.sub("", r.text))), flags=re.M) if r else ""  # a log without an end of its last line stood before it
@@ -5536,7 +5593,7 @@ def of_command(log: Log, j: int, call: Ev) -> list[Run | Change | Look]:
     history: dict[tuple[int, str], list[Run]] = defaultdict(list)
     ends: dict[int, End] = {}
     scripts = {n: log.script(x, (j, n)) for n, x in enumerate(found) if x.argv}
-    aside = {n for n, x in enumerate(found) if (at := next((re.sub(r"::.*| --self-test$", "", w) for _, t, rest, _ in kinds(x) for w in (t if t[:1] == "/" else rest[0] if t == "unittest" and rest and program(x.argv)[0] != "unittest" else "",) if w), "")) and log.temporary(at) and (at in (log.texts and log.wrote or ()) or not any(re.match(r"\w[\w.-]*/", w) and resolve(x.cwd, w) == at for w in x.argv))}  # whatever they are called; scripts/check.py in such a folder is that of a copied repository
+    aside = {n for n, x in enumerate(found) if (at := next((re.sub(r"::.*| --self-test$", "", w) for _, t, rest, _ in kinds(x) for w in (t if t[:1] == "/" else rest[0] if t == "unittest" and rest and program(x.argv)[0] != "unittest" else "",) if w), "")) and log.temporary(at) and not compiled_there(log, j, at) and (at in (log.texts and log.wrote or ()) or not any(re.match(r"\w[\w.-]*/", w) and resolve(x.cwd, w) == at for w in x.argv))}  # whatever they are called; scripts/check.py in such a folder is that of a copied repository
     for n in aside:
         found[n].aside = True
     own = {n for n, x in enumerate(found) if own_program(x) or n in aside or scripts.get(n, "") != "" and not kinds(x)}  # programs of the project, and scripts
@@ -5891,6 +5948,21 @@ def without_passing(things: list[Run | Change | Look]) -> list[Run | Change | Lo
         gone = {f for n, x in enumerate(of_call) if removes(x) for f in x.files if f not in met and any(isinstance(y, Change) and not removes(y) and f in y.files for y in of_call[:n])}
         met |= {f for x in of_call for f in (x.files if isinstance(x, Change) else (x.path,) if isinstance(x, Look) else ())} - gone
         out += [replace(x, files=tuple(f for f in x.files if f not in gone)) if gone and isinstance(x, Change) else x for x in of_call if not (gone and isinstance(x, Change) and x.files and set(x.files) <= gone)]
+    return out
+
+
+def tests_each_time(log: Log, things: list[Run | Change | Look]) -> list[Run | Change | Look]:
+    """A script that printed the sum of its tests once is a test run each time it runs, also where it crashed before that or says it in other words."""
+    known = {(r.text, r.folder): r for r in things if isinstance(r, Run) and r.kind == "test" and r.tool.split()[:1] == r.text.split()[:1] and " " in r.tool}
+    there = {r.at for r in things if isinstance(r, Run) and r.kind == "test"}
+    out = []
+    for x in things:
+        out.append(x)
+        if known and isinstance(x, Change) and x.how in ("ran", "unknown") and x.at not in there and (r := known.get((x.text, x.folder))) and (said := log.results.get(x.call.id)):
+            red, tell = "[FAILED]" in x.tell, x.tell.replace("  [FAILED]", "")
+            at = next((k for k, e in enumerate(log.evs[x.at[0]:], x.at[0]) if e is said), x.at[0])
+            new = replace(r, at=x.at, call=x.call, state="failed" if red else "ended" if tell else "unclear", tell=tell or "how it ended isn't visible", counts=frozenset(), names=frozenset(), red=0, left_out=False, known=at, stages=())
+            out.append(replace(new, stages=(new,)))
     return out
 
 
