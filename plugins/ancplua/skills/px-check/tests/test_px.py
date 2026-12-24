@@ -1702,6 +1702,20 @@ class StillHolds(OnALog):
                     for line in (3, 7):
                         self.assertRegex(out, rf"\bL{line} \(in passing\)")
 
+    def test_words_that_the_user_sent_again_are_not_taken_back(self):
+        """After a stop the same order often stands there twice. The first one is a chapter of its own only when something was done for it."""
+        rec = lambda kind, uuid, parent, content: ("raw", {"type": kind, "uuid": uuid, "parentUuid": parent, "message": {"content": content if kind == "user" else [{"type": "text", "text": content}]}})
+        order = "Never touch the index. " + "Look at each of the queries and at what they read. " * 3
+        begin, end = (rec("user", "a", None, "Find out why the page is slow."), rec("assistant", "b", "a", "I look at the queries.")), (rec("user", "d", "b", order), rec("assistant", "e", "d", "The index stays as it is."))
+        said = self.recall(*begin, rec("user", "c", "b", order), *end)
+        self.assertEqual((["L4 user"], 0), (re.findall(r"L\d+ user[^:]*(?=: Never)", said), said.count("taken back")), said)
+        said = self.recall(*begin, rec("user", "c", "b", order), rec("assistant", "x", "c", "I begin with the index."), *end)
+        self.assertEqual((["L3 user, sent again at L5", "L5 user"], 0), (re.findall(r"L\d+ user[^:]*(?=: Never)", said), said.count("taken back")), said)
+        said = self.recall(*begin, rec("user", "c", "b", "Drop the index."), *end)
+        self.assertIn("L3 user, taken back by going back in the chat: Drop the index.", said)
+        self.log(*begin, rec("user", "c", "b", order), *end, ("u", "ok"))
+        self.assertIn("L3  user (taken back, by going back in the chat; sent again at L4): Never touch", self.found("the index"))
+
 
 class Bans(OnALog):
     """What the user forbids stays whole, however long their message is and whatever it looks like."""
@@ -2191,6 +2205,16 @@ class Memory(OnALog):
             told = px.recall(write(Path(tmp) / "s.jsonl", steps), runs=True)
         self.assertEqual(3, told.count("[FAILED]"), told)
 
+    def test_a_test_that_was_changed_until_it_passed_says_so_in_recall_too(self):
+        """Also when it had failed in the chapter before, and when another run stands behind the green one; not when only the code was changed, or where recall only looks."""
+        red, green, lint = ("$", "pytest -q", "FAILED tests/test_a.py::test_date - assert 1 == 2\n1 failed, 4 passed in 0.12s", True), ("$", "pytest -q", "5 passed in 0.10s"), ("$", "ruff check .", "All checks passed!")
+        edit = lambda path: call("Edit", {"file_path": path, "old_string": "assert date() == 1", "new_string": "assert date() == 2"})
+        note, go_on = "L{} pytest -q → 5 passed in 0.10s  [test_a.py was edited after it had failed (L{})]", (("a", "One is red."), ("u", "Go on."))
+        for steps, line in (((red, *edit("/w/tests/test_a.py"), green, DONE), note.format(6, 4)), ((red, *go_on, *edit("/w/tests/test_a.py"), green, DONE), note.format(8, 6)), ((red, *edit("/w/tests/test_a.py"), green, ("$", "npm test", "Tests:       3 passed, 3 total"), DONE), note.format(6, 4))):
+            self.assertIn(line, self.recall(U, *steps))
+        self.assertNotIn("was edited", self.recall(U, red, *edit("/w/app.py"), green, DONE))
+        self.assertNotIn("was edited", self.recall(U, red, *edit("/w/tests/test_a.py"), green, *go_on, ("$", "make docs", ""), lint, DONE, worked_out=1))
+
     # --- how many commands are worked out
 
     RECENT = ("$", "make docs", ""), ("$", "ruff check .", "All checks passed!")  # when the number is 1, everything in front of them is only looked at
@@ -2252,10 +2276,15 @@ class Memory(OnALog):
         for command, output, error, line in (("pytest -q", "Command timed out after 2m 0.0s", True, "test: 1 run up to L2, not worked out (--runs); looks red: L2 pytest -q: the line ended with an error: Command timed out after 2m 0.0s"), ("pytest -q > /tmp/t.log 2>&1; echo exit=$?", "exit=1", False, "the last line tells of a failure: exit=1"),
                                              ("cargo test 2>&1 | tail -20", "error: could not compile `x` (lib) due to 1 previous error", False, "looks red: L2 cargo test 2>&1 | tail -20: error: could not compile"), ("./gate.sh", "2 failed, 30 passed in 3.1s\ngate failed", True, "looks red: L2 ./gate.sh: 2 failed, 30 passed in 3.1s"),
                                              ("/tmp/t.sh", " 70 pass\n 1 fail\nRan 71 tests across 2 files. [0.80s]", True, "looks red: L2 /tmp/t.sh: 1 fail"), ("tail -2 /tmp/test.log", "1 failed, 4 passed in 0.12s", False, "shown, not run here: L2 tail -2 /tmp/test.log → 1 failed, 4 passed in 0.12s"),
-                                             ("cd web && npm test", "Tests:       1 failed, 4 passed, 5 total", True, "looks red: L2 cd web && npm test: Tests: 1 failed, 4 passed, 5 total"), ("pytest -q tests/a; pytest -q tests/b", "1 failed, 1 passed in 0.01s\n2 passed in 0.00s", False, "test: 2 runs up to L2, not worked out (--runs); looks red: L2 pytest -q tests/a; pytest -q tests/b: 1 failed, 1 passed in 0.01s"),
+                                             ("cd web && npm test", "Tests:       1 failed, 4 passed, 5 total", True, "looks red: L2 cd web && npm test in web: Tests: 1 failed, 4 passed, 5 total"), ("pytest -q tests/a; pytest -q tests/b", "1 failed, 1 passed in 0.01s\n2 passed in 0.00s", False, "test: 2 runs up to L2, not worked out (--runs); looks red: L2 pytest -q tests/a; pytest -q tests/b: 1 failed, 1 passed in 0.01s"),
                                              ("cmake --build build --target test", "100% tests passed, 0 tests failed out of 12", False, "test: 1 run up to L2, not worked out (--runs)\n"), ("pytest -q", "Exit code 1\n5 passed in 0.10s", True, "looks red: L2 pytest -q: the line ended with an error\n"), ("tail -2 /tmp/test.log", "5 passed in 0.10s", False, "L1 user: x\n   lint"),
                                              ("cat notes.md", "1 failed, 4 passed in 0.12s", False, "L1 user: x\n   lint"), ("./gate.sh", "5 passed in 0.10s", False, "test: 1 run up to L2, not worked out (--runs)\n"), ("pytest -q > /tmp/t.log; git log --oneline -1", "1a2b3c4 Mend the error in the reader", False, "test: 1 run up to L2, not worked out (--runs)\n"),
-                                             ("node ui-test.js 2>&1 | grep errors", "Page errors captured: none", False, "test: 1 run up to L2, not worked out (--runs)\n"), ("dotnet test; grep -rn 'error:' src", "Passed!  - Failed:     0, Passed:    12, Skipped:     0, Total:    12, Duration: 34 ms - A.Tests.dll (net8.0)\nsrc/a.cs:12:4: error: see below", False, "test: 1 run up to L2, not worked out (--runs)\n"), ("./report.sh", "3 rows written", False, "L1 user: x\n   lint")):
+                                             ("node ui-test.js 2>&1 | grep errors", "Page errors captured: none", False, "test: 1 run up to L2, not worked out (--runs)\n"), ("dotnet test; grep -rn 'error:' src", "Passed!  - Failed:     0, Passed:    12, Skipped:     0, Total:    12, Duration: 34 ms - A.Tests.dll (net8.0)\nsrc/a.cs:12:4: error: see below", False, "test: 1 run up to L2, not worked out (--runs)\n"), ("./report.sh", "3 rows written", False, "L1 user: x\n   lint"),
+                                             ("./test.sh > t.log 2>&1; grep -n -A1 '^failed ' t.log", "30:failed Order_IsRefused (801ms)\n31-  Assertion failed.", False, "looks red: L2 ./test.sh > t.log 2>&1; grep -n -A1 '^failed ' t.…: failed Order_IsRefused (801ms)"), ("python3 scripts/word_test.py", "PASS  case 1\nFAIL  case 2\nPASS  case 3", False, "looks red: L2 python3 scripts/word_test.py: FAIL case 2"),
+                                             ("python3 -m pytest -q 2>&1 | tail -1", "/usr/bin/python3: No module named pytest", False, "looks red: L2 python3 -m pytest -q 2>&1 | tail -1: /usr/bin/python3: No module named pytest"), ("heavy make test 2>&1 | tail -3 && git push -q", "step 3\nheavy: exit 2 after 9 s", False, "tells of a failure: heavy: exit 2 after 9 s"),
+                                             ("cat > run.sh <<'E'\ndotnet test > a.log 2>&1; echo \"exit $?  $(tail -1 a.log)\"\nE\nbash run.sh", "exit 2  Test run completed with non-success exit code: 2.", False, "looks red: L2 cat > run.sh <<'E' dotnet test > a.log 2>&1; echo…: exit 2 Test run completed with non-success exit code: 2."),
+                                             *((command, output, error, "test: 1 run up to L2, not worked out (--runs)\n") for command, output, error in (("pytest -q; make lint | tail -1", "12 passed in 0.31s\nPASS no warnings or errors", False), ("pytest -q > t.txt 2>&1; echo \"lint exit=$l | test exit=$?\"", "lint exit=0 (no errors found) | test exit=0", False), ("pytest -q; ls src", "5 passed in 0.10s\nerrors.py", False),
+                                               ("pytest -q; gh run list -L 1", "5 passed in 0.10s\ncompleted\tfailure\tFix\tCI\tmain\tpush\t123\t1m", False), ("pytest -q && tail -3 notes.log", "5 passed in 0.10s\ntail: cannot open 'notes.log' for reading: No such file or directory", True), ("make test && make lint", "12 passed in 0.10s\nChecked 14 files, no errors found", False)))):
             with self.subTest(command, output=output):
                 said = self.recall(U, ("$", command, output, error), *self.RECENT, DONE, worked_out=1)
                 self.assertIn(line, said)
@@ -2279,14 +2308,47 @@ class Memory(OnALog):
                 self.assertTrue("".join(steps).startswith(f"   {line}" if line else ""), steps)
                 self.assertNotRegex("".join(steps), r"origin/|pull/3.*exists")
 
-    def test_a_change_in_a_line_that_ended_with_an_error_is_named_and_not_sure(self):
-        """Which command it was that failed is worked out for the newest ones alone."""
-        for command, output, looked_at, worked_out in (("rm data.db; pytest -q", "1 failed, 4 passed in 0.12s", "data.db (deleted) (perhaps)", "data.db (deleted)\n"), ("pytest -q && sed -i '' s/a/b/ app.py", "1 failed, 4 passed in 0.12s", "app.py (perhaps)", None),
-                                                       ("rm data.db", "rm: data.db: No such file or directory", None, None), ("sed -i '' s/a/b/ app.py; sed -i '' s/b/c/ app.py", "", "app.py (2x)", "app.py (2x)")):
-            for number, changed in ((1, looked_at), (40, worked_out)):
-                with self.subTest(command, worked_out=number):
-                    said = self.recall(U, ("$", command, output, bool(output)), *self.RECENT, DONE, worked_out=number)
-                    (self.assertIn if changed else self.assertNotIn)(f"   changed: {changed or ''}", said)
+    def test_looked_at_a_step_that_may_have_been_passed_over_says_so(self):
+        red = "1 failed, 4 passed in 0.12s"
+        for command, output, line in (("pytest -q && git commit -qam x; git status -s", red, "commit: L2 git commit -qam x → whether it ran is not worked out (--runs)"), ("make test && git commit -qam x", "ok", "commit: L2 git commit -qam x → not worked out (--runs)"),
+                                      ("if pytest -q; then git push -q; fi", red, "push: L2 git push -q → whether it ran is not worked out (--runs)"), ("ruff check . && git commit -qam x && git push; gh pr checks 3", PUSHED, "commit: L2 git commit -qam x → not worked out (--runs)"),
+                                      ("make || git commit -qam x; git push", PUSHED, "commit: L2 git commit -qam x → whether it ran is not worked out (--runs)"),
+                                      ("make && git commit -m x > c.log; tail -1 c.log", "make: *** [all] Error 1\n[main 0001111] The one before", "commit: L2 git commit -m x > c.log → whether it ran is not worked out (--runs)"), ("git commit -m x > c.log; tail -1 c.log", "[main 1a2b3c4] x", "commit: L2 [main 1a2b3c4] x"),
+                                      ("git push -q; git -C ../lib push -q", "error: failed to push some refs to 'https://x/lib.git'", "push: L2 git push -q; git -C ../lib push -q → 1 of the 2 in this line not worked out (--runs)")):
+            with self.subTest(command):
+                self.assertIn(line + "\n", self.recall(U, ("$", command, output), *self.RECENT, DONE, worked_out=1).replace("; L2", "\n   push: L2"))
+
+    def test_which_commands_of_a_line_ran_whatever_became_of_the_others(self):
+        """In capitals those that ran for sure; behind the bar the same when the line is known to have ended well. cd says so when it fails, other programs may not."""
+        for line, sure, well in (("a; b", "A B", "A B"), ("a && b", "A b", "A B"), ("a && b; c", "A b C", "A b C"), ("a || b", "A b", "A b"), ("a || exit 1; b", "A exit b", "A exit B"), ("a || exit 0; b", "A exit b", "A exit b"), ("cd x && b && c; d", "CD B c D", "CD B c D"),
+                                 ("a | tail -1 && c; d", "A TAIL C D", "A TAIL C D"), ("if a; then b; else c; fi; d", "A b c D", "A b c D"), ("for f in 1 2; do b; done; c", "B B C", "B B C"), ("for f in $(ls); do b; done; c", "LS b C", "LS b C"), ("(a && b); c", "A b C", "A b C"), ("a && b &", "A b", "A b"),
+                                 ("bash -c 'a && b'", "A b", "A B"), ("a && (b || c) && d", "A b c d", "A B c D"), ("case $x in a) b;; esac; c", "b C", "b C"), ("set -e; a; b", "SET a b", "SET A B")):
+            for ended_well, want in ((False, sure), (True, well)):
+                with self.subTest(line, ended_well=ended_well):
+                    node = px.grown(line, "/w")
+                    ran = px.ran_anyway(node, ended_well, lambda x: x.argv[0] not in px.SURE | px.NOISY)
+                    self.assertEqual(want, " ".join(x.argv[0].upper() if id(x) in ran else x.argv[0] for x in px.leaves_of(node) if x.argv))
+
+    STOPPED = ("The user doesn't want to proceed with this tool use. The tool use was rejected. STOP what you are doing and wait for the user to tell you how to proceed. Correction to the text above: this call was stopped while "
+               "running, not refused before it ran. It may have run in part or in full, and its changes may have been written.")
+
+    def test_a_change_that_may_not_have_happened_is_not_told_as_done(self):
+        """Neither where every command is worked out nor where recall only looks: behind tests that failed, in a call that was stopped, in a script that broke off, where the shell was refused."""
+        red, edit = "1 failed, 4 passed in 0.12s", "cat > edit.py <<'E'\nfrom pathlib import Path\np = Path('README.md')\np.write_text(p.read_text().replace('a', 'b'))\nE\npython3 edit.py"
+        for command, output, error, looked_at, worked_out in (
+                ("rm data.db; pytest -q", red, True, "data.db (deleted)", None), ("pytest -q && sed -i '' s/a/b/ app.py", red, True, "app.py (perhaps)", ""), ("pytest -q && sed -i '' s/a/b/ app.py; git status -s", red, False, "app.py (perhaps)", ""),
+                ("cd web && sed -i '' s/a/b/ app.py; git status -s", " M app.py", False, "web/app.py", None), ("pytest -q; sed -i '' s/a/b/ app.py; git status -s", red, False, "app.py", None), ("pytest -q || sed -i '' s/a/b/ app.py; ls", "5 passed in 0.10s\napp.py", False, "app.py (perhaps)", ""),
+                *(("rm data.db; sleep 100; rm other.db", said, error, "data.db (deleted), other.db (perhaps deleted)", None) for said, error in (("Command timed out after 1m 0.0s", True), ("Command running in background with ID: b77. Output is being written to: /tmp/x/b77.output", False), ("Command was aborted before completion", True))),
+                ("python3 gen.py > out.txt; touch b.txt", "Command running in background with ID: b77. Output is being written to: /tmp/x/b77.output", False, "out.txt, b.txt (perhaps)", None),
+                ("rm data.db", "rm: data.db: No such file or directory", True, "", None), ("touch /usr/lib/x; touch new.txt", "touch: /usr/lib/x: Operation not permitted", False, "new.txt", None), ("sleep 60; rm -rf data", self.STOPPED, True, "data (perhaps deleted)", None),
+                ("sed -i '' s/a/b/ app.py; sed -i '' s/b/c/ app.py", "", False, "app.py (2x)", None), ("rm app.py; cat > app.py <<'E'\nx = 1\nE", "", False, "app.py (2x)", None), (edit, "", False, "edit.py, README.md", None),
+                (edit + "; ls", 'Traceback (most recent call last):\n  File "/w/edit.py", line 3, in <module>\nFileNotFoundError: README.md\nedit.py', False, "edit.py, README.md (perhaps)", None),
+                (edit + " 2>&1 | tail -1; ls", "FileNotFoundError: README.md\nedit.py", False, "edit.py, README.md (perhaps)", None), (edit + "; python3 -m unittest", 'Traceback (most recent call last):\n  File "/w/test_a.py", line 3, in test_a\nAssertionError: 1 != 2\n\nRan 1 test in 0.1s\n\nFAILED (failures=1)', True, "edit.py, README.md (perhaps)", "edit.py, README.md"),
+                ("pytest a.py | tee t.log > /dev/null; tail -1 t.log", red, False, "", None), ("for f in $(ls); do sed -i '' s/a/b/ $f; done; sed -i '' s/a/b/ web/$(date).py; sed -i '' s/a/b/ b.py", "", False, "web/*.py, b.py", None)):
+            for number, changed in ((1, looked_at), (40, looked_at if worked_out is None else worked_out)):
+                with self.subTest(command, output=output, worked_out=number):
+                    said = self.recall(U, ("$", command, output, error), *self.RECENT, DONE, worked_out=number)
+                    self.assertEqual([f"   changed: {changed}"] * bool(changed), [x for x in said.splitlines() if x.startswith("   changed")])
     # --- the runs
 
     def test_a_test_run_without_a_summary_is_named_all_the_same(self):
@@ -2383,6 +2445,20 @@ class Memory(OnALog):
                     lines = [x for x in self.recall(U, EDIT, ("$", command, page.format(sums)), *self.RECENT, DONE, worked_out=worked_out).splitlines() if sums in x]
                     self.assertEqual([counts if worked_out == 1 or not command.startswith("gh run") else "ci"] * bool(counts), [x.strip().partition(": ")[0] for x in lines], lines)  # the checks on the server have a line of their own
 
+    def test_a_test_run_in_the_log_of_another_session_is_none_of_this_one(self):
+        """A script that shows such a log prints its summaries, red and green, in the middle of a line or on lines of their own."""
+        for output in ("[L10] 08:00:01 call: Bash {\"command\": \"tail -3 /tmp/t.out\"}\n[L11] 08:00:02 result: done Ran 48 tests in 3.100s FAILED (failures=2)\n[L40] 08:01:00 assistant: Next I read the notes.", "09:10 CALL python3 -m unittest\n09:11 -> Ran 212 tests in 8.1s FAILED (failures=3)",
+                       "[L11] 5 passed in 0.10s", "12  user  Is it green?\n13  tool  \n....\n48 passed in 3.10s", "2026-01-01T08:00:02Z tool_result:\nRan 48 tests in 3.100s\n\nOK\n2026-01-01T08:00:05Z assistant: All pass."):
+            for command in ("python3 tools/view.py abcd1234 10 40", "python3 tools/view.py abcd1234 | tail -20"):
+                with self.subTest(command, output=output):
+                    self.assertEqual([], told(command, output))
+                    for number in (1, 40):
+                        self.assertNotIn("   test: ", self.recall(U, ("$", command, output), *self.RECENT, DONE, worked_out=number))
+        for output in ("[12:00:01] unit tests\n[12:00:09] 48 passed in 3.10s", "1) user can log in\n48 passed in 3.10s", "unit: Ran 48 tests in 3.100s OK"):  # a script that ran them itself
+            with self.subTest(output):
+                self.assertEqual(1, len(told("python3 tools/view.py", output)))
+        self.assertEqual(["test passed: 5 passed in 0.10s"], told("pytest -q | tail -1; python3 tools/view.py abcd1234", "5 passed in 0.10s\n[L10] 08:00:01 call: Bash\n[L11] 7 passed in 0.10s"))
+
     def test_no_look_counts_as_fine_that_showed_no_checks(self):
         look = lambda text, error=False: ("$", "gh pr checks 12", text, error)
         green, none, gone = look(table("build pass")), look("no checks reported on the 'fix' branch", True), look("HTTP 502: Bad Gateway (https://api.github.com/graphql)", True)
@@ -2444,6 +2520,18 @@ class Memory(OnALog):
         told = self.recall(U, ("$", "for r in a b c d e f; do git -C $r push; done", "\n".join(f"To github.com:o/{r}.git\n   000111{k}..000222{k}  main -> main" for k, r in enumerate("abcdef"))), DONE)
         self.assertEqual(6, told.count("main -> main") + sum(map(int, re.findall(r"\(and (\d+) ", told))), told)  # all of them, or how many are left out
 
+    def test_a_step_in_another_repository_says_where(self):
+        """Else a try in a temporary folder reads like a commit of the project."""
+        home = ("raw", {"type": "user", "cwd": "/w/shop", "message": {"content": "x"}})
+        ran = lambda command, output="", folder="/w/shop": [("raw", {"cwd": folder, **x}) for _, x in call("Bash", {"command": command}, output)]
+        for steps, lines in ((ran("git init -q /tmp/t && cd /tmp/t && git commit -qm one && git push -q"), ("commit: L2 git commit -qm one in /tmp/t → ", "push: L2 git push -q in /tmp/t → ")), (ran("cd ../docs && git commit -am one", "[main 1a2b3c4] one"), ("commit: L2 [main 1a2b3c4] one in /w/docs\n",)),
+                             (ran("git -C .claude/worktrees/a commit -qm one"), ("commit: L2 git -C .claude/worktrees/a commit -qm one in .claude/worktrees/a → ",)), (ran("git status -s") + ran("cd web && git commit -qm one") + ran("git push -q", folder="/w/shop/web"), ("commit: L4 git commit -qm one → ", "push: L6 git push -q → "))):
+            for number in (1, 40):
+                with self.subTest(lines, worked_out=number):
+                    said = self.recall(home, *steps, *self.RECENT, DONE, worked_out=number)
+                    for line in lines:
+                        self.assertIn(f"   {line}", said)
+
     def test_recall_names_what_a_connected_app_committed(self):
         push = call("mcp__github__push_files", {"owner": "o", "repo": "r", "branch": "fix", "message": "Fix dates", "files": []}, '{"object": {"sha": "1a2b3c4"}}')
         self.assertRegex(self.recall(U, *push, *self.RECENT, DONE, worked_out=1), r"commit: L2 mcp__github__push_files")
@@ -2481,6 +2569,22 @@ class Memory(OnALog):
         self.assertIn("page.tsx (2x)", told)
         self.assertNotIn("/w/app/dashboard", told)  # a long path that nothing resembles is still cut
 
+    def test_a_changed_file_is_named_once_with_what_became_of_it(self):
+        """The last thing that happened to it counts, and of files that are called alike as much of the path as tells them apart."""
+        sed, far = lambda *files: ("$", f"sed -i '' s/a/b/ {' '.join(files)}", ""), "/w/work/repositories/{}/services/{}/config.yml"
+        for steps, changed in (((sed("a.py"), ("$", "rm a.py; cat > a.py <<'E'\nx = 1\nE", "")), "a.py (3x)"), ((sed("a.py"), ("$", "git rm -q a.py && rm b.py", "")), "a.py (deleted), b.py (deleted)"), ((sed("a.py"), sed("b.py"), ("edit", "/w/a.py")), "a.py (2x), b.py"),
+                               ((sed(far.format("shop", "billing"), far.format("shop", "mail"), far.format("docs", "mail"), "config.yml"),), "…/billing/config.yml, …/shop/services/mail/config.yml, …/docs/services/mail/config.yml, config.yml"),
+                               ((sed(far.format("shop", "billing"), "/w/work/repositories/shop/services/billing/README.md"),), "…/config.yml, …/README.md"), ((sed(*(f"p{n}.md" for n in range(14))), sed("p13.md")), "p13.md (2x), " + ", ".join(f"p{n}.md" for n in range(11)) + " and 2 more")):
+            for number in (1, 40):
+                with self.subTest(changed, worked_out=number):
+                    said = self.recall(("raw", {"type": "user", "cwd": "/w", "message": {"content": "x"}}), *steps, *self.RECENT, DONE, worked_out=number)
+                    self.assertEqual([f"   changed: {changed}"], [x for x in said.splitlines() if x.startswith("   changed")])
+                    self.assertNotIn("delete:", said)
+        for command, output, line in (("rm a.py", "rm: a.py: No such file or directory", "delete: L2 rm a.py → rm: a.py: No such file or directory  [FAILED]"), ("rm $f", "", "delete: L2 rm $f → no output"), ("git branch -D old", "Deleted branch old (was 1a2b3c4).", "delete: L2 git branch -D old → Deleted"),
+                                      ("sort a.py > b.tmp && mv b.tmp a.py; touch c.tmp; rm -f c.tmp", "", "")):  # what only a line of its own tells; not what the same line had made
+            with self.subTest(command):
+                (self.assertIn if line else self.assertNotIn)(f"   {line or 'delete: '}", self.recall(U, ("$", command, output, "No such" in output), DONE))
+
     def test_a_command_that_never_ran_is_named(self):
         never = r"(?:never ran|turned down|blocked|denied|refused).*"
         for runs in (False, True):
@@ -2505,11 +2609,33 @@ class Memory(OnALog):
         self.assertIn("user", push)
         self.assertNotIn("FAILED", push)
 
-    def test_it_says_that_the_work_of_a_subagent_is_not_told(self):
-        self.helper(("u", "Fix it."), EDIT, ("$", "pytest -q", "Exit code 1\n1 failed, 4 passed in 0.12s", True), ("a", "One is red."))
-        for runs in (False, True):
-            told = self.recall(U, *call("Agent", {"description": "Fix the date bug", "prompt": "Fix it."}, "Done.\nagentId: 1"), DONE, runs=runs)
-            self.assertRegex(told, r"1 failed, 4 passed|Fix the date bug.*(?:\bnot\b|n't\b|\brecall\b)")  # what it did, or that this has to be looked up elsewhere
+    def test_what_a_subagent_committed_and_what_looks_red_in_its_work(self):
+        """A push that only a subagent made stands nowhere else. The newest ones are looked into, at the end of their logs; of the others recall says that it didn't look."""
+        ask = lambda k, id_: call("Agent", {"description": f"Part {k}", "prompt": "Do it."}, f"Done.\nagentId: {id_}" if id_ else "Done.", n=k)
+        red, green, push = ("$", "pytest -q", "1 failed, 4 passed in 0.12s", True), ("$", "pytest -q", "5 passed in 0.10s"), ("$", "git commit -am 'Fix dates' && git push", "[main 1a2b3c4] Fix dates\n 1 file changed\n" + PUSHED)
+        work = {"a1": (red, push), "a2": (red, EDIT, green, ("$", "cd /tmp/x && git push -q", "")), "a3": (("$", "ls", "a"), green, EDIT), "a4": (("read", "/w/a.py", "x" * 300_000), push)}
+        with mock.patch.object(px, "THEIR_BYTES", 200_000):
+            for id_, steps in work.items():
+                self.helper(("u", "Do it."), *steps, ("a", "Done."), name=f"agent-{id_}")
+            steps = [U, *(x for k, id_ in enumerate((*work, "gone")) for x in ask(k, id_)), DONE]
+            said = self.recall(*steps)
+            for line in ("   subagents: L2 Part 0 (ID a1); L4 Part 1 (ID a2); L6 Part 2 (ID a3); L8 Part 3 (ID a4); L10 Part 4 (ID gone, not looked into); `recall ID` tells", "\n      ID a1, in its own log: looks red: L2 pytest -q: 1 failed, 4 passed in 0.12s; commit: L4 [main 1a2b3c4] Fix dates; push: L4 git push → 0001111..1a2b3c4 main -> main\n",
+                         "\n      ID a2, in its own log: looks red: L2 pytest -q: 1 failed, 4 passed in 0.12s, tests ran again up to L6; push: L8 git push -q in /tmp/x → not worked out (--runs)\n", "\n      ID a4, in its own log: commit: L4 [main 1a2b3c4] Fix dates; push: L4 git push →"):
+                self.assertIn(line, said)
+            self.assertNotIn("ID a3,", said)
+            with mock.patch.object(px, "HELPERS", 2), mock.patch.object(px, "read_log", wraps=px.read_log) as read:
+                said = px.recall(px.Log(self.path))
+                self.assertEqual(["s.jsonl", "agent-a4.jsonl"], [x.args[0].name for x in read.call_args_list])
+            self.assertIn("(ID a1, not looked into)", said)
+            self.assertNotIn("ID a1,", said.split("(ID a1, ")[1])
+        self.assertIn(f"Of the newest {px.HELPERS} subagents", (HERE.parent / "SKILL.md").read_text(encoding="utf-8"))
+
+    def test_no_step_goes_without_the_word_that_is_asked_for_first(self):
+        """Of a subagent only the commands with one of these words are read as steps."""
+        commands = {step[1] for case in CASES for step in case["steps"] if step[0] == "$"} | {x.partition("=>")[0].strip() for x in (HERE / "commands.txt").read_text(encoding="utf-8").splitlines() if "=>" in x}
+        steps = [c for c in commands for x in px.shell(c, "/w") for kind, *_ in px.kinds(x) if kind in px.MADE]
+        self.assertLess(50, len(steps))
+        self.assertEqual([], [c for c in steps if not px.A_STEP.search(c)])
 
     # --- what the agent said
 
@@ -2527,13 +2653,20 @@ class Memory(OnALog):
             px.main(["recall"])
         self.assertTrue(out.getvalue().rstrip().endswith("Half of it is fixed, test_format is red."), out.getvalue()[-300:])
 
-    def test_the_answer_to_the_user_stays_when_something_woke_the_agent_again(self):
-        for wakes, last in ((woke("npm run dev ended"), "Nothing new."), (user('<cross-session-message from="x">Which port?</cross-session-message>', **PEER), "Port 8080.")):
-            with self.subTest(last):
-                told = self.recall(("u", "Fix the date bug."), ("a", "Fixed, but test_format is red."), wakes, ("a", last))
-                self.assertIn("Fixed, but test_format is red.", told)
-                self.assertTrue(told.endswith(last), told)
-        self.assertNotIn("I look at the parser.", self.recall(("u", "Fix the date bug."), ("a", "I look at the parser."), ("$", "ls", "a"), ("a", "Fixed.")))  # that was no answer
+    def test_a_report_stays_when_the_agent_went_on_after_it(self):
+        """Because the user said something in passing, or because something woke it: "Understood." is not all that it had to say."""
+        aside = lambda text: queued(text, **HUMAN)
+        gate, red, no = ("$", "make gate", "test_date failed\nmake: *** [gate] Error 1", True), ("a", "The gate is red: test_date fails."), aside("Never push to main.")
+        woken, asked = woke("npm run dev ended"), user('<cross-session-message from="x">Which port?</cross-session-message>', **PEER)
+        words = lambda *steps: re.findall(r"   agent, (.*)", self.recall(("u", "Run the gate."), *steps))
+        self.assertEqual(["L5: The gate is red: test_date fails.", "L7: Understood."], words(("a", "Started."), ("u", "/review"), woken, red, no, ("a", "Understood."))[1:])
+        self.assertEqual(["L4: The gate is red: test_date fails.", "L10: Thanks."], words(gate, red, no, ("a", "Understood."), aside("Mend it."), ("edit", "/w/test_date.py"), ("a", "Thanks.")))
+        self.assertEqual(["L6: Understood. The gate is red."], words(("a", "I start with it."), gate, no, ("a", "Understood. The gate is red.")))  # in the middle of its work
+        self.assertEqual(["L4, before something woke it again: The gate is red: test_date fails.", "L6: Nothing new."], words(("a", "Started."), woken, red, woken, ("a", "Nothing new.")))
+        self.assertEqual(["L2, before something woke it again: The gate is red: test_date fails.", "L4: Port 8080."], words(red, asked, ("a", "Port 8080.")))
+        self.assertEqual(["L5: Mended."], words(("a", "I look at the parser."), ("$", "ls", "a"), ("a", "Mended.")))  # the first one was no answer
+        self.log(U, gate, red, no, ("a", "Understood."))
+        self.assertEqual([4, 6], [self.last.evs[i].line for i in self.last.reports])
 
     def test_the_end_of_a_long_report_keeps_its_rows_and_its_question(self):
         """What is still open stands there. Without the end of its row a mark seems to belong to the next one."""
@@ -2652,6 +2785,38 @@ class Memory(OnALog):
                     if name != "an interview":
                         self.assertEqual(len(passing) // 2, told.count("(in passing): In part") + sum(map(int, re.findall(r"… and (\d+) more", told))))  # it says how many it leaves out
         self.assertEqual(3, self.recall(("u", "Work through the list."), *bans(3), *work).count(ban[ban.index("}") + 1:]))
+
+    def test_words_in_passing_share_the_room_by_their_length(self):
+        aside = lambda text: queued(text, **HUMAN)
+        long = "Put the opening hours of the museum on the last page, closed on Mondays and open until eight on Thursdays, and ask the printer whether the paper of the first run is still in stock before you order a new one."
+        self.assertIn(f"L42 (in passing): {long}\n", self.recall(("u", "Go through all pages."), *(aside(f"page {k} is fine") for k in range(1, 41)), aside(long), ("a", "All pages are done.")))
+        for lengths, space, each in (([10, 10, 10], 30, 10), ([10, 10, 200], 60, 40), ([50, 50, 50], 90, 30), ([], 100, 0), ([5, 100, 100], 105, 50)):
+            self.assertEqual(each, px.share(lengths, space), lengths)
+
+    def test_little_room_goes_to_the_newest_chapter_first(self):
+        """And what failed in a chapter of which only the user's words are left is named on top."""
+        older = [x for k in range(1, 11) for x in (("u", f"Now page {k}."), ("a", f"Page {k}: " + "every number was held against the list of the shop, " * 4), woke("npm run dev ended"), ("a", "Nothing new."))]
+        last = "The price table is on its page and in the menu. Two rows wait for you: the lamp has no price yet, and the chair stands there twice with different ones. Nothing is pushed, and the old page still answers under its address."
+        self.assertTrue(self.recall(*older, ("u", "And the last page."), ("a", last), size=1500).endswith(last))
+        red, green, push = ("$", "pytest -q", "1 failed, 4 passed in 0.10s", True), ("$", "pytest -q", "5 passed in 0.10s"), ("$", "git push", " ! [rejected]        main -> main (fetch first)\nerror: failed to push some refs", True)
+        for steps, number, lines in (((red, green, push), 1, "L2, L6"), ((red, green, push), 40, "L6"), ((red, ("$", "pytest -q web", "5 passed in 0.10s"), push), 40, "L2, L6"), ((("$", "/tmp/t.sh", "1 fail\nRan 71 tests across 2 files. [0.80s]", True), push, green), 1, "L2, L4")):  # the green run speaks for the red one, once it is worked out
+            with self.subTest(lines, worked_out=number):
+                self.assertIn(f"mostly the user's words alone; what failed or looks red there: {lines}; `recall --to", self.recall(("u", "Run the tests."), *steps, ("a", "One of the five fails."), *older, size=2000, worked_out=number))
+        self.assertIn("mostly the user's words alone; `recall --to", self.recall(("u", "Run the tests."), green, ("a", "Fine."), *older, size=2000))
+
+    def test_steps_without_a_word_take_no_room_from_the_others(self):
+        """Those that ended alike share their end, and in an older chapter only their lines are left, with the repository when it is another one."""
+        quiet = lambda k, folder="/w", words="'Part {}'": [("raw", {"cwd": folder, **x}) for _, x in call("Bash", {"command": f"git commit -qam {words.format(k)} && git push -q"}, "", n=k)]
+        chapter = (("raw", {"type": "user", "cwd": "/w", "message": {"content": "Land it."}}), ("$", "gh pr create --fill", "https://github.com/o/r/pull/41"), *quiet(0), *quiet(1), *quiet(2), ("a", "Landed."))
+        first = "   pull request: L2 gh pr create --fill → https://github.com/o/r/pull/41\n   commit: L4 git commit -qam 'Part 0', L6 git commit -qam 'Part 1', L8 git commit -qam 'Part 2' → {}\n   push: git push -q (L4, L6, L8) → {}\n"
+        self.assertIn(first.format("what follows in the line shows that it ended well", "it ended without an error"), self.recall(*chapter))
+        self.assertIn(first.format(*["not worked out (--runs)"] * 2), self.recall(*chapter, *self.RECENT, DONE, worked_out=1))
+        many = [x for k in range(60) for x in (("u", f"Now part {k}. " + "It is a long one. " * 9), ("a", "Done. " + "It went well. " * 60))]
+        self.assertIn("   pull request: L2 gh pr create --fill → https://github.com/o/r/pull/41\n   commit, push: L4, L6, L8 → no error\n", self.recall(*chapter, *many, size=60000))
+        self.assertIn("   commit, push: L2 in /tmp/x, L4 → no error\n", self.recall(chapter[0], *quiet(0, "/tmp/x"), *quiet(1), ("a", "Landed."), *many, size=60000))
+        answer = lambda k: " ".join(f"Point {i} of page {k}: the total in column {i} is rounded once, at the end." for i in range(1, 9))
+        said = self.recall(*(x for k in range(40) for x in (("u", f"Go on with page {k}."), *(("$", f"cd /w/{r} && git commit -qam 'Page {k}' && git push -q origin main", "") for r in ("shop", "docs", "site")), ("a", answer(k)))))
+        self.assertLess(230, len(set(re.findall(r"Point \d of page \d+", said))))  # of 320; 80 when each step had its end
 
 
 class Find(OnALog):
