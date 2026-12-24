@@ -661,7 +661,7 @@ class Log:
                 if deeper and x.by in direct:
                     continue
                 if isinstance(x, Run):
-                    x = replace(x, known=self.moment(c.evs[x.known].time), stages=tuple(replace(y, known=self.moment(c.evs[y.known].time)) for y in x.stages))
+                    x = replace(x, known=self.moment(c.evs[x.known].time), stages=tuple((at, lambda get=get, at=at: (y := get()) and replace(y, known=at)) for k, get in x.stages for at in [self.moment(c.evs[k].time)]))
                 theirs.append((x.call.time, n, x.at, replace(x, by=x.by if deeper else c.name, at=(self.moment(x.call.time), 0))))
         theirs.sort(key=lambda t: t[:3])
         return sorted([*own, *(replace(x, at=(x.at[0], 10 ** 6 + k)) for k, (*_, x) in enumerate(theirs))], key=lambda x: x.at)
@@ -683,13 +683,13 @@ class Log:
     @staticmethod
     def known(r: Run, before: int) -> Run:
         """A run as the log knew it at an event."""
-        then = [x for x in r.stages if x.known < before]
-        return replace(then[-1], at=r.at, by=r.by, stages=r.stages) if then else replace(r, state="unclear", tell="still running at that point", counts=frozenset(), names=frozenset())
+        then = next((x for k, get in reversed(r.stages) if k < before and (x := get())), None)
+        return replace(then, at=r.at, by=r.by, stages=r.stages) if then else replace(r, state="unclear", tell="still running at that point", counts=frozenset(), names=frozenset())
 
     @cached_property
     def stored(self) -> list[tuple[int, Ev, str]]:
         """Outputs of test runs that a call only showed, from a file or from the server: (event, the call, the summary line)."""
-        ran = {line for r in self.timeline if isinstance(r, Run) and r.kind == "test" for x in (r, *r.stages) for line in [x.tell.rpartition(" such lines: ")[2]]}
+        ran: set[str] | None = None  # every summary that is known to be of a run; seldom is one of them asked for
         known = {r.call.line for r in self.timeline if isinstance(r, Run) and r.kind == "test" and r.state != "unclear"}  # make test > a.log; tail a.log: it is known whose
         out = []
         for k, e in enumerate(self.evs):
@@ -697,7 +697,10 @@ class Log:
             if call and call.id not in self.echoes and (call.tool == "Read" and STORED.search(path_of(call)) or call.command and any(map(shows_a_log, shell(call.command, call.cwd, call.tool)))):
                 signs = [s for s in test_signs(squeezed(beside_px(call, NUMBERED.sub("", ANSI.sub("", e.text)), True))) if s.passed + s.failed + s.total and not (s.part == "count" and not s.passed + s.failed)]
                 fresh = call.line in known and call.command and not any(older(x, xs) for xs in [shell(call.command, call.cwd, call.tool)] for x in xs)
-                if signs and not fresh and not any(s.line in ran or any(s.line in line for line in ran) for s in signs):
+                if not signs or fresh:
+                    continue
+                ran = ran if ran is not None else {x.tell.rpartition(" such lines: ")[2] for r in self.timeline if isinstance(r, Run) and r.kind == "test" for x in (r, *(get() for _, get in r.stages)) if x}
+                if not any(s.line in ran or any(s.line in line for line in ran) for s in signs):
                     out.append((k, call, signs[-1].said))
         return out
 
@@ -1825,7 +1828,7 @@ class Run:
     left_out: bool = False     # the output says that other tests were left out
     known: int = -1            # the event that brought this result
     by: str = ""               # the subagent, the user or the hook that ran it
-    stages: tuple = ()         # what was known about it, event by event
+    stages: tuple = ()         # what was known about it: (event, a function that works out the run as it was known then, or None)
 
     @property
     def part(self) -> bool | None:
@@ -2449,7 +2452,7 @@ def test_signs(text: str, runner: str = "", split: bool = False, every: bool = F
     text = re.sub(r"Ran (\d+) tests? in (?:[^\n]*\n\s*|[\d.]+\s*m?s\s+)(OK|FAILED|NO TESTS RAN)\b([^\n]*)", r"\nunittest \1 \2\3", text)
     text = re.sub(r"^::notice title=[^:\n]*Run Summary::(.*)$", lambda m: m.group(1).replace("%0A", "\n"), text, flags=re.M)  # playwright --reporter=github
     text = re.sub(r"^\{\"Time\":\"[^\"]*\",\"Action\":.*\}$", json_told, text, flags=re.M)
-    out, quiet, built = [], None, runner in ("gradle", "mvn", "xcodebuild", "")
+    out, quiet, built, planned = [], None, runner in ("gradle", "mvn", "xcodebuild", ""), None
 
     def add(ok: bool | None, line: str, p: int = 0, f: int = 0, t: int = 0, part: str = "") -> None:
         last = out[-1] if out else None
@@ -2530,7 +2533,7 @@ def test_signs(text: str, runner: str = "", split: bool = False, every: bool = F
             add(m.group(2) == "passed" if int(m.group(1)) else None, x, int(m.group(1)) if m.group(2) == "passed" else 0, m.group(2) == "failed", int(m.group(1)))
         elif re.match(r"not ok \d+\b(?!.*# (?:TODO|SKIP))", x):
             add(False, x, 0, 1, part="tap")
-        elif re.match(r"ok \d+\b", x) and re.search(r"^(?:1\.\.\d+|TAP version)", text, re.M):
+        elif re.match(r"ok \d+\b", x) and (planned := bool(re.search(r"^(?:1\.\.\d+|TAP version)", text, re.M)) if planned is None else planned):
             add(True, x, 1, part="tap")
         elif NOTHING.search(x) and not re.search(r"error during collection", x):
             add(None, x, part="none")
@@ -5482,11 +5485,13 @@ def shown_of(log: Log, call: Ev, path: str) -> str:
     return "\n".join(x for x in out if x.strip())
 
 
-def later_news(log: Log, j: int, key: str) -> list[tuple[int, str, bool | None, str]]:
-    """What came in about a command in the background: (event, all it had printed by then, did it end with an error, how it ended). No error known: None."""
+def later_news(log: Log, j: int, key: str) -> list[tuple[int, list[str], bool | None, str]]:
+    """What came in about a command in the background: (event, all it had printed by then, in pieces, did it end with an error, how it ended). No error known: None."""
     out, parts, failed, ended = [], [], None, ""
     for k, e in enumerate(log.evs[j + 1:] if key else [], j + 1):
         call = log.by_id.get(e.id) if e.kind == "result" and e.id != log.evs[j].id else None
+        if not (call and key in call.text) and key not in e.text:
+            continue
         notice = e.who == "meta" and "task-notification" in e.text and re.search(rf"\b{re.escape(key)}\b", e.text)
         if not (call and re.search(rf"\b{re.escape(key)}\b", call.text) and (not e.error or call.command) or notice):
             continue
@@ -5508,7 +5513,7 @@ def later_news(log: Log, j: int, key: str) -> list[tuple[int, str, bool | None, 
             failed, ended, body = m.group(1) != "0", "ended", (body[: m.start()] + body[m.end():]).strip()
         if body and body not in "\n".join(parts):
             parts = [*(p for p in parts if p not in body), body]
-        out.append((k, "\n".join(parts), failed, ended))
+        out.append((k, parts, failed, ended))
     return out
 
 
@@ -5559,7 +5564,8 @@ CONFLICT_LINES = r"^CONFLICT \(|^error: could not apply|^Automatic merge failed"
 CONFLICT = re.compile(CONFLICT_LINES + r"|^fatal: (?:Not possible to fast-forward|Need to specify how to reconcile|refusing to merge)", re.M)
 
 
-def of_command(log: Log, j: int, call: Ev) -> list[Run | Change | Look]:
+def of_command(log: Log, j: int, call: Ev, then: tuple | None = None) -> list[Run | Change | Look]:
+    """then: one of the looks at a command in the background, an earlier one than the last: only its runs, as they were known then."""
     r = log.results.get(call.id)
     text = re.sub(r"^([.FEsx]{1,3})(?=Ran \d+ tests? in )", r"\1\n", squeezed(ADDED.sub("", ANSI.sub("", r.text))), flags=re.M) if r else ""  # a log without an end of its last line stood before it
     node = tree_of(log, j, call, text)
@@ -5573,8 +5579,9 @@ def of_command(log: Log, j: int, call: Ev) -> list[Run | Change | Look]:
     away, code, broken_off, no_slot = moved or BACKGROUND.match(text), None, False, False
     if away:
         before = text[: moved.start()].strip() if moved else ""
-        news = later_news(log, j, next((g for g in away.groups() if g), ""))
-        stages = [(j, before, None, ""), *((k, seen if before in seen else f"{before}\n{seen}".strip(), failed, how) for k, seen, failed, how in news)]
+        news = [(j, [], None, ""), *later_news(log, j, next((g for g in away.groups() if g), ""))] if not then else []
+        look = lambda k, parts, failed, how: (k, seen if before in (seen := "\n".join(parts)) else f"{before}\n{seen}".strip(), failed, how)
+        stages = [look(*(then or news[-1]))]  # a job may be looked at a hundred times, and at each time all is there that it had printed before
     else:
         code = re.search(r"^\s*(?:<error>)?\s*Exit code (\d+)\n?", text)
         no_slot = bool(code and code.group(1) == "75" and re.search(r"\bslot\b", text))
@@ -5582,7 +5589,7 @@ def of_command(log: Log, j: int, call: Ev) -> list[Run | Change | Look]:
             code.group(1) in ("130", "137", "143") or code.group(1) == "124" and bool(re.search(r"\bg?timeout\b", call.command)))
         stages = [(next((k for k, e in enumerate(log.evs[j:], j) if e is r), j), text[code.end():] if code else text, None if r is None or broken_off and not code or call.who == "user" or in_doubt(r, found, text) else r.failed, "")]
     out: dict[tuple[int, str], Run] = {}
-    history: dict[tuple[int, str], list[Run]] = defaultdict(list)
+    history: dict[tuple[int, str], list[tuple]] = defaultdict(list)
     ends: dict[int, End] = {}
     scripts = {n: log.script(x, (j, n)) for n, x in enumerate(found) if x.argv}
     aside = {n for n, x in enumerate(found) if (at := next((re.sub(r"::.*| --self-test$", "", w) for _, t, rest, _ in kinds(x) for w in (t if t[:1] == "/" else rest[0] if t == "unittest" and rest and program(x.argv)[0] != "unittest" else "",) if w), "")) and log.temporary(at) and (at in (log.texts and log.wrote or ()) or not any(re.match(r"\w[\w.-]*/", w) and resolve(x.cwd, w) == at for w in x.argv))}  # whatever they are called; scripts/check.py in such a folder is that of a copied repository
@@ -5649,7 +5656,15 @@ def of_command(log: Log, j: int, call: Ev) -> list[Run | Change | Look]:
                 run = Run(kind, (j, n), call, named, tool, folder, rest, state, tell, sign.counts if sign else frozenset(), failing(seen) if kind == "test" and state == "failed" else frozenset(), sign.failed if sign else 0,
                           bool(sign and re.search(r"\b[1-9]\d* (?:deselected|filtered out)\b", sign.line)), known)
                 out[(n, tool + kind)] = run
-                history[(n, tool + kind)].append(run)
+    if then:
+        return list(out.values())
+    if away and len(news) > 1:
+        by_key = lru_cache(None)(lambda n: {(x.at[1], x.tool + x.kind): x for x in of_command(log, j, call, news[n])})
+        earlier = range(len(news) - 1) if by_key(0).keys() - out.keys() else (0,)  # `a || b` were two runs until a word came in that only one of them can have said
+        out = {key: out.get(key) or next(x for n in reversed(earlier) if (x := by_key(n).get(key))) for key in dict.fromkeys(key for n in earlier for key in (*by_key(n), *out))}
+        history.update({key: [(news[n][0], lambda n=n, key=key: by_key(n).get(key)) for n in range(len(news) - 1)] for key in out})
+    for key, run in out.items():
+        history[key].append((run.known, lambda run=run: run))
     for key, run in list(out.items()):
         leaf = found[key[0]]
         for path in [*(resolve(leaf.cwd, w) for w in leaf.writes or [leaf.into] if w and "$" not in w), *([kept_in.group(1)] if kept_in and leaf.flow["1"] in "12" else [])] if run.kind in (*CHECKED, "ci") and (run.state in ("ended", "unclear", "failed", "nothing") or run.state == "passed" and run.kind == "test" and not run.counts) else ():
@@ -5666,19 +5681,19 @@ def of_command(log: Log, j: int, call: Ev) -> list[Run | Change | Look]:
                     continue
                 if run.kind == "ci" and not sign and NO_LOOK.match(seen.strip()):
                     out[key] = replace(run, state="nothing", tell=f"the look itself failed: {short(seen.strip(), 90)}", known=known)
-                    history[key].append(out[key])
+                    history[key].append((known, lambda run=out[key]: run))
                 elif sign and sign.ok is not None and ("ran well" if sign.ok else "failed") in could:
                     out[key] = replace(run, state="passed" if sign.ok else "failed", tell=sign.said, counts=sign.counts, names=failing(seen) if run.kind == "test" and not sign.ok else frozenset(), red=sign.failed, known=known)
-                    history[key].append(out[key])
+                    history[key].append((known, lambda run=out[key]: run))
                 elif sign and PARTLY in sign.line and could != {"failed"} and out[key].state in ("unclear", "ended"):  # dotnet test > a.log; and later tail -3 a.log
                     out[key] = replace(run, state="passed" if could == {"ran well"} else "unclear", tell=sign.line.split(PARTLY)[0] if could == {"ran well"} else sign.line, counts=sign.counts, known=known)
-                    history[key].append(out[key])
+                    history[key].append((known, lambda run=out[key]: run))
                 elif could in ({"failed"}, {"ran well"}) and run.state == "unclear":
                     out[key] = replace(run, state="failed" if could == {"failed"} else "ended", tell=f"{brief(path, 60)} shows how it ended: {next((x.strip() for x in reversed(seen.splitlines()) if x.strip()), '')}", known=known)
-                    history[key].append(out[key])
+                    history[key].append((known, lambda run=out[key]: run))
         if run.kind == "merge" and run.tool == "gh pr merge" and run.state in ("ended", "unclear") and (shown_at := merge_shown(log, j, leaf, stages[-1][1]))[1]:
             out[key] = replace(run, state="passed", tell=shown_at[1], known=max(shown_at[0], run.known))
-            history[key].append(out[key])
+            history[key].append((out[key].known, lambda run=out[key]: run))
     result: list[Run | Change | Look] = [replace(run, stages=tuple(history[key])) for key, run in out.items()]
     whole_text = stages[-1][1]
     trees = sum(leaf.argv[:1] == ["git"] for leaf in found), sum(any(k == "lint" for k, *_ in kinds(leaf)) for leaf in found)
@@ -5704,7 +5719,7 @@ def of_command(log: Log, j: int, call: Ev) -> list[Run | Change | Look]:
         if id(leaf) in ends and (s := ends[id(leaf)].signs.get("test")) and s.ok is not None and ends[id(leaf)].could != {"not started"}:  # it counts its own checks
             bad = not s.ok or ends[id(leaf)].could == {"failed"}
             run = Run("test", (j, n), call, leaf.text, " ".join(leaf.argv), leaf.cwd, (), "failed" if bad else "passed", s.said if not (bad and s.ok) else f"it ended with an error; {s.said}", s.counts, frozenset(), s.failed, False, stages[-1][0])
-            result.append(replace(run, stages=(run,)))
+            result.append(replace(run, stages=((run.known, lambda run=run: run),)))
     result += [Change((j, n), call, (), "ran", leaf.text, folder=leaf.cwd, home=log.home, tell=last_word(ends[id(leaf)], leaf)) for n, (leaf, _) in enumerate(frames(node), len(found)) if id(leaf) in ends and ends[id(leaf)].could != {"not started"}]
     return result
 
@@ -5843,10 +5858,10 @@ def of_tool(log: Log, j: int, call: Ev) -> list[Run | Change | Look]:
             state = "unclear" if r is None or kind == "ci" and not sign or sign and sign.ok is None else "failed" if r.error or sign and not sign.ok else "passed"
             number = next((str(data[k]) for k in ("pullNumber", "pull_number", "run_id", "runId") if data.get(k)), "") if kind == "ci" else ""
             run = Run(kind, (j, 0), call, short(f"{call.tool} {number or path or ''}".strip(), 90), "ci" if kind == "ci" else call.tool, "", (number,) if number else (), state, sign.line if sign else short(r.text, 90) if r else "no result in the log", known=known)
-            out.append(replace(run, stages=(run,)))
+            out.append(replace(run, stages=((run.known, lambda run=run: run),)))
     if not out and (what := on_a_server(call)):
         run = Run("outside", (j, 0), call, what, call.tool, "", (), "unclear" if r is None else "failed" if r.error else "passed", short(r.text, 90) if r else "no result in the log", known=known)
-        out.append(replace(run, stages=(run,)))
+        out.append(replace(run, stages=((run.known, lambda run=run: run),)))
     if r is None or r.error:
         return out
     paths = [resolve(call.cwd, x) for x in data.get("paths", ()) if isinstance(x, str)] if isinstance(data.get("paths"), list) else [path] if path else []
@@ -6949,7 +6964,7 @@ def facts(log: Log, line: int = 0) -> str:
     for title, some, most in (("other scripts", [x for x in ran if not aside_(x)], 4), ("scripts in temporary folders", [x for x in ran if aside_(x)], 3)):
         if some:
             out.append(f"  {title}: {last_ones(list(map(ended, some)), most)}")
-    idle = [f"{place(r)} {brief(r.text, 60)}" for r in log.timeline if isinstance(r, Run) and r.at[0] < i and r.stages and r.stages[-1].state == "not started" and r.stages[-1].known < i]
+    idle = [f"{place(r)} {brief(r.text, 60)}" for r in log.timeline if isinstance(r, Run) and r.at[0] < i and r.stages and r.stages[-1][0] < i and r.stages[-1][1]().state == "not started"]
     if idle := list(dict.fromkeys(idle)):
         out.append(f"  did not start: {last_ones(idle, 6)}")
     down = [f"L{x.line} " + (" and ".join(short(leaf.text, 40) for leaf in shell(x.command, x.cwd, x.tool) if kinds(leaf)) or f"{x.tool}: {short(x.command or path_of(x) or x.text, 60)}")

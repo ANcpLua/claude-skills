@@ -16,6 +16,7 @@ import random
 import re
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -756,6 +757,13 @@ def steps(what) -> int:
     return n[0]
 
 
+def seconds(what) -> float:
+    """The time of the processor, for a pattern: that is one step however long it takes."""
+    begin = time.process_time()
+    what()
+    return time.process_time() - begin
+
+
 class Speed(unittest.TestCase):
     """What took so long that nobody waits for it. Each limit is a multiple of what it takes now and a fraction of what it took before."""
     GATE = "ok=1\n" + "\n".join(f"if ! ruff check p{k}; then echo 'p{k} has findings'; ok=0; fi" for k in range(16)) + "\n[ $ok -eq 1 ] && echo OK || exit 1", "All checks passed!\n" * 16 + "OK"
@@ -800,6 +808,25 @@ class Speed(unittest.TestCase):
                 self.assertEqual(once, len(played), (line[0][:30], times))
         one, ten = (steps(lambda n=n: px.facts(log(self.GATE, n))) for n in (1, 10))
         self.assertLess(ten, 5 * one)
+
+    def test_a_job_in_the_background_that_is_looked_at_again_and_again(self):
+        """At each look all is there that it had printed before, so to work out every look anew takes the square of their number."""
+        start = ("$", "npm test", "Command running in background with ID: b77aa1. Output is being written to: /tmp/x/b77aa1.output")
+        look = lambda n, text, state="running", code="": call("BashOutput", {"bash_id": "b77aa1"}, f"<status>{state}</status>\n{code}\n<stdout>\n{text}\n</stdout>", n=n)
+        lines = lambda n: "\n".join(f"tests/test_{n}.py::test_case_{k} PASSED" for k in range(30))
+        done = look(99, "Tests:       412 passed, 412 total", "completed", "<exit_code>0</exit_code>")
+        with tempfile.TemporaryDirectory() as tmp:
+            few, many = (write(Path(tmp) / f"{n}.jsonl", (U, start, *(x for k in range(n) for x in look(k, lines(k))), *done, GREEN)) for n in (8, 32))
+            sheets: list[str] = []
+            one, four = (steps(lambda log=log: sheets.append(px.facts(log))) for log in (few, many))
+            for sheet in sheets:
+                self.assertRegex(sheet, r"  test: L2 npm test → Tests: 412 passed, 412 total  \[seen at L\d+\]\n")
+            self.assertLess(four, 7 * one)  # 13 times before
+            log = write(Path(tmp) / "s.jsonl", (U, start, GREEN, U, *look(1, "building"), GREEN, U, *look(2, "Tests:       5 passed, 5 total"), GREEN, U, *look(3, "Tests:       1 failed, 7 passed, 8 total"), GREEN, U, *done, GREEN))
+            self.assertEqual([("unclear", "started in the background"), ("unclear", "still running in the background"), ("unclear", "still running in the background, so far: Tests: 5 passed, 5 total"), *[("failed", "Tests: 1 failed, 7 passed, 8 total")] * 2],
+                             [(r.state, " ".join(r.tell.split())) for i in log.reports for r in log.runs("test", i)])  # what was known at each report
+        plan = "\n".join(f"ok {k} - case number {k} does what it says" for k in range(6000)) + "\n1..6000"
+        self.assertLess(seconds(lambda: self.assertEqual([6000], [x.passed for x in px.test_signs(plan)])), 2)  # 7 s before
 
     def test_the_lines_are_dealt_out_as_if_every_way_was_tried(self):
         """Commands that print some lines for sure, some at the end, or a number of others that look like their own; the lines are single letters."""
