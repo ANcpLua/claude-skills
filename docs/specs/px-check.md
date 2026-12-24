@@ -197,5 +197,5 @@ on 2026-12-24 and left on purpose:
 | The tools above, with 154 recorded runs for the pairs and 1,128 for `recorded_tools.py` | `scripts/px-check` |
 | Hand notes and the logs they are about | `~/px-gold` on Alexander's Mac. They quote private sessions, so they stay there |
 | Public logs to measure on | `scripts/px-check/public.py` names the sets, with licence and revision; the logs lie in `~/px-public` and not here |
-| How the skill came about | pull requests 163, 164 and «» of this repository, and their commit messages, which say what was wrong before each change |
+| How the skill came about | pull requests 163, 164, 168 and 170 of this repository, and their commit messages, which say what was wrong before each change |
 | After a merge | "After a merge" in `docs/mac/skills.md` of the dotfiles |
