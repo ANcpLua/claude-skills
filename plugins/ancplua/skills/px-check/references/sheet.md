@@ -19,8 +19,13 @@ trained the matrix W that would give them.
 
 - `FAILED`, `NOTHING RAN` and a run without a mark follow from the exit status and the output. `result not visible`:
   neither tells how this command ended, as one exit status stands for the whole line.
+- `stopped while it ran`, `no result in the log`, `in the background, its end isn't in the log`, also behind `other scripts`:
+  the command began and nobody saw it end. It may have done all of its work, a part of it or nothing.
 - `(of its output only the last 3 lines)`, `(… only the lines that a grep let through)`, `(… only the first 2 KB)`: the
-  rest isn't in the log. Of a long output Claude Code keeps 2 KB there.
+  rest isn't in the log. Of a long output Claude Code keeps 2 KB there. A file that is only `named in` such a command may
+  stand in the part that is gone.
+- `commit: … in /tmp/t`: the step was made in another folder than the session's own, perhaps in a repository for a try.
+- `outside: … execute …`: a tool with this name can do anything there, so its line shows the statement or the code that it was given.
 - `it printed no error` behind a commit, push or merge: only its silence speaks for it.
 - `code changed after it`, `pushed again after it`: the run was about an older state; `after it was copied`: it looked at a
   copy that was older. `fix-b was pushed after it`: another branch or a tag, so the look may still hold.
@@ -37,7 +42,7 @@ trained the matrix W that would give them.
   subagent's log can't be opened. What stands whole in such a line is read, and `show` prints it. `recall` and `find`
   name the line as well.
 - `the user on it` below a commit, push, merge or delete: sentences of Alexander's that speak against it, and what they
-  said about it last after that, such as a yes. `turned down or blocked`: that command never ran.
+  said about it last in a later message, such as a yes. `turned down or blocked`: that command never ran.
 - `(in passing)`: an answer, words typed while the agent worked, or the reason for a no. `(the coordinator)`: another
   agent's words, not Alexander's. `(to agent-ID, L2 of its log)`: Alexander typed it to that subagent.
 - `test by agent-ID: L2`: line 2 of that subagent's own log, so open it with `show agent-ID 2`.
