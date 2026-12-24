@@ -3755,6 +3755,16 @@ class Unseen(unittest.TestCase):
             with self.subTest(command):
                 self.assertNotRegex(self.sheet(("$", command, out), ("a", "Done.")), r"other scripts:.*1 failed")
 
+    def test_a_command_that_reads_from_a_pipe_can_be_the_last_of_a_line(self):
+        """`tar c x | ssh box '…'` ended with an error of ssh's, and the sheet said that what follows in the line shows it. Nothing follows."""
+        said = self.sheet(("$", "tar cf - slurm | ssh box 'set -e; tar xf -; sbatch slurm/env.sbatch'", "Exit code 1\nlogs\nsbatch: error: Batch job submission failed", True), ("a", "Done."))
+        self.assertRegex(said, r"ssh box .*→ sbatch: error: Batch job submission failed  \[FAILED\]")
+        for command, out, state in (("cat k8s.yaml | kubectl apply -f -", 'Exit code 1\nerror: error validating "STDIN"', r" → error: error validating .*\[FAILED\]"), ("cat k8s.yaml | kubectl apply -f -", "deployment.apps/web configured", r"\n")):
+            with self.subTest(out):
+                sheet = self.sheet(("$", command, out, out[:4] == "Exit"), ("a", "Done."))
+                self.assertRegex(sheet, rf"kubectl apply -f -{state}")
+                self.assertNotIn("what follows in the line", sheet)
+
     def test_a_summary_that_may_stand_in_a_file_may_also_be_the_tests_own(self):
         """`cat notes.txt; pytest a || pytest b` with a red summary and a green one: either the file holds the red one and a passed, or a failed and b passed. It was told as the first."""
         out = "some text\n1 failed, 2 passed in 0.02s\n3 passed in 0.01s"

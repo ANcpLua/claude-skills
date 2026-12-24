@@ -5658,7 +5658,7 @@ def worked_out(node: tuple, text: str, failed: bool | None, deal: bool, whole_: 
                 well = line[:6] not in ("the lo", "after ")
                 ends[id(x)].signs[kind], ends[id(x)].could = Sign(well, line), {"ran well" if well else "failed"}
     end_line = next((x.strip() for x in reversed(raw.splitlines()) if x.strip()), "")
-    speaking = [x for x in found if x.argv and ends[id(x)].could != {"not started"} and x.argv[0] not in SILENT and " ".join(x.argv[:2]) not in SILENT and not x.fed and {"1", "2"} & set(x.flow.values())]
+    speaking = [x for x in found if x.argv and ends[id(x)].could != {"not started"} and x.argv[0] not in SILENT and " ".join(x.argv[:2]) not in SILENT and (not x.fed or kinds(x)) and {"1", "2"} & set(x.flow.values())]
     echoed = lambda x: x.flow["1"] == "held" and any(later(x, y) and y.argv and shows(y) and (y.argv[0] in ("echo", "printf") and "$" in y.text if not (x.writes or x.into) else base(y.argv[0]) in READERS and {*x.writes, x.into} & set(y.argv)) for y in found)  # { gh run watch 5; } > a.log; cat a.log
     looks = [x for x in found if x.argv and ends[id(x)].could != {"not started"} and any(k == "ci" for k, *_ in kinds(x)) and (shows(x) and any(x is y for y in speaking) or echoed(x))]
     mine_of = lambda x: p if not (p := ends[id(x)].part or from_file(x)) or p[0].strip() else ("\n".join(y for y in p[1].splitlines() if picked(x, y)), p[1])  # or what its own grep picked out
