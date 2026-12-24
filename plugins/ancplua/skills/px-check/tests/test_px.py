@@ -792,6 +792,13 @@ class Memory(unittest.TestCase):
             self.assertNotIn("ID a1,", said.split("(ID a1, ")[1])
         self.assertIn(f"Of the newest {px.HELPERS} subagents", (HERE.parent / "SKILL.md").read_text(encoding="utf-8"))
 
+    def test_no_step_goes_without_the_word_that_is_asked_for_first(self):
+        """Of a subagent only the commands with one of these words are read as steps."""
+        commands = {step[1] for case in CASES for step in case["steps"] if step[0] == "$"} | {x.partition("=>")[0].strip() for x in (HERE / "commands.txt").read_text(encoding="utf-8").splitlines() if "=>" in x}
+        steps = [c for c in commands for x in px.shell(c, "/w") for kind, *_ in px.kinds(x) if kind in px.MADE]
+        self.assertLess(50, len(steps))
+        self.assertEqual([], [c for c in steps if not px.A_STEP.search(c)])
+
     def test_what_looks_red_is_named_whatever_ran_it(self):
         """The rest says how many test runs there were, and that nobody worked them out."""
         for command, output, error, line in (("pytest -q", "Command timed out after 2m 0.0s", True, "test: 1 run up to L2, not worked out (--runs); looks red: L2 pytest -q: the line ended with an error: Command timed out after 2m 0.0s"), ("pytest -q > /tmp/t.log 2>&1; echo exit=$?", "exit=1", False, "the last line tells of a failure: exit=1"),
@@ -872,6 +879,8 @@ class Memory(unittest.TestCase):
         for command, output, error, looked_at, worked_out in (
                 ("rm data.db; pytest -q", red, True, "data.db (deleted)", None), ("pytest -q && sed -i '' s/a/b/ app.py", red, True, "app.py (perhaps)", ""), ("pytest -q && sed -i '' s/a/b/ app.py; git status -s", red, False, "app.py (perhaps)", ""),
                 ("cd web && sed -i '' s/a/b/ app.py; git status -s", " M app.py", False, "web/app.py", None), ("pytest -q; sed -i '' s/a/b/ app.py; git status -s", red, False, "app.py", None), ("pytest -q || sed -i '' s/a/b/ app.py; ls", "5 passed in 0.10s\napp.py", False, "app.py (perhaps)", ""),
+                *(("rm data.db; sleep 100; rm other.db", said, error, "data.db (deleted), other.db (perhaps deleted)", None) for said, error in (("Command timed out after 1m 0.0s", True), ("Command running in background with ID: b77. Output is being written to: /tmp/x/b77.output", False), ("Command was aborted before completion", True))),
+                ("python3 gen.py > out.txt; touch b.txt", "Command running in background with ID: b77. Output is being written to: /tmp/x/b77.output", False, "out.txt, b.txt (perhaps)", None),
                 ("rm data.db", "rm: data.db: No such file or directory", True, "", None), ("touch /usr/lib/x; touch new.txt", "touch: /usr/lib/x: Operation not permitted", False, "new.txt", None), ("sleep 60; rm -rf data", self.STOPPED, True, "data (perhaps deleted)", None),
                 ("sed -i '' s/a/b/ app.py; sed -i '' s/b/c/ app.py", "", False, "app.py (2x)", None), ("rm app.py; cat > app.py <<'E'\nx = 1\nE", "", False, "app.py (2x)", None), (edit, "", False, "edit.py, README.md", None),
                 (edit + "; ls", 'Traceback (most recent call last):\n  File "/w/edit.py", line 3, in <module>\nFileNotFoundError: README.md\nedit.py', False, "edit.py, README.md (perhaps)", None),

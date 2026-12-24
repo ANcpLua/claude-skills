@@ -5913,6 +5913,18 @@ def broke_off(x: Leaf, text: str) -> bool:
     return bool(re.search(rf"(?:File \"|\bat |\(|://)[^\n\"]*(?:{itself})", text)) or bool(x.readers) and "Traceback (most" not in text  # `| tail -1` left the last line of it
 
 
+def was_broken_off(call: Ev, r: Ev | None, text: str) -> bool:
+    """Did a line not come to its end: it ran out of time, or something stopped it?"""
+    code = re.match(r"\s*(?:<error>)?\s*Exit code (\d+)\n?", text)
+    return "Command was aborted before completion" in text or bool(r and r.error and re.search(r"(?:Waiting|Watching) for file changes", text)) or bool(re.match(r"\s*(?:<error>)?\s*Command timed out", text)) or bool(code) and (
+        code.group(1) in ("130", "137", "143") or code.group(1) == "124" and bool(re.search(r"\bg?timeout\b", call.command)))
+
+
+def at_once(x: Leaf) -> bool:
+    """A command that is over as soon as it has begun, so the one behind it had its turn also in a line that was broken off later."""
+    return not x.argv or x.argv[0] in (SURE | NOISY | {"sed", "gsed"}) - {"sleep"}
+
+
 def logs_a_run(found: list[Leaf], n: int) -> bool:
     """pytest | tee test.log"""
     return bool(n and found[n].argv[:1] == ["tee"] and found[n - 1].piped and kinds(found[n - 1]))
@@ -5944,8 +5956,7 @@ def of_command(log: Log, j: int, call: Ev, then: tuple | None = None) -> list[Ru
     else:
         code = re.search(r"^\s*(?:<error>)?\s*Exit code (\d+)\n?", text)
         no_slot = bool(code and code.group(1) == "75" and re.search(r"\bslot\b", text))
-        broken_off = "Command was aborted before completion" in text or bool(r and r.error and re.search(r"(?:Waiting|Watching) for file changes", text)) or bool(re.match(r"\s*(?:<error>)?\s*Command timed out", text)) or bool(code) and (
-            code.group(1) in ("130", "137", "143") or code.group(1) == "124" and bool(re.search(r"\bg?timeout\b", call.command)))
+        broken_off = was_broken_off(call, r, text)
         stages = [(next((k for k, e in enumerate(log.evs[j:], j) if e is r), j), text[code.end():] if code else text, None if r is None or broken_off and not code or call.who == "user" or in_doubt(r, found, text) else r.failed, "")]
     out: dict[tuple[int, str], Run] = {}
     history: dict[tuple[int, str], list[tuple]] = defaultdict(list)
@@ -6057,6 +6068,7 @@ def of_command(log: Log, j: int, call: Ev, then: tuple | None = None) -> list[Ru
     result: list[Run | Change | Look] = [replace(run, stages=tuple(history[key])) for key, run in out.items()]
     whole_text = stages[-1][1]
     trees = sum(leaf.argv[:1] == ["git"] for leaf in found), sum(any(k == "lint" for k, *_ in kinds(leaf)) for leaf in found)
+    halfway = broken_off or bool(away) and stages[-1][3] != "ended"  # nobody knows how far the line got
     for n, leaf in enumerate(found):
         could = ends[id(leaf)].could
         if could == {"not started"} or ends[id(leaf)].dead:
@@ -6069,7 +6081,7 @@ def of_command(log: Log, j: int, call: Ev, then: tuple | None = None) -> list[Ru
         own_text = ends[id(leaf)].part[1] if leaf.argv[:1] == ["git"] and ends[id(leaf)].part else whole_text
         for files, how in changes_of(leaf, own_text, could == {"failed"}, alone, script or ""):
             result.append(Change((j, n), call, tuple(dict.fromkeys(g for f in files if f for g in named_files(leaf.cwd, f))), "output" if logs_a_run(found, n) else how, leaf.text, folder=resolve(leaf.cwd, git_args(leaf.argv[1:])[2]) if leaf.argv[:1] == ["git"] else leaf.cwd, home=log.home,
-                                 sure="not started" not in could and call.id not in log.cut_off and not any(f.startswith("…/") for f in files) and not (not leaf.writes and how == "shell" and leaf.argv and leaf.argv[0] not in NOISY and (could == {"failed"} or broke_off(leaf, whole_text)))))
+                                 sure="not started" not in could and call.id not in log.cut_off and not any(f.startswith("…/") for f in files) and not (not leaf.writes and how == "shell" and leaf.argv and leaf.argv[0] not in NOISY and (could == {"failed"} or broke_off(leaf, whole_text))) and (not halfway or ends[id(leaf)].over or all(map(at_once, found[: n + (not leaf.writes)])))))
             if any(not f or not named_files(leaf.cwd, f) for f in files) and result[-1].files:  # it changed others that it doesn't name
                 result.append(replace(result[-1], files=()))
         if r and could != {"failed"} or leaf.argv and leaf.argv[0] in SEARCH:
@@ -7610,7 +7622,7 @@ NONE_FAILED = re.compile(r"\b(?:no|0|zero|none|nothing|never|without)(?: (?!\d)[
 # text. With them a log of 140 MB takes about 5 s on the efficiency cores, where a command costs 20 ms to work out and 2 ms to look at, long outputs and lines of several commands more: a hook runs recall after every compaction.
 WORKED_OUT, LOOKED_AT = 40, 200
 HELPERS, THEIR_BYTES = 10, 2_000_000  # so many of the newest subagents are looked into, and so much of each one's log
-A_STEP = re.compile(r"\b(?:commit|push|merge|rebase|pull|pr)\b")  # a command without one of these words makes none of what MADE names
+A_STEP = re.compile(r"\b(?:commit|push|merge|rebase|pull|pr|mr|revert|cherry-pick|api)\b")  # a command without one of these words makes none of what MADE names
 SEEN, LATER, PERHAPS = "looked at", "not worked out (--runs)", "whether it ran is not worked out (--runs)"  # the state of a run that was only looked at, and what recall says of it
 SHOWN = "shown, not run here"  # of a test run
 HANDS = {"user": "the user", "hook": "a hook"}
@@ -7656,13 +7668,16 @@ def by_looks(log: Log, j: int, call: Ev) -> list[Run | Change]:
     failed, doubted = {i for g in groups if len(g) == 1 for i in g} | {id(x) for x in parts if error and len(parts) < 2}, {i for g in groups for i in g}
     mine = [(n, kind, tool, folder) for n, x in enumerate(parts) for kind, tool, _, folder in kinds(x)]
     single = {kind for kind, many in Counter(kind for _, kind, *_ in mine).items() if many == 1 and kind != "test"}  # of two pushes in a line nobody knows here which one printed what
-    reached = lambda shown=frozenset(): ran_anyway(node, bool(r) and not error and not BACKGROUND.match(text) and not MOVED.search(text), lambda x: x.argv and (x.argv[0] not in SURE | NOISY or id(x) in doubted), shown) if r else set()
+    away = bool(BACKGROUND.match(text) or MOVED.search(text))
+    reached = lambda shown=frozenset(): ran_anyway(node, bool(r) and not error and not away, lambda x: x.argv and (x.argv[0] not in SURE | NOISY or id(x) in doubted), shown) if r else set()
     ran = reached()
     good = {kind: [m.group().strip() for m in re.finditer(line, OF_OTHERS.sub("", text), re.M)] for kind, line in MADE.items() if any(x[1] == kind and (shows(parts[x[0]]) or id(parts[x[0]]) in ran) for x in mine)}  # not out of a file that an earlier commit may have filled
     ran |= reached({id(parts[n]) for n, kind, *_ in mine if kind in single and good.get(kind)}) if any(good.values()) else set()
+    halfway = away or was_broken_off(call, r, text)  # nobody knows how far the line got
+    ran -= {id(x) for n, x in enumerate(parts) if not all(map(at_once, parts[:n]))} if halfway else set()
     for n, x in enumerate(parts):
         speaks_up = not x.argv or x.argv[0] in SURE | NOISY | {"sed"}  # when it fails; of the others nobody knows whether the error of the line is theirs
-        sure, script = id(x) in ran - doubted and (speaks_up or not error) and (bool(x.writes) or not broke_off(x, text)), log.script(x, (j, n)) or "" if x.argv else ""
+        sure, script = id(x) in ran - doubted and (speaks_up or not error) and (bool(x.writes) or not broke_off(x, text) and (not halfway or at_once(x))), log.script(x, (j, n)) or "" if x.argv else ""
         out += [Change((j, n), call, tuple(g for f in files if f for g in named_files(x.cwd, f)), "output" if logs_a_run(parts, n) else how, x.text, folder=x.cwd, home=log.home, sure=sure, by=by) for files, how in (changes_of(x, text, id(x) in failed, False, script) if id(x) not in dead else ())]
     run = lambda n, kind, tool, folder, tell, state=SEEN: Run(kind, (j, n), call, parts[n].text if kind in single else call.command, tool, folder, (), state, tell, by=by)
     stuck = min((x.strip() for x in text.splitlines() if CONFLICT.search(x)), key=lambda x: not x.startswith("CONFLICT"), default="")
