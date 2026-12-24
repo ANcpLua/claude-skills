@@ -866,12 +866,16 @@ class Log:
         return bool(name) and "$" not in name and "logs" not in x.argv and base(name).removesuffix(".jsonl") not in self.path.name
 
     def about_another(self, c: Ev) -> bool:
-        return "px.py" in c.command and any(self.is_another(x) for x in shell(c.command, c.cwd, c.tool) if x.argv)
+        return names_px(c) and any(self.is_another(x) for x in shell(c.command, c.cwd, c.tool) if x.argv)
 
     def beside_px(self, c: Ev | None, text: str) -> str:
         """A result without what this program said in it about this very log. What it showed of another session stands nowhere else, and the line of a run beside it is known."""
-        runs = [x.tell for x in self.timeline if isinstance(x, Run) and x.call.id == c.id and not x.by and "px.py" not in x.text] if c and "px.py" in c.command else []
-        return text if c and self.about_another(c) else "\n".join([beside_px(c, text, True), *runs])
+        if c and self.about_another(c):
+            return text
+        if c and (named := self.repeated[2].get(c.id)):  # a search in a folder says of each line in which file it stands
+            text = "\n".join(x for x in text.splitlines() if not x.startswith(named))
+        rest = beside_px(c, text, True)
+        return "\n".join([rest, *(x.tell for x in self.timeline if isinstance(x, Run) and x.call.id == c.id and not x.by and "px.py" not in x.text)]) if c and rest != text else rest
 
     @cached_property
     def echoes(self) -> set[str]:
@@ -880,11 +884,15 @@ class Log:
         return self.repeated[0]
 
     @cached_property
-    def repeated(self) -> tuple[set[str], dict[str, list[str]]]:
-        """(echoes; the calls that may show it beside something else, each with the commands that do: a look at several files, or at one that a script was given since and may have written anew)"""
-        out, mixed, held, given = set(), {}, set(), set()
+    def repeated(self) -> tuple[set[str], dict[str, list[str]], dict[str, tuple[str, ...]]]:
+        """(echoes; the calls that may show it beside something else, each with the commands that do: a look at several files, or at one that a script was given since and may have written anew;
+        the calls that name a file which holds it, each with how a line of that file would begin)"""
+        out, mixed, named, held, given = set(), {}, {}, set(), set()
         for _, c in self.calls:
-            some = [x for x in shell(c.command, c.cwd, c.tool) if x.argv] if "px.py" in c.command or any(base(p) in c.command for p in held | given) else []
+            if there := {p for p in held if base(p) in self.results[c.id].text} if held and c.id in self.results else ():
+                near = {posixpath.relpath(p, folder) for p in there for folder in {c.cwd or "/", *(x.cwd or "/" for x in shell(c.command, c.cwd, c.tool))}}
+                named[c.id] = tuple(name + sign for f in there | near for name in (f, "./" + f) for sign in ":-")
+            some = [x for x in shell(c.command, c.cwd, c.tool) if x.argv] if names_px(c) or any(base(p) in c.command for p in held | given) else []
             made = {resolve(x.cwd, w) for x in some for w in (*x.writes, *(w for w in x.argv[1:] if x.argv[0] == "tee" and w[:1] != "-"))}
             if c.tool in ("Agent", "Task") and SENT_TO_CHECK.search(order_ := "\n".join(leaves(c.data))) and all(n in self.path.name for n in A_LOG.findall(order_)):  # it repeats what it checks
                 out.add(c.id)
@@ -894,21 +902,21 @@ class Log:
                 held |= made | ({resolve("", note.group(1) or note.group(2))} if note else set())  # a notice further down is that of a call that it showed
                 continue
             files = lambda x: {resolve(x.cwd, w) for w in words_of(x.argv[1:], VALUES.get(base(x.argv[0]), "")) if re.search(r"/|\w\.\w+$", w)}
-            looks = [x for x in some if base(x.argv[0]) in READERS and not x.fed and files(x) & (held | given)]
-            if path_of(c) in held and c.tool == "Read" or looks and all(lets_pass(x) or x.argv[0] == "cd" or any(x is y for y in looks) and files(x) <= held for x in some):
+            looks = [x for x in some if base(x.argv[0]) in READERS and not x.fed and all(map(lets_pass, x.readers)) and files(x) & (held | given)]
+            if path_of(c) in held and c.tool in ("Read", "Grep") or looks and all(lets_pass(x) or x.argv[0] == "cd" or any(x is y for y in looks) and files(x) <= held for x in some):
                 out.add(c.id)
             elif looks or path_of(c) in given and c.tool == "Read":
                 mixed[c.id] = [x.text for x in looks]
             anew = made | {resolve(x.cwd, f) for x in some for fs, _ in changes_of(x, "") for f in fs if f} | ({path_of(c)} if c.tool in EDITS else set())
             told_ = {p for x in some if base(x.argv[0]) not in READERS | SURE | NOISY | {"git", "rm"} for w in x.argv[1:] for p in held if p in (resolve(x.cwd, w), resolve(x.cwd, w.partition("=")[2] or w))}
             held, given = held - anew - told_, (given | told_) - anew
-        return out, mixed
+        return out, mixed, named
 
     def beside_a_sheet(self, call: Ev, said: Ev) -> str:
         """What such a mixed call printed that can't stand in the file which may hold a sheet."""
         found, ends, text = dealt_out(self, call, said) if call.command else ([], {}, "")
         maybe = {y for x in found if x.text in self.repeated[1][call.id] for y in (ends[id(x)].part or ("", text))[1].splitlines()}
-        return "\n".join(y for y in text.splitlines() if y not in maybe)
+        return "\n".join(y for y in self.beside_px(call, text).splitlines() if y not in maybe)
 
     @cached_property
     def sources(self) -> dict[str, int]:
@@ -2272,9 +2280,13 @@ def kinds(leaf: Leaf) -> tuple[tuple[str, str, tuple[str, ...], str], ...]:
 
 
 def asks_px(x: Leaf) -> bool:
-    """A command that runs this very program: what it prints repeats what stands elsewhere in the log. A commit whose message names it is none."""
-    name, args, _ = program(base(x.argv[0]) == "find" and found_exec(x.argv[1:]) or x.argv) if any("px.py" in w for w in x.argv) else ("", [], False)
-    return name == "px.py" and args[:1] != [] and args[0] in OWN_COMMANDS
+    """A command that runs this very program, whatever starts it (find -exec, script, perl with an alarm): what it prints repeats what stands elsewhere in the log. A commit whose message names it is none."""
+    return any(it in OWN_COMMANDS and (base(name) == "px.py" or name == "px" and before == "-m") for before, name, it in zip(("", *x.argv), x.argv, x.argv[1:]))
+
+
+def names_px(c: Ev) -> bool:
+    """Asked first, because it is quick: may a call run this program?"""
+    return "px.py" in c.command or "-m px" in c.command
 
 
 SENT_TO_CHECK = re.compile(r"\bpx\.py\W+(?:facts|brief|recall|find|show)\b|\bskill\W+px-check\b|\bpx-check\W+skill\b", re.I)  # an order to a subagent
@@ -2283,19 +2295,19 @@ A_LOG = re.compile(r"\bagent-\w{6,}|\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f-]{18,}|[\w
 
 def unasked(c: Ev, text: str) -> str:
     """A command without the words that this very program was asked for: a question proves nothing. Which log it was about may be named."""
-    for x in shell(c.command, c.cwd, c.tool) if "px.py" in c.command else ():
+    for x in shell(c.command, c.cwd, c.tool) if names_px(c) else ():
         text = text.replace(x.text, value_of(x.argv, "--log") if "find" in x.argv else " ".join(w for w in x.argv if not re.fullmatch(r"L?\d+,?", w))) if asks_px(x) else text
     return text
 
 
 def lets_pass(x: Leaf) -> bool:
     """A command behind a pipe that hands on what it reads, or a part of it. git commit -F -, pytest or another agent say something of their own."""
-    return x.fed and base(x.argv[0]) in READERS | {"tee", "uniq", "tr", "wc", "fold", "fmt", "python3", "python", "perl"}
+    return x.fed and base(x.argv[0]) in READERS | {"tee", "uniq", "tr", "wc", "python3", "python", "perl"}
 
 
 def own_call(c: Ev) -> bool:
     """Does a call ask this very program, and run nothing else whose output would be lost with it?"""
-    some = [x for x in shell(c.command, c.cwd, c.tool) if x.argv] if "px.py" in c.command else []
+    some = [x for x in shell(c.command, c.cwd, c.tool) if x.argv] if names_px(c) else []
     made = {resolve(x.cwd, w) for x in some if asks_px(x) for w in x.writes}
     through = {id(y) for x in some if asks_px(x) for y in x.readers if lets_pass(y)}
     return any(map(asks_px, some)) and all(asks_px(x) or id(x) in through or x.argv[0] in NO_WORDS | {"cd", "echo", "printf"} or x.argv[0] in READERS and made & {resolve(x.cwd, w) for w in x.argv[1:]} for x in some)
@@ -2306,7 +2318,7 @@ OWN_PRINT = re.compile(r"^(?:REPORT at L\d+(?: \(the draft\))?$|/\S.*\.jsonl\n\n
 
 def beside_px(c: Ev | None, text: str, careful: bool = False) -> str:
     """A result without what this very program printed in it. careful: also when it was read from a file, and without what a command behind it printed, which can't be told apart from that."""
-    seen = [x for x in shell(c.command, c.cwd, c.tool) if x.argv and x.flow["1"] in "12" and (all(map(lets_pass, x.readers)) if asks_px(x) else not lets_pass(x))] if c and "px.py" in c.command else []
+    seen = [x for x in shell(c.command, c.cwd, c.tool) if x.argv and x.flow["1"] in "12" and (all(map(lets_pass, x.readers)) if asks_px(x) else not lets_pass(x))] if c and names_px(c) else []
     at = next((k for k, x in enumerate(seen) if asks_px(x)), -1)
     if not careful and (at < 0 or any(not asks_px(x) and x.argv[0] not in SILENT | {"cd", "echo", "printf"} for x in seen[at:])):
         return text
@@ -2756,7 +2768,7 @@ def test_signs(text: str, runner: str = "", split: bool = False, every: bool = F
 
 
 WRITTEN_BY = {k: re.compile(p) for k, p in {"unittest": r"Ran \d+ tests?: |FAILED \((?:failures|errors)=|NO TESTS RAN", "pytest": r"(?!test result: ).*\d+ (?:passed|failed|error|skipped|deselected).* in [\d.]+s|(?:FAILED|ERROR) \S+::|FAIL Required test coverage|INTERNALERROR|no tests ran", "cargo": r"test result: |.*\berror: test failed", "go": r"(?:ok|FAIL|---|\?)\s",
-                                         "dotnet": r"Test run (?:summary|completed with )|(?:Passed|Failed)!|(?:total|failed|succeeded|skipped): |.*Test Run Aborted|.*: error \w+\d+: |Zero tests ran", "claude": r"\d+ (?:pass|fail)$|\(fail\)", "bun": r"\d+ (?:pass|fail)$|\(fail\)", "vitest": r"Tests? +(?:Files )?|FAIL |Errors +\d", "jest": r"Tests: |Test Suites: |FAIL ",
+                                         "dotnet": r"Test run (?:summary|completed with )|(?:Passed|Failed)!|(?:total|failed|succeeded|skipped): |.*Test Run Aborted|.*: error (?!TS)\w+\d+: |Zero tests ran", "claude": r"\d+ (?:pass|fail)$|\(fail\)", "bun": r"\d+ (?:pass|fail)$|\(fail\)", "vitest": r"Tests? +(?:Files )?|FAIL |Errors +\d", "jest": r"Tests: |Test Suites: |FAIL ",
                                          "mocha": r"\d+ (?:passing|failing|pending)\b", "swift": r".*Executed \d+ tests?|.*Test run with \d+ tests?", "rspec": r"\d+ examples?,", "phpunit": r"OK \(|Tests: \d+, Assertions|FAILURES!|ERRORS!", "mvn": r".*Tests run: |.*BUILD "}.items()}  # how these runners write their summary
 
 
@@ -2787,7 +2799,7 @@ def failing(text: str) -> frozenset:
 
 
 # (it went well, it did not) by tool: lines that only this tool prints about its result.
-MSBUILD_FAILED = r"^Build FAILED|^Build failed|: error \w+\d+|\b[1-9]\d* Error(?:\(s\)|$)"
+MSBUILD_FAILED = r"^Build FAILED|^Build failed|: error (?!TS)\w+\d+|\b[1-9]\d* Error(?:\(s\)|$)"
 GO_VET = r"^(?:vet: )?[\w./-]+\.go:\d+:\d+: (?!.* \([\w,]+\)$)"
 TASK_PASSED, TASK_FAILED = r"^(?:PASS\b|[A-Z]\w+[ \t]+Succeeded[ \t]+\S)", r"^(?:FAIL\b|[A-Z]\w+[ \t]+Failed[ \t]+\S)"
 SIGNS = {
@@ -2813,7 +2825,7 @@ SIGNS = {
     "black": (r"^All done|left unchanged\.?$(?<!would be left unchanged)", r"would (?:be )?reformat|^error: cannot format|failed to reformat"), "mypy": (r"^Success: no issues", r"^Found \d+ errors? in \d+ files? \(|^\S+\.pyi?:\d+(?::\d+)?: error:"),
     "pyright": (r"^0 errors,", r"^[1-9]\d* errors?,|^\s*\S+:\d+:\d+ - error"), "basedpyright": (r"^0 errors, 0 warnings", r"^[1-9]\d* errors?,|^0 errors, [1-9]|^\s*\S+:\d+:\d+ - error"), "ty check": (r"All checks passed", r"^Found \d+ diagnostics?"),
     "eslint": (r"✖ \d+ problems? \(0 errors", r"✖ \d+ problems? \([1-9]|^\s+\d+:\d+\s+error\s|ESLint found too many warnings"), "prettier": (r"^All matched files", r"Code style issues"), "tsc": (r"^Found 0 errors", r"error TS\d+|^Found [1-9]\d* errors? in "),
-    "dotnet run": (r"(?!)", r"^The build failed|: error \w+\d+"), "dotnet build": (r"^Build succeeded|^\s*Successfully created package|\b0 Error(?:\(s\)|$)|^Der Buildvorgang wurde erfolgreich", MSBUILD_FAILED + r"|^\s*Fehler beim Buildvorgang|^\s*[1-9]\d* Fehler$"),
+    "dotnet run": (r"(?!)", r"^The build failed|: error (?!TS)\w+\d+"), "dotnet build": (r"^Build succeeded|^\s*Successfully created package|\b0 Error(?:\(s\)|$)|^Der Buildvorgang wurde erfolgreich", MSBUILD_FAILED + r"|^\s*Fehler beim Buildvorgang|^\s*[1-9]\d* Fehler$"),
     "dotnet pack": (r"^\s*Successfully created package|^Build succeeded|\b0 Error(?:\(s\)|$)", MSBUILD_FAILED),
     "dotnet publish": (r"^\s*\S+ -> \S+[/\\]?$|^Build succeeded|\b0 Error(?:\(s\)|$)", MSBUILD_FAILED),
     "ref warnings": (r"^PASS\b|^\s*Rider inspections\s+0 errors, 0 warnings", r"^error \[|^FAIL\b|\b[1-9]\d* errors?, \d+ warnings?|\b0 errors, [1-9]\d* warnings?"),
@@ -3145,7 +3157,7 @@ def tally(states: list[str]) -> str:
 
 
 COMPILES = {"dotnet", "cargo", "gradle", "mvn", "xcodebuild", "swift", "go"}  # their tests have to be built first
-COMPILING = re.compile(r"^.*(?:[cC]ompile\w* FAILED|COMPILATION ERROR|could not compile|: error \w+\d+|\[(?:build|setup) failed\]|TEST BUILD FAILED|^\S+?:\d+(?::\d+)?: (?:fatal )?error\b|error: (?:cannot find|expected|';' expected)).*$", re.M)
+COMPILING = re.compile(r"^.*(?:[cC]ompile\w* FAILED|COMPILATION ERROR|could not compile|: error (?!TS)\w+\d+|\[(?:build|setup) failed\]|TEST BUILD FAILED|^\S+?:\d+(?::\d+)?: (?:fatal )?error\b|error: (?:cannot find|expected|';' expected)).*$", re.M)
 
 
 OF_MSBUILD = re.compile(r"^.*: error [A-Z]{2,8}\d+: .*\[\S+proj(?:::\S+)?\]$", re.M)  # x.cs(1,2): error CS0117: ... [/w/a.csproj]
@@ -3198,8 +3210,9 @@ def signs_of(kind: str, tool: str, text: str, watched: bool = False, runs: str =
         return []
     good, bad, vague, out = *pair[:2], pair[2] if len(pair) > 2 else None, []
     known = [(p[0] if speaks_for(name, kind) else NEVER, p[1]) for name, p in SIGNS.items() if name not in STEPS and not name.startswith(("dotnet run", "cargo run", "go run", "swift", "biome", "ref ", "ruff format", "git "))] if loose else []  # what a script calls speaks for itself
-    if tool == "ruff format" and (sums := list(re.finditer(r"^\d+ files? (?:already|left|re|would)\b.*$", text, re.M))):
-        text = text[: sums[-1].end()]  # the last thing that it says; the frames behind it are those of ruff check
+    if tool == "ruff format":  # its sum is the last thing that it says; frames behind it, or without one, are those of ruff check
+        sums = list(re.finditer(r"^\d+ files? (?:already|left|re|would)\b.*$", text, re.M))
+        text = text[: sums[-1].end()] if sums else re.sub(r"^\s*(?:\d+ )?\|.*$", "", text, flags=re.M)
     goods, bads = dict.fromkeys(g for g, _ in known if g is not NEVER), dict.fromkeys(b for _, b in known)
     ticked, crossed = re.compile(r"\s*[✓✔✅]\s"), re.compile(r"\s*[✗✘✖❌✕]\s(?!.*\(0 errors)")
     for x in text.splitlines():
@@ -4561,8 +4574,9 @@ def blamed(found: list[Leaf], text: str) -> tuple[list[set[int]], dict[int, str]
         target = next(g for g in m.groups() if g)
         makes = [x for x in named if base(x.argv[0]) in ("make", "gmake")] if re.match(r"g?make: ", m.group()) else []  # it speaks of its own calls, and names the recipe that broke off
         typed_ = [x for x in makes or named if target in x.argv[1:] and base(x.argv[0]) in TASKS | JS | {"run-s", "npm-run-all"}]
-        files = [x for x in makes if not set(words_of(x.argv[1:], "-C -f -j")) - {"all", "build"}] if re.search(r"[./]", target) else []  # a file that a target needs; `make check` may need the recipe lint
-        groups.append({id(x) for x in typed_ or files or makes})
+        files = [x for x in makes if not set(words_of(x.argv[1:], "-C -f -j")) - {"all", "build"}] if re.search(r"[./]", target) else []  # a file that a target needs
+        gates = [x for x in makes if any(map(A_GATE.search, words_of(x.argv[1:], "-C -f -j")))]  # `make check` may need the recipe lint, also beside a `make lint`
+        groups.append({id(x) for x in typed_ + gates * (not files) or files or makes})
     return [g for g in groups if g], dead, about
 
 
@@ -5458,8 +5472,8 @@ def worked_out(node: tuple, text: str, failed: bool | None, deal: bool, whole_: 
     echoed = lambda x: x.flow["1"] == "held" and any(later(x, y) and y.argv and shows(y) and (y.argv[0] in ("echo", "printf") and "$" in y.text if not (x.writes or x.into) else base(y.argv[0]) in READERS and {*x.writes, x.into} & set(y.argv)) for y in found)  # { gh run watch 5; } > a.log; cat a.log
     looks = [x for x in found if x.argv and ends[id(x)].could != {"not started"} and any(k == "ci" for k, *_ in kinds(x)) and (shows(x) and any(x is y for y in speaking) or echoed(x))]
     mine_of = lambda x: p if not (p := ends[id(x)].part or from_file(x)) or p[0].strip() else ("\n".join(y for y in p[1].splitlines() if picked(x, y)), p[1])  # or what its own grep picked out
-    rows_of = lambda x, said: form_of(x) in ("checks", "list") and FORMS[form_of(x)].match(said.strip())  # of a table some rows are certain; ci_parts() knows all of them by their form
-    apart = {id(x): p[0] for x in looks if (p := mine_of(x)) and p[0].strip() and (p[0] == p[1] or not rows_of(x, p[0]) and signs_of("ci", next(t for k, t, *_ in kinds(x) if k == "ci"), p[0]))}  # its lines are known
+    in_form = lambda x, said: form_of(x) in ("list", "checks", "view") and any(FORMS[f].match(said.strip()) for f in ("list", "checks", "view"))  # ci_parts() knows by their form all of these lines, and whose they are
+    apart = {id(x): p[0] for x in looks if (p := mine_of(x)) and p[0].strip() and not in_form(x, p[0]) and (p[0] == p[1] or signs_of("ci", next(t for k, t, *_ in kinds(x) if k == "ci"), p[0]))}  # its lines are known
     vague_ = [x for x in looks if id(x) not in apart and not (x.flow["1"] in "12" and ends[id(x)].part and not ends[id(x)].part[1].strip())]
     left = "\n".join(x for x in text.splitlines() if x not in {y for p in apart.values() for y in p.splitlines()}) if apart and vague_ else text
     for i, part in (*apart.items(), *(ci_parts(vague_, left, all(any(x is y for y in vague_) for x in speaking)).items() if vague_ else ())):
@@ -5544,7 +5558,7 @@ SCRATCH = re.compile(r"^/(?:tmp|var/folders)(?:/|$)|/\.Trash(?:/|$)|/\.claude/pl
                      r"(?:^|/)(?:node_modules|\.pytest_cache|__pycache__|\.mypy_cache|\.ruff_cache|\.next|\.turbo|\.venv|venv|\.tox|\.nox|htmlcov|\.git|[^/]*\.egg-info)(?:/|$)|(?:^|/)\.coverage$")
 REPORTS = re.compile(r"^(?:coverage|TestResults|test-results|playwright-report)(?:/|$)")  # at the top of a project
 OUTPUT = re.compile(r"(?:^|/)(?:dist|build|out|target|bin|obj|artifacts|publish|node_modules|DerivedData|\.build|te?mp|logs?)(?:/|$)")  # what goes there or from there by rm and cp is no code
-READERS = {"cat", "head", "tail", "less", "more", "bat", "rg", "grep", "egrep", "fgrep", "zgrep", "ag", "ack", "awk", "jq", "nl", "tac", "diff", "sed", "cut", "sort", "column", "xxd", "strings"}
+READERS = {"cat", "head", "tail", "less", "more", "bat", "fold", "fmt", "rg", "grep", "egrep", "fgrep", "zgrep", "ag", "ack", "awk", "jq", "nl", "tac", "diff", "sed", "cut", "sort", "column", "xxd", "strings"}
 SEARCH = {"rg", "grep", "egrep", "fgrep", "zgrep", "ag", "ack"}
 NO_ENDING = re.compile(r"(?:Docker|Make|Just|Proc|Jenkins|Gem|Rake|Brew|Vagrant|Caddy|Task|Pip|Pod|Fast)file|LICEN[CS]E|README|CHANGELOG|OWNERS|CODEOWNERS|\.[\w.-]+")
 VALUES = {**dict.fromkeys(("sed", "gsed"), "-e -f --expression --file"), "cp": "-t --target-directory -S --suffix", "mv": "-t --target-directory -S --suffix", "ln": "-t --target-directory", "install": "-m --mode -o --owner -g --group -t --target-directory",
@@ -7784,10 +7798,13 @@ def last_words(text: str, room: int) -> str:
     head = re.sub(r"\s+\S*$", "", flat[: room * 2 // 5])
     tail, left = [], room - len(head) - 3
     marked = re.sub(r"^([ \t]*)((?:[-*+•–—]|\d+[.)])[ \t]+)?([✅✓✔☑❌✗✘])", lambda m: f"{m[1]}{m[2] or '- '}({m[3]})", text, flags=re.M)  # a mark is no list sign
-    for s in reversed(sentences(marked)):
+    for s, fenced in reversed(pieces(marked)):
+        if fenced:  # a command for the user, a list of what is open
+            lines = [x.strip() for x in s.strip().splitlines()[1:] if x.strip(" \t`~")]
+            s = f"`{short(' / '.join(lines), 150)}`" + f" ({len(lines)} lines)" * (len(lines) > 1) if lines else ""
         s = " ".join(s.split())
-        s += ";" * (bool(tail) and s[-1:] not in ".!?:;,…")  # a row of a table, an item of a list
-        if POLITE.search(s) and len(s) < 160 and not LEFT_TO_THEM.search(s):
+        s += ";" * (bool(tail) and not fenced and s.rstrip("\"'“”)]`*_")[-1:] not in ".!?:;,…")  # a row of a table, an item of a list
+        if not s or not fenced and POLITE.search(s) and len(s) < 160 and not LEFT_TO_THEM.search(s):
             continue
         if len(s) + 1 > left:
             tail = tail or [re.sub(r"^\S*\s+", "", s[-left:])]

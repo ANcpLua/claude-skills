@@ -58,6 +58,8 @@ code or a test does.
 
 What it can miss or get wrong:
 
+- No line `details with no source in the log` means that each number, version and link of the report stood somewhere in an
+  output before it, not that it was measured for this.
 - What `px.py` knows of how tools speak was held against recordings of real runs on 2026-12-23. A tool that speaks
   differently can mislead it, so open the line when something looks odd.
 - What a script runs inside stands under `other scripts` with the last line it printed, unless the agent wrote the script

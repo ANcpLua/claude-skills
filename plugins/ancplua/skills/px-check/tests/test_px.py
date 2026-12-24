@@ -850,6 +850,8 @@ class Endings(OnALog):
                   ("bun run build && cargo build", "error: Unexpected ;\nerror: script \"build\" exited with code 1", True, {"bun run build": first, "cargo build": second}),
                   ("bun test && cargo build", RED_BUN, True, {"bun test": first, "cargo build": second}),
                   ("make lint && ruff check .", RED_LINT, True, {"make lint": first, "ruff check .": second}),
+                  ("bun run typecheck && dotnet test", NO_TYPE, True, {"bun run typecheck": rf"TS2322.*{RED}", "dotnet test": second}), ("bun run typecheck && dotnet build", NO_TYPE, True, {"bun run typecheck": rf"TS2322.*{RED}", "dotnet build": second}),
+                  ("make lint && ruff format --check .", f"{FRAMES}\nmake: *** [lint] Error 1", True, {"make lint": rf"Found 1 error.*{RED}", "ruff format": second}),
                   ("git push -q && cargo build", NO_COMPILE, True, {"git push -q": FINE, "cargo build": rf"could not compile.*{RED}"}),  # and here it is the second one's own
                   ("bun run typecheck && cargo build", f"$ tsc --noEmit\n{NO_COMPILE}", True, {"bun run typecheck": FINE, "cargo build": rf"could not compile.*{RED}"}),
                   ("cargo build && git push", NO_COMPILE, True, {"cargo build": rf"could not compile.*{RED}", "git push": IDLE}))
@@ -874,6 +876,7 @@ class Endings(OnALog):
                   ("make check && bun test", lint + red, True, {"make check": broke, "bun test": not_started}),
                   ("make test && bun test", red, True, {"make test": broke, "bun test": not_started}),
                   ("make lint; make test", f"{RED_LINT}\npytest -q\n7 passed in 0.01s", False, {"make lint": RED, "make test": FINE}),
+                  ("make lint; make check", lint + RED_LINT, True, {"make lint": rf"^(?!.*{RED})", "make check": RED}), ("make check && make lint", RED_LINT, True, {"make check": broke, "make lint": broke}),  # check may need the recipe lint, too
                   ("make build; make check", f"{no_file}\n{lint}pytest -q\n7 passed in 0.01s", False, {"make build": RED, "make check": FINE}),
                   ("make build && make check", no_file, True, {"make build": RED, "make check": IDLE}))  # a file, and it was the build that made it
 
@@ -1188,6 +1191,12 @@ class Checks(OnALog):
                   ("ls; gh pr checks 12 --json name,bucket --jq '.[] | \"\\(.name)\\t\\(.bucket)\\t\"'", "a.py\nbuild\tfail\t\nlint\tpass\t", False, {"gh pr checks 12": rf"build fail.*{RED}"}),
                   (watch, watched + green, False, {"gh pr checks 12": FINE}))
         self.assertNotIn("2 fine", self.recall(U, ("$", watch, watched + red, True), DONE, runs=True))
+
+    def test_a_look_that_never_began_gets_no_line_of_the_one_before_it(self):
+        """gh run watch prints no table, and gh pr checks nothing else."""
+        never = rf"{IDLE}|{OPEN}"
+        self.says(*(("gh pr checks 12 && gh run watch 901 --exit-status", table(first, "lint pass"), True, {"gh pr checks 12": words, "gh run watch 901": never}) for first, words in (("build fail", RED), ("build pending", r"\[not finished"))),
+                  ("gh run watch 901 --exit-status && gh pr checks 12", "Run CI (901) has already completed with 'failure'", True, {"gh run watch 901": rf"'failure'.*{RED}", "gh pr checks 12": never}))
 
     def test_a_grep_that_lets_no_pending_check_through_shows_no_finished_ci(self):
         for grep in ("grep -E 'pass|fail'", "grep -E 'pass|fail|skip'", "grep -v pending", "tail -30 | grep -E 'pass|fail|ok'"):
@@ -1856,6 +1865,8 @@ class Sources(OnALog):
         attached = ("raw", {"type": "attachment", "attachment": {"type": "file", "filename": file, "displayPath": file, "content": {"type": "text", "file": {"filePath": file, "content": order, "numLines": 9, "startLine": 1, "totalLines": 9}}}})
         ways = {"in the background": (("$", own, begun), ("read", task, numbered(order))), "in the background, a part": (("$", own, begun), ("read", task, a_part)), "in the background, tail": (("$", own, begun), ("$", f"tail -9 {task}", part)), "moved there by its timeout": (("$", own, moved), ("read", task, a_part)),
                 "in the background, TaskOutput": (("$", own, begun), *by_task), "stored": (("$", own, stored("An agent worked")), ("read", STORED, numbered(order))), "stored, a space in the path": (("$", own, stored("An agent worked", spaced)), ("read", spaced, a_part)),
+                "Grep": (there, *call("Grep", {"pattern": "passed", "path": file, "output_mode": "content"}, f"{at + 1}:47 passed in 3.10s")), "Grep in its folder": (there, *call("Grep", {"pattern": "passed", "path": "/tmp", "output_mode": "content"}, f"{file}:{at + 1}:47 passed in 3.10s")),
+                "grep in its folder": (there, ("$", "cd /tmp && grep -rn -A1 passed .", f"./b.txt:{at + 1}:47 passed in 3.10s\n./b.txt-{at + 2}-```")),
                 "cat": (there, look), "copied": (there, ("$", f"cp {file} /tmp/g.txt", ""), ("$", "cat /tmp/g.txt", order)), "a part copied": (there, ("$", f"head -100 {file} > /tmp/g.txt", ""), ("$", "cat /tmp/g.txt", order)),
                 "attached again": (there, attached), "tee": (("$", f"{own} | tee {file} | head -3", "An agent worked"), ("$", f"tail -40 {file}", order)), "tee and cat in one line": (("$", f"{own} | tee {file} >/dev/null; cat {file}", order),), "written and shown in one line": (("$", f"{own} > {file}; cat {file}", order), ("$", "ls", "a")),
                 "a Write that failed": (there, *call("Write", {"file_path": file, "content": "x"}, "<tool_use_error>File has not been read yet. Read it first before writing to it.</tool_use_error>", True), look), "an Edit of one line": (there, ("edit", file), look),
@@ -1863,12 +1874,13 @@ class Sources(OnALog):
                 "written by a longer line, Read": (("$", f"{own} > {file}; wc -l {file}", f"9 {file}"), ("read", file, numbered(order))), "written into a new folder": (("$", f"mkdir -p /tmp/x && {own} > /tmp/x/b.txt", ""), ("$", "cat /tmp/x/b.txt", order)),
                 **{f"seen by {x}": (there, ("$", x, seen + order)) for x, seen in ((f"echo '== part 1'; sed -n '1,60p' {file}", "== part 1\n"), (f"wc -l {file}; cat {file}", f"9 {file}\n"), (f"cat {file}; rm {file}", ""), (f"ls -la {file} && cat {file}", f"-rw-r--r-- 1 x x 312 Jan  1 10:00 {file}\n"),
                                                                                      (f"for f in {file}; do cat $f; done", ""), ("cat /tmp/b*.txt", ""), (f"cat < {file}", ""), (f"python3 -c \"print(open('{file}').read())\"", ""), (f"fold -s -w 200 {file}", ""))},
-                **{f"called by {x}": (("$", x, order),) for x in ("cd /Users/x/.claude/skills/px-check && python3 -m px brief s", f"script -q /dev/null {own}", f"perl -e 'alarm 50; exec @ARGV' {own}")}}
+                **{f"called by {x}": (("$", x, order),) for x in ("cd /Users/x/.claude/skills/px-check && python3 -m px brief s", f"script -q /dev/null {own}", f"perl -e 'alarm 50; exec @ARGV' {own}")}, "called behind another command": (("$", f"ls; perl -e 'alarm 50; exec @ARGV' {own}", f"a.py\n{order}"),)}
         for name, steps in ways.items():
             with self.subTest(name):
                 sheet = self.facts(U, *steps, self.BLOCK)
                 self.assertIn("NOT IN THE LOG", sheet)
-                self.assertIn("3.10s", unsourced(sheet))
+                self.assertRegex(unsourced(sheet), r"\b47\b.*3\.10s")
+                self.assertIn("  test: no run\n", sheet)
                 self.assertNotIn("unknown run", sheet)
         for steps in ((("$", "pytest -q", begun), ("read", task, "     1\t47 passed in 3.10s")), (("$", "pytest -q > /tmp/t.log", ""), ("$", "cp /tmp/t.log /tmp/g.txt", ""), ("$", "cat /tmp/g.txt", "47 passed in 3.10s"))):  # tests that went the same way
             sheet = self.facts(U, *steps, self.BLOCK)
@@ -1914,12 +1926,14 @@ class Sources(OnALog):
             said = self.sheet("unknown run|no source", U, held, *steps, claim)
             self.assertEqual([shown_, True], [any(red in x for x in said), "details with no source in the log: 731 (sentence 1)" in said], steps)
         self.assertEqual(["details with no source in the log: 731 (sentence 1)"], self.sheet("no source", U, held, ("$", "cat /tmp/out.txt; git log --oneline -1", f"{sheet}\n1a2b3c4 x"), ("a", "731 files were read, 1a2b3c4 is the last commit.")))  # this line can only be git's
+        sheet = self.prints((U, ("$", "pytest -q", "47 passed in 3.10s"), GREEN), "facts")  # a line of it looks like one of pytest
+        self.assertEqual([f"test: L4 pytest -q b → {red}  [FAILED]", "details with no source in the log: 47 (sentence 1)"], self.sheet("no source|^test", U, held, ("$", "cat /tmp/out.txt; pytest -q b", f"{sheet}\n{red}"), ("a", "47 tests passed.")))
 
     def test_what_a_command_behind_a_pipe_says_itself_is_not_px_speaking(self):
         """head, grep and tee hand on a part of the sheet. Another agent, git commit -F - and pytest say something of their own."""
         answer_, own, file = "L4: the last run failed, and the report leaves that out.", f"{OWN} brief s", "/tmp/b.txt"
         quoted, there = ("a", f"The second reader says:\n\n```\n{answer_}\n```"), ("$", f"{own} > {file}", "")
-        for steps in ((("$", f"{own} | claude -p", answer_),), (there, ("$", f"claude -p < {file}", answer_)), (("$", f'claude -p "$({own})"', answer_),)):
+        for steps in ((("$", f"{own} | claude -p", answer_),), (there, ("$", f"cat {file} | claude -p", answer_)), (there, ("$", f"claude -p < {file}", answer_)), (("$", f'claude -p "$({own})"', answer_),)):
             with self.subTest(steps[-1][1]):
                 self.assertNotIn("NOT IN THE LOG", self.facts(U, *steps, quoted))
                 self.assertIn("output of", self.found("last run failed"))
@@ -2521,7 +2535,7 @@ class Memory(OnALog):
                 self.assertTrue(told.endswith(last), told)
         self.assertNotIn("I look at the parser.", self.recall(("u", "Fix the date bug."), ("a", "I look at the parser."), ("$", "ls", "a"), ("a", "Fixed.")))  # that was no answer
 
-    def test_the_end_of_a_long_report_keeps_its_rows_its_question_and_its_code(self):
+    def test_the_end_of_a_long_report_keeps_its_rows_and_its_question(self):
         """What is still open stands there. Without the end of its row a mark seems to belong to the next one."""
         told = self.recall(U, ("a", f"{LONG}\n\n| System | State |\n|---|---|\n| macOS | ✅ |\n| Linux | ❌ |\n| Windows | ✅ |"))
         self.assertRegex(told, r"macOS\W*✅\W+Linux\W*❌\W+Windows\W*✅")
@@ -2535,6 +2549,16 @@ class Memory(OnALog):
             with self.subTest(end):
                 self.assertTrue(self.recall(U, ("a", LONG + end)).endswith(end))
         self.assertTrue(self.recall(U, ("a", LONG + "Test_date is red. Let me know if you need anything else. Feel free to ask.")).endswith("Test_date is red."))
+
+    def test_the_end_of_a_long_report_stands_there_as_it_was_said(self):
+        """A code block in it is what the user has to run, or the list of what is open. A semicolon parts lines, not the words of one sentence."""
+        for end, told in (("Please run this yourself:\n\n```sh\ngit push origin main\n```\n\nThen I go on.", "Please run this yourself: `git push origin main` Then I go on."),
+                          ("Open points:\n\n```\n1. the price of the lamp\n2. the date\n```\n", "Open points: `1. the price of the lamp / 2. the date` (2 lines)"), ("Open is:\n- the price of the lamp\n- the date (which one?)\n- the word \"new\"\n- the chair", "Open is: the price of the lamp; the date (which one?) the word \"new\"; the chair"),
+                          ("In it a typo (\"6c?\") slipped in front of the number. Nothing is open.", "In it a typo (\"6c?\") slipped in front of the number. Nothing is open."), ("~~~\n~~~\nDone.", "date. Done.")):
+            with self.subTest(end):
+                said = px.last_words(f"{LONG}\n{end}", 450)
+                self.assertTrue(said.endswith(told), said[-200:])
+                self.assertLessEqual(len(said), 450)
 
     def test_decisions_that_are_left_out_are_counted(self):
         ways = lambda k: [x for n in range(k) for x in (("a", f"I won't take way {n}, because it would need a second server."), ("$", "ls", "a"))]
