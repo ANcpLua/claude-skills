@@ -20,8 +20,9 @@ How: VERSION is a folder, or what `git archive` takes: HEAD, a tag, origin/main,
 so the checkout stays as it is. The exit status is 0 when nothing holds any more and nothing is unclear in the last version, so this waits
 for the mend itself and not for a message: until python3 tools/recheck.py findings.json origin/main; do sleep 240; git fetch -q; done
 
-Misleads: a question gets old too. When the program words its answer differently now, neither expression fits, and that is UNCLEAR and not
-GONE: read what it prints. `code gone` with HOLDS means that the code moved or was rewritten and the mistake came along.
+Misleads: put into `wrong` what only this mistake prints: `Error` also fits a module that isn't there any more. And a question gets old.
+When the program words its answer differently now, neither expression fits, and that is UNCLEAR and not GONE: read what it prints. `code
+gone` with HOLDS means that the code moved or was rewritten and the mistake came along.
 
 Seen: the example has all three answers. Without `right` a finding whose function was renamed would have counted as mended.
 """
@@ -61,6 +62,10 @@ def main():
     if len(sys.argv) < 3:
         sys.exit(__doc__)
     findings, versions = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8")), sys.argv[2:]
+    for f in findings:
+        lacks = [k for k in ("name", "file", "anchor", "show", "wrong", "right") if not f.get(k)]
+        if lacks:
+            sys.exit(f"finding {f.get('name', '(without a name)')!r} has no {' and no '.join(lacks)}")
     wide = max(len(f["name"]) for f in findings) + 9
     names = [Path(v).name if Path(v).is_dir() else v for v in versions]
     left = 0

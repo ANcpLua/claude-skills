@@ -13,16 +13,17 @@
 For a bug report, a mail, a README, a docstring: whatever claims "this prints that". The command behind `--` gets the text on stdin,
 and it is started only when all is well.
 
-How: bash runs every `$ command`, and what it prints is held against the lines below it, up to a blank line, the next `$`, less indentation or
-the end of a fenced block (in one, blank lines count). `...` alone on a line stands for any lines, inside a line for any text. A line `> more` goes on with the command. A private
-word counts as a whole word only: `box` is not found in `boxes`.
+How: bash runs every `$ command`, and what it prints is held against the lines below it, up to a blank line, the next `$`, less indentation
+or the end of a fenced block (in one, blank lines count). `...` alone on a line stands for any lines, inside a line for any text. A line that
+begins with `> ` goes on with the command. A private word counts as a whole word only: `box` is not found in `boxes`.
 
-Misleads: it proves the examples and not the sentences between them. An example with nothing below it is held against "prints nothing".
-It runs what the text says, so give it only texts that you wrote yourself.
+Misleads: it proves the examples and not the sentences between them, and only lines that begin with `$ `. An example with nothing below it has
+to print nothing and end well. It runs what the text says, so give it only texts that you wrote yourself.
 
-Seen: with the number in the note changed from 0 to 1 it says `line 6 prints something else` and sends nothing. The tests of this folder run it over all its tools.
+Seen: with the number in the note changed from 0 to 1 it says `line 6 prints something else` and sends nothing, and so it does with a text
+that has no example at all, because then nothing is proven. The tests of this folder run it over all its tools.
 """
-import argparse, re, subprocess, sys
+import argparse, os, re, signal, subprocess, sys
 from pathlib import Path
 
 
@@ -59,16 +60,21 @@ def main():
     p.add_argument("--private", help="regular expression of words that must not stand in the text")
     p.add_argument("--timeout", type=float, default=60)
     a, send = p.parse_args(argv[:cut]), argv[cut + 1:]
-    well = True
+    well, proven = True, 0
     for name in a.text:
-        text = Path(name).read_text(encoding="utf-8")
+        text = Path(name).read_text(encoding="utf-8", errors="replace")
         wrong, all_ = [], examples(text)
         for n, command, says in all_:
+            r = subprocess.Popen(["bash", "-c", command], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
             try:
-                r = subprocess.run(["bash", "-c", command], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=a.timeout)
-                prints = "\n".join(x.rstrip() for x in r.stdout.decode("utf-8", "replace").splitlines()).rstrip()
+                out = r.communicate(timeout=a.timeout)[0].decode("utf-8", "replace")
+                prints = "\n".join(x.rstrip() for x in out.splitlines()).rstrip()
+                if not says and not prints and r.returncode:
+                    prints = f"(nothing, and it ended with {r.returncode})"
             except subprocess.TimeoutExpired:
-                prints = f"(nothing within {a.timeout:g} s)"
+                os.killpg(r.pid, signal.SIGKILL)
+                r.communicate()
+                prints = f"(no end within {a.timeout:g} s)"
             if not fits(says, prints):
                 wrong.append((n, command, says, prints))
         print(f"{name}: {len(all_)} examples, {len(all_) - len(wrong)} print what it says")
@@ -78,11 +84,14 @@ def main():
         for n, word in leaks:
             print(f"private: {word!r} on line {n}")
         well &= not wrong and not leaks
-    if send and not well:
+        proven += len(all_)
+    if send and not proven:
+        print("no line begins with `$ `, so nothing is proven")
+    if send and not (well and proven):
         print("not sent")
-    elif send:
-        body = "\n".join(Path(name).read_text(encoding="utf-8") for name in a.text)
-        return subprocess.run(send, input=body.encode()).returncode
+        return 1
+    if send:
+        return subprocess.run(send, input=b"\n".join(Path(name).read_bytes() for name in a.text)).returncode
     return 0 if well else 1
 
 

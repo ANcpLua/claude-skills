@@ -25,14 +25,14 @@ b9b1436, 2026-12-24. The reports are named by the first eight characters of thei
    folder). `--profile` tells where the time goes and not who decided. (`cb45cdd4` 2, `af2ab10d` 4, `5dbf6f23` 7)
 6. **`probe --swap OLD NEW`.** One replacement that has to hit exactly once, tried on a copy, without a folder of its own for each variant as
    `--overlay` needs. For several suspects at once name `tools/ablate.py`. (`af2ab10d` 5, `cb45cdd4` 3, `f336239d` 7)
-7. **`regex-bench`: a dict printed on one line among the inputs, and expressions built at run time.** Of three patterns that hang on such a line
-   two came out as OK and one as TIMEOUT only with it (one reader found a fourth that is seen as slow without it, so try yours first). For
-   those that stand in no source file name `tools/slowre.py`. (`cf2781bf` 3, `af2ab10d` 8, against it `f336239d`, "Checked and rejected")
+7. **`regex-bench`: a dict printed on one line among the inputs, and expressions built at run time.** Three patterns that come out as OK today
+   turn to TIMEOUT or SLOW with that one line added; another reader's pattern was called slow without it, so try yours first. For expressions
+   that stand in no source file name `tools/slowre.py`. (`cf2781bf` 3, `af2ab10d` 8; the other view: `f336239d`, "Checked and rejected")
 8. **`doc-check`: does the program still print what the manual quotes?** Take each quoted output of three words or more and look for its word
    pairs in the strings of the program; print the ones it hardly knows as candidates, never as mistakes. In two trials 3 of 46 and 16 of 60 were
    left to look at, and none that was looked at was wrong. (`5dbf6f23` 6, `cb45cdd4` 13)
-9. **Every check says what it left out.** `0 regexes` about a commit with 1,085 new lines of Python came from a filter on the file ending;
-   `0 hits in 4 files, 3 not read` would have shown it. (`5dbf6f23` 8)
+9. **Every check says what it left out.** `0 regexes` about a commit with 1,085 new lines of Python came from a filter on the file ending
+   (mended since); `0 hits in 4 files, 3 not read` would have shown it at once. (`5dbf6f23` 8)
 10. **`fuzz` names the smallest input for each kind of crash and not the first.** With 3,000 random inputs the shortest is nearly minimal already,
     so nobody has to cut it down. (`5dbf6f23` 5)
 11. **`pitfalls`: a cut behind the recursion.** A function that calls itself inside a list which is then cut with `[:N]` does all the work and

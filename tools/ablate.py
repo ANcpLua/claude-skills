@@ -69,6 +69,8 @@ def main():
     print((" " * first + "".join(f"{n:<{w}}" for n, w in enumerate(wide, 1))).rstrip())
     for name, row in rows:
         print((f"{name:<{first}}" + "".join(f"{x:<{w}}" for x, w in zip(row, wide))).rstrip())
+    if all(row == rows[0][1] for _, row in rows):
+        print("no swap changes any case, so nothing is proven: do the cases reach these lines at all?")
 
 
 if __name__ == "__main__":

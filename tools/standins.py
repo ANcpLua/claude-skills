@@ -9,7 +9,7 @@
     0  1  0  <a> / <b> / skipped
     1  0  0  <a> / <b>
     1  1  0  <a> / <b> / skipped
-    4 ways; - means: never ran
+    4 ways in bash; - means: never ran
 
 Third row: the tests are red and the push runs all the same, because the pipe ends with the status of `tail`. Nobody has to know the rules
 of the shell for that. For scripts, hooks, CI steps: python3 tools/standins.py "$(cat deploy.sh)"
@@ -17,9 +17,11 @@ of the shell for that. For scripts, hooks, CI steps: python3 tools/standins.py "
 How: a folder alone on PATH holds one small script under the name of every word in the line. It notes that it ran, prints a mark, here
 `<a>`, and ends as it was told. The first run lets every call end with 0; then each call that was seen ends with 1 once, and so on, until every
 way was gone. Real are only the shell and text tools such as tail, grep, sed, tee, xargs and env. `cd`, `kill` and `source` are stand-ins
-too, and paths from the root are read as relative ones, so the line can't touch anything outside its own empty folder.
+too, and paths from the root are read as relative ones, so the line stays in its own empty folder; only one that puts such a path together
+from pieces and writes there itself (`X=/; echo > "${X}tmp/a"`) would get out.
 Options: --status 0,1,2 when the line asks for more than well or not; --prints 'git status --porcelain=' (this call prints this text, here
-nothing); --stdin TEXT for a hook that reads; --shell 'zsh -f'; --most 40 ways.
+nothing); --stdin TEXT for a hook that reads; --most 40 ways; --shell, which decides much: a step of GitHub Actions runs in 'bash -e', one with
+`shell: bash` in 'bash -eo pipefail', and Claude Code on a Mac types into 'zsh -f'.
 
 Misleads: a condition that no command decides (`[ -f x ]`, a variable from outside) looks into an empty folder, so only one of its sides is
 shown. A real tool can end with other numbers, or print something that the line asks for: give it with --prints.
@@ -34,7 +36,8 @@ STAND_IN = r"""#!/bin/sh
 PATH=/usr/bin:/bin; tab=$(printf '\t')
 call=$(printf '%s ' "${0##*/}" "$@" | tr '\n\t' '  '); call=${call% }
 case $call in kill\ *) call=$(printf '%s' "$call" | sed 's/ [0-9][0-9]*/ PID/g');; esac
-n=$(($(grep -c -F -x -e "$call" "$RAN") + 1)); printf '%s\n' "$call" >> "$RAN"
+until mkdir "$RAN.lock" 2>/dev/null; do :; done      # two at once must not take the same number
+n=$(($(grep -c -F -x -e "$call" "$RAN") + 1)); printf '%s\n' "$call" >> "$RAN"; rmdir "$RAN.lock"
 end=0; while IFS=$tab read -r s k c; do [ "$k" = "$n" ] && [ "$c" = "$call" ] && end=$s; done < "$ENDS"
 while IFS=$tab read -r c text; do [ "$c" = "$call" ] && { [ -z "$text" ] || printf '%s\n' "$text"; exit "$end"; }; done < "$SAYS"
 case ${0##*/} in QUIET) ;; *) printf '<%s: %s>\n' "$call" "$end";; esac; exit "$end"
@@ -45,7 +48,7 @@ BUILTINS = "".join(f'{b}() {{ "$BOX/{b}" "$@"; }}; ' for b in ("cd", "pushd", "p
 
 def prepare(line, box):
     for name in {*re.findall(r"[\w.+-]+", line), "cd", "pushd", "popd", "kill", "source"} - {".", ".."}:
-        if name.lower() in REAL:                       # HEAD and head are one file on a Mac
+        if name.lower() in REAL or len(name) > 200:    # HEAD and head are one file on a Mac
             continue
         (box / name).write_text(STAND_IN.replace("QUIET", QUIET))
         (box / name).chmod(0o755)
@@ -56,6 +59,8 @@ def prepare(line, box):
         elif re.search(rf"\b{name}\b", line):
             sys.exit(f"this machine has no `{name}`, so the line can't be run here")
     line = re.sub(r"(?<![\w.~$})/:-])/(?:[\w.+-]+/)*s?bin/([\w.+-]+)", r"\1", line)      # /usr/bin/git is git here
+    line = re.sub(r"(?m)(^|[;&|({]|\b(?:then|do|else))(\s*)\.(?=\s+\S)", r"\1\2source", line)                      # `. env.sh` is `source env.sh`
+    line = re.sub(r"/(?=dev/(?!null\b|std|fd/|tty\b|zero\b|u?random\b))", "", line)
     roots = "|".join(re.escape(x) for x in {*os.listdir("/"), "home", "root", "tmp"} - {"dev"})
     return re.sub(rf"(?<![\w.~$}})/:-])/(?=(?:{roots})(?:/|\b))", "", line)
 
@@ -67,13 +72,13 @@ def run(line, ends, tmp, a):
     """([(call, how many times it had run)], status of the line, what it printed)"""
     here = tmp / "run"                                 # the same place each time: a call may hold its path
     shutil.rmtree(here, ignore_errors=True)
-    work = here / "work"
+    work = here / "a/b/c/d/e/f/g/work"                 # deep, so that `../../x` stays inside too
     work.mkdir(parents=True)
     files = {k: here / k for k in ("RAN", "ENDS", "SAYS")}
     files["RAN"].write_text("")
     files["ENDS"].write_text("".join(f"{s}\t{n}\t{call}\n" for (call, n), s in ends.items()))
     files["SAYS"].write_text("".join(f"{call}\t{text}\n" for call, _, text in (x.partition("=") for x in a.prints)))
-    (work / "line").write_text(BUILTINS + line + "\n")
+    (work / ".line").write_text(BUILTINS + line + "\n")
     for path in re.findall(r"[\w.-]+(?:/[\w.-]+)+", line):
         if ".." not in path:
             (work / path).parent.mkdir(parents=True, exist_ok=True)
@@ -82,7 +87,7 @@ def run(line, ends, tmp, a):
             (work / path).write_text(STAND_IN.replace("QUIET", QUIET))
             (work / path).chmod(0o755)
     env = {"PATH": str(tmp / "box"), "BOX": str(tmp / "box"), "HOME": str(work), "TMPDIR": str(work), "LC_ALL": "en_US.UTF-8", **{k: str(v) for k, v in files.items()}}
-    p = subprocess.Popen([*a.shell, "line"], cwd=work, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
+    p = subprocess.Popen([*a.shell, ".line"], cwd=work, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
     try:
         out, end = p.communicate(a.stdin.encode(), timeout=a.timeout)[0], p.returncode
     except subprocess.TimeoutExpired:
@@ -130,13 +135,13 @@ def main():
     def short(text):
         for call, n in sorted(columns, key=lambda c: (-len(c[0]), c[1])):       # the outer one of two calls first
             text = re.sub("<" + re.escape(call) + r": \d+>", f"<{label[call, n]}>", text)
-        return text.replace(str(tmp / "run" / "work"), ".")
+        return text.replace(str(tmp / "run/a/b/c/d/e/f/g/work"), ".")
     for call, n in columns:
         print(f"{label[call, n]} = {short(call)[:150]}" + f"   (time {n})" * (n > 1))
     print("  ".join(label.values()) + "  the line ends with, and prints")
     for ran, end, out in sorted(ways, key=lambda w: [str(w[0].get(c, "-")).replace("-", "~") for c in columns]):
         print("  ".join(f"{ran.get(c, '-')!s:<{len(label[c])}}" for c in columns) + f"  {end}  {short(out)[:110]}".rstrip())
-    print(f"{len(ways)} ways; - means: never ran" + f"; at least {len(todo)} more, see --most" * bool(todo))
+    print(f"{len(ways)} ways in {shlex.join([os.path.basename(a.shell[0]), *a.shell[1:]])}; - means: never ran" + f"; at least {len(todo)} more, see --most" * bool(todo))
 
 
 if __name__ == "__main__":

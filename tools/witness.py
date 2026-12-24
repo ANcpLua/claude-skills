@@ -7,31 +7,37 @@
     seen   app.py                (2 files: *.py)
     BLIND  deploy/release        (1 file: deploy/ without ending)
     BLIND  deploy/values.yaml    (1 file: deploy/*.yaml)
-    3 of 4 kinds of file are not looked at: the 0 says nothing about them
+    in 3 of 4 kinds of file the check doesn't see the line: its 0 says nothing about them
 
-Give the folder (or one file), a line that the check has to find, and the check, a command that runs inside the folder. For a file the line
-is planted first, in the middle and last, where it ends without a line break.
+Give the folder (or one file), a line that the check has to find, and the check: a command that runs inside a copy, so the folder is `.`
+there, and a script of yours needs its whole path: '/where/it/is/scan.sh .'. For a file the line is planted first, in the middle and last,
+where it ends without a line break.
 
-How: everything happens in a copy (of a git checkout only what git doesn't ignore). The line goes into one file of each kind (its folder on the first level and its ending), one after the
-other, and the check runs again. When it then says something else than before, it has seen the line there.
+How: the copy holds all files, of a git checkout only what git doesn't ignore. The line goes to the end of one file of each kind (its folder on
+the first level and its ending), one after the other, and the check runs again. When it then says something else than before, it saw the line.
 
-Misleads: seen means that the check looks into that kind of file and knows this form of the mistake; another form can still pass, so plant a
-second one. A check that prints times or random names always seems to see: when two runs without a plant differ, only the exit status counts.
+A check that answers to anything new, such as a count of lines, would seem to see. So where it saw the line it also gets an empty one in the same
+place, and when that makes a difference too, the kind is marked ANY.
+
+Misleads: BLIND has two reasons, a file that is not looked at and a line in a form that the check doesn't know; so plant one that it finds
+somewhere, and then a second form. A linter that only chokes on the line seems to see it as well: plant one that is valid there, or give a
+harmless twin of it with --control 'NAME = "abc"', which it must not mind. Lines that differ between two runs without a plant (times, random
+names) are left out of the comparison; when nothing else changes either, it says UNSURE.
 
 Seen: `grep -r API_KEY .` in the place of the check above sees all four kinds. In a real repository a plain `rg WORD` was blind for `.github/` and
 other hidden files, and a review tool's "0 hits" about 1,000 new lines came from one filter on `.py`.
 """
-import argparse, collections, shutil, subprocess, sys, tempfile
+import argparse, collections, re, shutil, subprocess, sys, tempfile
 from pathlib import Path
 
 
 def plant(file, line, where):
     text = file.read_bytes()
     lines, new = text.splitlines(True), line.encode()
-    k = {"first": 0, "in the middle": len(lines) // 2, "last": len(lines)}[where]
+    k = {"first": 0, "in the middle": len(lines) // 2}.get(where, len(lines))
     if k and not lines[k - 1].endswith(b"\n"):
         lines[k - 1] += b"\n"
-    file.write_bytes(b"".join([*lines[:k], new + b"\n" * (k < len(lines)), *lines[k:]]))
+    file.write_bytes(b"".join([*lines[:k], new + b"\n" * (where != "last"), *lines[k:]]))
     return text
 
 
@@ -40,6 +46,7 @@ def main():
     p.add_argument("target", help="a folder or one file")
     p.add_argument("line", help="what the check has to find")
     p.add_argument("check", help="a command, run inside a copy of the folder")
+    p.add_argument("--control", default="", help="a harmless line that the check must not mind")
     p.add_argument("--most", type=int, default=40, help="that many kinds of file, the commonest first")
     a = p.parse_args()
     target = Path(a.target)
@@ -58,12 +65,8 @@ def main():
             root.mkdir(), shutil.copy(target, root)
 
         def check():
-            r = subprocess.run(["bash", "-c", a.check], cwd=root, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            r = subprocess.run(["bash", "-c", a.check.replace(str(target.resolve()), str(root))], cwd=root, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
             return r.returncode, r.stdout.decode("utf-8", "replace").strip()
-        before, again = check(), check()
-        steady = before == again
-        says = (before[1].splitlines() or ["nothing"])[-1][:90]
-        print(f"without a planted line the check ends with {before[0]} and prints {says}" + "" if steady else "the check prints something else each time, so only its exit status counts")
         places = []
         if target.is_dir():
             kinds = collections.defaultdict(list)
@@ -73,23 +76,42 @@ def main():
                     folder = way.parts[0] + "/" if len(way.parts) > 1 else ""
                     kinds[folder + "*" + f.suffix if f.suffix else folder + "without ending" if folder else way.name].append(f)
             for kind, files in sorted(sorted(kinds.items(), key=lambda k: -len(k[1]))[: a.most], key=lambda k: str(k[1][0])):
-                places.append((files[0], "in the middle", str(files[0].relative_to(root)), f"({len(files)} file{'s' * (len(files) > 1)}: {kind.replace('/without', '/ without')})"))
+                places.append((files[0], "as a new last line", str(files[0].relative_to(root)), f"({len(files)} file{'s' * (len(files) > 1)}: {kind.replace('/without', '/ without')})"))
             left = len(kinds) - len(places)
         else:
             places, left = [(root / target.name, where, where, "") for where in ("first", "in the middle", "last")], 0
-        blind = 0
+        before, again = check(), check()
+        if before[0] in (126, 127):
+            sys.exit(f"the check itself doesn't run inside the copy (it ended with {before[0]}): {before[1][-300:]}\nThe folder is `.` there, and a script needs its whole path.")
+        shape = lambda x: re.sub(r"[0-9a-fA-F]*\d[0-9a-fA-F]*", "#", x)
+        moving = {shape(x) for x in set(before[1].splitlines()) ^ set(again[1].splitlines())}
+        says = lambda r: (r[0], [x for x in r[1].splitlines() if shape(x) not in moving])
+        print(f"without a planted line the check ends with {before[0]} and prints {(before[1].splitlines() or ['nothing'])[-1][:90]}")
+        blind = anything = 0
         for file, where, name, more in places:
-            text = plant(file, a.line, where)
-            now = check()
+            text, minds = plant(file, a.line, where), False
+            seen = says(check()) != says(before)
             file.write_bytes(text)
-            seen = now != before if steady else now[0] != before[0]
-            blind += not seen
-            print(f"{'seen ' if seen else 'BLIND'}  {name:<20}  {more}".rstrip())
-    what = "kinds of file" if target.is_dir() else "places"
-    print(f"{blind} of {len(places)} {what} are not looked at: the 0 says nothing about them" if blind else f"the check sees the line in all {len(places)} {what}: its 0 means something")
+            if seen:
+                plant(file, a.control, where)
+                minds = says(check()) != says(before)
+                file.write_bytes(text)
+            blind, anything = blind + (not seen), anything + minds
+            print(f"{'ANY   ' if minds else 'seen  ' if seen else 'UNSURE' if moving else 'BLIND '} {name:<20}  {more}".rstrip())
+    what = f"of {len(places)} {'kinds of file' if target.is_dir() else 'places'}"
+    if blind:
+        print(f"in {blind} {what} the check doesn't see the line: its 0 says nothing about them")
+    if anything:
+        print(f"in {anything} {what} it answers to {'the harmless line' if a.control else 'an empty line'} too (ANY): that it saw this one isn't proven")
+    if not blind and not anything:
+        print(f"in {len(places)} {what} the check sees the line: its 0 means something")
+    if blind == len(places):
+        print("it sees it nowhere: does it look at the copy (the folder is `.`), and does it know a line of this form?")
+    if blind and moving:
+        print("UNSURE: some of its output is new in every run; take that out of the check, for example with `| grep -v`")
     if left:
         print(f"{left} rarer kinds of file not tried, see --most")
-    return 1 if blind else 0
+    return 1 if blind or anything else 0
 
 
 if __name__ == "__main__":

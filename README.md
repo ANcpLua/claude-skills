@@ -17,7 +17,7 @@ a  b  the line ends with, and prints
 0  1  1  <b>
 1  0  0  <b>
 1  1  1  <b>
-4 ways; - means: never ran
+4 ways in bash; - means: never ran
 ```
 
 It pushes. `export` ends well, whatever the command inside did, and no reviewer has to know that: a real bash ran the line four times, with

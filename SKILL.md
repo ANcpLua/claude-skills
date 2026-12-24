@@ -1,42 +1,43 @@
 ---
 name: probes
-description: "Use when something that others will build on has to be proven right, or a wrong answer explained: a check, search or scan says 0, clean or no findings; a review has findings and the code has moved; two versions print something else in hundreds of lines; a line of shell, a hook or a CI step, and nobody knows what really ran; a wrong verdict with several suspected rules; a big function, and which return decided; a long log that is judged wrong; several reviewers, and is another round worth it; a regex with alternatives that no test needs, or one that hangs; a summary, handoff or CLAUDE.md, and what is lost with it; a message or README with examples about to go out; a file that an agent wrote, gone and never committed. Holds 13 small offline tools and ways of working, found by the moment. For the review of a whole pull request use pr-stage, which stages it and compares base and head; for an agent's report against its session log use px-check; for .NET code, packages and warnings use ref."
+description: "Use when something that others will build on has to be proven right, or a wrong answer explained: a check, search or scan says 0, clean or no findings; a review has findings and the code has moved; two versions print something else in hundreds of lines; a line of shell, a hook or a CI step, and nobody knows what really ran; a wrong verdict with several suspected rules; a big function, and which return decided; a long log that is judged wrong; several reviewers, and is another round worth it; a regex with alternatives that no test needs, or one that hangs; a summary, handoff or CLAUDE.md, and what is lost with it; a message or README with examples about to go out; a file that an agent wrote, gone and never committed; how often something really happens in logs. Holds 13 small tools and ways of working, found by the moment. For the review of a whole pull request use pr-stage; for an agent's report against its session log px-check; for .NET code, packages and warnings ref."
 ---
 
 # Probes
 
 Each of these proves whether a check, a review, a parser or a claim is right. Find your moment and run the command with this folder in front
-of `tools/`. Python 3.9 without packages, no model (except `exam.py`), and no file of yours is changed. The head of each file says how it
-works and **when it misleads**: read it before you pass a result on (`head -40 tools/NAME.py`).
+of `tools/`. Python 3.9 without packages, no model (except `exam.py`), and no file of yours is changed, unless a command that you give does it.
+The head of each file has an example, the form of its input, how it works and **when it misleads**: read it before you type the arguments
+(`head -45 tools/NAME.py`).
 
 ## A result that may be wrong
 
 - **A check, a search or a count says 0**, clean, "nothing found".
-  `python3 tools/witness.py FOLDER 'A LINE IT HAS TO FIND' 'THE CHECK'` plants the line into a copy, in one file of each kind, and names the kinds for which the check is blind.
+  `python3 tools/witness.py FOLDER 'A LINE IT HAS TO FIND' '/WHOLE/PATH/scan.sh .'` plants the line into a copy, in one file of each kind, runs the check inside that copy (so the folder is `.`), and names the kinds for which it is blind.
 - **A line of shell, a hook or a CI step, and nobody knows what ran**, or what a failure in the middle does.
-  `python3 tools/standins.py 'THE LINE'` lets the real shell run it with harmless stand-ins for the tools and shows every way it can go.
+  `python3 tools/standins.py 'THE LINE' --shell 'bash -e'` lets that shell run it with harmless stand-ins for the tools and shows every way it can go. Name the shell that your CI or hook uses (`bash` without the option): `-e` and `pipefail` change the answer.
 - **Several reviewers looked on their own.** Is another round worth it?
-  `python3 tools/unseen.py found.txt` estimates from their overlap how much nobody found.
+  `python3 tools/unseen.py found.txt`, with a line `what it is: ann ben` for each finding, estimates from their overlap how much nobody found.
 - **A message, bug report or README that says "this prints that"** is about to go out.
   `python3 tools/proven.py NOTE.md --private 'WORDS' -- SEND COMMAND` runs every example in it and sends only when all of them hold.
 - **A summary, a handoff, notes or a CLAUDE.md.** What does somebody know who has only this text, and what is lost?
-  `python3 tools/exam.py exam.json` puts questions with known answers to fresh readers, one text against the other.
+  `python3 tools/exam.py exam.json` puts questions with known answers to fresh readers (`claude -p`) who get one text and nothing else; several texts are compared, and a reader without any is the control.
 
 ## Something changed
 
 - **A review has findings and the code moved** (a push, a rebase, a mend). Which still hold, and on which line?
-  `python3 tools/recheck.py findings.json OLD origin/main` says HOLDS, GONE or UNCLEAR for each. It needs each finding as data, so write them that way from the start.
+  `python3 tools/recheck.py findings.json REVIEWED_COMMIT origin/THEIR_BRANCH` says HOLDS, GONE or UNCLEAR for each. A finding is data there: a piece of its code, the command that shows it, what this prints while it is wrong and once it is right. Bring comments written as prose into that form first.
 - **Two versions print something else in 400 lines.** Which of them matter?
-  `python3 tools/worse.py --of checker old.txt new.txt` keeps only what got worse; for a checker that is a failure that vanished, with `--of program` a new one.
+  `python3 tools/worse.py --of checker old.txt new.txt` keeps only what got worse. For a checker that is a failure that vanished; new failures, false alarms among them, come with `--of program`.
 - **A file is gone, or was better yesterday**; an agent wrote it and nobody committed it.
   `python3 tools/restore.py SESSION.jsonl PART/OF/PATH out/` plays the edits in its session log again.
 
 ## An answer is wrong, and why?
 
-- **The code is what nobody understands**: which `return` decided, and what did it know then?
+- **A long output or file is judged wrong**, by a program in any language.
+  `python3 tools/culprit.py OUTPUT.txt 3 'python3 parser.py {}'` names the words that turn the verdict. `{}` is the text as a file, without it the check reads standard input; 3 is how many last lines have to stay.
+- **There is no long input, or `culprit` finds nothing**: which `return` decided, and what did the function know then?
   `python3 tools/whodecided.py FUNCTION,OTHER --show LOCAL script.py ARGS` (Python programs)
-- **The input is what nobody understands**: a long output is judged wrong, a short one right.
-  `python3 tools/culprit.py OUTPUT.txt 3 'THE CHECK'` names the words that turn the verdict; 3 is how many last lines have to stay.
 - **There are suspects already**, one rule or several, or two mends to compare.
   `python3 tools/ablate.py plan.py` switches each off, alone and together, on cases that must change and cases that must not (any language).
 
@@ -45,13 +46,13 @@ works and **when it misleads**: read it before you pass a result on (`head -40 t
 - **It has many alternatives**, and coverage only says that the line ran.
   `python3 tools/needless.py FILE.py -- -m unittest discover -s tests` names those that no test needs.
 - **A program hangs on some line**, or builds expressions from input or a config.
-  `python3 tools/slowre.py script.py ARGS` catches every expression it builds and times each on lines made to hurt.
+  `python3 tools/slowre.py script.py ARGS` catches every expression it builds and times each on lines made to hurt. For a function inside a server write a short script that calls it with usual input.
 
 ## Ways that need no tool
 
 Each is a short section with an example in [references/ways.md](references/ways.md).
 
-- How often does that really happen? Your own logs count your own work too.
+- How often does that really happen, in logs, histories or transcripts? Your own logs count your own work too.
 - Everybody shall look at the same random files, also tomorrow.
 - Nobody can say what the right answer is: let the answer contradict itself.
 - A verdict hangs on what stands beside it: harmless neighbours.

@@ -31,6 +31,7 @@ from pathlib import Path
 
 CLAUDE = """claude -p --tools "" --setting-sources project --settings '{"disableAllHooks":true,"autoMemoryEnabled":false}' --no-session-persistence"""
 GRADES = ("right", "partly", "wrong", "unknown")
+NOT_KNOWN = r"(?i)\W*(?:(?:it|that|this) is |it'?s )?(?:unknown|not (?:known|stated|mentioned|given)|(?:i |we )?(?:don'?t|do not) know|the text (?:does not|doesn'?t|never)|no information)\b"
 
 
 def ask(command, order):
@@ -59,7 +60,7 @@ def judged(command, questions, given):
     for k, q in enumerate(questions):
         for name, answers in given.items():
             said = str(answers[k]) if k < len(answers) else ""
-            if re.fullmatch(r"(?i)\W*(?:unknown|(?:i )?don'?t know)?\W*", said):
+            if re.fullmatch(r"\W*", said) or re.match(NOT_KNOWN, said) and not (q.get("must") and re.search(q["must"], said, re.I)):
                 out[name][k] = "unknown"
             elif q.get("must"):
                 out[name][k] = "right" if re.search(q["must"], said, re.I) else "wrong"

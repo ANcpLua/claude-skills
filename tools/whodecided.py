@@ -7,9 +7,9 @@
     sign -> 'passed'          judge.py:21  return "passed"     asked by judge, line 24
     passed
 
-A failed `make` is called passed, and the answer comes from line 12, a rule about the last line, and not from the place that prints it.
-Name the functions, nested ones too, or FILE.py:NAME when several files have one. Then the script with its arguments, or -m MODULE.
-In .NET the command `ref` answers such questions.
+A failed `make` is called passed, and the answer comes from line 12, a rule about the last line, and not from the place that prints it. Name
+the functions, nested ones and methods too (`sign`, without the class), or FILE.py:NAME when several files have one. Then the script with
+its arguments, or -m MODULE. In .NET the command `ref` answers such questions.
 
 How: Python tells a profile function about every return, with the frame that is about to go; its line, its locals and its caller are all
 there. Nothing in the program is changed, so nothing has to be taken out again. Who gets the right answer and does nothing with it is seen
@@ -33,7 +33,14 @@ def main():
     p.add_argument("args", nargs=argparse.REMAINDER)
     a = p.parse_args()
     wanted, show, seen = a.functions.split(","), [x for x in a.show.split(",") if x], collections.Counter()
+    wanted = [w.rsplit(".", 1)[-1] if ":" not in w else w for w in wanted]
     names = {w.rsplit(":", 1)[-1] for w in wanted}
+
+    def shown(x, most):
+        try:
+            return repr(x)[:most]
+        except Exception as e:                         # an object that can't be printed must not stop the program
+            return f"<{type(x).__name__}, its repr fails with {type(e).__name__}>"
 
     def spy(frame, event, answer):
         code = frame.f_code
@@ -45,10 +52,10 @@ def main():
         sys.setprofile(None)
         asked = frame.f_back
         line = linecache.getline(code.co_filename, frame.f_lineno).strip()
-        text = f"{code.co_name} -> {answer!r:.60}".ljust(25) + f" {file}:{frame.f_lineno}  {line[:90]}".ljust(33) + (f" asked by {asked.f_code.co_name}, line {asked.f_lineno}" if asked else "")
+        text = f"{code.co_name} -> {shown(answer, 60)}".ljust(25) + f" {file}:{frame.f_lineno}  {line[:90]}".ljust(33) + (f" asked by {asked.f_code.co_name}, line {asked.f_lineno}" if asked else "")
         for name in show:
             if name in frame.f_locals:
-                text += f"\n    {name} = {frame.f_locals[name]!r:.300}"
+                text += f"\n    {name} = {shown(frame.f_locals[name], 300)}"
         seen[text] += 1
         if seen[text] == 1:
             print(text, file=sys.stderr, flush=True)

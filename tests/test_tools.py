@@ -10,6 +10,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -60,6 +61,15 @@ class Proven(Case):
         self.assertIn("private: 'Acme' on line 5", tool("proven", self.file("c.md", note + "for Acme\n"), "--private", "acme|zeta", "--", "echo", "sent!")[1])
         self.assertEqual(tool("proven", self.file("d.md", note + "acmeology\n"), "--private", "acme")[0], 0, "whole words only")
 
+    def test_a_silent_failure_and_a_text_without_an_example_prove_nothing(self):
+        for text in ("\n    $ false\n", "\n    % make\n    done\n"):
+            end, out = tool("proven", self.file("a.md", text), "--", "echo", "sent!")
+            self.assertEqual((end, "not sent" in out, "sent!" in out), (1, True, False), out)
+        self.assertEqual(tool("proven", self.file("b.md", "\n    $ true\n"))[0], 0)
+        began = time.time()
+        self.assertIn("no end within 1 s", tool("proven", self.file("c.md", "\n    $ sleep 30 | cat\n"), "--timeout", 1)[1])
+        self.assertLess(time.time() - began, 15)
+
     def test_dots_blank_lines_and_longer_commands(self):
         text = "```\n$ printf 'a\\n\\nb 17 c\\nd\\n'\na\n\nb ... c\n...\n$ cat <<E\n> x\n> E\nx\n```\nNot output.\n"
         self.assertEqual(tool("proven", self.file("a.md", text))[0], 0)
@@ -71,6 +81,12 @@ class Unseen(Case):
         same = "\n".join(f"f{n}: a b c d e" for n in range(66)) + "\nlast: a b c\n"
         self.assertIn("about 0 more", tool("unseen", stdin=same)[1])
         self.assertIn("about 9 more", tool("unseen", stdin="\n".join(f"f{n}: {'ab'[n % 2]}" for n in range(9)) + "\nshared: a b")[1])
+
+    def test_the_ways_in_which_people_write_such_a_list(self):
+        self.assertIn("2 findings by 2 readers; found by one: 0, by two: 2", tool("unseen", stdin="# a note: by nobody\ncrash #12 in a: Ann, ben\nslow: ann\nSlow: ben\n")[1])
+        end, out = tool("unseen", stdin="x: a b\nno colon here\n")
+        self.assertEqual((end, "line 2 doesn't say" in out), (1, True), out)
+        self.assertIn("by 4 readers", tool("unseen", "--readers", 4, stdin="x: a b\ny: a\n")[1])
 
     def test_one_reader_gives_no_estimate(self):
         end, out = tool("unseen", stdin="x: a\ny: a\n")
@@ -101,6 +117,11 @@ class Recheck(Case):
         self.assertRegex(out, r"UNCLEAR +line 2\n  v prints: AttributeError")
 
 
+    def test_a_finding_without_an_answer_for_the_mended_state_is_sent_back(self):
+        end, out = tool("recheck", self.file("f.json", json.dumps([{k: v for k, v in self.ASK[0].items() if k != "right"}])), self.box)
+        self.assertEqual((end, "'adds wrongly' has no right" in out), (1, True), out)
+
+
 class Worse(Case):
     def both(self, old, new, *more):
         a, b = self.file("old", old), self.file("new", new)
@@ -123,6 +144,19 @@ class Worse(Case):
         self.assertEqual((c, p), (0, 0))
         (c, checker), _ = self.both("== a\nbuild failed\n== b\nx\n", "== a\n== b\nx\n")
         self.assertIn("a failure is gone, under `== a`", checker)
+
+    def test_numbers_of_failures_and_successes(self):
+        for old, new, harm in (("lint: 5 errors", "lint: 1 error", "fewer failures"), ("Failed: 0, Passed: 5", "Failed: 2, Passed: 3", "turned red"),
+                               ("1 failed, 9 passed", "4 failed, 6 passed", "more failures"), ("12 passed", "3 passed", "fewer successes")):
+            (c, checker), (p, program) = self.both(old + "\n", new + "\n")
+            self.assertEqual((c, p), (1, 0) if harm == "fewer failures" else (0, 1), old)
+            self.assertIn(harm, checker if c else program)
+        self.assertEqual([end for end, _ in self.both("3 passed\n", "12 passed\n")], [0, 0])
+
+    def test_colours_and_the_words_of_other_test_runners(self):
+        for old, new in (("test \x1b[31mfailed\x1b[0m", "test \x1b[32mpassed\x1b[0m"), ("not ok 3 - adds", "ok 3 - adds"), ("✗ adds", "✓ adds"), ("5 passed", "0 passed")):
+            (c, checker), (p, program) = self.both(old + "\n", new + "\n")
+            self.assertEqual((c, p), (0, 1) if old == "5 passed" else (1, 0), old + checker + program)
 
     def test_own_words(self):
         (c, checker), _ = self.both("door: open\n", "door: shut\n", "--red", "open", "--green", "shut")
@@ -159,6 +193,13 @@ class Standins(Case):
         self.assertEqual({k[0]: k[1] for k in rows if k[0] != "2"}, {"0": "-", "1": "-"})
         self.assertIn("no end", self.ways("while true; do :; done; git push", "--timeout", "1")[1])
 
+    def test_a_sourced_file_a_long_word_and_a_way_out_of_the_folder(self):
+        self.assertIn(("0", "0"), self.ways("set -e; . ./env.sh; push")[0])
+        self.assertIn(("1", "-"), self.ways("set -e; . ./env.sh; push")[0])
+        self.assertIn(("0",), self.ways(f"push {'a' * 400}")[0])
+        self.ways("push > ../../../../probes-leak.txt")
+        self.assertFalse((Path(tempfile.gettempdir()) / "probes-leak.txt").exists())
+
     def test_what_a_call_prints_and_scripts_by_their_path(self):
         self.assertEqual(self.ways('[ -z "$(git status --porcelain)" ] && ./release.sh', "--prints", "git status --porcelain=")[0][("0", "0")][0], "0")
         self.assertIn("b = release.sh", self.ways('[ -n "$(git status --porcelain)" ] && ./release.sh')[1])
@@ -179,7 +220,21 @@ class Witness(Case):
 
     def test_output_that_always_changes_does_not_count_as_seeing(self):
         self.file("d/a.txt", "a\n")
-        self.assertIn("BLIND", tool("witness", self.box / "d", "boom", "python3 -c 'import uuid; print(uuid.uuid4())'")[1])
+        always = "python3 -c 'import uuid; print(uuid.uuid4())'"
+        self.assertIn("UNSURE a.txt", tool("witness", self.box / "d", "boom", always)[1])
+        self.assertIn("seen   a.txt", tool("witness", self.box / "d", "boom", always + "; grep -r boom .")[1], "the rest of its output still counts")
+
+    def test_a_check_that_minds_anything_new_has_not_seen_the_line(self):
+        code = self.file("d/a.py", "def f():\n    return 1\n")
+        self.assertIn("ANY    a.py", tool("witness", code.parent, "x = eval(y)", "wc -l a.py")[1])
+        end, out = tool("witness", code.parent, "x = = eval(y)", "python3 -B -c 'import ast; ast.parse(open(\"a.py\").read())' 2>&1 | tail -1", "--control", "x = = 1")
+        self.assertEqual((end, "ANY    a.py" in out), (1, True), out)
+        self.assertEqual(tool("witness", code.parent, "x = eval(y)", "grep -n eval a.py", "--control", "x = 1")[0], 0)
+
+    def test_a_check_that_does_not_run_there_says_nothing(self):
+        self.file("d/a.txt", "a\n")
+        end, out = tool("witness", self.box / "d", "boom", "./scan.sh d")
+        self.assertEqual((end, "doesn't run inside the copy" in out), (1, True), out)
 
 
 class Ablate(Case):
@@ -198,6 +253,11 @@ class Ablate(Case):
             self.assertEqual((end, f"stands there {times} times" in out), (1, True), out)
 
 
+    def test_swaps_that_no_case_reaches_prove_nothing(self):
+        self.assertIn("nothing is proven", tool("ablate", self.plan({"x": ("= quiet", "= never")}, [("sh m.sh other", "unknown")]))[1])
+        self.assertNotIn("nothing is proven", tool("ablate", self.plan({"x": ("= quiet", "= never")}, [("sh m.sh a quiet", "unknown")]))[1])
+
+
 class Whodecided(Case):
     SCRIPT = "def a(n):\n    if n > 2:\n        return 'big'\n    return 'small'\n\n\ndef b(n):\n    return a(n)\n\n\nprint(b(3), b(1), b(1))\n"
 
@@ -205,6 +265,11 @@ class Whodecided(Case):
         end, out = tool("whodecided", "a", "--show", "n", self.file("s.py", self.SCRIPT))
         self.assertRegex(out, r"a -> 'big' +s\.py:3 +return 'big' +asked by b, line 8\n    n = 3\n")
         self.assertRegex(out, r"2 times: a -> 'small' +s\.py:4")
+
+    def test_a_method_and_an_object_that_cannot_be_printed(self):
+        script = self.file("s.py", "class J:\n    def __repr__(self): raise ValueError('no')\n    def sign(self): return self\n\n\nJ().sign()\nprint('went on')\n")
+        end, out = tool("whodecided", "J.sign", "--show", "self", script)
+        self.assertEqual((end, "went on" in out, "its repr fails with ValueError" in out), (0, True, True), out)
 
     def test_says_so_when_nothing_was_seen(self):
         self.assertIn("none of nosuch returned", tool("whodecided", "nosuch", self.file("s.py", self.SCRIPT))[1])
@@ -219,15 +284,21 @@ class Culprit(Case):
 
     def test_two_guilty_lines_each_alone(self):
         end, out = self.ask("grep -q bad && echo red || echo green")
-        self.assertIn("leaving out any single line doesn't help", out)
+        self.assertIn("leaving out any single line changes nothing", out)
         self.assertEqual(re.findall(r"line (\d) alone turns it to red, by: (.*)", out), [("2", "bad"), ("4", "bad")])
+
+    def test_bytes_that_are_no_text_and_a_file_as_input(self):
+        (self.box / "t").write_bytes(b"a\nbad\xff here\nOK\n")
+        for check in ("LC_ALL=C grep -q \"$(printf 'bad\\377')\" && echo red || echo green", "LC_ALL=C grep -q bad {} && echo red || echo green"):
+            self.assertIn("line 2 alone turns it to red", tool("culprit", self.box / "t", 1, check)[1], check)
 
     def test_two_lines_that_need_each_other(self):
         self.assertRegex(self.ask("awk '/alpha/{a=1} /gamma/&&a{r=1} END{print r?\"red\":\"green\"}'")[1], r"these need both\n  line 1: alpha\n  line 5: gamma")
 
     def test_nothing_to_find(self):
         end, out = self.ask("echo green")
-        self.assertEqual((end, "no line in front turns the verdict" in out), (1, True))
+        self.assertEqual((end, "there is nothing to find" in out), (1, True))
+        self.assertIn("each time", self.ask("date +%s%N; python3 -c 'import time; print(time.time())'")[1])
 
 
 class Needless(Case):
@@ -260,6 +331,13 @@ class Needless(Case):
         self.CODE = 'import re\nA = r"cat|dog\\b"\nB = r"fish|bird"\n\n\ndef animal(s):\n    return re.search(A + "|x", s) or re.search(B, s)\n'
         end, out = self.run_with("import m\nassert m.animal('cat') and m.animal('fish') and m.animal('bird')\n")
         self.assertEqual((end, "0 of 2 alternatives" in out, "not looked at: 2 strings" in out), (0, True, True), out)
+
+    def test_a_verbose_one_and_a_copy(self):
+        self.CODE = 'import copy, re\nV = re.compile(r"(?x) a | b  # two")\nW = copy.copy(re.compile(r"x|y"))\n\n\ndef animal(s):\n    return V.search(s) or W.search(s)\n'
+        out = self.run_with("import m\nassert m.animal('a') and m.animal('x')\n")[1]
+        self.assertRegex(out, r"NOT NEEDED +y ")
+        self.assertIn("1 of 2 alternatives", out)
+        self.assertIn("not looked at: 1 strings", out)
 
     def test_the_parts_of_an_expression(self):
         parts = lambda p: [p[s:e] for s, e in module("needless").alternatives(p)]
@@ -297,6 +375,15 @@ class Restore(Case):
         self.assertIn("parse.py        whole   1 written, 1 edited; 1 later commands name it", tool("restore", self.file("log", (ROOT / "examples/session.jsonl").read_text() + more))[1])
 
 
+    def test_several_edits_in_one_call_and_one_that_failed(self):
+        use = lambda i, name, **a: {"message": {"content": [{"type": "tool_use", "id": i, "name": name, "input": {"file_path": "/w/a", **a}}]}}
+        done = lambda i, bad=False: {"message": {"content": [{"type": "tool_result", "tool_use_id": i, "is_error": bad}]}}
+        rows = [use("1", "Write", content="a b a\n"), done("1"), use("2", "MultiEdit", edits=[{"old_string": "a", "new_string": "c", "replace_all": True}, {"old_string": "b", "new_string": "d"}]), done("2"),
+                use("3", "Edit", old_string="c", new_string="WRONG"), done("3", True)]
+        out = tool("restore", self.file("log", "\n".join(map(json.dumps, rows))), "/w/a", self.box / "out")[1]
+        self.assertEqual((self.box / "out/w/a").read_text(), "c d c\n", out)
+
+
 class Exam(Case):
     def test_the_judge_never_learns_which_text_an_answer_comes_from(self):
         self.file("a.md", "red"), self.file("b.md", "blue")
@@ -315,6 +402,12 @@ else:
         seen = (self.box / "judge.txt").read_text()
         self.assertNotRegex(seen, "firsttext|secondtext")
         self.assertEqual(set(re.findall(r"A: (red|blue)", seen)), {"red", "blue"}, "the order changes from question to question")
+
+    def test_not_knowing_in_other_words_is_not_wrong(self):
+        self.file("a.md", "x")
+        exam = self.file("e.json", json.dumps({"texts": {"t": "a.md"}, "questions": [{"q": "Port?", "right": "80", "must": "80"}] * 4}))
+        reader = self.file("r.py", "import json, sys\nsys.stdin.read()\nprint(json.dumps({'answers': ['The text does not say.', 'It is 80.', 'Not known, but I think 80', '81']}))\n")
+        self.assertRegex(tool("exam", exam, "--ask", f"{sys.executable} {reader}")[1], r"\nt +2 +0 +1 +1\n")
 
     def test_an_answer_that_cannot_be_read_stops_it(self):
         end, out = tool("exam", ROOT / "examples/exam/exam.json", "--ask", "echo sorry")
