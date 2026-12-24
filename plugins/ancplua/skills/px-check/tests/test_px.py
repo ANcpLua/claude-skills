@@ -568,6 +568,22 @@ class Facts(unittest.TestCase):
             self.assertEqual([f"src/api.py: {want}"], self.sheet("^src/api.py", U, ("$", command, output, error), claim), command)
 
 
+    def test_a_file_was_seen_only_when_what_is_left_of_the_output_can_only_be_its_own(self):
+        """Claude Code keeps 2 KB of a long output: those of the first command that prints, unless an `echo` shows where the next one begins."""
+        kept = lambda text: f"<persisted-output>\nOutput too large (41.2KB). Full output saved to: /h/b1.txt\n\nPreview (first 2KB):\n{text}...\n</persisted-output>"
+        a, b, claim = "def price(x): return x * 2\n", "def tax(x): return x / 5\n", ("a", "I read `a.py` and `b.py`.")
+        gone = a * 40 + "\n[812 lines truncated]\n\n" + b * 40
+        for seen, command, output in (("a", "cat a.py; cat b.py", kept(a * 73)), ("ab", "cat a.py; cat b.py", a + b), ("a", "cat a.py b.py", kept(a * 73)), ("a", "tail -n 50 a.py b.py", kept("==> a.py <==\n" + a * 72)), ("a", "cat a.py; grep -n nothing b.py", kept(a * 73)),
+                                      ("ab", "echo '== a'; cat a.py; echo '== b'; cat b.py", kept("== a\n" + a * 20 + "== b\n" + b * 50)), ("a", "echo '== a'; cat a.py; echo '== b'; cat b.py", kept("== a\n" + a * 72)), ("ab", "head -5 a.py; cat b.py", kept(a * 5 + b * 70)),
+                                      ("a", 'for f in a.py b.py; do echo "== $f"; cat "$f"; done', kept("== a.py\n" + a * 72)), ("", "ls src; cat b.py", kept("a.py\n" * 9 + b * 70)), ("ab", "cat a.py; cat b.py", gone), ("a", "cat a.py; cat b.py; cat c.py", gone), ("a", "grep -rn price .", "./a.py:1:" + a)):
+            said = self.sheet(r"^[ab]\.py:", U, ("$", command, output), claim)
+            self.assertEqual(seen, "".join(x[0] for x in said if " seen in " in x), (command, said))
+            self.assertNotIn("without a hit", " ".join(said))
+        self.assertEqual(["b.py: named in `cat a.py; cat b.py` L2 (of its output only the first 2 KB)"], self.sheet(r"^b\.py:", U, ("$", "cat a.py; cat b.py", kept(a * 73)), claim))
+        for want, pipe in (("named in `cat a.py | mailer send x | tail -2` L2", " | mailer send x | tail -2"), ("seen in `cat a.py | sed -n 1,5p` L2", " | sed -n 1,5p")):  # what a program behind the pipe prints is its own
+            self.assertEqual([f"a.py: {want}"], self.sheet(r"^a\.py:", U, ("$", "cat a.py" + pipe, "sent\nid 5"), claim))
+
+
 class Results(unittest.TestCase):
     """How single runs ended, by the line that they stand in and what it printed."""
 

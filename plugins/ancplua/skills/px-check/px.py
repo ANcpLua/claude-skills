@@ -3798,7 +3798,10 @@ def printed_by(x: Leaf, good: bool | None, answer: object, strict: bool) -> Spee
 
 def may_say(x: Leaf, line: str) -> bool:
     """Can a command that went well have printed this line?"""
-    p = speech(x, True, None, True)
+    return in_speech(speech(x, True, None, True), line)
+
+
+def in_speech(p: Speech, line: str) -> bool:
     if not p.most:  # echo done
         return any(q.fullmatch(line.strip()) for q in (*p.first, *p.last))
     return all(c(line.strip()) for c in p.checks)
@@ -5687,33 +5690,52 @@ def shows(leaf: Leaf, unless: str = "q") -> bool:
     return leaf.flow["1"] in "12" and not any(x.argv and (x.argv[0] in SWALLOWS or kept(x)) for x in leaf.readers)
 
 
+def reaches(leaf: Leaf, speakers: list[Leaf], lines: list[str]) -> bool:
+    """Of a long output only the beginning is in the log. Does what a command printed stand in it for sure? Nothing may print before it of which nobody knows how long it is, unless an
+    `echo` in between can be seen. speakers: what prints in this line, in order."""
+    sure = True
+    for y in itertools.takewhile(lambda y: y is not leaf, speakers):
+        p = speech(y, True, None, True)
+        if y.argv[0] in ("echo", "printf") and p.first and not p.most:
+            sure = any(p.first[-1].fullmatch(x.strip()) for x in lines[:-1])
+        elif p.most + len(p.first) + len(p.last) > 10:
+            sure = False
+    return sure
+
+
 def looks_of(leaf: Leaf, text: str, over: bool, found: list[Leaf]) -> list[tuple[str, str]]:
     """The files whose content a command put into the log: (path, the command). over: it did run, and this is all that it printed. found: the commands of its line."""
-    if not leaf.argv or not shows(leaf, "qcl"):
+    if not leaf.argv or not shows(leaf, "qcl") or not all(map(lets_pass, leaf.readers)):  # cat a.md | mailer send: what it prints is no word of the file
         return []
     name, args, _ = program(leaf.argv)
     how, out, where = "`" + " | ".join([short(leaf.text, 60), *(short(x.text, 30) for x in leaf.readers)]) + "`" + f" ({kept_of(text)})" * bool(kept_of(text)), [], leaf.cwd  # cat a.py | head -3
     names = [a for k, a in enumerate(args) if a and a[0] != "-" and not (k and args[k - 1] in VALUES.get(name, "").split())]
-    flags = {a.partition("=")[0] for a in args}
+    flags, beside = {a.partition("=")[0] for a in args}, [y for y in found if y is not leaf and y.argv and not y.fed and shows(y)]
+    speakers, lines = [y for y in found if y is leaf or any(y is z for z in beside)], text.splitlines()
+    first = not (kept := kept_of(text)) or reaches(leaf, speakers, lines)
+    last = not kept or "end" in kept and reaches(leaf, speakers[::-1], lines[::-1])
     if name == "git" or name == "gh" and words_of(args)[:2] == ["pr", "diff"]:
         sub, rest, at = git_args(args) if name == "git" else ("diff", [], "")
         if sub in ("show", "diff", "log", "blame", "stash") and not {"--stat", "--name-only", "--name-status", "--shortstat", "--numstat"} & set(rest):
             where = resolve(leaf.cwd, at)
             shown = [m.group(1) for m in re.finditer(r"^\+\+\+ b/(\S+)$", text, re.M)]
             where = posixpath.dirname(where) if shown and base(where) == shown[0].split("/")[0] else where  # git names files from the top of the repository
-            out = shown + [m.group(1) for a in rest if (m := re.match(r"[\w^~./@{}-]+:(\S+)$", a)) and not text.startswith("fatal:")]
-            out = out or [a for a in rest if re.search(r"\w\.\w+$", a) and text.strip() and not (sub == "log" and not {"-p", "--patch", "-L"} & set(rest))]
+            out = shown + [m.group(1) for a in rest if first | last and (m := re.match(r"[\w^~./@{}-]+:(\S+)$", a)) and not text.startswith("fatal:")]
+            out = out or [a for a in rest if first | last and re.search(r"\w\.\w+$", a) and text.strip() and not (sub == "log" and not {"-p", "--patch", "-L"} & set(rest))]
     elif name in SEARCH:
         files = names if flags & {"-e", "-f", "--regexp", "--file", "--files"} else names[1:]
         if any(re.match(r"-[a-zA-Z]*[lLcq]|--(?:files|count|quiet)", a) for a in args):
             return []
-        beside = [y for y in found if y is not leaf and y.argv and not y.fed and shows(y)]
-        hit = any(x.strip() and (may_say(leaf, x) or not any(may_say(y, x) for y in beside)) for x in text.splitlines())  # the word of `|| echo none` is none
-        out = [m.group(1) for m in re.finditer(r"^((?:[\w@./\\+\[\]()-]*/)?[\w.\[\]-]*\w\.\w+)(?:[:\-]\d+)?[:\-]", text, re.M)] if len(files) != 1 or "." not in base(files[0]) else files if hit else []
+        if len(files) == 1 and not (first or last):
+            return []
+        its, *theirs = (speech(y, True, None, True) for y in (leaf, *beside))
+        hit = any(x.strip() and (in_speech(its, x) or not any(in_speech(p, x) for p in theirs)) for x in lines)  # the word of `|| echo none` is none
+        out = [m.group(1) for m in re.finditer(r"^((?:[\w@./\\+\[\]()-]*/)?[\w.\[\]-]*\w\.\w+)(?:[:\-]\d+)?[:\-]", text, re.M)] if len(files) != 1 or "." not in base(files[0]) or base(files[0]) in (".", "..") else files if hit else []
         if not hit and len(files) == 1 and re.search(r"\w\.\w+$", files[0]):
             return [(resolve(where, files[0]), f"without a hit in {how}")] if over else []
     elif name in READERS and not (name == "sed" and any(re.match(r"-[a-zA-Z]*i", a) for a in args)) and text.strip():
         out = names[1:] if name in ("sed", "awk", "jq") and not flags & {"-e", "-f", "--expression", "--file"} else names
+        out = out if not kept else [f for f in out if f"==> {f} <==" in lines] if len(out) > 1 and name in ("head", "tail") else out[:1] * first + out[1:][-1:] * last if len(out) > 1 else out * (first or last)
     complaints = with_words(text, "No such file", "Is a directory", "Permission denied", "cannot open", "does not exist")
     out = [a for a in dict.fromkeys(out) if a not in ("-", ".") and not (complaints and re.search(rf"{re.escape(a)}['’\"]?.*(?:No such file|Is a directory|Permission denied|cannot open|does not exist)", complaints))]
     return [(resolve(where, f), how) for f in out]
@@ -7207,7 +7229,7 @@ def named_in(log: Log, name: str, before: int) -> list[str]:
     stem = re.sub(r"\.\w+$", "", base(name))
     word = re.compile(rf"(?<![\w/-]){re.escape(stem)}(?![\w/-])") if re.search(r"^[Tt]est|(?:[Tt]ests?|[Ss]pecs?|_test)$", stem) and len(stem) > 4 else None  # python -m unittest tests.test_a, --filter ParserTests
     typed = lambda c: "\n".join(x.text + ("\n" + x.body if x.argv and INTERPRETER.fullmatch(base(x.argv[0])) else "") for x in shell(c.command, c.cwd, c.tool)) if "<<" in c.command else c.command
-    ended = lambda c, more="": f" ({log.cut_off.get(c.id, OPEN_END['lost'])})" if c.id not in log.results else " (failed)" if log.results[c.id].error else more
+    ended = lambda c, more="": f" ({log.cut_off.get(c.id, OPEN_END['lost'])})" if c.id not in log.results else " (failed)" if log.results[c.id].error else more or (PARTLY + f" {kept})" if (kept := kept_of(log.results[c.id].text)) else "")
     for j, c in log.calls:
         if j < before and c.tool not in BOOKKEEPING | {"Agent", "Task", "ExitPlanMode", "AskUserQuestion", "SendMessage"} and (base(name) in (text := typed(c) if c.command else "\n".join(leaves(c.data))) or word and c.command and stem in text):
             if word and c.command and word.search(text) and any(k == "test" for x in shell(c.command, c.cwd, c.tool) if word.search(x.text) for k, *_ in kinds(x)):
