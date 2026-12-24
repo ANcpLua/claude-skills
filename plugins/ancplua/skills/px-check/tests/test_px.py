@@ -771,6 +771,27 @@ class Memory(unittest.TestCase):
                 self.assertTrue("".join(steps).startswith(f"   {line}" if line else ""), steps)
                 self.assertNotRegex("".join(steps), r"origin/|pull/3.*exists")
 
+    def test_what_a_subagent_committed_and_what_looks_red_in_its_work(self):
+        """A push that only a subagent made stands nowhere else. The newest ones are looked into, at the end of their logs; of the others recall says that it didn't look."""
+        ask = lambda k, id_: call("Agent", {"description": f"Part {k}", "prompt": "Do it."}, f"Done.\nagentId: {id_}" if id_ else "Done.", n=k)
+        red, green, push = ("$", "pytest -q", "1 failed, 4 passed in 0.12s", True), ("$", "pytest -q", "5 passed in 0.10s"), ("$", "git commit -am 'Fix dates' && git push", "[main 1a2b3c4] Fix dates\n 1 file changed\n" + self.PUSHED)
+        work = {"a1": (red, push), "a2": (red, EDIT, green, ("$", "cd /tmp/x && git push -q", "")), "a3": (("$", "ls", "a"), green, EDIT), "a4": (("read", "/w/a.py", "x" * 300_000), push)}
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(px, "THEIR_BYTES", 200_000):
+            for id_, steps in work.items():
+                write(Path(tmp) / "s" / "subagents" / f"agent-{id_}.jsonl", [("u", "Do it."), *steps, ("a", "Done.")], side=True)
+            steps = [U, *(x for k, id_ in enumerate((*work, "gone")) for x in ask(k, id_)), DONE]
+            said = px.recall(write(Path(tmp) / "s.jsonl", steps))
+            for line in ("   subagents: L2 Part 0 (ID a1); L4 Part 1 (ID a2); L6 Part 2 (ID a3); L8 Part 3 (ID a4); L10 Part 4 (ID gone, not looked into); `recall ID` tells", "\n      ID a1, in its own log: looks red: L2 pytest -q: 1 failed, 4 passed in 0.12s; commit: L4 [main 1a2b3c4] Fix dates; push: L4 git push → 0001111..1a2b3c4 main -> main\n",
+                         "\n      ID a2, in its own log: looks red: L2 pytest -q: 1 failed, 4 passed in 0.12s, tests ran again up to L6; push: L8 git push -q in /tmp/x → not worked out (--runs)\n", "\n      ID a4, in its own log: commit: L4 [main 1a2b3c4] Fix dates; push: L4 git push →"):
+                self.assertIn(line, said)
+            self.assertNotIn("ID a3,", said)
+            with mock.patch.object(px, "HELPERS", 2), mock.patch.object(px, "read_log", wraps=px.read_log) as read:
+                said = px.recall(px.Log(Path(tmp) / "s.jsonl"))
+                self.assertEqual(["s.jsonl", "agent-a4.jsonl"], [x.args[0].name for x in read.call_args_list])
+            self.assertIn("(ID a1, not looked into)", said)
+            self.assertNotIn("ID a1,", said.split("(ID a1, ")[1])
+        self.assertIn(f"Of the newest {px.HELPERS} subagents", (HERE.parent / "SKILL.md").read_text(encoding="utf-8"))
+
     def test_what_looks_red_is_named_whatever_ran_it(self):
         """The rest says how many test runs there were, and that nobody worked them out."""
         for command, output, error, line in (("pytest -q", "Command timed out after 2m 0.0s", True, "test: 1 run up to L2, not worked out (--runs); looks red: L2 pytest -q: the line ended with an error: Command timed out after 2m 0.0s"), ("pytest -q > /tmp/t.log 2>&1; echo exit=$?", "exit=1", False, "the last line tells of a failure: exit=1"),

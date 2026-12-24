@@ -309,11 +309,11 @@ def record(line: int, rec: dict) -> list[Ev]:
     return out
 
 
-def records(lines: Iterable[str], torn: list[int]) -> Iterator[tuple[int, dict]]:
-    """The records of a log, each with its line. After a crash or on a full disk one can begin where another broke off. torn gets the lines that hold something else than
+def records(lines: Iterable[str], torn: list[int], first: int = 1) -> Iterator[tuple[int, dict]]:
+    """The records of a log, each with its line, counted from the first one. After a crash or on a full disk one can begin where another broke off. torn gets the lines that hold something else than
     whole records, but not the last one: the session may just be writing it."""
     decode, behind, held = json.JSONDecoder().raw_decode, re.compile(r"\s*"), 0
-    for n, raw in enumerate(lines, 1):
+    for n, raw in enumerate(lines, first):
         try:
             found, whole = [json.loads(raw)], True
         except (ValueError, RecursionError):
@@ -337,15 +337,24 @@ def records(lines: Iterable[str], torn: list[int]) -> Iterator[tuple[int, dict]]
     torn[:] = [n for n in torn if n <= held]
 
 
-def read_log(path: Path) -> tuple[list[Ev], dict[str, list[Ev]], dict[int, int], list[int]]:
-    """The events of a log, those of subagents that an older version kept in the same file, for each line the line it answers, and the lines that can't be read or only in part."""
+def end_of(path: Path, size: int) -> tuple[list[str], int]:
+    """The lines at the end of a file, as many whole ones as fit into so many bytes, and the number of the first one."""
+    data = path.read_bytes()
+    at = data.find(b"\n", len(data) - size) + 1 if len(data) > size else 0
+    return data[at:].decode("utf-8-sig", "replace").split("\n"), data.count(b"\n", 0, at) + 1
+
+
+def read_log(path: Path, last: int = 0) -> tuple[list[Ev], dict[str, list[Ev]], dict[int, int], list[int]]:
+    """The events of a log, those of subagents that an older version kept in the same file, for each line the line it answers, and the lines that can't be read or only in part.
+    last: only so many bytes at its end."""
     main, inner, seen, chain, group, lines, torn = [], defaultdict(list), set(), {}, "", {}, []
     went: dict[tuple[str, str], bool] = {}  # every call and result by its kind and id: did it end with an error
     named: dict[str, str] = {}  # what a call is called here whose id had stood there before
     links: list[tuple[int, str, bool]] = []
     firsts: list[str] = []  # the note in front of the last /clear, and that entry itself, or the first one of the log
     with path.open(encoding="utf-8-sig", errors="replace") as f:
-        for n, rec in records(f, torn):
+        some, first = end_of(path, last) if last else (f, 1)
+        for n, rec in records(some, torn, first):
             own, before, stamp, agent = (rec[k] if isinstance(rec.get(k), str) else "" for k in ("uuid", "parentUuid", "timestamp", "agentId"))
             found, events = record(n, rec), []
             marks = [{(e.who, e.kind, k, e.id or e.text[-200:]) for k in (stamp, own) if k} for e in found]
@@ -444,17 +453,22 @@ class Log:
         self.by_id = {e.id: e for e in self.evs if e.kind == "call"}
 
     @cached_property
-    def children(self) -> list[Log]:
-        """The subagents of this session: files under <session>/subagents/, for a while beside the session's file, before that inside it.
-        Those that a subagent started lie beside its own file. The one that sums up a session for its compaction only holds a copy of it."""
-        if self.nested:
-            return []
+    def their_files(self) -> dict[str, Path]:
+        """The logs of the subagents of this session by name: files under <session>/subagents/, for a while beside the session's file. Those that a subagent started lie
+        beside its own file. The one that sums up a session for its compaction only holds a copy of it."""
         files, beside_it = sorted((self.path.with_suffix("") / "subagents").rglob("agent-*.jsonl")), sorted(self.path.parent.glob("agent-*.jsonl")) if self.path.is_file() else []
         if not self.path.name.startswith("agent-"):
             files += [p for p in beside_it if session_of(p) == self.path.stem]
         elif self.depth < 4:
             files += [p for p in beside_it if p.stem in self.started and p != self.path]
-        own = [p for p in {p.name: p for p in reversed(files)}.values() if not p.name.startswith("agent-acompact-") and not os.path.isdir(p)]
+        return {p.stem: p for p in {p.name: p for p in reversed(files)}.values() if not p.name.startswith("agent-acompact-") and not os.path.isdir(p)}
+
+    @cached_property
+    def children(self) -> list[Log]:
+        """The subagents of this session. Before they had files of their own they stood inside its file."""
+        if self.nested:
+            return []
+        own = [*self.their_files.values()]
         self.closed += [p.stem for p in own if not can_be_opened(p)]
         found = [Log(self.path, evs=g, name=f"subagent {k}") for k, g in self.inner.items()] + [Log(p) for p in own if can_be_opened(p)]
         for c in found:
@@ -7594,6 +7608,8 @@ NONE_FAILED = re.compile(r"\b(?:no|0|zero|none|nothing|never|without)(?: (?!\d)[
 # So many of the newest commands in a recall are worked out, not counting those that have no end to work out, and so many more are looked at. Numbers and no clock, so that the same log always gives the same
 # text. With them a log of 140 MB takes about 5 s on the efficiency cores, where a command costs 20 ms to work out and 2 ms to look at, long outputs and lines of several commands more: a hook runs recall after every compaction.
 WORKED_OUT, LOOKED_AT = 40, 200
+HELPERS, THEIR_BYTES = 10, 2_000_000  # so many of the newest subagents are looked into, and so much of each one's log
+A_STEP = re.compile(r"\b(?:commit|push|merge|rebase|pull|pr)\b")  # a command without one of these words makes none of what MADE names
 SEEN, LATER, PERHAPS = "looked at", "not worked out (--runs)", "whether it ran is not worked out (--runs)"  # the state of a run that was only looked at, and what recall says of it
 SHOWN = "shown, not run here"  # of a test run
 HANDS = {"user": "the user", "hook": "a hook"}
@@ -7743,6 +7759,17 @@ def became(changes: list[Change]) -> str:
     return ", ".join([f"{len(changes)}x"] * (len(changes) > 1) + ["perhaps"] * (not sure))
 
 
+def by_helper(path: Path) -> str:
+    """What stands out in the work of a subagent, read off its newest commands at the end of its log: what it committed, pushed or merged, and which of its tests look red."""
+    log = Log(path, evs=read_log(path, THEIR_BYTES)[0], name=path.stem)
+    newest = [(j, c, log.results.get(c.id)) for j, c in log.calls if c.command][-WORKED_OUT:]
+    runs = [x for j, c, r in newest if A_STEP.search(c.command) or r and (r.error or A_RED_SUM.search(r.text)) for x in by_looks(log, j, c) if isinstance(x, Run)]
+    log.timeline, red = [x for x in runs if x.kind in (*MADE, "conflict")], [x for x in runs if x.kind == "test" and x.tell]
+    again = [c.line for j, c, _ in newest if red and j > red[-1].at[0] and any(k == "test" for x in shell(c.command, c.cwd, c.tool) for k, *_ in kinds(x))]
+    looks = [f"{place(x)} {brief(x.text, 50)}: {x.tell}" for x in red]
+    return short("; ".join([f"looks red: {last_ones(looks, 2)}" + (f", tests ran again up to L{again[-1]}" if again else "")] * bool(red) + [x.strip() for x in by_runs(log, 1)]), 500)
+
+
 POLITE = re.compile(r"\b(?:let me know|feel free|happy to|glad to|hope (?:this|that)|anything else|(?:sag|gib)t? (?:mir )?(?:einfach |gern )?Bescheid|melde dich|viel (?:Spaß|Erfolg))\b", re.I)
 
 
@@ -7845,6 +7872,7 @@ def recall(log: Log, a: int = 0, b: int = 0, size: int = 24000, runs: bool = Fal
 
     looked = lru_cache(None)(lambda j: by_looks(alone, j, log.evs[j]))
 
+
     @lru_cache(None)
     def has_end(j: int) -> bool:
         """Is there anything to work out? A command that only shows a file or copies one has said by its words what it did."""
@@ -7852,6 +7880,9 @@ def recall(log: Log, a: int = 0, b: int = 0, size: int = 24000, runs: bool = Fal
         return any(x.argv and (kinds(x) or program(x.argv)[0] not in SYSTEM) for x in shell(c.command, c.cwd, c.tool)) or any(isinstance(x, Run) or not x.sure for x in looked(j))
 
     commands = [(j, c) for some in calls for j, c in some if c.command and c.who != "hook"]
+    called = lambda c: next(iter(re.findall(r"\bagentId: ([\w-]+)", log.results[c.id].text)), "") if c.id in log.results else ""
+    lately = {c.id for c in [c for some in calls for _, c in some if c.tool in ("Agent", "Task") and called(c)][-HELPERS:]}
+    helped = lru_cache(None)(lambda c: by_helper(p) if c.id in lately and (p := log.their_files.get(f"agent-{called(c)}")) and can_be_opened(p) else None)
     recent = 0 if len(commands) <= WORKED_OUT + LOOKED_AT else commands[-WORKED_OUT - LOOKED_AT][0]
     seen = 0 if runs else recent
     ending = [] if runs else list(itertools.islice((j for j, c in reversed(commands) if j >= seen and has_end(j)), WORKED_OUT + 1))
@@ -7875,11 +7906,12 @@ def recall(log: Log, a: int = 0, b: int = 0, size: int = 24000, runs: bool = Fal
     def of(n: int, level: int, first: bool = False) -> str:
         much = 0 if level > 2 else 2 if not level or n == len(starts) - 1 else 1
         if (n, much) not in works and level < len(DETAIL) - 1:
-            called = lambda c: next(iter(re.findall(r"\bagentId: ([\w-]+)", log.results[c.id].text)), "") if c.id in log.results else ""
-            helpers = [f"L{c.line} {short(str((c.data or {}).get('description') or c.text), 60)}" + f" (ID {called(c)})" * bool(called(c)) for _, c in calls[n] if c.tool in ("Agent", "Task") and isinstance(c.data, dict)]
+            mine = [c for _, c in calls[n] if c.tool in ("Agent", "Task") and isinstance(c.data, dict)]
+            helpers = [f"L{c.line} {short(str(c.data.get('description') or c.text), 60)}" + (f" (ID {called(c)}{', not looked into' * (helped(c) is None)})" if called(c) else "") for c in mine]
+            theirs = [f"      ID {called(c)}, in its own log: {helped(c)}" for c in mine[-6:] if helped(c)]
             before = [c.line for j, c in calls[n] if c.command and c.who != "hook" and j < seen]
             works[n, much] = [f"   {len(before)} command{'s' * (len(before) > 1)} up to L{before[-1]}, not looked at (--runs)" for _ in before[:1]] + by_runs(did(n), much) + [f"   turned down or blocked, never ran: {last_ones(down[n], 4)}"] * bool(down[n]) + \
-                [f"   subagents: {last_ones(helpers, 6)}; what they changed and ran is not told here, `recall ID` shows it"] * bool(helpers)
+                [f"   subagents: {last_ones(helpers, 6)}; `recall ID` tells the work of one, here stands only what they committed or pushed and what looks red"] * bool(helpers) + theirs
         told[n], ways_[n] = level, ways_[n] if n in ways_ else on_the_way(says[n])
         return chapter(log, words[n], works.get((n, much), []), finals[n], ways_[n], DETAIL[level], days[n - 1] if n and not first else "", size)
 
