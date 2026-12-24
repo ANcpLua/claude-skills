@@ -11,7 +11,8 @@ agent really did. The script looks up and prints, Claude judges.
 
 `${CLAUDE_SKILL_DIR}` is this skill's folder. Type a command as it stands here, one per call and without `cd` or a
 variable in front of it, so that a permission rule can match it. LOG is a path or a part of a file name, such as a
-session id or `agent-ID`; without it the commands read the running session.
+session id or `agent-ID`; without it the commands read the running session. In the shell of a subagent that is the session
+that started it, so name the log there.
 
 ## Know again what happened earlier
 
@@ -31,7 +32,8 @@ python3 -B ${CLAUDE_SKILL_DIR}/px.py show LOG 812 845         # these lines of t
 - Before a sentence such as "you said", "we decided" or "we already tried", look the words up with `find` and quote them.
   Where the summary and the log differ, the log is what happened.
 - Search with `find`, not with `grep` over the raw file: one line of a log can hold 40,000 characters, and what is cut
-  from it hides the hit. It shows the places that hold all of its texts, so one text more narrows it down.
+  from it hides the hit. It shows the places that hold all of its texts, so one text more narrows it down. A line on top
+  says when a short text stands there only inside longer words, and an order that Alexander took back is marked.
 - Nothing found means that these words don't stand there. Try the words Alexander would have used, in both languages,
   before saying that it never came up. Skills, reminders and summaries are only counted; `--all` shows them, too.
 - For another session name its log: `recall LOG`, `find TEXT --log LOG`. `px.py logs TEXT` finds it by the project folder.
@@ -101,8 +103,9 @@ true. In Claude's own report correct the draft instead.
 - What a script runs inside, unless the agent wrote it in the same session.
 - Words in a picture or a PDF that Alexander attached. The sheet says only `(a picture)` or `(a file)` beside the message,
   and `find` can't look into it: a wish that may stand there is open, not contradicted.
-- An approval that came another way than the chat, such as a mail or a click in a checklist, stands in an output and not
-  among Alexander's words. Look for it before you call a step refused.
+- An approval that came another way than the chat, such as a mail or a click in a checklist, stands in an output or, in
+  `find`, below `other sessions, hooks and notifications`, and not among Alexander's words. Look for it before you call a
+  step refused.
 - A claude.ai chat keeps no log on disk (looked for on 2026-12-23). Claude Code deletes logs after `cleanupPeriodDays`;
   the `tgc` skill has the details.
 

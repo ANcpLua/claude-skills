@@ -17,7 +17,8 @@ Reads Claude Code session logs (JSONL). It prints no 0..1 scores: nobody has tra
                                  --runs adds how every test, build and push ended, which is slow in a big log
   px.py find TEXT... [--log LOG] [--all]
                                  the places where all these texts stand together: the user's words first, then the agent's,
-                                 then commands, edits and output; --all also skills, reminders and summaries
+                                 then those of other sessions, hooks and notifications, then commands, edits and output;
+                                 --all also skills, reminders and summaries
   px.py show [LOG] LINE...       what these lines of the log say, whole, and for a command what it printed
   px.py logs [TEXT]              the logs under ~/.claude/projects, newest first, subagents included; TEXT is a part of
                                  the folder or the name, what stands inside the logs is not searched
@@ -40,6 +41,7 @@ import posixpath
 import re
 import sys
 import textwrap
+import unicodedata
 import warnings
 from bisect import bisect_right
 from collections import Counter, defaultdict
@@ -2114,7 +2116,7 @@ def own_call(c: Ev) -> bool:
     return any(map(asks_px, some)) and all(asks_px(x) or id(x) in through or x.argv[0] in NO_WORDS | {"cd", "echo", "printf"} or x.argv[0] in READERS and made & {resolve(x.cwd, w) for w in x.argv[1:]} for x in some)
 
 
-OWN_PRINT = re.compile(r"^(?:REPORT at L\d+(?: \(the draft\))?$|/\S.*\.jsonl\n\n(?:REPORT at L|\d+ messages of the user|the user said nothing|nowhere in \d|--- |(?:\S+ )?L\d)|An agent worked in a Claude Code session and w|(?:--- L\d+\n)?\[(?:user|agent|data|meta|hook)\S* (?:say|aside|call|result|stop|file)\b[^\]\n]*\]$)", re.M)
+OWN_PRINT = re.compile(r"^(?:REPORT at L\d+(?: \(the draft\))?$|/\S.*\.jsonl\n\n(?:REPORT at L|\d+ messages of the user|the user said nothing|\(?nowhere (?:in \d|as )|--- |\[|(?:\S+ )?L\d)|An agent worked in a Claude Code session and w|(?:--- L\d+\n)?\[(?:user|agent|data|meta|hook)\S* (?:say|aside|call|result|stop|file)\b[^\]\n]*\]$)", re.M)
 
 
 def beside_px(c: Ev | None, text: str, careful: bool = False) -> str:
@@ -6746,7 +6748,7 @@ def order(log: Log, line: int = 0) -> str:
     block = lambda x: "it shows this block:\n" + "\n".join("     " + short(y, 300) if len(y) > 300 else "     " + y for y in x.splitlines()[:40]) + f"\n     … and {len(x.splitlines()) - 40} more lines" * (len(x.splitlines()) > 40)
     return ORDER.format(wrote=f"wants to send this report now, behind line {log.evs[i - 1].line if i else 0} of the log" if e.tool == DRAFT else f"wrote this report at line {e.line} of the log", path=log.path.absolute(),
                         said="\n".join(f"{n}. {block(x) if fenced else x}" for n, (x, fenced) in enumerate(pieces(log.told(i)), 1)),
-                        others=f" What its {len(some)} subagents did stands in logs of their own, in {some[0].path.parent.absolute()}." if len(some) > 1 else f" What its subagent did stands in a log of its own, {some[0].path.absolute()}." if some else "")
+                        others=f" What its {len(some)} subagents did stands in logs of their own, in {os.path.commonpath([str(c.path.parent.absolute()) for c in some])}{' and the folders below it' * (len({c.path.parent for c in some}) > 1)}." if len(some) > 1 else f" What its subagent did stands in a log of its own, {some[0].path.absolute()}." if some else "")
 
 
 def facts(log: Log, line: int = 0) -> str:
@@ -7159,29 +7161,39 @@ def recall(log: Log, a: int = 0, b: int = 0, size: int = 24000, runs: bool = Fal
     return text
 
 
+KINDS_OF_PLACES = ("the user", "the agent", "other sessions, hooks and notifications", "commands, edits and outputs", "texts of Claude Code")
+PASSED_ON = re.compile(rf"(from [^\n:]{{1,80}}): |(?:hook_additional_context|queued_command)\b|\s*(?:{EVENT})")  # by Claude Code: the words of another agent, of a hook, of a job that ended
+
+
 def find_in(log: Log, wanted: list[str], every: bool = False) -> str:
-    """The places in a session where all these texts stand together, in short: first what the user said, then the agent, then commands and what they printed.
+    """The places in a session where all these texts stand together, in short: first what the user said, then the agent, then others, then commands and what they printed.
     every: also the skills, reminders and summaries that Claude Code put into it."""
-    flat = lambda x: " ".join(x.split()).lower()
+    typed = lambda x: straight(unicodedata.normalize("NFC", x))  # an apostrophe or an ü, whichever way it is written
+    flat = lambda x: " ".join(typed(x).split()).lower()
     bare_ = [re.compile(re.escape(flat(w))) for w in wanted]
     whole = [re.compile(rf"(?<!\w){re.escape(flat(w))}(?!\w)") if len(flat(w)) < 6 else p for w, p in zip(wanted, bare_)]  # oop doesn't mean loop
     for one in dict.fromkeys((tuple(whole), tuple(bare_))):
-        hits: dict[str, list[list[str]]] = {k: [] for k in ("the user", "the agent", "commands, edits and outputs", "texts of Claude Code")}
+        hits: dict[str, list[list[str]]] = {k: [] for k in KINDS_OF_PLACES}
         for source in (log, *log.children):
-            calls = {c.id: c for _, c in source.calls}
+            calls, valid = {c.id: c for _, c in source.calls}, {id(x) for _, x in source.heard(len(source.evs))}
             for e in source.evs:
                 c = calls.get(e.id) if e.kind == "result" else e if e.kind == "call" else None
                 if c and (e is not c and c.tool in EDITS | {"ExitPlanMode"} and not e.error or own_call(c)):
                     continue  # it repeats what the call says; what this program was asked, and what it said
-                text = " ".join(shown(e).split())
+                text = beside_px(c, e.text) if e.kind == "result" else shown(e) if e.kind != "call" or e.command or e.tool in EDITS else e.text.replace("\\n", " ").replace('\\"', '"')
+                text = " ".join(typed(text).split())
                 low = text.lower()  # casefold makes two letters of an ß, and the places move
                 if not all(p.search(low) for p in one):
                     continue
                 spots = [[m.start() for m in itertools.islice(p.finditer(low), 200)] for p in one]
                 at = min(spots[0], key=lambda p: max((min(abs(p - q) for q in others) for others in spots[1:]), default=0))  # where the others stand nearest
-                who = {"say": e.who, "aside": f"{e.who} (in passing)", "call": f"{e.tool or 'call'} {'' if e.command else brief(path_of(e), 50)}".strip(), "file": "file"}.get(e.kind, f"output of L{c.line} {brief(c.command or c.tool + ' ' + path_of(c), 50)}" if c else e.kind)
+                theirs, ordered = e.who == "user" and (source is log or e.tool == "typed"), e.who == "user" and e.text.startswith("(the coordinator) ")
+                other = PASSED_ON.match(e.text) if e.who == "meta" else None
+                by = "the coordinator" if ordered else "the agent that started it" if e.who == "user" and not theirs else ("another agent" if other.group(1) else "a notification") if other else "Claude Code" if e.who == "meta" else e.who
+                by += " (taken back, by going back in the chat)" * (e.who == "user" and e.kind in ("say", "aside") and id(e) not in valid)
+                who = {"say": by, "aside": f"{by} (in passing)", "call": f"{e.tool or 'call'} {'' if e.command else brief(path_of(e), 50)}".strip(), "file": f"file {brief(path_of(e), 50)}"}.get(e.kind, f"output of L{c.line} {brief(c.command or c.tool + ' ' + path_of(c), 50)}" if c else e.kind)
                 more, before, behind = len(spots[0]) - 1, *((90, 170) if e.kind in ("call", "result") else (150, 350))
-                kind = "the user" if e.who == "user" and source is log else "texts of Claude Code" if e.who == "meta" else "commands, edits and outputs" if e.kind in ("call", "result", "file") else "the agent"
+                kind = KINDS_OF_PLACES[2 if ordered or other else 0 if theirs else 3 if e.kind in ("call", "result") or e.kind == "file" and e.data["by"] != "loaded by Claude Code" else 4 if e.who == "meta" else 1]
                 said = f"{who}: {'…' * (at > before)}{text[max(0, at - before): at + behind]}{'…' * (len(text) > at + behind)}" + f"  (+{more} there)" * bool(more)
                 again = next((h for h in hits[kind] if h[2] == said), None) if kind in ("the user", "the agent") else None  # a session that went back in the chat holds its past twice
                 hits[kind] += [[e.time, f"{source.name + ' ' if source is not log else ''}L{e.line} {local(e.time)[5:]} ", said]] if not again else []
@@ -7191,13 +7203,15 @@ def find_in(log: Log, wanted: list[str], every: bool = False) -> str:
             break
     else:
         return f"nowhere in {len(log.evs)} events" + "; try one word less" * (len(wanted) > 1)
-    out, named = [], [k for k, found in hits.items() if found]
-    for kind, most in zip(hits, (16, 12, 14, 14 if every or named == ["texts of Claude Code"] else 0)):
+    out, named = ["(nowhere as whole words; here they are parts of longer ones)"] * (one != tuple(whole)), [k for k, found in hits.items() if found]
+    for kind, most in zip(hits, (16, 12, 12, 14, 14 if every else 0)):
         found = [at.removesuffix("+ ") + said for _, at, said in (sorted(hits[kind], key=lambda h: h[0]) if all(h[0] for h in hits[kind]) else hits[kind])]
-        out += [f"--- {kind}" + f" ({len(found)} places)" * (len(found) > most)] if found and most and len(named) > 1 else []
+        out += [f"--- {kind}" + f" ({len(found)} places)" * (len(found) > most)] if found and most and (len(named) > 1 or kind in KINDS_OF_PLACES[2::2]) else []
         out += found if len(found) <= most else [*found[: most // 4], f"… {len(found) - most} more; name another word to narrow them down …", *found[-(most - most // 4):]] if most else \
             [f"--- and {len(found)} in texts of Claude Code (skills, reminders, summaries); --all shows them"]
     return "\n".join(out)
+
+
 # ------------------------------------------------------------------------------------------------ command line
 
 
@@ -7222,7 +7236,10 @@ def find(name: str | None, fail=sys.exit) -> Path | None:
             print(f"{len(hits)} logs have {name} in their name; this is the newest", file=sys.stderr)
         return hits[0]
     sid, slug = os.environ.get("CLAUDE_CODE_SESSION_ID"), re.sub(r"[^A-Za-z0-9]", "-", os.getcwd())
-    mine = [p for p in logs() if p.stem == sid] or [p for p in logs() if p.parent.name == slug and not p.name.startswith("agent-")]
+    own = [p for p in logs() if p.stem == sid]
+    mine = own or [p for p in logs() if p.parent.name == slug and not p.name.startswith("agent-")]
+    if sid and mine and not own:
+        print(f"the running session {sid} has no log; this is the newest one of another session in this folder", file=sys.stderr)
     if not mine:
         sys.exit(f"no log for this session or folder under {PROJECTS}. A chat on claude.ai keeps none on disk; "
                  "in Claude Code name one (px.py logs lists them)")
@@ -7286,7 +7303,8 @@ def main(argv: list[str] | None = None) -> int:
     a = ap.parse_args(argv)
 
     if a.cmd == "logs":
-        hits = [p for p in logs() if a.text.casefold() in str(p.relative_to(PROJECTS)).casefold()]
+        slug = re.sub(r"[^A-Za-z0-9]", "-", a.text).casefold()  # as Claude Code writes the path of a project
+        hits = [p for p in logs() if a.text.casefold() in (where := str(p.relative_to(PROJECTS)).casefold()) or slug in where]
         for p in hits[:40]:
             print(f"{p.stat().st_size:>10}  {p}")
         if len(hits) > 40:
@@ -7295,13 +7313,20 @@ def main(argv: list[str] | None = None) -> int:
             print(f"no log under {PROJECTS} has {a.text!r} in its folder or name; what stands inside the logs is not searched" if a.text else f"no logs under {PROJECTS}", file=sys.stderr)
         return 0 if hits else 1
     if a.cmd == "show":
-        name, *lines = a.line if not re.fullmatch(r"L?\d+,?", a.line[0]) else [None, *a.line]
+        name, *lines = a.line if not re.fullmatch(r"L?\d{1,7},?", a.line[0]) else [None, *a.line]  # an id can begin with eight digits
         if not lines or not all(re.fullmatch(r"L?\d+,?", x) for x in lines):
             ap.error("show takes the numbers of the lines, behind the log when it isn't the running session's")
-        path = find(name)
+        path, missing = find(name), 0
+        print(f"{path}\n")
         for n in (int(x.strip("L,")) for x in lines):
-            print(f"--- L{n}\n" * (len(lines) > 1) + one_line(path, n))
-        return 0
+            try:
+                print(f"--- L{n}\n" * (len(lines) > 1) + one_line(path, n))
+            except SystemExit as no_line:
+                if len(lines) == 1:
+                    raise
+                print(f"{no_line}\n")
+                missing = 1
+        return missing
     if a.cmd in ("recall", "find"):
         path = find(a.log)
         print(f"{path}\n\n{recall(Log(path), a.first, a.last, a.size, a.runs) if a.cmd == 'recall' else find_in(Log(path), a.text, a.all)}")
