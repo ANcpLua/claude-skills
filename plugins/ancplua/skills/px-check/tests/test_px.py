@@ -1354,6 +1354,11 @@ class Speed(unittest.TestCase):
             log = write(Path(tmp) / "s.jsonl", (U, start, GREEN, U, *look(1, "building"), GREEN, U, *look(2, "Tests:       5 passed, 5 total"), GREEN, U, *look(3, "Tests:       1 failed, 7 passed, 8 total"), GREEN, U, *done, GREEN))
             self.assertEqual([("unclear", "started in the background"), ("unclear", "still running in the background"), ("unclear", "still running in the background, so far: Tests: 5 passed, 5 total"), *[("failed", "Tests: 1 failed, 7 passed, 8 total")] * 2],
                              [(r.state, " ".join(r.tell.split())) for i in log.reports for r in log.runs("test", i)])  # what was known at each report
+            log = write(Path(tmp) / "two.jsonl", (U, ("$", "./a.sh; ./b.sh", start[2]), *look(1, "1 failed, 4 passed in 0.2s"), *look(2, "done", "completed", "<exit_code>0</exit_code>"), GREEN))
+            self.assertIn("  test: L2 ./b.sh → 1 failed, 4 passed in 0.2s  [FAILED; seen at L5]", px.facts(log))  # it ended well, so the last look alone can't tell whose summary that was, but the red run had been seen
+            line = (("node a.js", "7 passed, 7 total"), ("echo one", "one"), ("pytest -q b", "2 failed, 3 passed in 0.3s"), ("pytest -q c", "2 failed, 3 passed in 0.3s"), ("node d.js", "ok"), ("grep -c x e", "3"), ("echo two", "two"), ("node f.js", "7 passed, 7 total"), ("python3 scripts/check_g.py", "12 files checked, 0 problems"), ("./h.sh", "5 passed in 0.10s"), ("python3 scripts/check_i.py", "4 tests passed"))
+            log = write(Path(tmp) / "long.jsonl", (U, ("$", "; ".join(c for c, _ in line), start[2]), *look(1, line[0][1]), *look(2, "\n".join(o for _, o in line[1:]), "failed", "<exit_code>1</exit_code>"), ("$", "cat /tmp/x/b77aa1.output", "\n".join(o for _, o in line)), GREEN))
+            self.assertRegex(px.recall(log, runs=True), r"  test: 4 runs \(2 FAILED, 2 fine\); .*; L2 node a\.js → 7 passed, 7 total\n")  # the runs in the order in which the looks showed them; this one only the last look
         plan = "\n".join(f"ok {k} - case number {k} does what it says" for k in range(6000)) + "\n1..6000"
         self.assertLess(seconds(lambda: self.assertEqual([6000], [x.passed for x in px.test_signs(plan)])), 2)  # 7 s before
 
@@ -1442,14 +1447,17 @@ class Speed(unittest.TestCase):
         self.assertGreater(long, 500)
 
     def test_a_pattern_and_the_words_that_each_of_its_lines_holds(self):
-        """with_words() asks for the words first. A line that the pattern takes and that holds none of them would be lost without a word."""
-        for pattern, words, lines in ((px.NOT_STARTED, px.NOT_STARTED_WORDS, ("zsh: command not found: foo", "bash: line 1: foo: command not found", "sh: 1: foo: not found", "bash: ./x: No such file or directory", "zsh: ./x.sh: Permission denied", "zsh: no matches found: *.x", "error: Failed to spawn: `foo`",
+        """with_words() asks for the words first. A line that the pattern takes and that holds none of them would be lost without a word, and a match that begins in the line above finds another one there."""
+        for pattern, words, lines in ((px.NOT_STARTED, px.NOT_STARTED_WORDS, ("zsh: command not found: foo", "bash: line 1: foo: command not found", "foo: command not found", "sh: 1: foo: not found", "bash: ./x: No such file or directory", "zsh: ./x.sh: Permission denied", "zsh: no matches found: *.x", "error: Failed to spawn: `foo`",
                                                                               "The term 'foo' is not recognized as the name of a cmdlet", "'foo' is not recognized as an internal or external command", "timeout: failed to run command 'foo': No such file")),
                                       (px.RED_END, px.RED_WORDS, ("Test Run Aborted.", "The active test run was aborted", "Test run completed with non-success exit code: 2", "error: 2 targets failed", "error: test failed, to rerun pass `--lib`", "Errors while running CTest", "The following tests FAILED:", "[ERROR] There are test failures.",
                                                                   "Tests run: 3 <<< FAILURE!", "org.apache.maven.plugin.MojoFailureException", "1 error occurred outside of examples", "Failed examples:", "rspec ./spec/a_spec.rb:3 # it adds"))):
             for line in lines:
                 self.assertTrue(pattern.search(line), line)
                 self.assertEqual(line, px.with_words(f"first\n{line}\nlast", *words))
+                self.assertEqual(line, pattern.search(f"first\n{line}\nlast").group())
+        runs = runs_of(one_call("cat app.cfg; pytest -q; ruff check .", "# plugin not found\n3 passed in 0.10s\nruff: command not found", True))
+        self.assertEqual([("test", "passed", "3 passed in 0.10s"), ("lint", "nothing", "ruff: command not found")], [(r.kind, r.state, r.tell) for r in runs])
 
     def test_the_lines_are_dealt_out_as_if_every_way_was_tried(self):
         """Commands that print some lines for sure, some at the end, or a number of others that look like their own; the lines are single letters."""
@@ -1801,6 +1809,14 @@ class Unseen(unittest.TestCase):
                 self.assertIn("turned down or blocked, never ran: L2 rm -rf results/*", said)
                 self.assertNotIn("safety check", said)
                 (self.assertIn if theirs else self.assertNotIn)("(in passing) keep the csv files", said)
+
+    def test_the_last_line_of_heavy_counts_beside_a_green_command(self):
+        """`heavy` says how a command failed whose exit status the pipe hides, and no tool behind it can have said that."""
+        red = " 12 pass\n 0 fail\nRan 12 tests across 3 files. [120.00ms]\nheavy: exit 1 after 4 s\n"
+        for other, output in (("pytest -q tests/a", "...\n3 passed in 0.12s"), ("ruff check .", "All checks passed!"), ("git push", "To x:a.git\n   1a2b3c4..5d6e7f8  main -> main"), ("dotnet test 2>&1 | tail -3", "Test run summary: Passed!\n  total: 5\n  failed: 0"), ("heavy cargo test 2>&1 | tail -1", "test result: ok. 4 passed; 0 failed;")):
+            for line, printed in ((f"heavy bun test 2>&1 | tail -4; {other}", red + output), (f"{other}; heavy bun test 2>&1 | tail -4", f"{output}\n{red}")):
+                with self.subTest(line):
+                    self.assertRegex(self.sheet(("$", line, printed), ("a", "Done.")), r"  test: L2 heavy bun test → heavy: exit 1 after 4 s  \[FAILED\]")
 
     def test_wrappers_of_linux_and_windows(self):
         for command in ("timeout 500 taskset -c 2,3 .venv/bin/python -m pytest -q", "wsl -d Ubuntu -u root -- env A=1 python3 -m pytest -q"):
