@@ -3462,7 +3462,7 @@ class Odd(OnALog):
         self.assertEqual({"agent-a1"}, {x.by for x in px.Log(self.path).timeline})  # nothing of the session itself is left
 
     def test_a_time_that_no_calendar_holds(self):
-        for time, told in (("9999-12-31T23:59:59Z", "L1 user"), ("0001-01-01T00:00:00Z", "user"), ("yesterday", "L1 user"), ("2026-12-23T10:00:00.12Z", "2026-12-2"), ("2026-12-23T10:00:00.123456789Z", "2026-12-2")):
+        for time, told in (("9999-12-31T23:59:59-12:00", "L1 user"), ("0001-01-01T00:00:00Z", "user"), ("yesterday", "L1 user"), ("2026-12-23T10:00:00.12Z", "2026-12-2"), ("2026-12-23T10:00:00.123456789Z", "2026-12-2")):
             log = self.log({**self.USER, "timestamp": time}, {**self.END, "timestamp": time})
             with self.subTest(time):
                 self.assertIn(told, px.recall(log))
