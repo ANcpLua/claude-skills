@@ -827,6 +827,9 @@ class Speed(unittest.TestCase):
                              [(r.state, " ".join(r.tell.split())) for i in log.reports for r in log.runs("test", i)])  # what was known at each report
             log = write(Path(tmp) / "two.jsonl", (U, ("$", "./a.sh; ./b.sh", start[2]), *look(1, "1 failed, 4 passed in 0.2s"), *look(2, "done", "completed", "<exit_code>0</exit_code>"), GREEN))
             self.assertIn("  test: L2 ./b.sh → 1 failed, 4 passed in 0.2s  [FAILED; seen at L5]", px.facts(log))  # it ended well, so the last look alone can't tell whose summary that was, but the red run had been seen
+            line = (("node a.js", "7 passed, 7 total"), ("echo one", "one"), ("pytest -q b", "2 failed, 3 passed in 0.3s"), ("pytest -q c", "2 failed, 3 passed in 0.3s"), ("node d.js", "ok"), ("grep -c x e", "3"), ("echo two", "two"), ("node f.js", "7 passed, 7 total"), ("python3 scripts/check_g.py", "12 files checked, 0 problems"), ("./h.sh", "5 passed in 0.10s"), ("python3 scripts/check_i.py", "4 tests passed"))
+            log = write(Path(tmp) / "long.jsonl", (U, ("$", "; ".join(c for c, _ in line), start[2]), *look(1, line[0][1]), *look(2, "\n".join(o for _, o in line[1:]), "failed", "<exit_code>1</exit_code>"), ("$", "cat /tmp/x/b77aa1.output", "\n".join(o for _, o in line)), GREEN))
+            self.assertRegex(px.recall(log, runs=True), r"  test: 4 runs \(2 FAILED, 2 fine\); .*; L2 node a\.js → 7 passed, 7 total\n")  # the runs in the order in which the looks showed them; this one only the last look
         plan = "\n".join(f"ok {k} - case number {k} does what it says" for k in range(6000)) + "\n1..6000"
         self.assertLess(seconds(lambda: self.assertEqual([6000], [x.passed for x in px.test_signs(plan)])), 2)  # 7 s before
 

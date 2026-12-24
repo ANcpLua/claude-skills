@@ -5716,8 +5716,8 @@ def of_command(log: Log, j: int, call: Ev, then: tuple | None = None) -> list[Ru
         return list(out.values())
     if away and len(news) > 1:
         by_key = lru_cache(None)(lambda n: {(x.at[1], x.tool + x.kind): x for x in of_command(log, j, call, news[n])})
-        # `a || b` were two runs until a word came in that only one of them can have said, and a script was a test run until a second summary came in that may be of another one
-        earlier = range(len(news) - 1) if by_key(0).keys() - out.keys() or any(of_a_stranger(found, bare(x, found)) for x in (before, stages[0][1], *("\n".join(parts[-1:]) for _, parts, *_ in news))) else (0,)
+        # `a || b` were two runs until a word came in that only one of them can have said, and a script was a test run until a second summary came in that may be of another one; in a long line endings() asks that piece by piece
+        earlier = range(len(news) - 1) if by_key(0).keys() - out.keys() or any(of_a_stranger(found if len(unsure(node)) < 9 else [], bare(x, found)) for x in (before, stages[0][1], *("\n".join(parts[-1:]) for _, parts, *_ in news))) else (0,)
         out = {key: out.get(key) or next(x for n in reversed(earlier) if (x := by_key(n).get(key))) for key in dict.fromkeys([*(key for n in earlier for key in by_key(n)), *out])}
         history.update({key: [(news[n][0], lambda n=n, key=key: by_key(n).get(key)) for n in range(len(news) - 1)] for key in out})
     for key, run in out.items():
