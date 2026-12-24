@@ -100,6 +100,7 @@ Something on a sheet is wrong. Then:
 | `python3 -B scripts/px-check/public.py get`, then `score`, `run`, `bans`; then `invariants.py real` | what it misses in sessions that aren't Alexander's; crashes; what the user forbade and recall lost; broken rules | 15 minutes | 21 sessions, 202 runs: 83 right, 60 as a script, 34 not visible, 24 missing, 1 with another result, none wrong; «RUN»; «BANS»; «REAL» |
 | `python3 -B scripts/px-check/handnotes.py score` (Alexander's Mac only) | what a person reads in 41 real logs and px.py doesn't | 12 s | 764 runs: 656 right, 0 wrong green, 0 wrong red; 69 listed as a script, 33 too careful, 4 missing, 2 with another result |
 | `python3 -B scripts/px-check/compare.py OLD/px.py NEW/px.py` (a machine with logs) | what nobody thought of, crashes, time | 3 minutes for 60 logs | pull request 164 against 1a4791f on 60 real logs: no crash; `facts` 108 s of processor time before, 69 now, the slowest log 12 and 7; `recall` 28 and 45, because it works out the newest 40 commands now |
+| `python3 -B scripts/px-check/readers.py run ~/px-gold/readers/sessions.json --out DIR`, then `judge` and `table`; the same with `reports.json` (Alexander's Mac only) | whether Claude gets further with the skill, and for how much: the tables in SKILL.md | 3 minutes and about 28 $ at list for the sessions, 2 minutes and 14 $ for the reports | sessions: 71 of 74 and 40 of 40, with the raw log 70 and 40; reports: 80 of 80 both ways, the sheet alone 55 and none wrong |
 | fresh reviewers, then a second agent that rebuilds each finding | whole kinds of mistakes | hours | 147 findings, 139 of them held, 51 of rank 1 |
 
 The tests say that nothing old came back. Whether px.py is right about sessions that nobody has looked at, only the lower half of the
@@ -134,8 +135,8 @@ smallest steps for each finding. Then another agent that gets the findings and t
 
 | Decided | Why |
 | --- | --- |
-| `brief` hands the question "what does it leave out" to a fresh reader with the raw log | Ten reports had left out 32 things that mattered. A reader of the sheet alone found 4 of them, one of the raw log 22 (SKILL.md has the numbers) |
-| No smaller model reads first | With one in front, 12 of the 32 were found |
+| `brief` hands the question "what does it leave out" to a fresh reader with the raw log | Ten reports had left out 32 things that mattered. With the raw log a reader found 22 of them, with the sheet beside it 23, so the sheet adds nothing there |
+| In a test of readers each one has the whole shell, in a sandbox | With a list of allowed commands the first `cd … &&` or variable is refused, and a reader who was refused once never uses the shell again. On 2026-12-23 that happened in 10 of 10 runs with the raw log: a report cost them 1.67 $ and not 0.64 $. The "40 % of the cost" in the title of pull request 164 and "two thirds" for the memory came from there and are wrong |
 | A run without a summary of its own is shown with its last line | A tool that px.py doesn't know is the normal case. The reader can judge the line |
 | `recall` works out the newest 40 commands as `facts` does, only looks at the 200 before them, and counts the rest | Read off the words alone, "5 passed" stood behind a line in which it was the summary of another command. Worked out as a whole, a log of 140 MB took 29 s. What is only looked at never looks green. The limit is a number of commands and no clock, so the same log gives the same text |
 | What a tool prints is recorded, never remembered | Made-up outputs agreed with px.py because both came from the same memory. `recordings.json` holds what 62 commands really printed, with their exit status |
@@ -186,7 +187,7 @@ on 2026-12-24 and left on purpose:
 | --- | --- |
 | The skill, its tests | `plugins/ancplua/skills/px-check`, copied as it is to claude.ai; on Alexander's Mac read from the clone |
 | The tools above, with 154 recorded runs for the pairs and 1,128 for `recorded_tools.py` | `scripts/px-check` |
-| Hand notes and the logs they are about | `~/px-gold` on Alexander's Mac. They quote private sessions, so they stay there |
+| Hand notes, the tasks and answers of `readers.py`, and the logs that both are about | `~/px-gold` on Alexander's Mac (`readers/`, `logs/`). They quote private sessions, so they stay there |
 | Public logs to measure on | `scripts/px-check/public.py` names the sets, with licence and revision; the logs lie in `~/px-public` and not here |
 | How the skill came about | pull requests 163, 164 and «» of this repository, and their commit messages, which say what was wrong before each change |
 | After a merge | "After a merge" in `docs/mac/skills.md` of the dotfiles |

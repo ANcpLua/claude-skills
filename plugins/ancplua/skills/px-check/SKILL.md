@@ -44,10 +44,16 @@ python3 -B ${CLAUDE_SKILL_DIR}/px.py show LOG 812 845         # these two lines 
   before saying that it never came up. Skills, reminders and summaries are only counted; `--all` shows them, too.
 - For another session name its log: `recall LOG`, `find TEXT --log LOG`. `px.py logs TEXT` finds it by the project folder.
 
-Measured on 2026-12-23 with compacted sessions from Alexander's Mac: of 40 questions about the time before the
-compaction, most of them about things that the summary had dropped, the summary alone answered 7 and this script 40. Of
-74 wishes, decisions and open points that still held, the summary had 58, with the script it was 71, with the raw log 74.
-The script cost about two thirds of what the raw log did.
+What brings the past back is that Claude looks into the log at all. Measured on 2026-12-24 with Opus 5.6 on five compacted
+sessions from Alexander's Mac, logs of 10 to 35 MB, one run for each way, scored blind:
+
+| What Opus had | Of 40 questions about the time before, right | Of 74 wishes, decisions and open points that still held, named | Cost of a run |
+| --- | --- | --- | --- |
+| the summary alone | 8 | 45 | 0.13 $ |
+| the summary and the raw log | 40 | 70 | 1.35 $ |
+| the summary and this skill | 40 | 71 | 1.20 $ |
+
+The last two are the same: one set of answers, scored three times, got 65, 68 and 71 of the 74.
 
 ## Check a report
 
@@ -72,18 +78,18 @@ In a long session a fresh subagent is the better reader for the first question t
 reads the whole context again: "Load the skill px-check and check the last report in LOG. Answer with what is contradicted
 and what is open, each with its line."
 
-Measured on 2026-12-23 with Opus 5.6 on reports from Alexander's Mac, logs of 0.5 to 10 MB. In ten reports 38 of 80
-sentences had been made wrong on purpose:
+Measured on 2026-12-24 with Opus 5.6 on ten reports from Alexander's Mac, logs of 0.5 to 2.3 MB. 38 of their 80 sentences
+had been made wrong on purpose:
 
 | What Opus used | Judged rightly | Left open | Judged wrongly | Cost of one report |
 | --- | --- | --- | --- | --- |
-| the raw log, without this skill | 80 | 0 | 0 | 1.67 $ |
-| this skill | 80 | 0 | 0 | 0.66 $ |
-| the sheet alone, no line opened | 52 | 28 | 0 | 0.07 $ |
+| the raw log, without this skill | 80 | 0 | 0 | 0.64 $ |
+| this skill | 80 | 0 | 0 | 0.62 $ |
+| the sheet alone, no line opened | 55 | 25 | 0 | 0.12 $ |
 
-Ten other reports had left out 32 things that mattered. In the raw log Opus found 22 of them, for about 2 $ a report, and
-with the sheet beside it 23. With a smaller model as the first reader it found 12 (the question was worded differently,
-too), so put none in front.
+So the sheet is the quick look: it settles two thirds of the sentences and none of them wrongly, and it names the lines to
+open for the rest. Ten other reports had left out 32 things that mattered. In the raw log Opus found 22 of them, for about
+2 $ a report, and with the sheet beside it 23 (2026-12-23).
 
 Whoever reads the whole log anyway doesn't need the sheet. On 2026-12-24 three Opus with this skill and three without it
 checked nine reports from sessions that nobody had seen: both found 6 of the 7 false sentences, and 12 and 14 of the 15
