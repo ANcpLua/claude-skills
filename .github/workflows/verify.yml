@@ -210,8 +210,9 @@ jobs:
         run: /usr/bin/python3 --version && /usr/bin/python3 -B tests/test_px.py
       - name: Two recorded runs in one line, 30,000 times
         run: /usr/bin/python3 -B "$GITHUB_WORKSPACE/scripts/px-check/pairs.py" --most 2 --show 20  # lower it with each version that gets more of them right
-      - name: The same lines with their output in a file that the next call shows
-        run: /usr/bin/python3 -B "$GITHUB_WORKSPACE/scripts/px-check/pairs.py" --later cat --most 0 --show 20 && /usr/bin/python3 -B "$GITHUB_WORKSPACE/scripts/px-check/pairs.py" --later "head -2" --most 73 --show 20
+      - name: The same lines with their output in a file that the next call shows, and lines of three of which it shows the beginning
+        if: runner.os == 'Linux'
+        run: /usr/bin/python3 -B "$GITHUB_WORKSPACE/scripts/px-check/pairs.py" --later cat --most 0 --show 20 && /usr/bin/python3 -B "$GITHUB_WORKSPACE/scripts/px-check/pairs.py" --three 10000 --later "head -2" --most 45 --show 20
       # The next three hold what they know to be wrong in KNOWN, and fail when there is more of it.
       - name: What has to hold for every log
         if: runner.os == 'Linux'
