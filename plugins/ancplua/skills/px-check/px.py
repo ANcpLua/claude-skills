@@ -7682,6 +7682,7 @@ def by_looks(log: Log, j: int, call: Ev) -> list[Run | Change]:
     return out + [run(*x, red * (not k)) for k, x in enumerate(tests) if red or x[1] == "test"]
 
 
+REMOVES = re.compile(r"(?:\w+=\S*\s+)*(?:(?:git )?rm|rmdir|trash|unlink)\b")
 WITHOUT_A_WORD = re.compile(r"no output$|it (?:ended without an|printed no) error$|what follows in the line shows that it ended well$")
 
 
@@ -7725,8 +7726,8 @@ def by_runs(log: Log, much: int, so_far: Log | None = None) -> list[str]:
             together[last_ones([*places], 6, ", "), end].append(kind)
         return [f"   {', '.join(some)}: {places} → {end}" for (places, end), some in together.items()]
 
-    pushes, named_ = [x for x in things if isinstance(x, Run) and x.kind == "push"], {x.at for x in things if isinstance(x, Change) and x.files}
-    steps = [x for x in things if isinstance(x, Run) and x.kind not in (*CHECKED, "ci", SHOWN) and not (x.kind == "delete" and x.at in named_)]  # what rm removed stands among the files
+    pushes, nameless = [x for x in things if isinstance(x, Run) and x.kind == "push"], {x.at for x in things if isinstance(x, Change) and not x.files}
+    steps = [x for x in things if isinstance(x, Run) and x.kind not in (*CHECKED, "ci", SHOWN) and not (x.kind == "delete" and x.state != "failed" and REMOVES.match(x.text) and x.at not in nameless)]  # what rm removed stands among the files
     quiet = {id(r) for r in steps if not tells(r) and (much < 1 or much < 2 and sum(x.kind == r.kind and not tells(x) for x in steps) > 1)}
     for kind in dict.fromkeys(("test", SHOWN, "build", "lint", "ci", *(x.kind for x in steps))):
         runs = [x for x in things if isinstance(x, Run) and x.kind == kind and not (kind == "build" and x.at in tested)]
@@ -7757,7 +7758,7 @@ def by_runs(log: Log, much: int, so_far: Log | None = None) -> list[str]:
 def became(changes: list[Change]) -> str:
     """What came of a file: that it is gone, how often it was changed, that nobody knows whether it was. One that was removed and written again is there."""
     last, sure = changes[-1], any(x.sure for x in changes)
-    if re.match(r"(?:\w+=\S*\s+)*(?:(?:git )?rm|trash|unlink)\b", last.text):
+    if REMOVES.match(last.text):
         return "perhaps " * (not last.sure) + "deleted"
     return ", ".join([f"{len(changes)}x"] * (len(changes) > 1) + ["perhaps"] * (not sure))
 

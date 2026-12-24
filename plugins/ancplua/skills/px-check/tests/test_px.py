@@ -911,7 +911,10 @@ class Memory(unittest.TestCase):
                     said = self.recall(("raw", {"type": "user", "cwd": "/w", "message": {"content": "x"}}), *steps, *self.NEWEST, DONE, worked_out=number)
                     self.assertEqual([f"   changed: {changed}"], [x for x in said.splitlines() if x.startswith("   changed")])
                     self.assertNotIn("delete:", said)
-        self.assertIn("   delete: L2 rm a.py → rm: a.py: No such file or directory  [FAILED]\n", self.recall(U, ("$", "rm a.py", "rm: a.py: No such file or directory", True), DONE))
+        for command, output, line in (("rm a.py", "rm: a.py: No such file or directory", "delete: L2 rm a.py → rm: a.py: No such file or directory  [FAILED]"), ("rm $f", "", "delete: L2 rm $f → no output"), ("git branch -D old", "Deleted branch old (was 1a2b3c4).", "delete: L2 git branch -D old → Deleted"),
+                                      ("sort a.py > b.tmp && mv b.tmp a.py; touch c.tmp; rm -f c.tmp", "", "")):  # what only a line of its own tells; not what the same line had made
+            with self.subTest(command):
+                (self.assertIn if line else self.assertNotIn)(f"   {line or 'delete: '}", self.recall(U, ("$", command, output, "No such" in output), DONE))
 
     def test_a_step_in_another_repository_says_where(self):
         """Else a try in a temporary folder reads like a commit of the project."""
