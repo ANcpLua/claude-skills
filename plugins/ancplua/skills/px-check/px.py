@@ -7344,9 +7344,9 @@ def facts(log: Log, line: int = 0) -> str:
     apart = {r.at for r, why in base_runs if not why.startswith("before")}  # a run without the change says nothing about the change
     home = log.home
     near = lambda f: f[len(home) + 1:] if home and f.startswith(home + "/") else f if len(f) < 60 else "…/" + "/".join(f.split("/")[-3:])
-    folders = {r.folder for r in log.timeline if isinstance(r, Run) and r.at[0] < i and r.folder}
+    folders = {r.folder for r in log.timeline if isinstance(r, Run) and r.at[0] < i and r.folder} | ({home} if home else set())  # one that isn't the session's own has to be named also when all runs were there
     who = lambda x: f" by {x.by}" if x.by else ""
-    where = lambda r: "" if r.kind == "outside" or r.kind == "ci" and "/" in r.folder and r.folder in r.text else " in a folder that isn't known" if "$" in r.folder else "" if len(folders) < 2 or r.kind == "delete" and not any(re.match(r"[\w.]", w) for w in r.text.split()[1:]) else " in ~" if re.fullmatch(r"/(?:Users|home)/[^/]+|/root", r.folder) else f" in {near(r.folder) if r.folder != home else base(home)}" if r.folder else ""
+    where = lambda r: "" if r.kind == "outside" or r.kind == "ci" and "/" in r.folder and r.folder in r.text else " in a folder that isn't known" if re.search(r"\$|\{\}", r.folder) else "" if len(folders) < 2 or r.kind == "delete" and not any(re.match(r"[\w.]", w) for w in r.text.split()[1:]) else " in ~" if re.fullmatch(r"/(?:Users|home)/[^/]+|/root", r.folder) else f" in {near(r.folder) if r.folder != home else base(home)}" if r.folder else ""
     for kind in (*CHECKED, *(["ci"] if log.runs("ci", i) or ABOUT_CI.search(log.told(i)) else [])):
         every = log.runs(kind, i)
         runs = [r for r in every if r.at not in apart]

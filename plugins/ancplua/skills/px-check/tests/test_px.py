@@ -540,6 +540,12 @@ class Facts(unittest.TestCase):
                             ("L4 “Don't push again before I have looked.”; L6 “Looks good, push it.”", (("u", "Push it."), pushed, ("u", "Don't push again before I have looked."), ("a", "ok"), ("u", "Looks good, push it."), pushed))):
             self.assertEqual([f"the user on it: {want}"], self.sheet("the user on it", *steps, DONE), steps)
 
+    def test_a_step_in_another_folder_than_the_sessions_names_it(self):
+        """Also when it is the only one: a commit in a repository made for a try is none in the project."""
+        at = lambda *commands: [("raw", {**step[1], "cwd": "/w/shop"}) for n, x in enumerate(commands) for step in call("Bash", {"command": x}, "", n=n)]
+        self.assertEqual(["commit: L2 git commit -q --allow-empty -m one in /tmp/t"], self.sheet("^commit", ("raw", {"type": "user", "cwd": "/w/shop", "message": {"content": "x"}}), *at("git init -q /tmp/t && cd /tmp/t && git commit -q --allow-empty -m one"), DONE))
+        self.assertEqual(["commit: L2 git commit -qm one"], self.sheet("^commit", ("raw", {"type": "user", "cwd": "/w/shop", "message": {"content": "x"}}), *at("git commit -qm one"), DONE))
+
 
 class Results(unittest.TestCase):
     """How single runs ended, by the line that they stand in and what it printed."""
