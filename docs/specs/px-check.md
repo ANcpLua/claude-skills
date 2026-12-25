@@ -245,9 +245,9 @@ on 2026-12-24 and left on purpose:
 - **Claude has to think of it after a compaction.** In 26 compactions of public sessions without the skill nobody opened the log within the
   next 10 calls, although the summary names its path, and nobody did in the two on the Mac since the skill was live (counted on 2026-12-25).
   Of 17 on the Mac since 2026-12-20 a log was opened that soon behind 8; how many of those worked on logs anyway was not looked at.
-  Told that their context had just been compacted, 6 of 6 fresh agents ran `recall` first, 3 of them only because the skill was listed, and in
-  each of the three sessions it corrected the summary: an approval that still stood there as open, a question that nobody had answered, four
-  jobs that had died. So say it. A claude.ai chat keeps no log that `recall` could read.
+  Told that their context had just been compacted, 6 of 6 fresh agents ran `recall` first, 3 of them only because the skill was listed. What
+  the summary had lost that trial can't say: it left out the messages that Claude Code keeps word for word behind a summary. So say it. A
+  claude.ai chat keeps no log that `recall` could read.
 - **What a report leaves out** takes a reader of the raw log. That is what `brief` is for.
 
 ## Where things are
