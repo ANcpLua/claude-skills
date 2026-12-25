@@ -29,7 +29,12 @@ Judge an old transcript by the fleet, not by how the session ended. On 2026-12-1
 sessions all read "done, nothing open", and a summary built from title, first ask and last answer called them safe to
 delete. Reading them whole, subagents and tool outputs included, the chats found 44 findings, among them four scripts
 whose only copy was in a transcript, a mail-loss bug in agent-mail and a privacy gap in a public repository's capture
-scrubber. A transcript that holds the only copy of something goes only after that copy is rebuilt.
+scrubber. A transcript that holds the only copy of something goes only after that copy is rebuilt. To recover an uncommitted file
+that an agent wrote and later deleted, replay its transcript edits into a separate folder with the Mac skill `probes`
+(`python3 -B ~/.claude/skills/probes/tools/restore.py SESSION.jsonl PART/OF/PATH out/`, checked 2026-12-25): shell,
+formatter and git edits are not replayed and files created via shell alone are missed; `; N later commands name it` counts
+Claude Code shell commands after the last Write/Edit/MultiEdit/whole Read whose text contains the file's basename, so earlier
+shell edits and repo-wide commands (such as `ruff format .` or `git reset`) go uncounted.
 
 Alexander wants every list before anything is deleted, and transcripts go only on their word ("löschen"). Caches
 that an owner's command refills may be cleared once the inventory was shown.

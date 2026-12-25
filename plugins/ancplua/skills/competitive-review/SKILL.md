@@ -83,6 +83,11 @@ of such a commit and none the branch.
    43. Of those on instruction edits, 4 of 42 were wrong or irrelevant (2026-12-14). The reviewers are rewarded for
    the number of findings, and on plans the same competition sentence produced wrong claims.
 2. Merge what both reviewers found. Report cleanups and behaviour bugs separately, and say which findings you checked.
+   To estimate how much both reviewers missed from their overlap, pass findings deduplicated by cause
+   (`what it is: r1 r2`; add `--readers 2` if one reviewer found nothing) to
+   `python3 -B ~/.claude/skills/probes/tools/unseen.py found.txt` (Mac skill `probes`, checked 2026-12-25). Treat Chao's
+   estimate as a loose lower bound: two runs of the same model share blind spots (on 2026-12-24, Chao's estimate was
+   0.4 unseen while 58 of 131 known points were missed by both; `tools/unseen.py` head note).
 3. For bugs, run a plain bug review as well, for example `/code-review`. This prompt aims at cleanups; the bugs it
    finds are a by-product and uneven from run to run.
 

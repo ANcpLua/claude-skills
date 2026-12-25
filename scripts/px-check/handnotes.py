@@ -219,6 +219,7 @@ def compare(px_path, paths):
     print(f"\n{total} runs in {len(logs)} logs by {m} people; found by k of them: " + ", ".join(f"{k}: {found_by[k]}" for k in range(1, m + 1)))
     print("nobody else has: " + ", ".join(f"{w} {alone[w]}" for w in people) + "; lacks what at least half have: " + ", ".join(f"{w} {lacks[w]}" for w in people))
     print(f"nobody found, by estimate (Chao): about {(m - 1) / m * one * (one - 1) / (2 * (two + 1)):.0f}, if every entry is right and all of them looked for the same things")
+    print("  caveat: readers of the same model share blind spots, so Chao can read far too low (2026-12-24, two runs of one model on 10 long logs: Chao estimated 0.4 unseen while 58/131 real findings were missed across both; first-third recall was 23/53 vs 50/78 in the rest)")
     print("where at least two agree, px.py: " + ", ".join(f"{k}: {v}" for k, v in px_is.most_common()))
 
 

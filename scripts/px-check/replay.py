@@ -8,6 +8,11 @@ CASES.py sets CASES = [(name, steps), (name, steps, ["recall", "--runs"]), ...].
   ("todo", {item: status}), ("raw", record). A third part of the case is the command, ["facts"] without it. In place of the tuple a dict
   {"name", "steps", "run", "draft": text for --draft, "subagent": its steps, "clock": seconds} says more.
 Print what a tool really prints: run it, don't recall it. Take no line from a real session, this repository is public.
+
+For a failing case with both a long command and a long output, swap halves first (real command + short output, short command + real
+output; if neither fails alone, check their interaction). On the Mac, shrink culprit output lines with the `probes` skill's
+`tools/culprit.py` (`python3 -B ~/.claude/skills/probes/tools/culprit.py OUTPUT.txt KEEP CHECK`, wrapping `px.py` or `replay.py` as `CHECK`)
+before tracing `worked_out` with `scripts/px-check/ways.py`.
 """
 from __future__ import annotations
 

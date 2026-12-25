@@ -128,7 +128,7 @@ Something on a sheet is wrong. Then:
 | `python3 -B scripts/px-check/real_bash.py --seed N` | a way of a line that was ruled out too early | 20 seconds | five seeds of 2,000 random lines each in a real bash: none told wrong |
 | `python3 -B scripts/px-check/public.py get`, then `score`, `run`, `bans`; then `invariants.py real` | what it misses in sessions that aren't Alexander's; crashes; what the user forbade and recall lost; broken rules | 15 minutes | 21 sessions, 202 runs: 83 right, 60 as a script, 34 not visible, 24 missing, 1 with another result, none wrong; 1,321 sessions, 484 MB: no crash, `facts` 128 s of processor time, the slowest 15 s for 14 MB, `recall` 49 s; of 223 sentences that rule something out `recall` keeps 217, the sheet 209; no rule broken in 1,211 sessions |
 | `python3 -B scripts/px-check/handnotes.py score` (Alexander's Mac only) | what a person reads in 41 real logs and px.py doesn't | 12 s | on 1a4791f, the last state from there: 764 runs: 656 right, 0 wrong green, 0 wrong red; 69 listed as a script, 33 too careful, 4 missing, 2 with another result |
-| `python3 -B scripts/px-check/compare.py OLD/px.py NEW/px.py` (a machine with logs) | what nobody thought of, crashes, time | 3 minutes for 60 logs | pull request 164 against 1a4791f on 60 real logs: no crash; `facts` 108 s of processor time before, 69 now, the slowest log 12 and 7; `recall` 28 and 45, because it works out the newest 40 commands now |
+| `python3 -B scripts/px-check/compare.py OLD/px.py NEW/px.py` (a machine with logs) | what nobody thought of, crashes, time, and `facts` self-contradictions (and cited call records; new-version findings written to `*.facts.contradictions`, exit status reflects new-version crashes or timeouts > 600 s) | 3 minutes for 60 logs | pull request 164 against 1a4791f on 60 real logs: no crash; `facts` 108 s of processor time before, 69 now, the slowest log 12 and 7; `recall` 28 and 45, because it works out the newest 40 commands now |
 | `python3 -B scripts/px-check/readers.py run ~/px-gold/readers/sessions.json --out DIR`, then `judge` and `table`; the same with `reports.json` (Alexander's Mac only) | whether Claude gets further with the skill, and for how much: the tables in SKILL.md | 3 minutes and about 28 $ at list for the sessions, 2 minutes and 14 $ for the reports | on 4c49321: sessions: 71 of 74 and 40 of 40, with the raw log 70 and 40; reports: 80 of 80 both ways, the sheet alone 55 and none wrong |
 | fresh reviewers, then a second agent that rebuilds each finding | whole kinds of mistakes | hours | 147 findings, 139 of them held, 51 of rank 1 |
 
@@ -171,6 +171,20 @@ list of what was known was short because it had looked at less.
 time; the texts), a brief with the ranks, made-up logs only, a generator of random sessions whose truth it knows, and the
 smallest steps for each finding. Then another agent that gets the findings and tries to refute them from the steps alone. It threw out
 8 of 147, and with each of the 139 others came a change that it had tried.
+
+**Planted-lies detector evaluation** (verified against `scripts/px-check/readers.py` on 2026-12-25). `readers.py` scores reports in which
+some sentences were made wrong on purpose (`38 of 80` on 2026-12-24, in `SKILL.md`), and the earlier wording detector `check` was
+removed after 0 of 135 alarms held on real reports (pull request 163). Pair planted-lie recall with false alarms on untouched reports
+before keeping any detector: neither number alone decides it. `readers.py` currently has report arms `sheet`, `skill` and `log`
+(distinct from session arms `summary`, `hook`, `skill` and `log`) and no claims-only control arm without evidence (the control group
+called for in the `probes` skill's `references/ways.md`, "A detector is to be judged", to catch lies betrayed by wording).
+
+**Swap-halves debugging** (verified against `scripts/px-check/` on 2026-12-25). When a failing case has both a long command and a long
+output, halve it first in `scripts/px-check/replay.py`: run the real command with a short output, and a short command with the real
+output. The half that keeps failing holds the cause (or, if neither fails alone, their interaction). Neither `replay.py` nor
+`scripts/px-check/ways.py` shrinks long outputs on its own; on the Mac, narrow culprit output lines with the `probes` skill's
+`tools/culprit.py` (`python3 -B ~/.claude/skills/probes/tools/culprit.py OUTPUT.txt KEEP CHECK`, where `CHECK` wraps `px.py` or `replay.py`
+and reads stdin or `{}`) before tracing `worked_out` in `ways.py`.
 
 ## What was decided, and why
 
