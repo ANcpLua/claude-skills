@@ -730,12 +730,18 @@ class Log:
         self.behind = line, way
 
         def lost(at: int) -> bool:
-            """Is there a message of the user's between it and the way? Only that takes back: the result of a call beside a longer one hangs next to the way, too."""
+            """Is there a message of the user's between it and the way? Only that takes back: the result of a call beside a longer one hangs next to the way, too,
+            and so does what the user sent while Claude Code was compacting."""
             while at and at not in way and at not in self.messages:
                 at = self.parents.get(at, 0)
-            return bool(way) and bool(at) and at not in way
+            return bool(way) and bool(at) and at not in way and not any(b < at and self.parents.get(b) == self.parents.get(at) for b in self.cuts)
 
         return [(j, e) for j, e in self.words if j < i and (e.tool == "typed" or not lost(e.line))]
+
+    @cached_property
+    def cuts(self) -> list[int]:
+        """The lines where a compaction cut the chat: what its summary hangs on."""
+        return [b for e in self.evs if compacts(e) and (b := self.parents.get(e.line))]
 
     @cached_property
     def withdrawn(self) -> dict[int, int]:

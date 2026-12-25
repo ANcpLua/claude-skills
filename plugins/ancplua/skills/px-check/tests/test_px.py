@@ -1793,6 +1793,17 @@ class StillHolds(OnALog):
         settings = "<command-name>/effort</command-name>\n<command-args>high</command-args>", "<command-name>/model</command-name>"
         self.assertNotIn("taken back", self.facts(row(1, 0, "user", "Look at it."), row(2, 1, "assistant", "A typo."), *(row(n, n - 1, "user", x) for n, x in enumerate(settings, 3)), row(5, 4, "user", "Mend it."), row(6, 5, "assistant", "Mended.")))
 
+    def test_what_was_sent_while_the_chat_was_compacted_was_not_taken_back(self):
+        """It hangs beside the summary, on the last entry before the compaction (seen on 2026-12-25)."""
+        cut = "raw", {"type": "system", "subtype": "compact_boundary", "uuid": "m3", "parentUuid": None, "logicalParentUuid": "m2", "content": "Conversation compacted"}
+        summary = "raw", {"type": "user", "uuid": "m5", "parentUuid": "m3", "isCompactSummary": True, "message": {"content": "This session is being continued from a previous conversation that ran out of context. The summary below covers it."}}
+        start = row(1, 0, "user", "Look at it."), row(2, 1, "assistant", "Two files are missing."), cut
+        sheet, told = self.read(*start, row(4, 2, "user", "Never commit them."), summary, row(6, 5, "assistant", "Done."))
+        self.assertIn("Never commit them.", users(told))
+        self.assertNotIn("taken back", sheet + told)
+        sheet, told = self.read(*start[:2], row(3, 2, "user", "Never commit them."), row(4, 2, "user", "Commit them."), row(5, 4, "assistant", "Done."))  # and this was
+        self.assertRegex(users(sheet), r"taken back.*\bL3\b")
+
     def test_what_came_with_a_parallel_call_was_not_taken_back(self):
         """The chat goes on from the result of the last call, so an answer, a no with its reason or a remark with an approval lies beside the way when another call ran longer."""
         question, answer = asks("b", tool="AskUserQuestion", questions=[ask("And the footer?")]), 'Your questions have been answered: "And the footer?"="Keep it, never commit it". You can now continue with these answers in mind.'
