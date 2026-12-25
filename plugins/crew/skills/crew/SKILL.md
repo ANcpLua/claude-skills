@@ -92,7 +92,8 @@ against the repository's real source code before a PR merges or a commit is push
   approval: take it to the coordinator or Alexander. `4` the reviewer approved, but a document has changed since the
   review began: run again and name it as `PATH`. `2` the run itself failed or the reviewer wrote into its copy, and
   the message says which. When it names Helium's quota and the change can't wait for the reset that `agy usage` shows,
-  have a fresh Claude agent that may only read compare the documents with the code, and say in the commit message who
+  have a fresh Claude agent compare the documents with the code (Agent tool, a type without Edit and Write; a
+  `crew worker` can write), and say in the commit message who
   reviewed and why it wasn't Helium. Any `blocker` or `major` finding means no approval. `--json` prints the verdict as JSON:
   `approved` is true with exit `0` alone, and `changed_since` lists the reviewed documents that have changed.
 

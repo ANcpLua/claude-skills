@@ -69,8 +69,8 @@ The chats take the longest, and everything below runs while they work.
    `trustedWorkspaces`). `@ADDRESS` is the agent-mail address the session-start hook gave you; each chat's report
    comes back to it.
 2. Check `tmux ls` and `tmux -L tgc ls`, so only one fleet runs at a time, and `agy usage` (`start` also prints it
-   before opening windows). When the quota is empty and the transcripts can't wait for the reset it shows, leave out
-   `start` and `peek`: a fresh Claude agent that may only read takes one prompt each, and its answer is the report.
+   before opening windows). When the quota is empty and the transcripts can't wait for the reset it shows,
+   Claude agents read them, without `start` and `peek`: "Without Neon" in [references/fleet.md](references/fleet.md).
 3. `python3 -B fleet.py start RUN` opens one tmux window per prompt. Running `start` again restarts a chat that ended
    without a report, told that it is a restart and what its `work/` folder holds, and leaves the others alone.
 4. `python3 -B fleet.py peek RUN --brief` confirms that no chat stopped at an agy trust prompt.
