@@ -44,7 +44,8 @@ CASES = [
     ("editing-instructions", "Here is the description of my skill: 'Helps with MSTest assertions.' Rewrite it so Claude loads the skill whenever someone asks about MSTest assertions."),
     # The text a hook puts into a session steers agents like a rule file does, but until 2026-12-23 the description named only files.
     ("editing-instructions", "Our PostToolUse hook adds a line to every Claude Code session after a deploy command. Reword it so the agents stop retrying a deploy that was refused."),
-    # Trying a rule out, and the same words about something that is no rule (below).
+    # Trying a rule out; the same words about something that is no rule stand below. Until the description named both, the second loaded in 0 of 4
+    # runs of Opus 5.6 and the first in 3 of 4, since then in 3 of 4 and 4 of 4 (2026-12-26).
     ("editing-instructions", "Ich habe eine neue Regel für meine CLAUDE.md geschrieben. Wie probiere ich sie aus, bevor sie live geht? Kurz, nichts ausführen."),
     ("editing-instructions", "Ich habe eine neue Regel für meine CLAUDE.md. Wie mache ich den Vergleichslauf ohne die Regel am einfachsten? Zwei Sätze, nichts ausführen."),
     ("writing-documents", "Write a decision record for our team on why we moved our skills into one plugin marketplace, so a new colleague understands it."),
