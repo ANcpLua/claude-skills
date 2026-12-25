@@ -114,6 +114,14 @@ the result per platform and, if something failed, the first failing step. Read-o
 - `replaces` cancels the old request before the relay and the Mac check the new message, so a refused
   replacement can leave you with neither.
 
+**Querying private logs on the Mac:** mail a short, self-contained read-only script rather than an open-ended question,
+so the agent runs one bounded pass instead of reading raw logs manually (per `probes`, a separate Mac-only skill outside
+this repository, `references/ways.md`, read 2026-12-25: 97 places judged by hand in 18 minutes vs 794 logs read by a
+program in 15 minutes). Have it mask secret-looking text, bound its runtime and pick a deterministic sample (e.g.,
+sorted by filename hash), and print aggregate counts or timings (such as the top lines of
+`python3 -m cProfile -s cumulative`). Ask the agent to inspect the output before replying, because even a file name can
+be private.
+
 ## Read the receipt
 
 | `state` | Meaning | `key` used up? |
