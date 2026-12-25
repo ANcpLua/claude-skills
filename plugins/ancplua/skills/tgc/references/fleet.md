@@ -77,6 +77,12 @@ to 5), and why. Keep it in step with `fleet.py` and `verify.py`.
   first. The socket follows `TMUX_TMPDIR` when the caller sets it, as `scripts/tgc_eval.py` does to keep an eval's
   fleet in its throwaway root. Then it removes the socket file a server with no session left leaves behind
   (tmux 3.8a). `verify.py` has the fake agy leave such a process and checks that `finish` ends it.
+- **Without Neon**, when `agy usage` shows an empty quota and the transcripts can't wait: after `prepare` run
+  `git fetch` in the checkouts, which `start` does otherwise. Then start one fresh Claude agent per `prompt.md` with the
+  Agent tool, of a type without Edit and Write. Tell it to follow the prompt, but to skip `agent-mail`, the notes and all
+  files, and to answer with the whole report in the prompt's format. Save its answer as `NAME/work/report.md`, where
+  `reports` looks, and run the examples there yourself. The rest goes on as with a fleet, `finish` included; there are no
+  chats to tell or to end.
 - **Size and usage:** one chat per transcript. Before `start`, check `agy usage` (`start` prints it as
   `Gemini left: ...` before opening windows) and `tmux ls` on both the default and the `tgc` socket
   (`tmux -L tgc ls`): run one fleet at a time, and send fewer transcripts when the five-hour limit is low. Measured
