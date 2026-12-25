@@ -207,6 +207,7 @@ and reads stdin or `{}`) before tracing `worked_out` in `ways.py`.
 | No score for how far a report can be trusted | Nobody measured one. A number would look as if somebody had |
 | A number without a source is listed and not called invented | It can be a sum or a count of the agent's own |
 | In `recall` the user's words come before the agent's, and what rules something out before a wish | It is what a session breaks after a compaction. Of 71 such sentences in 60 public sessions the usual size kept 51 before and 65 since |
+| No hook puts an extract of the log into the context behind a compaction (pull request 166, closed on 2026-12-26) | Looking is what helps, not the extract. On 4c49321 the summary alone held 47 of 74 points, with the extract 52, and 59 without its lines on runs and commits; who looks things up with the skill names 71. The summary of a made-up session had lost three things that the user had said: with it alone 0 of 4 fresh agents kept to them, with the extract 4 of 4, and also with nothing more than the path of the log, which Claude Code names behind every summary |
 | Nothing in the texts or tests names a smaller model | Alexander doesn't use one |
 
 ## What it can't do, and why it stays so
@@ -246,8 +247,9 @@ on 2026-12-24 and left on purpose:
   next 10 calls, although the summary names its path, and nobody did in the two on the Mac since the skill was live (counted on 2026-12-25).
   Of 17 on the Mac since 2026-12-20 a log was opened that soon behind 8; how many of those worked on logs anyway was not looked at.
   Told that their context had just been compacted, 6 of 6 fresh agents ran `recall` first, 3 of them only because the skill was listed. What
-  the summary had lost that trial can't say: it left out the messages that Claude Code keeps word for word behind a summary. So say it. A
-  claude.ai chat keeps no log that `recall` could read.
+  the summary had lost that trial can't say: it left out the messages that Claude Code keeps word for word behind a summary. When the next
+  message touched what a summary had lost, 4 of 4 looked by themselves, with a script of their own and not with the skill (2026-12-25, a
+  made-up session). So say it. A claude.ai chat keeps no log that `recall` could read.
 - **What a report leaves out** takes a reader of the raw log. That is what `brief` is for.
 
 ## Where things are
