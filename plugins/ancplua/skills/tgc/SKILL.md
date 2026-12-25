@@ -69,7 +69,8 @@ The chats take the longest, and everything below runs while they work.
    `trustedWorkspaces`). `@ADDRESS` is the agent-mail address the session-start hook gave you; each chat's report
    comes back to it.
 2. Check `tmux ls` and `tmux -L tgc ls`, so only one fleet runs at a time, and `agy usage` (`start` also prints it
-   before opening windows).
+   before opening windows). When the quota is empty and the transcripts can't wait for the reset it shows, leave out
+   `start` and `peek`: a fresh Claude agent that may only read takes one prompt each, and its answer is the report.
 3. `python3 -B fleet.py start RUN` opens one tmux window per prompt. Running `start` again restarts a chat that ended
    without a report, told that it is a restart and what its `work/` folder holds, and leaves the others alone.
 4. `python3 -B fleet.py peek RUN --brief` confirms that no chat stopped at an agy trust prompt.
@@ -124,7 +125,8 @@ which hold the evidence and the example.
 | xhigh | shared infrastructure such as agent-mail or the relay, transactions or concurrency, security or privacy, a package's public API, several repositories, or a finding the orchestrator could not confirm |
 
 - After an xhigh change an independent reviewer of another model reads the diff before it lands: on 2026-12-11 such a
-  review found two real holes in a change that passed all its tests.
+  review found two real holes in a change that passed all its tests. When the other model's quota is empty, a fresh
+  Claude agent that may only read takes its place, and the commit message says so.
 - A rule-friction finding is built in the rule's owner with the `editing-instructions` skill: the case the rule
   missed, an exception or the rule's removal, dated by the sessions that showed it.
 - The Neon chats only find. Tell each one which of its findings goes ahead and that it can end.
