@@ -2954,8 +2954,8 @@ class Memory(OnALog):
         """Said once, in no summary: as long as there is room, it stands in the list."""
         summary = lambda text: ("raw", {"type": "user", "isCompactSummary": True, "message": {"content": f"This session is being continued from a previous conversation that ran out of context.\n\n{text}"}})
         ban = "Do not stop any running printer."
-        told = self.recall(("u", ban), ("a", "Ok."), summary("We looked at the labels."), ("u", "Check the parser."), ("a", "Checked."), summary("We looked at the parser."), *PAGES, size=2400)
-        self.assertIn(ban, told.split("\n)\n")[0])
+        told = self.recall(("u", ban), ("a", "Ok."), summary("We looked at the labels."), ("u", "Check the parser."), ("a", "Checked."), summary("We looked at the parser."), *PAGES, *PAGES, size=2400)
+        self.assertRegex(told, rf"(?m)^   L1 “{re.escape(ban)}”$")  # in the list, not in a chapter
 
     def test_recall_top_list_caps_lines_per_typed_and_pasted_message(self):
         """At most three lines from a typed message and one from a paste-only message enter the top list."""
