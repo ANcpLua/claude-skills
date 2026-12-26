@@ -17,6 +17,10 @@ Invariants, each reported as PASS or FAIL:
    is off, and no enabled plugin of a synced name comes from a marketplace on this Mac. Claude Code
    picks up a SKILL.md edit behind such a link within a running session (code.claude.com/docs/en/skills,
    read and measured 2026-12-13), while a synced plugin changes only at the next start.
+   `<plugin>@inline` is off as well: Claude.app hands each plugin the account holds to the local sessions
+   it starts (Code tab, project threads), past `<plugin>@synced`. Measured 2026-12-26 in such a session
+   (Claude Code 2.1.358): 55 skills, 14 of them twice, and nine descriptions cut to the name because the
+   listing was over its budget; a run with `ancplua@inline` and `debug-trace@inline` off listed 39, all whole.
 3. No drift: each synced plugin's files, the account copy the other surfaces load, equal
    `plugins/<plugin>` at `origin/main`; Claude Code still downloads them while the plugin is off
    (measured 2026-12-13: 0062 to 0063 at one start). The clone is on `main` at `origin/main`.
@@ -162,12 +166,15 @@ def plugin_checks(expected: list[str], synced: dict[str, tuple[Path, dict]], ena
     optional = [plugin for plugin in expected if plugin in MAC_ONLY and plugin not in synced]
     checked = [plugin for plugin in expected if plugin not in optional]
     on = [plugin for plugin in checked if plugin in synced and enabled.get(f"{plugin}@synced") is not False]
+    handed = [plugin for plugin in checked if plugin in synced and enabled.get(f"{plugin}@inline") is not False]
     unsynced = [plugin for plugin in checked if plugin not in synced]
-    results = [(not on and not unsynced and not missing and not doubles,
+    results = [(not on and not handed and not unsynced and not missing and not doubles,
                 "one pipe: the Mac reads the clone (every skill linked into ~/.claude/skills, "
-                + ", ".join(f"{plugin}@synced" for plugin in checked) + " off)"
+                + ", ".join(f"{plugin}@synced and {plugin}@inline" for plugin in checked) + " off)"
                 + (f"; not linked: {', '.join(missing[:5])} (run link-skills)" if missing else "")
                 + "".join(f"; claude plugin disable {plugin}@synced" for plugin in on)
+                + "".join(f'; set "{plugin}@inline": false in enabledPlugins of ~/.claude/settings.json, because Claude.app '
+                          "hands the account copy to the sessions it starts" for plugin in handed)
                 + (f"; also enabled from a marketplace: {', '.join(doubles)}" if doubles else "")
                 + "".join(f"; {plugin} has not synced yet (is it on in Customize > Plugins?)" for plugin in unsynced))]
     for plugin in checked:

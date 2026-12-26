@@ -51,7 +51,7 @@ raise, the raise comes back.
 | claude.ai chat (web and desktop) | The next conversation | claude.com/docs/plugins/overview |
 | Cowork | The next task | claude.com/docs/plugins/overview |
 | Cloud sessions (claude.ai/code) | The next session start | code.claude.com/docs/en/plugins/loading.md |
-| Claude Code and agy on the Mac | At the `git pull --ff-only` of the clone after the merge, open sessions included: `~/.claude/skills/<skill>` links to the clone's folder, Claude Code picks up a `SKILL.md` edit there within a running session, and `ancplua@synced` is off (since 2026-12-13; measured that day) | code.claude.com/docs/en/skills; dotfiles `docs/mac/skills.md` ("After a merge") |
+| Claude Code and agy on the Mac | At the `git pull --ff-only` of the clone after the merge, open sessions included: `~/.claude/skills/<skill>` links to the clone's folder, Claude Code picks up a `SKILL.md` edit there within a running session, and `ancplua@synced` is off (since 2026-12-13; measured that day), as is `ancplua@inline`, the copy Claude.app hands to the sessions it starts (since 2026-12-26) | code.claude.com/docs/en/skills; dotfiles `docs/mac/skills.md` ("After a merge") |
 
 **Check for updates** in Customize > Plugins > Manage marketplaces pulls `main` by hand.
 
@@ -71,10 +71,12 @@ raise, the raise comes back.
 4. On the Mac, `~/.claude/skills/<skill>` links to each skill folder of the clone but `mac-agents`, which is for web chats (`link-skills`,
    run by every `chezmoi apply` of the dotfiles), and `claude plugin disable ancplua@synced` keeps
    the account copy from loading beside them; the same holds for `crew@synced` if the account holds crew.
-   No other personal copy of these skills belongs there.
+   Claude.app hands the account's plugins to the sessions it starts by itself, as `<plugin>@inline`, so
+   `"ancplua@inline": false` stands in `enabledPlugins` too (since 2026-12-26: until then such a session
+   listed every skill of the plugin twice). No other personal copy of these skills belongs there.
 
 `python3 scripts/check_sync.py` checks the result: both syncs on, the Mac reading the clone (every
-skill linked, `<plugin>@synced` off), each plugin's account copy equal to `origin/main` (crew's only if
+skill linked, `<plugin>@synced` and `<plugin>@inline` off), each plugin's account copy equal to `origin/main` (crew's only if
 the account holds it), the clone at `origin/main`, no other personal skill of the same name, and no skill on the
 account that isn't Anthropic's or this repository's, no settings entry that points at nothing, and no
 memory: auto memory off, no memory files, and the declined `import-memory` skill neither on the account
@@ -97,8 +99,12 @@ directly, and the Mac through skill sync. To make it part of this source:
 
 - Edit `plugins/<plugin>/skills/<skill>/` on a branch. On the Mac, use a worktree: agy reads the
   skills from the files of `~/RiderProjects/claude-skills`.
-- Test the working tree before merging: `claude --plugin-dir plugins/ancplua` (or `--plugin-dir plugins`
-  for every plugin). A `--plugin-dir` plugin replaces the synced copy of the same name for that session.
+- Test the working tree before merging: `claude --setting-sources project --plugin-dir plugins/ancplua` (or
+  `--plugin-dir plugins` for every plugin). `--setting-sources project` leaves out the personal settings and
+  skills, as the scripts below do, so that only the working tree answers. With the personal settings a
+  `--plugin-dir` plugin loads beside the clone's links in `~/.claude/skills`, and on the Mac not at all since
+  2026-12-26, when `ancplua@inline` went off there (dotfiles `docs/mac/skills.md`). Measured that day on Claude
+  Code 2.1.358: 30 skills, the 14 of the working tree under `ancplua:` and `crew:`, and no personal one.
 - Run `python3 scripts/check_skills.py`, `claude plugin validate --strict .`,
   `claude plugin validate --strict plugins/ancplua` and `claude plugin validate --strict plugins/crew`. CI repeats the first
   check and runs every skill's verifier.
