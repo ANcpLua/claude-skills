@@ -2989,7 +2989,7 @@ def test_signs(text: str, runner: str = "", split: bool = False, every: bool = F
 
 AN_ERROR = r": error (?!TS\d+: (?!.*\[\S+proj))\w+\d+"  # of the .NET build; one of tsc only when MSBuild ran it and names the project
 WRITTEN_BY = {k: re.compile(p) for k, p in {"unittest": r"Ran \d+ tests?: |FAILED \((?:failures|errors)=|NO TESTS RAN", "pytest": r"\W*(?:\d+ (?:subtests )?(?:passed|failed|errors?|skipped|deselected|xfailed|xpassed|warnings?|rerun|tests? collected)(?:, )?)+ in [\d.]+ ?s|(?:FAILED|ERROR) \S+::|FAIL Required test coverage|INTERNALERROR|!{3,} KeyboardInterrupt !{3,}$|Tests pass, but maximum allowed warnings|\W*no tests ran|ERROR: (?:usage: pytest|file or directory not found)", "cargo": r"test result: |.*\berror: (?:(?:doc)?test|\d+ targets?) failed", "go": r"(?:ok|FAIL)\s+\S+\s+(?:[\d.]+s|\(cached\)|\[)|\?\s+\S+\s+\[no test|(?:PASS|FAIL)$|--- [A-Z]+: ",
-                                         "dotnet": rf"Test run (?:summary|completed with )|(?:Passed|Failed)!|(?:total|failed|succeeded|skipped): |.*Test Run Aborted|.*{AN_ERROR}: |Zero tests ran|No test (?:matches the given|is available in)", "claude": r"\d+ (?:pass|fail)$|\(fail\)", "bun": r"\d+ (?:pass|fail)$|\(fail\)", "vitest": r"(?:Tests|Test Files) +(?:\d+|no) |FAIL |Errors +\d", "jest": r"Tests: |Test Suites: |FAIL ",
+                                         "dotnet": rf"Test run (?:summary|completed with )|(?:Passed|Failed)!|(?:total|failed|succeeded|skipped): |.*Test Run Aborted|.*{AN_ERROR}: |Zero tests ran|No test (?:matches the given|is available in)", "claude": r"\d+ (?:pass|fail)$|\(fail\)", "bun": r"\d+ (?:pass|fail|errors?)$|\(fail\)", "vitest": r"(?:Tests|Test Files) +(?:\d+|no) |FAIL |Errors +\d", "jest": r"Tests: |Test Suites: |FAIL ",
                                          "mocha": r"\d+ (?:passing|failing|pending)\b", "swift": r".*Executed \d+ tests?|.*Test run with \d+ tests?", "rspec": r"\d+ examples?,", "phpunit": r"OK \(|Tests: \d+, Assertions|FAILURES!|ERRORS!", "mvn": r".*Tests run: |.*BUILD "}.items()}  # how these runners write their summary
 
 
@@ -3162,13 +3162,13 @@ def jq_lines(program_: str) -> list[tuple[re.Pattern, list[str], bool]]:
         k += 1
         if names:
             out.append((in_fields("".join(bits)), names, ".jobs" in s[s.rfind('"', 0, begin) + 1: begin]))
+    if not out:
+        for m in re.finditer(r"\[((?:[^\[\]]|\[\d*:?\d*\])*)\]\s*\|\s*(@tsv|@csv|join\(\s*\"([^\"]*)\"\s*\))", s):  # [.name, .conclusion] | @tsv
+            names = [f.group(1) if (f := re.fullmatch(FIELD, x.strip())) else "" for x in re.split(r",(?![^(]*\))", m.group(1))]
+            out.append((in_fields({"@tsv": r"\t", "@csv": ","}.get(m.group(2), re.escape(m.group(3) or "")).join(rf'"?{group(n)}"?' if m.group(2) == "@csv" else group(n) for n in names)), names, ".jobs" in s[: m.start()]))
     if out:
-        return out
-    for m in re.finditer(r"\[((?:[^\[\]]|\[\d*:?\d*\])*)\]\s*\|\s*(@tsv|@csv|join\(\s*\"([^\"]*)\"\s*\))", s):  # [.name, .conclusion] | @tsv
-        names = [f.group(1) if (f := re.fullmatch(FIELD, x.strip())) else "" for x in re.split(r",(?![^(]*\))", m.group(1))]
-        out.append((in_fields({"@tsv": r"\t", "@csv": ","}.get(m.group(2), re.escape(m.group(3) or "")).join(rf'"?{group(n)}"?' if m.group(2) == "@csv" else group(n) for n in names)), names, ".jobs" in s[: m.start()]))
-    if out:
-        return out
+        head = re.sub(r"\"(?:[^\"\\]|\\.)*\"|\[[^\]]*\]\s*\|\s*(?:@tsv|@csv|join\([^)]*\))|\([^()]*\)", "", s)
+        return [(re.compile(group(f)), [f], False) for f in re.findall(r"(?:^|,)\s*\.(\w+)(?=\s*(?:,|$))", head) if f in STATES] + out
     if m := re.fullmatch(r"(?:.*[|(]\s*|.*\[\d*\])?((?:\.(?:\w+|\[\d*\]|\w+\[\d*\]))+(?:\s*(?:\+|,)\s*(?:\"[^\"]*\"|(?:\.\w+)+))*)\s*\)?", s.strip()):  # .[0].conclusion; .status, .conclusion; .status + "/" + .conclusion
         fields = re.findall(r"\.(\w+)(?=\s*(?:[,+)]|$))", m.group(1))
         plus = "+" in m.group(1)
@@ -3184,7 +3184,8 @@ def jq_rows(leaf: Leaf, text: str) -> list[tuple[str, dict]]:
         if len(line) > 400 or not re.search(A_WORD, line, re.I):
             continue
         for pattern, names, job in ways:
-            m = pattern.fullmatch(line.strip("\r")) or pattern.fullmatch(line.strip()) or pattern.fullmatch(line.strip() + " ")  # "publish in_progress " without its end
+            s_ = line.strip()
+            m = next((m for t in (line.strip("\r"), s_, s_ + " ", s_ + "\t", s_ + ",") if (m := pattern.fullmatch(t))), None)  # "publish in_progress " or "job\tin_progress" without its trailing empty cell
             row = {n: v for n, v in zip(names, m.groups()) if n} if m else {}
             if m and any(re.fullmatch(A_WORD, row.get(n) or "", re.I) for n in STATES):
                 out.append((line.strip(), {**row, "\0job": job}))
@@ -3245,12 +3246,14 @@ def ci_parts(looks: list[Leaf], text: str, alone: bool) -> dict[int, str]:
             when = lambda x: (re.findall(r"\d{4}-\d\d-\d\dT[\d:.]+Z?", x) or [""])[-1]
             ends = list(itertools.accumulate(limits)) if all(limits) and sum(limits) == len(rows) else [*(k for k in range(1, len(rows)) if when(rows[k]) > when(rows[k - 1])), len(rows)]
             groups = [rows[a:b] for a, b in zip([0, *ends], ends)]
-        elif form == "checks":  # the names begin again
-            groups, seen = [[]], set()
+        elif form == "checks":  # the names begin again, or the repository changes
+            groups, seen, repo = [[]], set(), ""
             for x in rows:
-                if (name := x.split("\t")[0]) in seen:
+                here = (re.findall(r"https?://github\.com/([^/\s]+/[^/\s]+)/", x) or [""])[0]
+                if (name := x.split("\t")[0]) in seen or repo and here and here != repo:
                     groups, seen = [*groups, []], set()
                 seen.add(name)
+                repo = here or repo
                 groups[-1].append(x)
         else:
             groups = [[x] for x in rows]
@@ -3297,7 +3300,7 @@ def ci_judged(rows: list[tuple[str, dict]], runs: str) -> Sign | None:
 
     called = lambda x: str(x.get("workflowName") or x.get("name") or x.get("context") or "")
     whole = [x for x in rows if not x[1].get("\0job") and said(x[1])]
-    rows, older = whole if whole and len(whole) < len(rows) else rows, []
+    rows, older = whole if whole and len(whole) < len(rows) and not (any(said(x) in RED for _, x in rows) and not any(said(x) in RED for _, x in whole)) else rows, []
     if not any(said(x) for _, x in rows):
         return None
     if runs:
@@ -3339,7 +3342,10 @@ def state_in(line: str) -> str:
         return own[0]
     if m := re.match(rf"\W*completed\s+({word})\b", line, re.I):
         return m.group(1).lower()
-    return (re.findall(rf"(?<![\w-])({word})(?![\w-])", line, re.I) or [""])[-1].lower()
+    found = [w.lower() for w in re.findall(rf"(?<![\w-])({word})(?![\w-])", line, re.I)]
+    if re.search(r"=(?:[,;|\s]|$)", line):  # check= with empty conclusion/status
+        found.append("pending")
+    return found[0] if len(found) == 1 else worst_of(found) if found else ""
 
 
 def ci_sign(text: str, watched: bool = False, runs: str = "") -> Sign | None:
@@ -3976,7 +3982,7 @@ def through(p: Speech, readers: list[Leaf], x: Leaf) -> Speech:
             else:
                 p.checks = (*(() if numbered or bits else p.checks), lambda s, y=y, cut=numbered: comes_through(y, re.sub(r"^\d+[:-]", "", s) if cut else s) is not False)
         elif name == "jq" and (shapes := [q for q, names, _ in jq_lines(cut_by_jq(x)) if names and q.pattern != "(.*)"]):
-            p.first, p.least, p.most, p.last, p.checks = (), 0, ENDLESS, (), (lambda s: len(s) > 400 or any(q.fullmatch(s) or q.fullmatch(s + " ") for q in shapes),)
+            p.first, p.least, p.most, p.last, p.checks = (), 0, ENDLESS, (), (lambda s: len(s) > 400 or any(q.fullmatch(t) for q in shapes for t in (s, s + " ", s + "\t", s + ",")),)
         elif name in ("sort", "tac"):
             p.first, p.last, p.least = (), (), min(p.least + len(p.first) + len(p.last), 1)
         elif name == "cut" and (m := re.fullmatch(r"-c\s?1?-(\d+)", " ".join(args))) and int(m.group(1)) > 79 or name in ("sed", "gsed") and re.fullmatch(r"s(.)\^\1\s*\1", " ".join(args)):
@@ -4192,7 +4198,7 @@ def printed_by(x: Leaf, good: bool | None, answer: object, strict: bool) -> Spee
     elif name == "gh" and form == "view":
         p.checks = (lambda s: not any(q.match(s) for f, q in FORMS.items() if f != form),)
     elif name == "gh" and (jq_cut := value_of(args, "--jq", "-q")) and (shapes := [q for q, names, _ in jq_lines(jq_cut) if names and q.pattern != "(.*)"]):
-        p.checks = (lambda s: len(s) > 400 or any(q.fullmatch(s) or q.fullmatch(s + " ") for q in shapes),)
+        p.checks = (lambda s: len(s) > 400 or any(q.fullmatch(t) for q in shapes for t in (s, s + " ", s + "\t", s + ",")),)
         if "[]" not in jq_cut and "," not in re.sub(r"\"(?:[^\"\\\\]|\\\\.)*\"|\([^()]*\)", "", jq_cut):
             p.least, p.most = 1, 1
         if args[1:2] == ["list"] and re.match(r"\s*\.\[\]\s*\|\s*\"", jq_cut) and len(shapes) == 1:
@@ -5354,7 +5360,7 @@ def cut_off(x: Leaf, signs: list[Sign], text: str, found: list[Leaf], room: int 
         if not z.argv or base(z.argv[0]) not in SEARCH:
             continue
         inverted = any(re.match(r"-[a-zA-Z]*v|--invert", a) for a in z.argv[1:])
-        if any(lets_through(z, red) is False for red in (*FAILS_LIKE.get(part, ()), *([files] if files else []))) or covered and not any(lets_through(z, red) for red in UNCOVERED) or loose and lets_through(z, "FAIL: test_b (1 error)") is not True or (several or part == "js") and inverted and any(lets_through(z, red) is not True for red in RED_LINES):
+        if any(lets_through(z, red) is False for red in (*FAILS_LIKE.get(part, ()), *([files] if files else []))) or covered and not any(lets_through(z, red) for red in UNCOVERED) or loose and lets_through(z, "FAIL: test_b (1 error)") is not True or ((several or part == "js") and inverted or base(x.argv[0]) in ("make", "gmake")) and any(lets_through(z, red) is not True for red in (*RED_LINES, *(["make: *** [check] Error 1", "make: *** [check] Segmentation fault"] if base(x.argv[0]) in ("make", "gmake") else ()))):
             return "the lines that a grep let through"
     if WHOLE_PASSED.search(text) or re.search(r"\bExit: 0$", signs[-1].line):
         return ""
