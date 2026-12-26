@@ -1265,6 +1265,7 @@ class Lexer:
             elif m := re.compile(r"&&|\|\||;;&?|;&|\|&?|;|&(?!>)|[()]").match(s, i):
                 depth += (c == "(") - (c == ")")
                 self.i = m.end()
+                out += [[">", "&1", i, i, "2"]] if m.group() == "|&" else []  # a |& b is a 2>&1 | b
                 out.append(["op", "|" if m.group() == "|&" else ";;" if m.group() in (";;&", ";&") else m.group(), i, self.i])
             elif m := re.compile(r"\d*<<<\s*").match(s, i):
                 self.i = m.end()
@@ -4008,6 +4009,21 @@ def speech(x: Leaf, good: bool | None, answer: object, strict: bool) -> Speech:
     return p
 
 
+def complaint(x: Leaf, name: str, says_: re.Pattern) -> Speech:
+    """What a command that is silent when it goes well prints when it fails: a line of its own, unless something behind it may have kept that one: `rm a.log 2>&1 | grep -v a.log`."""
+    p = Speech([x], least=1, checks=(lambda s: bool(says_.search(s)),))
+    if not x.readers or x.flow["2"] != "1":
+        return p
+    lines = [f"{name}: {w}: {why}" for w in words_of(x.argv[1:]) or [""] for why in ("No such file or directory", "Permission denied")]
+    p, comes = through(p, x.readers, x), True
+    for y in x.readers:
+        reader, args = base(y.argv[0]) if y.argv else "", y.argv[1:]
+        comes = comes and (all(lets_through(y, s) for s in lines) if reader in SEARCH else len(args) == 1 and args[0][:2] in ("s/", "s|", "s#", "s,") if reader in ("sed", "gsed") else
+                           reader in KEEPS_COUNT and not (reader == "tail" and last_lines(y.argv) == ENDLESS))
+    p.least = min(int(comes), p.most + len(p.first))
+    return p
+
+
 def printed_by(x: Leaf, good: bool | None, answer: object, strict: bool) -> Speech:
     """What a command with what reads its output may print. strict: one that is silent when it goes well prints nothing then; without it only what can't be otherwise counts."""
     name, args, nothing, asked, good = base(x.argv[0]) if x.argv else "", x.argv[1:], Speech([x], most=0), good is not None, good is not False
@@ -4029,7 +4045,7 @@ def printed_by(x: Leaf, good: bool | None, answer: object, strict: bool) -> Spee
         if good:
             return nothing if strict or name in ("cd", "pushd") else Speech([x])
         says_ = re.compile(rf"(?:^|[\s:(]){re.escape(name)}(?::\d+)?: |no matches found|^usage: {re.escape(name)}")
-        return Speech([x], least=1, checks=(lambda s: bool(says_.search(s)),)) if strict and err else Speech([x])
+        return complaint(x, name, says_) if strict and err else Speech([x])
     if not good and name in ("cat", "tail", "head", "wc", "grep", "sed", "jq", "egrep", "rg") and not x.fed and sum(w[:1] not in ("-", "") for w in args) - (name in ("grep", "sed", "jq", "egrep", "rg")) == 1:
         says_ = re.compile(rf"(?:^|[\s:(]){re.escape(name)}(?::\d+)?: ")
         none = out_ and not quiet and name in ("grep", "egrep") and any(re.match(r"-[a-zA-Z]*c|--count", a) for a in args)  # it prints 0 when it finds nothing
@@ -4038,7 +4054,7 @@ def printed_by(x: Leaf, good: bool | None, answer: object, strict: bool) -> Spee
     if in_place(x) and not x.fed:
         if good:
             return nothing if strict else Speech([x])
-        return Speech([x], least=1, checks=(lambda s: bool(re.search(r"\bg?sed(?::\d+)?: |^Can't |at -e line", s)),)) if strict and err else Speech([x])
+        return complaint(x, name, re.compile(r"\bg?sed(?::\d+)?: |^Can't |at -e line")) if strict and err else Speech([x])
     if name == "cat" and not words_of(args) and not out_:
         return nothing  # "$(cat <<EOF …)"
     if not good:  # what it says about its error can be anything, and only what the errors go through too holds it back
