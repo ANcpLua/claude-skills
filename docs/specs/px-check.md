@@ -141,14 +141,40 @@ table says. It was built with the logs in the hand notes, and each new set of se
 | 5 others, new on 2026-12-23 | 66 | 65 % | | | | 0 |
 | 12 public ones, new on 2026-12-24 | 72 | 54 % | 15 % | 7 % | 22 % | 0 |
 | 9 public ones, new on 2026-12-24, research with check scripts of its own | 130 | 26 % | 32 % | 22 % | 18 % | 1, mended |
+| 12 Mac sessions, new on 2026-12-26, set 1 (on `4af9ab4`, before pull requests 185 and 186) | 236 | 70 % | 8 % | 11 % | 11 % | 1 raw (0 `px.py` bugs: 1 silent command before `;`, counted among 167 right in `f70547c`) |
+| 12 Mac sessions, new on 2026-12-26, set 2 (on `f70547c`, before pull requests 187 and 189) | 159 | 58 % | 8 % | 22 % | 8 % | 3 raw (2 `px.py` bugs mended in pull request 187, 1 filtered pipe; other set 2 issues mended in pull request 189) |
+| 12 Mac sessions, new on 2026-12-26, set 3 (on `ef2c3fe`, before pull requests 189 and 190) | 270 | 67 % | 3 % | 14 % | 8 % | 15 raw (13 green, 2 red; 9 `px.py` bugs mended in pull requests 189 and 190, 3 cut hand-notes, 2 silent commands before `;`, 1 multi-repo loop) |
 
 Each row is the first look at these sessions, before anything was mended with them. So believe the lowest one, and take new sessions
-before you say that it got better.
+before you say that it got better. For the three 2026-12-26 sets (36 distinct Mac sessions), `raw` is the unadjudicated
+`handnotes.py score` count against frozen notes; `cut hand-notes` are runs whose green output was middle-truncated by
+`handnotes.py read`, not `px.py` errors.
 
 **Fresh notes.** `scripts/px-check/taking-notes.md` is the order for the agents that write them, one agent for three sessions. New sessions:
 `handnotes.py pick` on the Mac, or a public set that nobody used yet (huggingface.co marks them `format:agent-traces`). The notes are frozen
 before anybody sees what px.py says. Then mend what is false and what will come again in Alexander's work; a mend for each missing run of
 somebody else's scripts makes the file longer and nobody's report safer. `public.py note` adds the notes, without any text of the sessions.
+
+**What a compaction takes away** (31 real compactions in 15 Mac sessions, read by hand on 2026-12-26 with
+`scripts/px-check/reading-compactions.md`, notes in `~/px-gold/compactions/final.json`). Two readers read 3 compactions blind before
+dividing the rest (`the same`: 40, `only one has the line`: 8, `one has more points in the line`: 3, `they differ`: 2) and cross-checked
+every harm and every lost point needed later at the log line. Of 675 points that still held at compaction, 2 stayed word for word
+(`kept`: 2 needed, 0 wrong), 436 stood in the summary (221 needed, 2 wrong), 23 were read back from a file the summary pointed to
+(`file`: 7 needed, 0 wrong), and 214 were changed (40: 11 needed, 2 wrong) or missing (174: 6 needed, 1 wrong; together 67 wishes, 56
+decisions, 45 bans, 37 facts, 9 questions). Nearly all loss accumulated across earlier compactions: of 290 points said since the
+previous compaction only 11 were changed or missing (6 changed, 5 missing; 3 needed, 2 wrong), against 203 of 385 carried through an
+earlier one (34 changed, 169 missing; 14 needed, 1 wrong). Within the 300-entry window after each summary (`WINDOW = 300` in
+`compactions.py`), later work touched 17 of the 214 changed or missing points (8 went right after a look into the log, 6 right without
+one, 2 wrong after a look, 1 wrong without one); Claude looked into its own log within that window after 14 of 31 compactions, and across
+all 675 points went wrong 5 times (3 `against`, 1 `asked`, 1 `wrong`). On the 28 held-out compactions (14 sessions, 578 points, 164
+changed or missing, 13 needed later), replacing the short rule note with `recall`'s top list of user messages that may still hold and
+are missing from the last summary (pull request 188, `ef2c3fe` against `f2d2a03`) raised how many of the 164 changed or missing points
+have their line named in `recall` from 8 to 45 at 24,000 characters (5 to 44 at 16,000, 4 to 44 at 12,000, 2 to 41 at 9,000, 2 to 38 at
+6,000, 2 to 30 at 4,000), and of the 13 needed later from 2 to 6 at 24,000, 16,000 and 12,000 (1 to 6 at 9,000 and 6,000, 1 to 5 at
+4,000). Across all 31 compactions at `ef2c3fe`, `recall` names the line of 64 of 214 changed or missing points at 24,000 characters (61
+at 16,000 and 12,000, 56 at 9,000, 50 at 6,000, 40 at 4,000) and 10 of 17 needed later at 24,000 (9 from 16,000 down to 6,000, 8 at
+4,000); across compactions with at least one changed or missing point, that top list summed to 365 deduplicated message lines at 24,000
+(74 with a point that still held, 48 with a lost one; 238 at 4,000: 60 held, 34 lost).
 
 **Where new mistakes come from.** Claude Code and the programs around it change what they write. Three of the four mistakes of the last set
 were new forms: a session started by another one (`turnOrigin: host_synthetic`), a refusal by Claude Code itself that was marked as the user's
