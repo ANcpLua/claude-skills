@@ -103,7 +103,7 @@ class Ev:
         return self.error or isinstance(self.data, dict) and bool(self.data.get("returnCodeInterpretation"))
 
 
-LOCAL_COMMAND = re.compile(r"/(?:clear|compact|model|resume|exit|quit|config|login|logout|status|cost|usage|help|mcp|plugins?|agents|memory|hooks|permissions|effort|rewind|export|context|remote-control|rc)\b(?!\S)")
+LOCAL_COMMAND = re.compile(r"/(?:clear|compact|model|resume|exit|quit|config|login|logout|status|cost|usage|help|mcp|plugins?|agents|memory|hooks|permissions|effort|rewind|export|context|copy|remote-control|rc)\b(?!\S)")
 HIDDEN = re.compile(r"<(system-reminder|ide_\w+|local-command-caveat)\b.*?</\1>", re.S)
 OF_AGENT = re.compile(r"\s*(?:Another Claude session sent a message[^\n]*\s*)?<((?:teammate|agent|cross-session)-message)\b([^>]*)>\s*(.*?)\s*(?:</\1>|\Z)", re.S)
 SIDE_NOTE = re.compile(r"\s*Here is a note offered by a side agent:[ \t]*\n(?:[ \t]*(?:>[^\n]*)?(?:\n|\Z))*")  # what stands behind the quoted note is the user's
@@ -712,7 +712,8 @@ class Log:
         """Everything the user said, also in passing, or to a subagent in its own view, which stands only in the log of that one."""
         files = [] if self.nested else [p for p in sorted((self.path.with_suffix("") / "subagents").rglob("agent-*.jsonl")) if not p.name.startswith("agent-acompact-") and can_be_opened(p) and re.search(rb'"kind": ?"human"', p.read_bytes())]  # to read all of them as logs takes long
         to_helpers = [(self.moment(e.time), replace(e, kind="aside", text=f"(to {p.stem}, L{e.line} of its log) {e.text}")) for p in files for e in Log(p).evs if e.tool == "typed"]
-        return sorted([(i, e) for i, e in enumerate(self.evs) if e.who == "user" and e.kind in ("say", "aside")] + to_helpers, key=lambda x: x[0])
+        ui = lambda t: bool(LOCAL_COMMAND.match(t) and not re.match(r"/(?:clear|compact|resume|rewind)\b", t) and re.fullmatch(r"/[\w:-]+(?:\s+\S+){0,2}", t))
+        return sorted([(i, e) for i, e in enumerate(self.evs) if e.who == "user" and e.kind in ("say", "aside") and not ui(e.text.strip())] + to_helpers, key=lambda x: x[0])
 
     @cached_property
     def messages(self) -> set[int]:
@@ -1678,13 +1679,31 @@ class Tree:
         """The body of a function that the line defines, with the arguments of this call; of `eval` its words as commands."""
         if name not in self.functions:
             return Tree(Lexer(" ".join(args)).tokens(), " ".join(args), self.tool, self).block()
-        node = copy.deepcopy(self.functions[name])
-        for leaf in leaves_of(node):
-            put = lambda w: re.sub(r"\$(?:(\d)|\{(\d)\})", lambda m: (args + [""] * 9)[int(m.group(1) or m.group(2)) - 1], w)
-            leaf.text = put(re.sub(r"\"\$(?:@|\*|\{@\})\"|\$[@*]", lambda _: " ".join(args), leaf.text))
-            own = base(leaf.argv[0]) if leaf.argv else ""  # awk '{print $1}' speaks of its own $1
-            leaf.argv, folder = unwrap([x for k, w in enumerate(leaf.argv) for x in (args if w in ("$@", "$*", "${@}") else [w if own in ("awk", "gawk", "perl", "jq") and "{" in w else put(w)])]) if leaf.argv else ([], "")
-            leaf.cwd, leaf.writes = leaf.cwd or folder, [put(w) for w in leaf.writes]
+        node, now = copy.deepcopy(self.functions[name]), list(args)
+
+        def fill(part: tuple, live: bool) -> None:
+            nonlocal now
+            if part[0] == "cmd":
+                leaf = part[1]
+                put = lambda w: re.sub(r"\$(?:(\d)|\{(\d)\})", lambda m: (now + [""] * 9)[int(m.group(1) or m.group(2)) - 1], w)
+                leaf.text = put(re.sub(r"\"\$(?:@|\*|\{@\})\"|\$[@*]", lambda _: " ".join(now), leaf.text))
+                own = base(leaf.argv[0]) if leaf.argv else ""  # awk '{print $1}' speaks of its own $1
+                leaf.argv, folder = unwrap([x for w in leaf.argv for x in (now if w in ("$@", "$*", "${@}") else [w if own in ("awk", "gawk", "perl", "jq") and "{" in w else put(w)])]) if leaf.argv else ([], "")
+                leaf.cwd, leaf.writes = leaf.cwd or folder, [put(w) for w in leaf.writes]
+                if live and leaf.argv[:1] == ["shift"] and (len(leaf.argv) == 1 or len(leaf.argv) == 2 and leaf.argv[1].isdigit()):
+                    now = now[int(leaf.argv[1]) if len(leaf.argv) > 1 else 1:]
+            elif part[0] == "list":
+                for sub, gone in part[1]:
+                    fill(sub, live and not gone)
+            elif part[0] == "chain":
+                fill(part[1], live)
+                for _, sub in part[2]:
+                    fill(sub, False)
+            else:
+                for sub in inside(part):
+                    fill(sub, False)
+
+        fill(node, True)
         return node
 
     def redirect(self, flow: dict) -> list[str]:
@@ -3076,8 +3095,8 @@ NOT_STARTED_WORDS = "not found", "No such file or directory", "Permission denied
 NAMELESS = re.compile(r"^(?:\S*sh|\(eval\))(?::\d+)?: (?:line \d+: |\d+: )?(?:: (?:command not found|[Pp]ermission denied)|permission denied:) ?$", re.M)  # the variable that should hold its name is empty
 
 
-RED = {"failure", "fail", "failed", "error", "timed_out", "cancelled", "cancel", "action_required", "startup_failure", "x"}
-OPEN = {"pending", "in_progress", "queued", "waiting", "requested", "expected", "*"}
+RED = {"failure", "fail", "failed", "error", "timed_out", "cancelled", "cancel", "startup_failure", "x"}
+OPEN = {"pending", "in_progress", "queued", "waiting", "requested", "expected", "action_required", "*"}
 STATUS = r"success|failure|cancelled|timed_out|action_required|startup_failure|pending|in_progress|queued|waiting|requested"
 
 
@@ -3839,7 +3858,8 @@ COMPLAINTS = {tool: re.compile(p) for tool, p in {  # a line that it prints when
               "ruff check": r"^Found \d+ errors?|^Would fix [1-9]|\bfixable with\b|^No fixes available|^(?:error|Cause|ruff failed|::error|invalid-syntax|For more information)\b|^[A-Z]{1,4}\d{3,4} |^\S+:\d+:\d+: |\"code\": ",
               **dict.fromkeys(("cargo test", "cargo build", "cargo check", "cargo clippy"), r"^error\b|^Caused by:|^warning: build failed|^For more information|^(?:help|note): |^\|\s+\^|^`--|\((?:signal|exit status): "),
               "unittest": rf"^FAILED \(|^NO TESTS RAN|Error\b|: error: |^usage: |No module named|^KeyboardInterrupt|{DIED}", "tsc": r"error TS\d+|^error\b|^Found \d+ errors? in ", "go vet": r":\d+:\d+: |^# |^(?:vet|go|pattern|package|no|stat|flag|directory|import|malformed) ?\b", "cargo fmt": r"^Diff in|^error: (?!could not compile)|^Error", "go build": r":\d+:\d+: |^# |^(?:go|pattern|package|no|stat|flag|directory|build|ld|import|malformed|main) ?\b|\berror\b|cannot|undefined", "shellcheck": r"SC\d{4}|^In .* line \d|: ",
-              "actionlint": r":\d+:\d+: ", "py_compile": r"Error\b|^Sorry", "git diff --check": r": (?:trailing whitespace|leftover conflict|space before tab|new blank line|indent with|tab in indent)"}.items()}  # a line that it prints when it doesn't go well
+              "actionlint": r":\d+:\d+: ", "py_compile": r"Error\b|^Sorry", "git diff --check": r": (?:trailing whitespace|leftover conflict|space before tab|new blank line|indent with|tab in indent)",
+              **dict.fromkeys(("bash -n", "sh -n", "zsh -n"), r"^(?:\S*/)?(?:ba|z|da|k)?sh(?::\d+)?: |: (?:line )?\d+: |^\S+:\d+: |(?i:syntax error|parse error|unexpected|unmatched|no such file|can't open|cannot open|not found|cannot|permission denied|is a directory|invalid option|illegal option|bad option|error|usage:)")}.items()}  # a line that it prints when it doesn't go well
 SAYS_WHY = {"": re.compile(WHY, re.I), **{tool: re.compile(rf"(?:{bad.pattern})|(?i:{WHY})", re.M) for tool, (_, bad, *_) in SIGNS.items()}}  # the same for the other runners and linters, whose words are less their own
 LASTING = {COMPLAINTS[t] for t in ("pytest", "go test", "mypy", "ruff check", "dotnet build", "cargo test", "cargo build", "cargo check", "cargo clippy")}  # one of them stands in the last three lines
 QUIET_RUFF = re.compile(COMPLAINTS["ruff check"].pattern + "|(?!)")  # the same, but the last thing that it says then is a line of the code
@@ -4167,7 +4187,9 @@ def printed_by(x: Leaf, good: bool | None, answer: object, strict: bool) -> Spee
         p = Speech([x], (re.compile(r"[\[{].*"),), most=0)
     elif name == "gh" and (form := form_of(replace(x, readers=[]))) == "json":
         p.checks = (lambda s: s[:1] in "[{",)
-    elif name == "gh" and form in ("list", "view"):
+    elif name == "gh" and form == "list":
+        p.checks = (lambda s: bool(FORMS["list"].match(s) or re.match(r"no runs", s, re.I)),)
+    elif name == "gh" and form == "view":
         p.checks = (lambda s: not any(q.match(s) for f, q in FORMS.items() if f != form),)
     elif name == "gh" and (jq_cut := value_of(args, "--jq", "-q")) and (shapes := [q for q, names, _ in jq_lines(jq_cut) if names and q.pattern != "(.*)"]):
         p.checks = (lambda s: len(s) > 400 or any(q.fullmatch(s) or q.fullmatch(s + " ") for q in shapes),)
@@ -5215,8 +5237,8 @@ def shows_a_log(x: Leaf) -> bool:
     return older(x, [x]) and not asks_px(x) and (x.argv[0] != "gh" or bool({"--log", "--log-failed"} & set(x.argv)))
 
 
-A_SESSION = re.compile(r"^[ \t]*(?:\[L\d+\][ \t]|(?:[\[(#]?L?\d+[\])]?[:.]?[ \t]+|[\[(]?(?:\d{4}-\d\d-\d\d[T ])?\d\d:\d\d(?::\d\d)?(?:[.,]\d+)?Z?[\])]?[ \t]+){1,3}(?:(?i:user|human|assistant|agent|claude|call|tool(?:[_ ]?(?:use|call|result))?)"
-                       r"(?=[ \t]*(?:[:\])>|]|$)|[ \t]{2,}|\t)|(?:USER|HUMAN|ASSISTANT|AGENT|CALL|TOOL)\b))", re.M)  # [L10] 08:00:01 call: Bash; 09:10 CALL pytest: the log of a session, as a script shows it. A test run in it is that of the other session
+A_SESSION = re.compile(r"^[ \t]*(?:\[L\d+\][ \t]|(?:[\[(#]?L?\d+[\])]?[:.]?[ \t]+|[\[(]?(?:(?:\d{4}-)?\d\d-\d\d[T ])?\d\d:\d\d(?::\d\d)?(?:[.,]\d+)?Z?[\])]?[ \t]+){1,3}(?:(?i:user|human|assistant|agent|claude|call|tool(?:[_ ]?(?:use|call|result))?)"
+                       r"(?=[ \t]*(?:[:\])>|]|$)|[ \t]{2,}|\t)|(?:USER|HUMAN|ASSISTANT|AGENT|CALL|TOOL|output of L\d+)\b))", re.M)  # [L10] 08:00:01 call: Bash; 09:10 CALL pytest: the log of a session, as a script shows it. A test run in it is that of the other session
 
 
 def last_lines(argv: list[str]) -> int:
@@ -5340,7 +5362,10 @@ def cut_off(x: Leaf, signs: list[Sign], text: str, found: list[Leaf], room: int 
     def left_by_it(y: Leaf) -> bool:
         """Did this tail or head cut something off that may have been red?"""
         first_ones, n = y.argv[0] == "head", last_lines(y.argv)
-        if max(room, len(text.splitlines())) < (n / 2 if first_ones else n - (2 if n > 3 else 1)):
+        shared_ = any(w is not x and any(z is y for z in w.readers) for w in found)
+        readers = shown_by(x, found)
+        capped = first_ones and (bool(re.search(r"\bg?timeout\b", x.text)) or any(z.argv and (base(z.argv[0]) in SEARCH or z.argv[0] in ("tail", "head") and last_lines(z.argv) <= len(text.splitlines()) + 2) for z in readers[readers.index(y) + 1:]))
+        if not capped and max(room, len(text.splitlines())) < (n / 2 if first_ones and shared_ else max(n / 2, n - 6) if first_ones else n - (2 if n > 3 else 1)):
             return False
         if loose and (first_ones or any(ONE_OF_MANY.search(z) for z in (end, signs[-1].line)) or not any(good.search(end) for good, *_ in FOR_ANY.values())):  # behind a cut only the word about everything tells, and only at the end
             return True
@@ -5349,7 +5374,7 @@ def cut_off(x: Leaf, signs: list[Sign], text: str, found: list[Leaf], room: int 
         script_ = bool(kinds(x)) and name not in ALONE | SUBCOMMANDS.keys() | JVM | TASKS | JS | {"claude"} and not any(t in SIGNS for _, t, *_ in kinds(x))
         before = list(itertools.takewhile(lambda z: not re.match(r"> \S+@\S+ \S+$", z), lines)) if name in JS and re.search(r"^> \S+@\S+ \S+$", text, re.M) else []  # npm test runs those of several packages, each under a head of its own
         packages = name in JS and re.search(r"(?:^| )(?:-ws|--workspaces|-r|--recursive|--filter\S*)(?: |$)", " ".join(x.argv))
-        parts_ = bool(before) or not kinds(x) and any(STEP_HEAD.match(z) for z in lines) or name in ("tox", "nox", "turbo", "nx", "lerna") or part == "exited" or part == "go" and "-json" in x.argv or packages or part == "vstest" and not re.search(r"\.(?:cs|fs|vb)proj\b|[\w.]*Tests?(?: |$)", x.text) or first_ones and (manages(x) or part in ("cargo", "go", "maven", "js"))
+        parts_ = bool(before) or base(x.argv[0]) in ("make", "gmake") or not kinds(x) and any(STEP_HEAD.match(z) for z in lines) or name in ("tox", "nox", "turbo", "nx", "lerna") or part == "exited" or part == "go" and "-json" in x.argv or packages or part == "vstest" and not re.search(r"\.(?:cs|fs|vb)proj\b|[\w.]*Tests?(?: |$)", x.text) or first_ones and (manages(x) or part in ("cargo", "go", "maven", "js"))
         playwright = re.fullmatch(r"\d+ passed \([\d.]+m?s?\)", signs[-1].line) and lines[0] == signs[-1].line  # it prints the failed ones above that
         if "--cov-fail-under" in x.text and not first_ones and "Required test coverage" not in text:
             return True
@@ -5454,7 +5479,8 @@ def shared(ls: list[Leaf], text: str, taken: set[str]) -> list[Sign]:
 
 def of_a_stranger(found: list[Leaf], text: str) -> list[Sign]:
     """The summaries of a runner that this program doesn't know by its name: none of the commands is a test run."""
-    return [s for s in test_signs(re.sub(r"^.*\b(?:user|assistant|agent): .*$", "", text, flags=re.M), words=True) if s.part == "said" and not any(signs_of(k, tool, s.line) for x in found for k, tool, *_ in kinds(x)) or
+    cleaned = re.sub(r"^(?:.*\b(?:user|assistant|agent): |[ \t]*[<>][ \t]+|.*\b(?:test|build|lint): L\d+ .*→ |.*['\"][^'\"\n]*(?:Passed!|Failed!|Failed:\s*\d+,\s*Passed:)).*$", "", text, flags=re.M)
+    return [s for s in test_signs(cleaned, words=True) if s.part == "said" and not any(signs_of(k, tool, s.line) for x in found for k, tool, *_ in kinds(x)) or
             s.part not in ("lines", "said") and s.passed + s.failed + s.total and re.search(r"pass|fail|succe|tests?\b", s.line, re.I)] if not any(k == "test" for x in found for k, *_ in kinds(x)) else []
 
 
@@ -6134,7 +6160,7 @@ class Change:
         """In a temporary folder, a cache, or Claude's own plans and notes. A project may live under /tmp itself."""
         if any(f == t or f.startswith(t + "/") for t in self.copies):
             return False
-        root = "/".join(self.home.split("/")[:3]) if SCRATCH.search(self.home + "/") else ""
+        root = "/".join(self.home.split("/")[:3]) if self.home.startswith("/tmp/") else self.home.rstrip("/") if SCRATCH.search(self.home + "/") else ""
         return bool(SCRATCH.search(f) or REPORTS.search(f.removeprefix(self.home + "/"))) and not (root and f.startswith(root + "/"))
 
     @cached_property
@@ -6720,7 +6746,8 @@ def of_command(log: Log, j: int, call: Ev, then: tuple | None = None) -> list[Ru
         for n, leaf in enumerate(found):
             end = ends[id(leaf)]
             mine = kinds(leaf)
-            if leaf.argv[:1] == ["git"] and (parted := git_args(leaf.argv[1:]))[0] in ("pull", "rebase", "cherry-pick") and not mine and CONFLICT.search(seen):  # it went wrong, or left a merge behind
+            conflict_in = end.part[1] if end.part and leaf.flow["1"] in "12" else "" if any(y is not leaf and y.argv[:1] == ["git"] and ends[id(y)].part and CONFLICT.search(ends[id(y)].part[0]) for y in found) else seen
+            if leaf.argv[:1] == ["git"] and (parted := git_args(leaf.argv[1:]))[0] in ("pull", "rebase", "cherry-pick") and not mine and "failed" in end.could and CONFLICT.search(conflict_in):  # it went wrong, or left a merge behind
                 mine = [("merge" if parted[0] == "pull" else "conflict", f"git {parted[0]}", (), resolve(leaf.cwd, parted[2]))]
             if "test" in end.signs and leaf.argv and n not in aside and not any(k == "test" for k, *_ in mine) and not (scripts.get(n) and not TESTS_SOMETHING.search(scripts[n])) and not A_SESSION.search(seen) and says_it_itself(log, j, leaf, scripts.get(n) or "", end.signs["test"], seen):  # a program that isn't known here, with the summary of a test run
                 mine = [("test", " ".join(leaf.argv), (), leaf.cwd), *mine]
@@ -6729,8 +6756,8 @@ def of_command(log: Log, j: int, call: Ev, then: tuple | None = None) -> list[Ru
                     continue
                 if kind == "ci" and (leaf.flow["1"] == "held" and not leaf.writes and not end.own or (leaf.awaited or leaf.repeated) and leaf.readers and leaf.readers[-1].flow["1"] == "gone"):
                     continue  # s=$(gh run view 5 --json status --jq .status) in a loop that waits
-                if kind in ("merge", "conflict") and kind not in end.signs and leaf.argv[:1] == ["git"] and git_args(leaf.argv[1:])[0] in ("pull", "rebase", "cherry-pick"):
-                    end.signs[kind] = Sign(False, min((x.strip() for x in seen.splitlines() if CONFLICT.search(x)), key=lambda x: not x.startswith("CONFLICT")))
+                if kind in ("merge", "conflict") and kind not in end.signs and leaf.argv[:1] == ["git"] and git_args(leaf.argv[1:])[0] in ("pull", "rebase", "cherry-pick") and CONFLICT.search(conflict_in):
+                    end.signs[kind] = Sign(False, min((x.strip() for x in conflict_in.splitlines() if CONFLICT.search(x)), key=lambda x: not x.startswith("CONFLICT")))
                 sign = end.signs.get(kind)
                 foreign = {e.dead for e in ends.values() if e.dead and e is not end}  # what the shell said about others
                 own_text = "\n".join(x for x in seen.splitlines() if x.strip() not in foreign) if foreign else seen
@@ -6922,7 +6949,14 @@ def told_by(kind: str, tool: str, leaf: Leaf, end: End, mine: list[tuple], text:
         return "nothing", end.dead
     goals = [t for _, t, *_ in mine]
     if len(set(goals)) > 1 and "ran well" not in could:  # make test lint: one exit status for several things
-        broke = next((next(g for g in m.groups() if g) for m in TARGET_FAILED.finditer(text)), "")
+        broken = {next(g for g in m.groups() if g): m.group().strip() for m in TARGET_FAILED.finditer(text)}
+        if base(leaf.argv[0]) in ("make", "gmake") and re.search(r"\s(?:-[a-zA-Z]*[jk]|--jobs|--keep-going)|MAKEFLAGS=", " " + leaf.text):
+            if hit := broken.get(tool.split()[-1]):
+                return "failed", sign.said if sign and sign.ok is False else hit
+            if sign and sign.ok is False:
+                return "failed", sign.said
+            return "unclear", "one exit status for several targets"
+        broke = next(iter(broken), "")
         at = next((k for k, t in enumerate(goals) if broke and t.split()[-1] == broke), -1)
         if at >= 0 and goals.index(tool) != at:
             return ("not started", f"{broke} broke off before it") if goals.index(tool) > at else ("passed" if sign and sign.ok else "ended", sign.said if sign and sign.ok else f"{broke} came after it")
@@ -6943,7 +6977,7 @@ def told_by(kind: str, tool: str, leaf: Leaf, end: End, mine: list[tuple], text:
     if kind == "test" and not sign and shows(leaf) and (m := re.search(rf"^(?:ERROR: (?:usage: |file or directory not found).*|{re.escape(tool.split()[0])}: error: .*|error: unrecognized arguments.*)$", own_words_, re.M)) and sum(k == "test" for k, *_ in mine) == 1 and "not started" not in could:
         return "nothing", m.group().strip()
     its = end.part[1] if end.part else text
-    if kind in CHECKED and "ran well" not in could and "not started" not in could and not (sign and (sign.ok or sign.counts)) and (m := NEVER_BEGAN.search(end.part[0] if end.part and (sign or end.part[0].strip()) else its) or kind == "test" and not sign and NOT_STARTED.search(with_words(its, *NOT_STARTED_WORDS))) and (
+    if kind in CHECKED and "ran well" not in could and "not started" not in could and not (sign and (sign.ok or sign.counts and PARTLY not in sign.line)) and (m := NEVER_BEGAN.search(end.part[0] if end.part and (sign or end.part[0].strip()) else its) or kind == "test" and not sign and NOT_STARTED.search(with_words(its, *NOT_STARTED_WORDS))) and (
             not another or m.group().strip().startswith(program(leaf.argv)[0] + ": ")) and not (
             (named := re.match(r"\s*usage: ([\w.-]+)", m.group())) and named.group(1) in READERS | SURE | NOISY):
         return "nothing", m.group().strip()
@@ -6966,7 +7000,7 @@ def told_by(kind: str, tool: str, leaf: Leaf, end: End, mine: list[tuple], text:
     if kind in CHECKED and shows(leaf) and (m := re.search(r"^make: (?:Nothing to be done for .*|'.*' is up to date\.)$", text, re.M)):
         return "nothing", m.group()
     if sign and sign.part == "lines" and could == {"failed"}:
-        return "failed", f"it ended with an error; {sign.line}"
+        return "failed", (last if end.last else "it ended with an error") if PARTLY in sign.line else f"it ended with an error; {sign.line}"
     if sign and not (sign.part == "lines" and could == {"ran well"}):
         return ("nothing" if kind == "test" and sign.part != "lines" else "unclear"), sign.line
     if sign and not (sign.loose and PARTLY not in sign.line):  # of a line that another one may have printed nothing is left once it is known that this one went well
@@ -8528,7 +8562,7 @@ def facts(log: Log, line: int = 0) -> str:
         named = Counter(near(f) + " (perhaps)" * (not any(y.sure and f in y.files for y in mine)) for x in mine for f in x.files if x.how not in ("tree", "switch", "shown"))
         other = list(dict.fromkeys(f"L{x.call.line} {brief(x.text or x.call.text, 50)}" for x in mine if (not x.files or x.how in ("tree", "switch")) and x.how != "shown" and not (x.folder and log.temporary(x.folder) and not x_home)))
         among = lambda fits: {near(f) + part for x in mine for f in x.files if fits(x, f) for part in ("", " (perhaps)")} & set(named)
-        aside = set() if x_home else among(lambda x, f: x.outside(f))
+        aside = among(lambda x, f: x.outside(f))
         lasting = among(lambda x, f: bool(CLAUDES_OWN.search(f))) & aside
         caught = among(lambda x, f: x.how == "output" and x.call.command and any(f == resolve(y.cwd, w) for y in shell(x.call.command, x.call.cwd, x.call.tool) for w in y.writes)) - aside - {near(f) + part for x in mine for f in x.files if x.how != "output" for part in ("", " (perhaps)")}
         by_git = {near(f): x for x in mine if x.how == "shown" for f in x.files if near(f) not in named}
