@@ -577,9 +577,11 @@ class Log:
 
     def script(self, leaf: Leaf, at: tuple[int, int]) -> str | None:
         """The text of the script that a command runs. None: it runs one whose text isn't in the log; "": it runs none."""
+        if leaf.argv and leaf.argv[0] in ("source", "."):  # mostly variables; `source .venv/bin/activate` does nothing that matters
+            return self.script(replace(leaf, argv=["bash", *leaf.argv[1:]]), at) or ""
         if leaf.body or not leaf.argv or base(leaf.argv[0]) == "px.py" or INTERPRETER.fullmatch(base(leaf.argv[0])) and any(re.fullmatch(r"-\w*[cem]|--eval|--print|-p|-n", a) for a in itertools.takewhile(lambda a: a[:1] == "-", leaf.argv[1:])):
             return ""
-        named = next((a for a in leaf.argv[1:] if a[:1] != "-"), "") if INTERPRETER.fullmatch(base(leaf.argv[0])) else leaf.argv[0] if re.search(r"/|\.(?:sh|py|js|rb|pl)$", leaf.argv[0]) else ""
+        named = next((a for a in leaf.argv[1 + (leaf.argv[1:2] == ["run"]):] if a[:1] != "-"), "") if INTERPRETER.fullmatch(base(leaf.argv[0])) else leaf.argv[0] if re.search(r"/|\.(?:sh|py|js|rb|pl)$", leaf.argv[0]) else ""
         if not named or base(named) == "px.py" or named != leaf.argv[0] and not re.search(r"/|\.\w+$", named) or re.match(r"/(?:usr|bin|sbin|opt|Applications|Library|System)/", named):
             return ""
         return next((text for when, text in reversed(self.texts.get(resolve(leaf.cwd, named), ())) if when < at), None)
@@ -1746,7 +1748,7 @@ class Tree:
         at = next((k for k, w in enumerate(words) if k and w[:1] != "-" or words[0] not in ("bash", "sh", "zsh", "source", ".")), 0) if words else 0  # bash -e run.sh
         if self.scripts and nested is None and words and words[at] in self.scripts:
             inner_tree = Tree(Lexer(self.scripts[words[at]]).tokens(), self.scripts[words[at]], self.tool, self)
-            inner_tree.known, inner_tree.functions, inner_tree.scripts, inner_tree.args = {}, {}, {}, None
+            inner_tree.known, inner_tree.functions, inner_tree.scripts, inner_tree.args = self.known if words[0] in ("source", ".") else {}, {}, {}, None  # what a sourced file sets holds behind it
             inner_tree.functions[words[at]] = inner_tree.block()
             node = inner_tree.called(words[at], words[at + 1:])
             for leaf in leaves_of(node):
@@ -2553,8 +2555,10 @@ def find_kinds(leaf: Leaf) -> list[tuple[str, str, tuple[str, ...], str]]:
         goals = [t for t in (named[1:] if low == "dotnet" else named) if re.fullmatch(r"[A-Za-z]\w*", t)] or ["Build"]
         left = {t for t in re.split(r"[ +]", value_of(args, "--skip")) if t}
         return [x for t in goals if t not in left for x in found(by_target(t) or "build", f"{'fallout' if 'fallout' in (low, *named[:1]) else 'nuke'} {t}")]
-    if low == "dotnet" and sub in ("msbuild", "build") and any(re.match(r"[-/]{1,2}get(?:Property|Item|TargetResult)\b", a, re.I) for a in args):
-        return []  # it only prints a property
+    if low == "dotnet" and sub in ("msbuild", "build") and any(re.match(r"[-/]{1,2}get(?:Property|Item|TargetResult)\b|(?![-/]{1,2}(?:bl|binarylogger)\b).*\.binlog$", a, re.I) for a in args):
+        return []  # it only prints a property, or what a build told that is over
+    if low == "ref" and sub in ("effects", "layers", "shapes", "reflection", "outdated") and not any(re.match(r"--(?:pure|forbid|cycles|fail-on)\b", a) for a in args):
+        return []  # it lists what it finds and ends well also then
     if low == "coverage" and sub == "report":
         return found("test", "coverage report") if any(a.startswith("--fail-under") for a in args) else []
     if low in ("run-s", "run-p", "npm-run-all", "npm-run-all2"):  # every word is a script of package.json
@@ -3950,7 +3954,7 @@ def through(p: Speech, readers: list[Leaf], x: Leaf) -> Speech:
             if any(re.match(r"-\d*[ABC]|--context|--after|--before", a) for a in args) or bits and any(re.match(r"-[a-zA-Z]*P|--perl|--pcre", a) for a in args):
                 p.checks = ()
             else:
-                p.checks = (*(() if numbered or bits else p.checks), lambda s, y=y, cut=numbered: lets_through(y, re.sub(r"^\d+[:-]", "", s) if cut else s) is not False)
+                p.checks = (*(() if numbered or bits else p.checks), lambda s, y=y, cut=numbered: comes_through(y, re.sub(r"^\d+[:-]", "", s) if cut else s) is not False)
         elif name == "jq" and (shapes := [q for q, names, _ in jq_lines(cut_by_jq(x)) if names and q.pattern != "(.*)"]):
             p.first, p.least, p.most, p.last, p.checks = (), 0, ENDLESS, (), (lambda s: len(s) > 400 or any(q.fullmatch(s) or q.fullmatch(s + " ") for q in shapes),)
         elif name in ("sort", "tac"):
@@ -4064,7 +4068,7 @@ def printed_by(x: Leaf, good: bool | None, answer: object, strict: bool) -> Spee
         if strict and out_ and err and (name in FAILS_WITH and name not in ("make", "gmake") and not (quiet and name in ("just", "task")) and (not FAILS_WITH[name][2] or re.search(FAILS_WITH[name][2], " ".join(args))) or name == "git" and git_tells(args) and git_args(args)[0] not in ("commit", "merge", "rebase", "cherry-pick", "revert", "am") and "timeout" not in x.text):  # those run hooks, which may say anything
             p.needs = PUSH_FAILS if name == "git" and git_args(args)[0] == "push" else ADD_FAILS if name == "git" and git_args(args)[0] == "add" else GIT_ERROR if name == "git" and git_args(args)[0] in HOOKED else GIT_ONLY if name == "git" else re.compile(FAILS_WITH[name][0])
         if strict and kinds(x) and not manages(x) and not (name == "git" and git_args(args)[0] in ("push", "pull", "fetch", "clone") or name == "gh"):  # a script may call git itself
-            p.checks = (*p.checks, lambda s: not re.match(r"remote:(?:\s|$)|Deleted branch |error: failed to push some refs|! \[\w*.?rejected\]", s) and not A_PULL.fullmatch(s))
+            p.checks = (*p.checks, lambda s: not re.match(r"remote:(?:\s|$)|Deleted branch |error: failed to push some refs|! \[\w*.?rejected\]|Use '--' to separate |'git <command>", s) and not A_PULL.fullmatch(s))
         if strict and name == "git" and git_args(args)[0] in ("describe", "rev-parse", "merge-base", "symbolic-ref", "cat-file", "rev-list", "name-rev", "show-ref"):
             p.checks = (*p.checks, lambda s: s in args or bool(re.match(r"(?:fatal|error|warning|hint|usage)\b|Use '--'|'git <", s)))  # they may fail without a word, but not with another one
         if strict and name == "git" and git_args(args)[0] in ("pull", "rebase", "merge"):
@@ -4126,7 +4130,7 @@ def printed_by(x: Leaf, good: bool | None, answer: object, strict: bool) -> Spee
             one = len(words_of(args)) == 2 and not re.search(r"[*?$\[{]", args[-1]) and not any(re.match(r"-[a-zA-Z]*[rR]|--recursive", a) for a in args)
             p.checks, p.least = (lambda s: bool(re.search(r"(?:^|:)[1-9]\d*\s*$" if one and asked else r"\d+\s*$", s)),), int(one)  # it prints 0 when it finds nothing
         elif not any(re.match(r"-\d*[ABC]|--context|--after|--before|--passthru|--heading|-[a-zA-Z]*o|--only|--json|--files|--type-list", a) for a in args):
-            p.checks = (lambda s: any(lets_through(x, t) is not False for t in (s, re.sub(r"^(?:[^:\s]+[:-])?(?:\d+[:-])?", "", s))),)
+            p.checks = (lambda s: any(comes_through(x, t) is not False for t in (s, re.sub(r"^(?:[^:\s]+[:-])?(?:\d+[:-])?", "", s))),)
     elif name in ONE_LINE and not any("$" in a for a in args):
         p = Speech([x], (re.compile(r"\S.*"),), most=0)
     elif name == "git":
@@ -5135,6 +5139,11 @@ def lets_through(x: Leaf, line: str) -> bool | None:
     pattern, endless = as_python(words, ("G" if basic else "F" if "F" in flags else "E") + "i" * ("i" in flags)) if words else (None, False)
     hit = None if pattern is None else fits(pattern, line) if endless else bool(pattern.search(line))
     return hit if hit is None else hit != ("v" in flags)
+
+
+def comes_through(x: Leaf, line: str) -> bool | None:
+    """The same for a line that stands here without the blanks at its ends: `grep " total:"` asks for the one in front."""
+    return lets_through(x, line) or lets_through(x, " " + line)
 
 
 def behind_grep(y: Leaf, text: str) -> str:
@@ -6255,7 +6264,7 @@ def changes_of(leaf: Leaf, text: str, failed: bool = False, alone: bool = True, 
     elif formats(name, args, flags):
         untouched = alone and re.search(r"^\d+ files? left unchanged\.?$", text.strip(), re.M) and not re.search(r"reformatted", text)
         files, how = [] if untouched else [x for x in names if re.search(r"[^/]\.\w+$", x)] or [""], "format"
-    elif script and (name in ("bash", "sh", "zsh") or name.endswith(".sh") or script.startswith("#!") and re.match(r"#!.*\b(?:ba|z)?sh\b", script)):
+    elif script and (name in ("bash", "sh", "zsh", "source", ".") or name.endswith(".sh") or script.startswith("#!") and re.match(r"#!.*\b(?:ba|z)?sh\b", script)):
         inner = [y for x in shell(script, leaf.cwd) if x.argv or x.writes for y in changes_of(x, "", False, False)] if len(script) < 20_000 else []
         return out + [([f if "$" not in f else "" for f in given], way) for given, way in inner]
     elif INTERPRETER.fullmatch(name) or script:
@@ -6264,13 +6273,17 @@ def changes_of(leaf: Leaf, text: str, failed: bool = False, alone: bool = True, 
         files = python_writes(code, own, leaf.cwd) if name.startswith("python") or name.endswith(".py") or script.startswith("#!") and "python" in script[:80] else None
         files = written_by(code) if files is None else ["" if re.search(r"[{}$%]", x) else x for x in files]
         failed = False  # how far it got isn't known
+    elif name == "dotnet" and (m := re.match(r"(?:add|remove) (?:(\S+) )?(?:package|reference)\b|(?:package|reference) (?:add|remove|update)\b|(?:sln|solution) (?:(\S+) )?(?:add|remove)\b", " ".join(names))):
+        files = [m.group(1) or m.group(2) or value_of(args, "--project") or ("*.csproj" if "package" in names[:4] or "reference" in names[:4] else "*.sln*")]
+    elif name == "dotnet" and re.match(r"new (?!list\b|search\b|install\b|uninstall\b|update\b|details\b|-)|ef migrations (?:add|remove)\b", " ".join(names)) and "--dry-run" not in flags:
+        files, how = [value_of(args, "-o", "--output", "--output-dir") or ""], "tree"
     elif added := {"npm": "package.json package-lock.json", "pnpm": "package.json pnpm-lock.yaml", "yarn": "package.json yarn.lock", "bun": "package.json bun.lock", "uv": "pyproject.toml uv.lock", "poetry": "pyproject.toml poetry.lock", "cargo": "Cargo.toml Cargo.lock",
                    "go": "go.mod go.sum", "bundle": "Gemfile Gemfile.lock"}.get(name):
         files = added.split()[: 1 if name == "cargo" else 2] if len(names) > 1 and names[0] in ("install", "i", "add", "remove", "uninstall", "rm", "get") and "-g" not in flags else \
             added.split()[1:] if names[:1] in (["lock"], ["update"], ["generate-lockfile"], ["upgrade"]) and (name in ("uv", "poetry", "bundle") or name == "cargo" and names[0] != "upgrade") and not flags & {"--check", "--locked", "--dry-run"} else []
     if failed and name != "git":  # rm a b: only b was not there
         files = [f for f in files if f not in text] if name in ("rm", "rmdir", "unlink", "trash", "touch") and len(files) > 1 else []
-    files = ["" if f == "{}" else f for f in files]
+    files = ["" if f == "{}" else f for f in files if not f.startswith("/dev/")]
     if files in (["."], ["./"]):
         files, how = [""], how if how == "format" else "tree"
     return out + ([(files, how)] if files else [])
@@ -6430,7 +6443,7 @@ def in_doubt(said: Ev, found: list[Leaf], text: str) -> bool:
     flags = "".join(a[1:] for a in x.argv[1:] if re.fullmatch(r"-[a-zA-Z]+", a))
     if last not in ("grep", "rg") or "q" in flags or x.fed and any("pipefail" in y.text for y in found):  # the 1 can also be that of a command before `&& diff`, or of what the grep reads
         return True
-    own = re.search(r"(?:^|:)[1-9]\d*$", end) if "c" in flags else end and ("l" in flags or lets_through(x, end) or all(x is y or any(x is z for z in y.readers) for y in found) and lets_through(x, end) is None)
+    own = re.search(r"(?:^|:)[1-9]\d*$", end) if "c" in flags else end and ("l" in flags or comes_through(x, end) or all(x is y or any(x is z for z in y.readers) for y in found) and comes_through(x, end) is None)
     others = [y for y in found if y.argv and y is not x and not any(x is z for z in y.readers) and (shows(y) or y.flow["2"] in "12")]
     numbered = "c" in flags or "n" in flags and re.match(r"(?:[^\s:]+:)?\d+[:-]", end)
     return not own or not numbered and any(may_say(y, end) or kinds(y) and (A_RESULT.match(end) or COMPLAINING.search(end)) for y in others)  # a line of its own at the end says that it found something
