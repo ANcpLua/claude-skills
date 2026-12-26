@@ -132,7 +132,7 @@ class MacOnlyPluginTests(unittest.TestCase):
 
     def test_a_mac_only_plugin_the_account_lacks_is_a_note_not_a_failure(self) -> None:
         results, notes = self.checks({"ancplua": self.account_copy("ancplua", self.upstream["ancplua"])},
-                                     {"ancplua@synced": False})
+                                     {"ancplua@synced": False, "ancplua@inline": False})
         self.assertTrue(all(ok for ok, _ in results), results)
         self.assertEqual(len(results), 2)  # one pipe, and no drift for ancplua alone
         self.assertNotIn("crew", " ".join(line for _, line in results))
@@ -143,20 +143,43 @@ class MacOnlyPluginTests(unittest.TestCase):
     def test_a_mac_only_plugin_the_account_holds_gets_the_usual_checks(self) -> None:
         synced = {"ancplua": self.account_copy("ancplua", self.upstream["ancplua"]),
                   "crew": self.account_copy("crew", {"skills/crew/SKILL.md": b"old crew"})}
-        results, notes = self.checks(synced, {"ancplua@synced": False})
+        results, notes = self.checks(synced, {"ancplua@synced": False, "ancplua@inline": False})
         self.assertEqual(notes, [])
         (pipe_ok, pipe), _, (drift_ok, drift) = results
         self.assertFalse(pipe_ok)
         self.assertIn("claude plugin disable crew@synced", pipe)
+        self.assertIn('"crew@inline": false', pipe)
+        self.assertNotIn('"ancplua@inline": false', pipe)
         self.assertFalse(drift_ok)
         self.assertIn("account copy of crew", drift)
         self.assertIn("skills/crew/SKILL.md", drift)
 
         synced["crew"] = self.account_copy("crew", self.upstream["crew"])
-        results, notes = self.checks(synced, {"ancplua@synced": False, "crew@synced": False})
+        results, notes = self.checks(synced, {"ancplua@synced": False, "ancplua@inline": False,
+                                              "crew@synced": False, "crew@inline": False})
         self.assertTrue(all(ok for ok, _ in results), results)
-        self.assertIn("crew@synced off", results[0][1])
+        self.assertIn("crew@synced and crew@inline off", results[0][1])
         self.assertEqual(notes, [])
+
+    def test_the_account_copy_that_claude_app_hands_to_its_sessions_is_a_second_pipe(self) -> None:
+        # 2026-12-26: a session started by Claude.app listed every ancplua skill twice although ancplua@synced was off,
+        # because the app passes the account's plugins itself, as <plugin>@inline.
+        synced = {"ancplua": self.account_copy("ancplua", self.upstream["ancplua"])}
+        (pipe_ok, pipe), (drift_ok, _) = self.checks(synced, {"ancplua@synced": False})[0]
+        self.assertFalse(pipe_ok)
+        self.assertIn('set "ancplua@inline": false in enabledPlugins', pipe)
+        self.assertNotIn("claude plugin disable", pipe)
+        self.assertTrue(drift_ok)
+        (pipe_ok, pipe), _ = self.checks(synced, {"ancplua@synced": False, "ancplua@inline": True})[0]
+        self.assertFalse(pipe_ok)
+        results, _ = self.checks(synced, {"ancplua@synced": False, "ancplua@inline": False})
+        self.assertTrue(all(ok for ok, _ in results), results)
+
+    def test_a_plugin_the_account_lacks_needs_no_inline_switch(self) -> None:
+        # crew is not on the account, so the app has no copy of it to hand over.
+        synced = {"ancplua": self.account_copy("ancplua", self.upstream["ancplua"])}
+        results, _ = self.checks(synced, {"ancplua@synced": False, "ancplua@inline": False})
+        self.assertNotIn("crew@inline", results[0][1])
 
     def test_any_other_plugin_the_account_lacks_still_fails(self) -> None:
         results, notes = self.checks({}, {})

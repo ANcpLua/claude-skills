@@ -18,8 +18,9 @@ and a plugin listed in Claude's directory reaches everyone who uses Claude.
   on the Mac read the skills from it live. A change needs no raise of `version` in `plugin.json`.
 - Whoever merges runs `git pull --ff-only` in that clone at once and follows "After a merge" in dotfiles
   `docs/mac/skills.md`, which covers what Alexander is told and the copies in Gemini Web
-  (`gemini-web-skill-sync`). `ancplua@synced` and `crew@synced` stay off on the Mac, so that only the
-  clone's copy loads there.
+  (`gemini-web-skill-sync`). `ancplua@synced` and `ancplua@inline` stay off on the Mac, and `crew`'s two
+  once the account holds it, so that only the clone's copy loads there: `@synced` is the copy Claude Code
+  downloads, `@inline` the one Claude.app hands to the sessions it starts (`scripts/check_sync.py`, invariant 2).
 - A skill folder is self-contained: `SKILL.md`, its references, examples and scripts, and the
   verifier that proves them. It works as an ordinary directory copy, with no other files from this
   repository. A file two skill folders share is therefore a byte-identical copy in each, listed in `COPIES` of
@@ -27,8 +28,9 @@ and a plugin listed in Claude's directory reaches everyone who uses Claude.
   tgc, `docs/specs/crew.md`, One tmux core).
 - Before merging, run `python3 scripts/check_skills.py` and `claude plugin validate --strict` on `.`,
   `plugins/ancplua` and `plugins/crew`; of these, CI runs only `check_skills.py`. Then try the working tree
-  with `claude --plugin-dir plugins` on a prompt that should load the changed skill and on one that
-  should not.
+  with `claude --setting-sources project --plugin-dir plugins` on a prompt that should load the changed skill
+  and on one that should not. Without `--setting-sources project` the personal settings apply, and since
+  2026-12-26 they switch `ancplua@inline` off, which is also the name of the working tree's copy.
 - Each skill's verifier command is its job in `.github/workflows/verify.yml`, which runs when the skill's
   folder changed and every Monday. The agents that tried the skill are its test: when they did well, merge.
   CI runs beside other work, such as the Gemini Web upload. When it turns red during the upload, stay calm and
