@@ -5364,7 +5364,7 @@ def cut_off(x: Leaf, signs: list[Sign], text: str, found: list[Leaf], room: int 
         first_ones, n = y.argv[0] == "head", last_lines(y.argv)
         shared_ = any(w is not x and any(z is y for z in w.readers) for w in found)
         readers = shown_by(x, found)
-        capped = first_ones and any(z.argv and (base(z.argv[0]) in SEARCH or z.argv[0] in ("tail", "head") and last_lines(z.argv) <= len(text.splitlines()) + 2) for z in readers[readers.index(y) + 1:])
+        capped = first_ones and (bool(re.search(r"\bg?timeout\b", x.text)) or any(z.argv and (base(z.argv[0]) in SEARCH or z.argv[0] in ("tail", "head") and last_lines(z.argv) <= len(text.splitlines()) + 2) for z in readers[readers.index(y) + 1:]))
         if not capped and max(room, len(text.splitlines())) < (n / 2 if first_ones and shared_ else max(n / 2, n - 6) if first_ones else n - (2 if n > 3 else 1)):
             return False
         if loose and (first_ones or any(ONE_OF_MANY.search(z) for z in (end, signs[-1].line)) or not any(good.search(end) for good, *_ in FOR_ANY.values())):  # behind a cut only the word about everything tells, and only at the end
