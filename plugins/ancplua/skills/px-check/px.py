@@ -3860,7 +3860,7 @@ A_SLOT = re.compile(r"%(?!%)[-+ #0]*[\d.*]*[a-zA-Z]")  # %s in a format of print
 A_PULL, DELETED = re.compile(r"https?://\S+/pull/\d+"), re.compile(r"Deleted (?:remote-tracking )?branch .*")  # what `gh pr create` and `git branch -D` say last
 EXAMPLES |= {A_PULL: "https://github.com/acme/app/pull/12", DELETED: "Deleted branch fix (was 0001111).", NOT_VALID: "✘ Validation failed", MAKE_ENDS: "make: *** [all] Error 1\nmake: *** [test] Segmentation fault\nmake: *** No rule to make target 'a'.  Stop."}
 A_RESULT = re.compile(r"(?=.*\d).*\b(?:checked|problems?|errors?|warnings?|passed|failed|failures?|valid|ok)\b", re.I)  # from the first letter of a line: searched for, it would go to its end from each of them
-UNKNOWN_BIT = re.compile(r"(\$\?|\$\{\?\}|\$\{?(?:PIPESTATUS|pipestatus)\[\d\]\}?|\$\{[^{}]*\}|\$\w+|\$\([^()]*(?:\([^()]*\)[^()]*)*\)|\$\(.*|`[^`]*`|[*?\[\]\\])")
+UNKNOWN_BIT = re.compile(r"(\$\?|\$\{\?\}|\$\{?(?:PIPESTATUS|pipestatus)\[[\d*@]\]\}?|\$\{[^{}]*\}|\$\w+|\$\([^()]*(?:\([^()]*\)[^()]*)*\)|\$\(.*|`[^`]*`|[*?\[\]\\])")
 
 
 @dataclass(eq=False)
@@ -3923,7 +3923,7 @@ def spelled(leaf: Leaf, answer: object) -> Speech:
             known, open_end = known + "\0", open_end or bit[0] in "$`"
     for x in re.sub(r"\\n|\\r", "\n", known.replace("\\t", "\t")).split("\n"):
         if x.strip():
-            patterns.append(Gaps(x.strip(" \t").replace("\\", "\0"), {True: "0", False: r"[1-9]\d*", "unset": ""}.get(answer, r"\d*")))
+            patterns.append(Gaps(x.strip(" \t").replace("\\", "\0"), " ".join({True: "0", False: r"[1-9]\d*"}.get(a, r"\d+") for a in answer) if isinstance(answer, tuple) else {True: "0", False: r"[1-9]\d*", "unset": ""}.get(answer, r"\d*")))
     if not all(p.known for p in patterns):  # echo "$out"
         return Speech([leaf])
     return Speech([leaf], tuple(patterns), most=ENDLESS if open_end or patterns and not ends_line else 0)
@@ -3972,8 +3972,8 @@ def through(p: Speech, readers: list[Leaf], x: Leaf) -> Speech:
 
 
 def in_turns(x: Leaf) -> bool:
-    """`make -j` and `make -k`: what fails is told before the other jobs are done, so it isn't the last line."""
-    return base(x.argv[0]) in ("make", "gmake") and bool(re.search(r"\s(?:-[a-zA-Z]*[jk]|--jobs|--keep-going)|MAKEFLAGS=", " " + x.text))
+    """`make -j` and `make -k`: what fails is told before the other jobs are done, so it isn't the last line. A Makefile can ask for that, too, so no make is believed behind a tail."""
+    return base(x.argv[0]) in ("make", "gmake") and (bool(re.search(r"\s(?:-[a-zA-Z]*[jk]|--jobs|--keep-going)|MAKEFLAGS=", " " + x.text)) or any(y.argv and base(y.argv[0]) in ("tail", "head") for y in x.readers))
 
 
 def git_tells(args: list[str]) -> bool:
@@ -4548,7 +4548,7 @@ class TooMany(Exception):
     """The line could go in more ways than it is worth."""
 
 
-STATUS_ASKED = re.compile(r"\$\?|\$\{\?\}|\$\{?PIPESTATUS\[(\d)\]\}?|\$\{?pipestatus\[(\d)\]\}?")  # bash counts from 0, zsh from 1
+STATUS_ASKED = re.compile(r"\$\?|\$\{\?\}|\$\{?PIPESTATUS\[(\d)\]\}?|\$\{?pipestatus\[(\d)\]\}?|\$\{?(?:PIPESTATUS|pipestatus)\[([*@])\]\}?")  # bash counts from 0, zsh from 1
 COMPARED = re.compile(r"^\[?\[? ?[\"']?\$\{?(\?|\w+)\}?[\"']? (-eq|-ne|==?|!=|-gt|-lt|-le|-ge) [\"']?(\d+)[\"']?(?: \]\]?)?$")  # [ $rc -ne 0 ]
 
 
@@ -4566,7 +4566,7 @@ def asked_for(text: str, at: State, keepers: set[str]) -> tuple[bool, object]:
     """(does a text ask how a command ended: $?, PIPESTATUS, or a variable that kept it; what the answer was)"""
     if m := STATUS_ASKED.search(text):
         k = int(m.group(1)) if m.group(1) else int(m.group(2)) - 1 if m.group(2) else -1
-        return True, at.last if k < 0 else at.pipe[k] if k < len(at.pipe) else None
+        return True, at.pipe or (at.last,) if m.group(3) else at.last if k < 0 else at.pipe[k] if k < len(at.pipe) else None
     names = [n for n in re.findall(r"\$\{?(\w+)", text) if n in keepers]
     return (True, held_by(names[0], at)) if names else (False, None)
 
@@ -4594,7 +4594,9 @@ def keepers_of(found: list[Leaf]) -> set[str]:
 
 
 def agrees(told: object, printed: object) -> bool:
-    """Does a printed number fit how a command ended in one way? None: that way doesn't say. "unset": X || rc=$? sets nothing when X goes well."""
+    """Does a printed number fit how a command ended in one way? None: that way doesn't say. "unset": X || rc=$? sets nothing when X goes well. ${PIPESTATUS[*]} prints one for each command of a pipe."""
+    if isinstance(told, tuple) or isinstance(printed, tuple):
+        return told is None or len(both := [x if isinstance(x, tuple) else (x,) for x in (told, printed)]) == 2 and len(both[0]) == len(both[1]) and all(map(agrees, *both))
     return told is None or told == printed if "unset" in (told, printed) else told is None or (printed == 0 if told is True else printed != 0 if told is False else told == printed)
 
 
@@ -5645,17 +5647,17 @@ def worked_out(node: tuple, text: str, failed: bool | None, deal: bool, whole_: 
         here_ = not file and x.flow["1"] == "held" and any(y.argv and base(y.argv[0]) in READERS and shows(y) and {resolve(x.cwd, w) for w in (*x.writes, x.into) if w} & {resolve(y.cwd, a) for a in y.argv[1:]} for y in found)
         if x.argv[:1] == ["echo"] and not x.piped and (x.flow["1"] in "12" or file or here_) and not x.repeated and (STATUS_ASKED.search(said) or keepers & set(re.findall(r"\$\{?(\w+)", said))):
             wanted, at, shape = {}, 0, ""  # by where they stand: `$?`, and variables that keep it
-            for m in re.finditer(r"\$\?|\$\{\?\}|\$\{?(?:PIPESTATUS|pipestatus)\[\d\]\}?|\$\{?(\w+)\}?", said):
+            for m in re.finditer(r"\$\?|\$\{\?\}|\$\{?(?:PIPESTATUS|pipestatus)\[[\d*@]\]\}?|\$\{?(\w+)\}?", said):
                 if m.group(1) in keepers or not m.group(1) and "" not in wanted.values():
                     wanted[m.start()] = m.group(1) or ""
-            for part in filter(None, re.split(r"(\$\?|\$\{\?\}|\$\{?(?:PIPESTATUS|pipestatus)\[\d\]\}?|\$\{?\w+\}?|\$\([^)]*\))", said)):
-                shape, at = shape + ((r"(\d*)" if wanted[at] and re.search(r"\w", re.sub(r"\$\{?\w+\}?", "", said)) else r"(\d+)") if at in wanted else ".*" if part[:1] == "$" else re.escape(part)), at + len(part)
+            for part in filter(None, re.split(r"(\$\?|\$\{\?\}|\$\{?(?:PIPESTATUS|pipestatus)\[[\d*@]\]\}?|\$\{?\w+\}?|\$\([^)]*\))", said)):
+                shape, at = shape + ((r"(\d*)" if wanted[at] and re.search(r"\w", re.sub(r"\$\{?\w+\}?", "", said)) else r"(\d+(?: \d+)+)" if re.search(r"\[[*@]\]", part) else r"(\d+)") if at in wanted else ".*" if part[:1] == "$" else re.escape(part)), at + len(part)
             shape = shape.strip().removeprefix("\\ ").removesuffix("\\ ")
             shapes[(shape, file, tuple(wanted.values()))].append(x)
     short_ones = lambda t: "\n".join(z for z in t.splitlines() if len(z) < 200)  # a line with a status in it isn't long, and several gaps take forever on one that is
     for (shape, file, names), those in shapes.items():
         if len(got := re.findall(rf"^\s*{shape}\s*$", short_ones(kept[file] if file else raw), re.M)) == len(those) and (len(those) == 1 or node[0] == "list" and sum(1 for sub, gone in node[1] if sub[0] == "cmd" and not gone and any(sub[1] is x for x in those)) == len(those)):
-            exits.update({(id(x), n) if n else id(x): int(status) if status else "unset" for x, g in zip(those, got) for n, status in zip(names, [g] if isinstance(g, str) else g)})
+            exits.update({(id(x), n) if n else id(x): tuple(map(int, status.split())) if " " in status else int(status) if status else "unset" for x, g in zip(those, got) for n, status in zip(names, [g] if isinstance(g, str) else g)})
     spoke_up = {i[0] if isinstance(i, tuple) else i for i in exits} | {i for ids, seen in echoed if seen == len(ids) for i in ids}
     reached = max((n for n, x in enumerate(found) if id(x) in spoke_up), default=0)
     for sub, gone in node[1] if node[0] == "list" else ():  # (npm test > a.log; echo "test $?") &: it had ended when this was printed
