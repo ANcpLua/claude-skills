@@ -10,8 +10,9 @@
   compactions.py check NOTES.json               slips of the pen in your notes
   compactions.py compare A.json B.json          where two readers differ, in numbers and lines
   compactions.py count NOTES.json [--px PX.py]  how much was lost and what it did, and how much of it recall shows at each size
+  compactions.py why NOTES.json [--px PX.py]    for each lost point whether recall names it at 24,000 characters, and what kept it out
 
-`words`, `summary`, `after` and `line` print private text: it stays on the machine. The other four print numbers only. How to read a case and what a note looks like
+`words`, `summary`, `after` and `line` print private text: it stays on the machine. The others print numbers only. How to read a case and what a note looks like
 stands in reading-compactions.md beside this file. Nothing here uses px.py to find the user's words, so its mistakes don't hide themselves; only `count` does.
 """
 import json, re, sys
@@ -298,7 +299,7 @@ def compare(a, b):
 def count(path, px_path):
     notes, n, kinds, hows, unsure, ends = load(path), Counter(), Counter(), Counter(), Counter(), Counter()
     px, sizes = handnotes.loaded(px_path), (24000, 16000, 12000, 9000, 6000, 4000)
-    names, lost, logs = Counter(), Counter(), set()
+    names, listed, lost, logs = Counter(), Counter(), Counter(), set()
     every = json.loads((FOLDER / "cases.json").read_text(encoding="utf-8"))
     for c, g in sorted(notes.items()):
         k = case(c)
@@ -322,9 +323,11 @@ def count(path, px_path):
                     ends["wrong" if p["harm"] else "right", "after a look into the log" if g.get("looked") and g["looked"] < (p["harm"] or p["needed"]) else "without one"] += 1
         lost.update({"all": len(gone), "needed": sum(x for _, x in gone)})
         if gone:
-            log = px.Log(there(k["log"]))
+            log, held = px.Log(there(k["log"])), {p["line"] for p in g["points"]}
             for size in sizes:
-                text = px.recall(log, 0, k["cut"], size)
+                text = px.recall(log, 0, k["summary"], size)
+                rules = set(map(int, re.findall(r"^   L(\d+) “", text, re.M)))  # the list of what the last summary doesn't have
+                listed.update({(size, "all"): len(rules), (size, "held"): len(rules & held), (size, "gone"): len(rules & {x for x, _ in gone})})
                 for x, needed in gone:
                     if re.search(rf"\bL{x}\b", text):
                         names[size, "all"] += 1
@@ -340,6 +343,28 @@ def count(path, px_path):
     print("how it went wrong: " + (", ".join(f"{k} {v}" for k, v in hows.most_common()) or "nowhere"))
     for what in ("all", "needed"):
         print(f"of the {lost[what]} lost or changed{' and needed' if what == 'needed' else ''} recall names the line: " + ", ".join(f"{names[z, what]} at {z:,}" for z in sizes))
+    print("messages in its list of what the last summary doesn't have, in brackets those with a point that still held, and those with a lost one: " + ", ".join(f"{listed[z, 'all']} ({listed[z, 'held']}, {listed[z, 'gone']}) at {z:,}" for z in sizes))
+
+
+def why(path, px_path, size=24000):
+    px, n = handnotes.loaded(px_path), Counter()
+    for c, g in sorted(load(path).items()):
+        k = case(c)
+        log = px.Log(there(k["log"]))
+        text, last = px.recall(log, 0, k["summary"], size), next((px.Retelling(e.text) for _, e in log.evs_of(px.compacts) if e.line == k["summary"]), None)
+        rules, said = set(map(int, re.findall(r"^   L(\d+) “", text, re.M))), {e.line: e for _, e in log.words}
+        ranked = px.may_hold(log, [e for e in said.values() if e.line < k["cut"]], k["summary"])
+        for p in g["points"]:
+            if p["state"] not in LOST:
+                continue
+            x, e = p["line"], said.get(p["line"])
+            parts = [y for w in px.wishes(e.text) for y in px.clauses(w)] if e else []
+            place = next((i for i, (_, line, _) in enumerate(ranked, 1) if line == x), 0)
+            told = "in the list" if x in rules else "in a chapter" if re.search(rf"\bL{x}\b", text) else "px.py has no words of the user there" if not parts else f"place {place} of {len(ranked)}, no room" if place else \
+                "the summary seems to have it" if last and any(px.holds_on(y) > 1 and last.has(y) for y in parts) else f"looks like no rule ({max(map(px.holds_on, parts))})"
+            n[re.sub(r"\d+ of \d+|\(-?\d+\)", "", told)] += 1
+            print(f"case {c} L{x} {p['kind']} {p['state']}{' needed' * bool(p.get('needed'))}: {told}")
+    print("; ".join(f"{k.strip()}: {v}" for k, v in n.most_common()))
 
 
 def main(a):
@@ -351,7 +376,7 @@ def main(a):
     elif a[:1] == ["line"] and len(a) > 2: line(case(int(a[1])), int(a[2]))
     elif a[:1] == ["check"] and len(a) > 1: check(a[1])
     elif a[:1] == ["compare"] and len(a) > 2: compare(a[1], a[2])
-    elif a[:1] == ["count"] and len(a) > 1: count(a[1], a[a.index("--px") + 1] if "--px" in a else handnotes.PX)
+    elif a[:1] in (["count"], ["why"]) and len(a) > 1: (count if a[0] == "count" else why)(a[1], a[a.index("--px") + 1] if "--px" in a else handnotes.PX)
     else: sys.exit(__doc__)
 
 

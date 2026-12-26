@@ -33,8 +33,9 @@ python3 -B ${CLAUDE_SKILL_DIR}/px.py show LOG 812 845         # these two lines 
   well. `--to 900` works out the newest 40 up to that line, `--runs` all of them.
 - Of the newest 10 subagents it tells what they committed or pushed and which of their tests look red, by the lines of
   their own logs; `recall agent-ID` tells the rest.
-- Old chapters are short. For a list of what still holds, go through `recall` once from the start (`--to`, then `--from`)
-  and open with `show` what is cut off, above all orders with several steps.
+- Old chapters are short; when earlier ones are left out, `recall` lists at the top what the user said there that may
+  still hold and is missing from the last summary. For the rest, go through `recall` once from the start (`--to`, then
+  `--from`) and open with `show` what is cut off, above all orders with several steps.
 - Before a sentence such as "you said", "we decided" or "we already tried", look the words up with `find` and quote them.
   Where the summary and the log differ, the log is what happened.
 - Search with `find`, not with `grep` over the raw file: one line of a log can hold 40,000 characters, and what is cut

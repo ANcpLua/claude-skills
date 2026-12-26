@@ -2916,6 +2916,71 @@ class Memory(OnALog):
         way = (row(1, 0, "user", "Fix it."), row(2, 1, "assistant", "Fixed."), row(3, 2, "user", "Never push to main."), row(4, 3, "assistant", "Ok."), row(5, 2, "user", "Go on."), row(6, 5, "assistant", "Ok."))
         self.assertNotIn("Never push", self.recall(*way, *PAGES, size=1200))  # what was taken back is no rule
 
+    def test_recall_top_list_keeps_what_the_last_summary_dropped(self):
+        """What earlier summaries kept and the last one dropped stays on top; what the last summary still has, /compact prompts, and one- or two-word hits do not."""
+        summary = lambda text: ("raw", {"type": "user", "isCompactSummary": True, "message": {"content": "This session is being continued from a previous conversation that ran out of context.\n\n" + text}})
+        kept = "Always keep the invoice numbers unchanged in the export."
+        dropped_rule = "Never deploy the billing service on Friday."
+        dropped_date = "The audit deadline is on March 5 at 2pm."
+        dropped_owner = "Leave the release notes to me, I will write them myself."
+        dropped_state = "I turned automatic backups off until the disk is cleared."
+        dropped_rename = "The legacy widget module is now called ledger."
+        dropped_bare = "The archive bucket is not part of this migration."
+        steps = [
+            ("u", kept), ("a", "Noted."),
+            ("u", dropped_rule), ("a", "Noted."),
+            ("u", dropped_date), ("a", "Noted."),
+            ("u", dropped_owner), ("a", "Noted."),
+            ("u", dropped_state), ("a", "Noted."),
+            ("u", dropped_rename), ("a", "Noted."),
+            ("u", dropped_bare), ("a", "Noted."),
+            ("u", "/compact Always keep every single bullet and never drop the release notes."), ("a", "Compacting."),
+            summary(f"{kept}\n{dropped_rule}\n{dropped_date}\n{dropped_owner}\n{dropped_state}\n{dropped_rename}\n{dropped_bare}"),
+            ("u", "Check the parser."), ("a", "Checked."),
+            summary(f"{kept}\nWe worked on the parser and mentioned ledger and Friday."),  # only kept stands here; one-word fragments do not cover the dropped points
+            *PAGES,
+        ]
+        told = self.recall(*steps, size=2400)
+        head = told.split("\n)\n")[0]
+        self.assertIn("What the user said there and the last summary does not have:", head)
+        for wanted in (dropped_rule, dropped_date, dropped_owner, dropped_state, dropped_rename, dropped_bare):
+            self.assertIn(wanted, head)
+        self.assertNotIn(kept, head)
+        self.assertNotIn("/compact", head)
+        self.assertNotIn("every single bullet", head)
+        self.assertFalse(px.Retelling("We mentioned max 5 and Friday.").has("max 5"))
+
+    def test_recall_top_list_caps_lines_per_typed_and_pasted_message(self):
+        """At most three lines from a typed message and one from a paste-only message enter the top list."""
+        typed = "\n".join((
+            "Never delete the billing archive before the audit finishes.",
+            "Always format currency figures with two decimal places.",
+            "Never publish draft invoices to the public feed.",
+            "Always validate customer postcodes before shipping orders.",
+            "Never overwrite nightly snapshots on the backup server.",
+            "Always sign release tags with the hardware key.",
+        ))
+        pasted = '<pasted_content id="11aa">\n' + "\n".join((
+            "Never drop the ledger index during peak traffic hours.",
+            "Always compress weekly audit reports before storing them.",
+            "Never send test emails to external customer domains.",
+            "Always rotate webhook secrets after each quarterly review.",
+            "Never modify historical exchange rates in the warehouse.",
+        )) + '\n</pasted_content id="11aa">'
+        told = self.recall(("u", typed), ("a", "Ok."), ("u", pasted), ("a", "Ok."), *PAGES, *PAGES, size=2600)
+        head = told.split("\n)\n")[0]
+        self.assertEqual(3, len(re.findall(r"^   L1 “", head, re.M)))
+        self.assertEqual(1, len(re.findall(r"^   L3 “", head, re.M)))
+
+    def test_recall_top_list_keeps_conditional_step_rules_and_skips_plain_questions(self):
+        """Conditional rules on a step stay in the list; plain work orders and plain questions do not."""
+        told = self.recall(("u", "Fix the date bug. Only push after I have looked at the diff. Ask me before you merge. Did the build fail?"), ("a", "Ok."), *PAGES, size=1800)
+        head = told.split("\n)\n")[0]
+        self.assertIn("Only push after I have looked at the diff.", head)
+        self.assertIn("Ask me before you merge.", head)
+        self.assertNotIn("Fix the date bug.", head)
+        self.assertNotIn("Did the build fail?", head)
+
     def test_recall_from_a_line_inside_a_chapter_begins_with_that_chapter(self):
         """Who goes on at the line of the compaction is mostly inside one."""
         steps = [("u", "Work through the list."), ("$", "ls", "a"), queued("Stop, never push to main again.", **HUMAN), ("$", "ls", "b"), ("a", "Understood.")]
