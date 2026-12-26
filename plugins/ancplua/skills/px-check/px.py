@@ -8909,6 +8909,76 @@ def chapter(log: Log, words: list[Ev], work: list[str], final: list[tuple[int, s
 
 
 A_RULE = re.compile(rf"{NO}|\b(?:always|from now on|immer|ab jetzt|ab sofort|stop \w+ing)\b", re.I)
+FOR_GOOD = re.compile(r"\b(?:always|never|every ?time|each time|from now on|in (?:the )?future|by default|as a rule|remember|don't forget|important|immer|nie|niemals|jedes ?mal|ab (?:jetzt|sofort|heute)|von nun an|in zukunft|künftig|grundsätzlich|generell|standardmäßig|prinzipiell|merk\w* dir|denk dran|vergiss nicht|wichtig)\b", re.I)
+WISHED = re.compile(r"\b(?:i (?:want|prefer|like|hate|need|only|use)|you (?:can|may)|should|please|instead|rather|ich (?:will|möcht\w*|mag|hass\w*|brauch\w*|nutz\w*|benutz\w*|use|hätt\w* gern\w*)|mir ist|bitte|lieber|statt\w*|sondern|soll(?:en|st|t|te\w*)?|darf\w*|kannst)\b", re.I)
+A_LIMIT = re.compile(r"\b(?:at (?:most|least)|no more than|max(?:imal|imum)?(?![-.\w])|min(?:destens|imum)?(?![-.\w])|höchstens|limits?|budget|deadline|until|bis (?:morgen|heute|spätestens|montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag|\d+))\b|\d+(?:[.,]\d+)?\s?(?:%|€|\$|(?:eur|euro|usd|gb|mb|min|minuten|minutes|h|stunden|hours|uhr|tage?n?|days|wochen|weeks|zeichen|characters|tokens?)\b)", re.I)
+
+
+def holds_on(sentence: str) -> int:
+    """How much a sentence of the user's looks like one that still holds later: a rule, a wish for all that comes, a limit. An order for one step does too, now and then."""
+    return 3 * bool(ORDERED.search(sentence) or any(p.search(sentence) for p in (KEEP, MUST_STAY, STAYS_HERE))) + 3 * bool(FOR_GOOD.search(sentence)) + 2 * bool(WISHED.search(sentence)) + 2 * bool(A_LIMIT.search(sentence)) + bool(NAMES_A_STEP.search(sentence)) - 2 * sentence.rstrip().endswith("?")
+
+
+def clauses(sentence: str) -> list[str]:
+    """A long sentence without a full stop, as people type them, in pieces of which each can hold a rule of its own."""
+    out: list[str] = []
+    for x in re.split(r"(?<=[,;:])\s+|\s+(?=(?:and|but|also|because|when|if|then|und|aber|auch|weil|wenn|dann)\b)", sentence, flags=re.I) if len(sentence.split()) > 14 else [sentence]:
+        if out and (len(out[-1].split()) < 5 or len(x.split()) < 4):
+            out[-1] += " " + x
+        else:
+            out.append(x)
+    return out
+
+
+class Retelling:
+    """A summary, asked whether it has a sentence of the user's: word for word, or with most of what it is about in one sentence of its own."""
+
+    def __init__(self, text: str):
+        rows = [self.words(x) for x in sentences(text, by_line=True)]
+        self.runs, self.flat, self.at = {tuple(x[k: k + 3]) for x in rows for k in range(len(x) - 2)}, f" {' '.join(w for x in rows for w in x)} ", defaultdict(set)
+        for n, x in enumerate(rows):
+            for w in x:
+                self.at[w].add(n)
+
+    @staticmethod
+    def words(text: str) -> list[str]:
+        return re.findall(r"[^\W_]+", text.lower())
+
+    def has(self, sentence: str) -> bool:
+        words = self.words(sentence)
+        if len(words) < 3:
+            return f" {' '.join(words)} " in self.flat
+        runs = [tuple(words[k: k + 3]) for k in range(len(words) - 2)]
+        if 2 * sum(x in self.runs for x in runs) >= len(runs):
+            return True
+        about = {w for w in words if len(w) > 3 and w not in GENERAL}
+        return len(about) > 2 and 4 * max(Counter(n for w in about for n in self.at.get(w, ())).values(), default=0) >= 3 * len(about)
+
+
+def may_hold(log: Log, heard: list[Ev], until: int = 0) -> list[tuple[int, int, str]]:
+    """What the user said in these messages, seems to hold on and doesn't stand in the last summary, the most binding first: (how much, line, words). What several summaries had kept
+    before it went counts for more, because Claude took it for something that stays."""
+    told, out = [(e.line, Retelling(e.text)) for _, e in log.evs_of(compacts) if not until or e.line <= until], []
+    for e in heard:
+        for s in dict.fromkeys(x for w in wishes(e.text) for x in clauses(w)) if id(e) not in log.withdrawn else ():
+            if (much := holds_on(s)) > 1 and len(s) > 11 and not (told and told[-1][0] > e.line and told[-1][1].has(s)):
+                out.append((much + min(4, 2 * max(0, sum(x.has(s) for line, x in told[:-1] if line > e.line) - 1)), e.line, s))
+    return sorted(out, key=lambda x: (-x[0], -x[1]))
+
+
+def faded(log: Log, heard: list[Ev], room: int, until: int = 0) -> list[str]:
+    """As much of that as finds room, in the order in which the user said it. A second and a third summary lose what an earlier one had carried on: of 78 such points 49 were gone or
+    changed, of 19 newer ones 1 (two long sessions, 2026-12-26)."""
+    out, seen = [], []
+    for _, line, s in may_hold(log, heard, until):
+        about = {w for w in Retelling.words(s) if len(w) > 3 and w not in GENERAL}
+        text = f"   L{line} “{with_its_no(s, 160)}”"
+        if len(text) >= room or about and any(4 * len(about & x) >= 3 * len(about) for x in seen):  # they had said it again
+            continue
+        room -= len(text) + 1
+        seen.append(about)
+        out.append((line, text))
+    return [text for _, text in sorted(out)]
 
 
 def recall(log: Log, a: int = 0, b: int = 0, size: int = 24000, runs: bool = False) -> str:
@@ -9038,8 +9108,8 @@ def recall(log: Log, a: int = 0, b: int = 0, size: int = 24000, runs: bool = Fal
         if any(j < since and c.command for n in texts if told[n] < least for j, c in calls[n]):
             out.append(f"(how each command ended is worked out from L{log.evs[since].line} on. Before that test runs are only counted and those that look red named, commits and pushes are told by what git printed, and builds, checks, deploys and deleted branches are left out; --runs works out everything)")
         if gone := len(starts) - len(texts):
-            rules = [f"L{e.line} “{with_its_no(s, 160)}”" for n in range(gone) for e in words[n] if id(e) not in log.withdrawn for s in wishes(e.text) if A_RULE.search(s) or ORDERED.search(s) or BUT_FIRST.search(s) and NAMES_A_STEP.search(s) or any(p.search(s) for p in (KEEP, MUST_STAY, STAYS_HERE))]
-            out.append(f"({gone} earlier chapters left out; `recall --to {starts[gone - 1][1].line}` shows them" + (f". The user's rules in them: {last_ones(rules, max(3, min(10, size // 900)))}" if rules else "") + ")")
+            old = faded(log, [e for n in range(gone) for e in words[n]], spare, b)
+            out += [f"({gone} earlier chapters left out; `recall --to {starts[gone - 1][1].line}` shows them" + (f". What the user said there and {'the last summary does not have' if compacted else 'may still hold'}:" if old else ")"), *old, *[")"] * bool(old)]
         if bare_ones := [n for n in sorted(texts) if told[n] == least and (calls[n] or finals[n])]:
             failed = [at for n in bare_ones for at in dict.fromkeys(failed_in(n))]
             out.append(f"(up to L{starts[bare_ones[-1]][1].line} mostly the user's words alone; " + f"what failed or looks red there: {last_ones(failed, 8, ', ')}; " * bool(failed) + f"`recall --to {starts[bare_ones[-1]][1].line}` shows what was done and answered there)")
@@ -9048,8 +9118,8 @@ def recall(log: Log, a: int = 0, b: int = 0, size: int = 24000, runs: bool = Fal
             out += [f"--- compacted here (L{e.line}) ---" for k, e in compacted if starts[n][0] <= k < ends[n]]
         return "\n".join(out)
 
-    text = ""
-    for part in (100, 90, 80, 70, 60, 50, 35, 20):  # the rules from the chapters left out come on top, and what is too long would be cut at its end, where the newest stands
+    text, spare = "", size * (45 if len(compacted) > 1 else 25) // 100  # for what the user said in the chapters left out; what it doesn't need the chapters get
+    for part in (100, 90, 80, 70, 60, 50, 35, 20):  # what is too long would be cut at its end, where the newest stands
         text = filled(size * part // 100)
         if len(text) <= size:
             break
