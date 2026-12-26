@@ -174,7 +174,11 @@ have their line named in `recall` from 8 to 45 at 24,000 characters (5 to 44 at 
 4,000). Across all 31 compactions at `ef2c3fe`, `recall` names the line of 64 of 214 changed or missing points at 24,000 characters (61
 at 16,000 and 12,000, 56 at 9,000, 50 at 6,000, 40 at 4,000) and 10 of 17 needed later at 24,000 (9 from 16,000 down to 6,000, 8 at
 4,000); across compactions with at least one changed or missing point, that top list summed to 365 deduplicated message lines at 24,000
-(74 with a point that still held, 48 with a lost one; 238 at 4,000: 60 held, 34 lost).
+(74 with a point that still held, 48 with a lost one; 238 at 4,000: 60 held, 34 lost). That list let in only what scored 9 or more, so
+a ban said once stayed out although there was room for it. Measured on all 31 compactions with 9, 7, 5, 4 and 2, and set to 4: at
+24,000 characters `recall` then names 101 of the 214 (64 before) and 14 of the 17 needed later (10 before), at 4,000 characters 42 and
+8 (40 and 8 before). The list grew from 365 to 1,010 message lines, 135 of them with a point that still held; `recall` as a whole
+didn't. The limit was chosen on these same compactions, so take new ones before you say how good it is.
 
 **Where new mistakes come from.** Claude Code and the programs around it change what they write. Three of the four mistakes of the last set
 were new forms: a session started by another one (`turnOrigin: host_synthetic`), a refusal by Claude Code itself that was marked as the user's
