@@ -73,7 +73,7 @@ raise, the raise comes back.
    the account copy from loading beside them; the same holds for `crew@synced` if the account holds crew.
    Claude.app hands the account's plugins to the sessions it starts by itself, as `<plugin>@inline`, so
    `"ancplua@inline": false` stands in `enabledPlugins` too (since 2026-12-26: until then such a session
-   listed every skill of the plugin twice). No other personal copy of these skills belongs there.
+   listed each skill that the Mac links twice). No other personal copy of these skills belongs there.
 
 `python3 scripts/check_sync.py` checks the result: both syncs on, the Mac reading the clone (every
 skill linked, `<plugin>@synced` and `<plugin>@inline` off), each plugin's account copy equal to `origin/main` (crew's only if
