@@ -20,7 +20,7 @@ Invariants, each reported as PASS or FAIL:
    `<plugin>@inline` is off as well: Claude.app hands each plugin the account holds to the local sessions
    it starts (Code tab, project threads), past `<plugin>@synced`. Measured 2026-12-26 in such a session
    (Claude Code 2.1.358): 55 skills, 14 of them twice, and nine descriptions cut to the name because the
-   listing was over its budget; a run with `ancplua@inline` and `debug-trace@inline` off listed 39, all whole.
+   listing was over its budget; with `ancplua@inline` and `debug-trace@inline` off the next one listed 41, all whole.
 3. No drift: each synced plugin's files, the account copy the other surfaces load, equal
    `plugins/<plugin>` at `origin/main`; Claude Code still downloads them while the plugin is off
    (measured 2026-12-13: 0062 to 0063 at one start). The clone is on `main` at `origin/main`.
