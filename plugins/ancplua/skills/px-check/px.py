@@ -5363,7 +5363,9 @@ def cut_off(x: Leaf, signs: list[Sign], text: str, found: list[Leaf], room: int 
         """Did this tail or head cut something off that may have been red?"""
         first_ones, n = y.argv[0] == "head", last_lines(y.argv)
         shared_ = any(w is not x and any(z is y for z in w.readers) for w in found)
-        if max(room, len(text.splitlines())) < (n / 2 if first_ones and shared_ else max(n / 2, n - 6) if first_ones else n - (2 if n > 3 else 1)):
+        readers = shown_by(x, found)
+        capped = first_ones and any(z.argv and (base(z.argv[0]) in SEARCH or z.argv[0] in ("tail", "head") and last_lines(z.argv) <= len(text.splitlines()) + 2) for z in readers[readers.index(y) + 1:])
+        if not capped and max(room, len(text.splitlines())) < (n / 2 if first_ones and shared_ else max(n / 2, n - 6) if first_ones else n - (2 if n > 3 else 1)):
             return False
         if loose and (first_ones or any(ONE_OF_MANY.search(z) for z in (end, signs[-1].line)) or not any(good.search(end) for good, *_ in FOR_ANY.values())):  # behind a cut only the word about everything tells, and only at the end
             return True
@@ -5372,7 +5374,7 @@ def cut_off(x: Leaf, signs: list[Sign], text: str, found: list[Leaf], room: int 
         script_ = bool(kinds(x)) and name not in ALONE | SUBCOMMANDS.keys() | JVM | TASKS | JS | {"claude"} and not any(t in SIGNS for _, t, *_ in kinds(x))
         before = list(itertools.takewhile(lambda z: not re.match(r"> \S+@\S+ \S+$", z), lines)) if name in JS and re.search(r"^> \S+@\S+ \S+$", text, re.M) else []  # npm test runs those of several packages, each under a head of its own
         packages = name in JS and re.search(r"(?:^| )(?:-ws|--workspaces|-r|--recursive|--filter\S*)(?: |$)", " ".join(x.argv))
-        parts_ = bool(before) or not kinds(x) and any(STEP_HEAD.match(z) for z in lines) or name in ("tox", "nox", "turbo", "nx", "lerna") or part == "exited" or part == "go" and "-json" in x.argv or packages or part == "vstest" and not re.search(r"\.(?:cs|fs|vb)proj\b|[\w.]*Tests?(?: |$)", x.text) or first_ones and (manages(x) or part in ("cargo", "go", "maven", "js"))
+        parts_ = bool(before) or base(x.argv[0]) in ("make", "gmake") or not kinds(x) and any(STEP_HEAD.match(z) for z in lines) or name in ("tox", "nox", "turbo", "nx", "lerna") or part == "exited" or part == "go" and "-json" in x.argv or packages or part == "vstest" and not re.search(r"\.(?:cs|fs|vb)proj\b|[\w.]*Tests?(?: |$)", x.text) or first_ones and (manages(x) or part in ("cargo", "go", "maven", "js"))
         playwright = re.fullmatch(r"\d+ passed \([\d.]+m?s?\)", signs[-1].line) and lines[0] == signs[-1].line  # it prints the failed ones above that
         if "--cov-fail-under" in x.text and not first_ones and "Required test coverage" not in text:
             return True
@@ -6744,7 +6746,7 @@ def of_command(log: Log, j: int, call: Ev, then: tuple | None = None) -> list[Ru
         for n, leaf in enumerate(found):
             end = ends[id(leaf)]
             mine = kinds(leaf)
-            conflict_in = end.part[1] if end.part else "" if any(y is not leaf and ends[id(y)].part and CONFLICT.search(ends[id(y)].part[0]) for y in found) else seen
+            conflict_in = end.part[1] if end.part and leaf.flow["1"] in "12" else "" if any(y is not leaf and y.argv[:1] == ["git"] and ends[id(y)].part and CONFLICT.search(ends[id(y)].part[0]) for y in found) else seen
             if leaf.argv[:1] == ["git"] and (parted := git_args(leaf.argv[1:]))[0] in ("pull", "rebase", "cherry-pick") and not mine and "failed" in end.could and CONFLICT.search(conflict_in):  # it went wrong, or left a merge behind
                 mine = [("merge" if parted[0] == "pull" else "conflict", f"git {parted[0]}", (), resolve(leaf.cwd, parted[2]))]
             if "test" in end.signs and leaf.argv and n not in aside and not any(k == "test" for k, *_ in mine) and not (scripts.get(n) and not TESTS_SOMETHING.search(scripts[n])) and not A_SESSION.search(seen) and says_it_itself(log, j, leaf, scripts.get(n) or "", end.signs["test"], seen):  # a program that isn't known here, with the summary of a test run
@@ -6948,7 +6950,7 @@ def told_by(kind: str, tool: str, leaf: Leaf, end: End, mine: list[tuple], text:
     goals = [t for _, t, *_ in mine]
     if len(set(goals)) > 1 and "ran well" not in could:  # make test lint: one exit status for several things
         broken = {next(g for g in m.groups() if g): m.group().strip() for m in TARGET_FAILED.finditer(text)}
-        if in_turns(leaf):
+        if base(leaf.argv[0]) in ("make", "gmake") and re.search(r"\s(?:-[a-zA-Z]*[jk]|--jobs|--keep-going)|MAKEFLAGS=", " " + leaf.text):
             if hit := broken.get(tool.split()[-1]):
                 return "failed", sign.said if sign and sign.ok is False else hit
             if sign and sign.ok is False:
@@ -6975,7 +6977,7 @@ def told_by(kind: str, tool: str, leaf: Leaf, end: End, mine: list[tuple], text:
     if kind == "test" and not sign and shows(leaf) and (m := re.search(rf"^(?:ERROR: (?:usage: |file or directory not found).*|{re.escape(tool.split()[0])}: error: .*|error: unrecognized arguments.*)$", own_words_, re.M)) and sum(k == "test" for k, *_ in mine) == 1 and "not started" not in could:
         return "nothing", m.group().strip()
     its = end.part[1] if end.part else text
-    if kind in CHECKED and "ran well" not in could and "not started" not in could and not (sign and (sign.ok or sign.counts)) and (m := NEVER_BEGAN.search(end.part[0] if end.part and (sign or end.part[0].strip()) else its) or kind == "test" and not sign and NOT_STARTED.search(with_words(its, *NOT_STARTED_WORDS))) and (
+    if kind in CHECKED and "ran well" not in could and "not started" not in could and not (sign and (sign.ok or sign.counts and PARTLY not in sign.line)) and (m := NEVER_BEGAN.search(end.part[0] if end.part and (sign or end.part[0].strip()) else its) or kind == "test" and not sign and NOT_STARTED.search(with_words(its, *NOT_STARTED_WORDS))) and (
             not another or m.group().strip().startswith(program(leaf.argv)[0] + ": ")) and not (
             (named := re.match(r"\s*usage: ([\w.-]+)", m.group())) and named.group(1) in READERS | SURE | NOISY):
         return "nothing", m.group().strip()
@@ -6998,7 +7000,7 @@ def told_by(kind: str, tool: str, leaf: Leaf, end: End, mine: list[tuple], text:
     if kind in CHECKED and shows(leaf) and (m := re.search(r"^make: (?:Nothing to be done for .*|'.*' is up to date\.)$", text, re.M)):
         return "nothing", m.group()
     if sign and sign.part == "lines" and could == {"failed"}:
-        return "failed", f"it ended with an error; {sign.line}"
+        return "failed", (last if end.last else "it ended with an error") if PARTLY in sign.line else f"it ended with an error; {sign.line}"
     if sign and not (sign.part == "lines" and could == {"ran well"}):
         return ("nothing" if kind == "test" and sign.part != "lines" else "unclear"), sign.line
     if sign and not (sign.loose and PARTLY not in sign.line):  # of a line that another one may have printed nothing is left once it is known that this one went well
