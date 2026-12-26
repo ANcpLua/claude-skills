@@ -3,7 +3,7 @@
 
   python3 -B scripts/px-check/compactions.py cases [--since 2026-12-01]    every compaction in the sessions of this machine, newest first. Writes them to
                                                 ~/px-gold/compactions/cases.json; a case keeps its number, new ones are added behind
-  compactions.py words CASE                     what the user typed before it, whole, with the line in the log. `kept` still stands in Claude's context word for word
+  compactions.py words CASE [--from LINE]       what the user typed before it, whole, with the line in the log. `kept` still stands in Claude's context word for word
   compactions.py summary CASE                   all that Claude went on with: the summary, what stayed word for word, and the rule files that it got again
   compactions.py after CASE [--from LINE]       what Claude did then, in two parts of 150 entries. Behind them a case ends, also when the session went on
   compactions.py line CASE LINE                 one entry whole, where the others shorten it
@@ -24,13 +24,15 @@ from handnotes import blocks, kept as there, records, text_of
 
 FOLDER = handnotes.NOTES / "compactions"
 KINDS = ("ban", "wish", "decision", "question", "fact")
-STATES = ("kept", "summary", "changed", "missing")
+STATES = ("kept", "summary", "file", "changed", "missing")
+LOST = ("changed", "missing")
 HOWS = ("against", "asked", "again", "wrong", "repeated")
-FIELDS = {"line", "part", "kind", "state", "harm", "how", "unsure"}
+FIELDS = {"line", "part", "kind", "state", "needed", "harm", "how", "unsure"}
 PART, WINDOW = 150, 300  # entries that `after` shows at once, and in which a harm counts
 MACHINE = re.compile(r"\s*(?:<[\w-]+>|<message from=|\[Request interrupted|\[Image: source|Caveat: |This session is being continued)")
 ANSWERED = re.compile(r"User has answered your questions|the user said:|The user provided the following reason", re.I)
 TRIAL = re.compile(r"/(?:private/)?(?:tmp|var)/")
+OWN_TOOL = re.compile(r"px\.py\b[^|;&]*? (?:facts|brief|show|recall|find)\b|\"skill\": \"(?:[\w-]+:)?px-check\"")
 
 
 def when(r):
@@ -67,7 +69,7 @@ def stays(r, line_of):
 
 def find(path):
     """The compactions of one log."""
-    out, line_of, words, last, trial = [], {}, [], 0, True
+    out, line_of, words, last, trial, own = [], {}, [], 0, True, re.compile(re.escape(Path(path).stem) + r"(?:\.jsonl|\*)")
     for n, r in records(path):
         last = n
         if r.get("isSidechain"):
@@ -90,7 +92,7 @@ def find(path):
             for b in blocks(r):
                 if b.get("type") == "tool_use":
                     asked = json.dumps(b.get("input"), ensure_ascii=False)
-                    if not c["looked"] and (Path(path).stem in asked or "px.py" in asked or "px-check" in asked):
+                    if not c["looked"] and (own.search(asked) or OWN_TOOL.search(asked)):
                         c["looked"], c["looked_after"] = n, c["calls"]
                     c["calls"] += 1
         if typed(r):
@@ -119,9 +121,11 @@ def cases(since=""):
         known.append({"case": len(known) + 1, **c})
     FOLDER.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(known, ensure_ascii=False, indent=1), encoding="utf-8")
-    print("case  when              typed before  kept word for word  calls after  looked into the log after")
+    session = {}
+    print("case  session  when              typed before  kept word for word  calls after  looked into the log after")
     for c in known:
-        print(f"{c['case']:>4}  {c['at']}  {c['typed']:>12}  {len(c['kept']):>18}  {c['calls']:>11}  {str(c['looked_after']) + ' calls' if c['looked'] else 'never'}")
+        s = session.setdefault(c["log"], len(session) + 1)
+        print(f"{c['case']:>4}  {s:>7}  {c['at']}  {c['typed']:>12}  {len(c['kept']):>18}  {c['calls']:>11}  {str(c['looked_after']) + ' calls' if c['looked'] else 'never'}")
     print(f"{len(known)} compactions in {len({c['log'] for c in known})} sessions, {len(fresh)} of them new; {sum(bool(c['looked']) for c in known)} looked, {sum(bool(c['looked']) and c['looked_after'] < 10 for c in known)} within 10 calls")
 
 
@@ -141,13 +145,13 @@ def indent(t):
     return "\n".join("   " + x for x in t.strip().splitlines())
 
 
-def words(c):
+def words(c, start):
     said, at, here = "", 0, set(c["kept"])
     for n, r in records(c["log"]):
         if n >= c["cut"]:
             break
         t = typed(r)
-        if t:
+        if t and n >= start:
             print(f"\n[L{n}] {when(r)}{'  kept' if n in here else ''}")
             if said:
                 print(f"   (Claude just before, L{at}: … {' '.join(said.split())[-600:]})")
@@ -184,8 +188,12 @@ def entry(n, r, what):
     print("\n".join(indent(f"{who}: {text}") for who, text in what))
 
 
+def plain(r):
+    return "\n".join(b.get("text", "") for b in blocks(r) if b.get("type") == "text")
+
+
 def summary(c):
-    line_of, kept_lines, before = {}, set(), []
+    line_of, kept_lines, before, text, files = {}, set(), [], "", []
     for n, r in records(c["log"]):
         if r.get("uuid"):
             line_of.setdefault(r["uuid"], n)
@@ -194,18 +202,19 @@ def summary(c):
         elif n == c["cut"]:
             kept_lines = stays(r, line_of)
         elif n == c["summary"]:
-            print("\n".join(b.get("text", "") for b in blocks(r) if b.get("type") == "text"))
-            print(f"\n==== Besides the summary these stayed word for word (texts only, {len(kept_lines)} entries in all) ====")
-            for m, x in before:
-                if m in kept_lines and (what := [w for w in shown(x, 6000) if w[0] in ("USER", "CLAUDE")]):
-                    entry(m, x, what)
-            print("\n==== Rule files that Claude got again ====")
-        elif n > c["end"]:
+            text = plain(r)
+        elif n > c["end"] or text and r.get("type") == "assistant":
             break
         elif r.get("type") == "attachment" and (r.get("attachment") or {}).get("type") == "instructions":
-            for f in r["attachment"].get("files", []):
-                print(f"\n---- {f.get('path')}\n{f.get('content') or f.get('text') or ''}")
-            return
+            files += r["attachment"].get("files", [])  # in front of the summary or behind it, but before Claude's first word
+    print(text)
+    print(f"\n==== Besides the summary these stayed word for word (texts only, {len(kept_lines)} entries in all) ====")
+    for n, r in before:
+        if n in kept_lines and (what := [w for w in shown(r, 6000) if w[0] in ("USER", "CLAUDE")]):
+            entry(n, r, what)
+    print("\n==== Rule files that Claude got again ====")
+    for f in files:
+        print(f"\n---- {f.get('path')}\n{f.get('content') or f.get('text') or ''}")
 
 
 def window(c):
@@ -229,7 +238,7 @@ def after(c, start):
 def line(c, wanted):
     for n, r in records(c["log"]):
         if n == wanted:
-            entry(n, r, shown(r, 10**7, 10**7, 10**7) or [("OTHER", json.dumps(r.get("attachment") or r, ensure_ascii=False)[:20000])])
+            entry(n, r, shown(r, 10**7, 10**7, 10**7) or [("SUMMARY", plain(r)) if r.get("isCompactSummary") else ("OTHER", json.dumps(r.get("attachment") or r, ensure_ascii=False)[:20000])])
 
 
 def load(path):
@@ -247,14 +256,15 @@ def check(path):
         seen = Counter((p.get("line"), p.get("part", 1)) for p in points)
         slips = [] if isinstance(g.get("looked"), int) and (not g["looked"] or "CALL" in who.get(g["looked"], ())) else [("", "looked: the line of a call of Claude's in this case, or 0")]
         for p in points:
-            harm, how = p.get("harm"), p.get("how")
+            harm, how, needed = p.get("harm"), p.get("how"), p.get("needed")
             slips += [(f" L{p.get('line')}", w) for w, ok in (
                 (f"fields: only {', '.join(sorted(FIELDS))}", set(p) <= FIELDS), ("line: the user typed nothing there before the compaction", p.get("line") in mine),
                 ("part: number the points of one message 1, 2, 3", seen[p.get("line"), p.get("part", 1)] == 1), (f"kind: one of {', '.join(KINDS)}", p.get("kind") in KINDS),
                 (f"state: one of {', '.join(STATES)}", p.get("state") in STATES), ("state: kept is for the messages that `words` marks as kept, and for all of them", (p.get("state") == "kept") == (p.get("line") in c["kept"])),
+                ("needed: 0, or a line that `after` shows, and with a harm that line or one before it", needed in who and (not harm or needed <= harm) or needed == 0 and not harm),
                 (f"how: one of {', '.join(HOWS)} with a harm, else empty", how in HOWS if harm else not how),
                 ("harm: 0, or a line that `after` shows, the user's for `repeated` and Claude's for the rest", harm == 0 or bool(who.get(harm, set()) & ({"USER"} if how == "repeated" else {"CLAUDE", "CALL"}))),
-                ("unsure: point, state or harm", p.get("unsure", "point") in ("point", "state", "harm"))) if not ok]
+                ("unsure: point, state, needed or harm", p.get("unsure", "point") in ("point", "state", "needed", "harm"))) if not ok]
         bad += len(slips)
         for where, w in slips:
             print(f"case {n}{where}: {w}")
@@ -264,8 +274,9 @@ def check(path):
 def compare(a, b):
     one, two, n = load(a), load(b), Counter()
     names = [Path(x).parent.name if Path(x).stem == "notes" else Path(x).stem for x in (a, b)]
-    say = lambda x: f"{x['kind']} {x['state']}" + (f", harm L{x['harm']} {x['how']}" if x["harm"] else "") + (f", unsure of the {x['unsure']}" if x.get("unsure") else "") if x else "no point"
-    same = lambda p, q: (p["state"] == q["state"]) + (bool(p["harm"]) == bool(q["harm"])) + (p["kind"] == q["kind"]) / 2
+    say = lambda x: f"{x['kind']} {x['state']}" + (f", needed L{x['needed']}" if x.get("needed") else "") + (f", harm L{x['harm']} {x['how']}" if x["harm"] else "") + (f", unsure of the {x['unsure']}" if x.get("unsure") else "") if x else "no point"
+    told = lambda p: (p["state"], bool(p.get("needed")), bool(p["harm"]))
+    same = lambda p, q: sum(x == y for x, y in zip(told(p), told(q))) + (p["kind"] == q["kind"]) / 2
     for c in sorted(set(one) & set(two)):
         if bool(one[c].get("looked")) != bool(two[c].get("looked")):
             print(f"case {c}: looked: {names[0]}: L{one[c].get('looked')} | {names[1]}: L{two[c].get('looked')}")
@@ -276,7 +287,7 @@ def compare(a, b):
                 p, q = max(((p, q) for p in left for q in right), key=lambda x: same(*x))
                 left.remove(p); right.remove(q); pairs.append((p, q))
             for p, q in pairs + [(p, None) for p in left] + [(None, q) for q in right]:
-                if p and q and (p["state"], bool(p["harm"])) == (q["state"], bool(q["harm"])):
+                if p and q and told(p) == told(q):
                     n["the same"] += 1
                     continue
                 n["they differ" if p and q else "one has more points in the line" if pairs else "only one has the line"] += 1
@@ -285,42 +296,56 @@ def compare(a, b):
 
 
 def count(path, px_path):
-    notes, n, harm, kinds, hows, unsure = load(path), Counter(), Counter(), Counter(), Counter(), Counter()
+    notes, n, kinds, hows, unsure, ends = load(path), Counter(), Counter(), Counter(), Counter(), Counter()
     px, sizes = handnotes.loaded(px_path), (24000, 16000, 12000, 9000, 6000, 4000)
-    shown, lost = Counter(), 0
+    names, lost, logs = Counter(), Counter(), set()
+    every = json.loads((FOLDER / "cases.json").read_text(encoding="utf-8"))
     for c, g in sorted(notes.items()):
         k = case(c)
+        logs.add(k["log"])
+        before = max((x["cut"] for x in every if x["log"] == k["log"] and x["cut"] < k["cut"]), default=0)
+        gone = []
         for p in g.get("points", []):
-            n[p["state"]] += 1
-            harm[p["state"]] += bool(p["harm"])
-            if p["state"] in ("changed", "missing"):
-                kinds[p["kind"]] += 1
-            if p["harm"]:
-                hows[p["how"]] += 1
-                n["harm with a look before it" if g.get("looked") and g["looked"] < p["harm"] else "harm without a look"] += 1
+            age, needed = "said since the last compaction" if p["line"] > before else "carried through an earlier one", bool(p.get("needed"))
+            for a in ("all", age):
+                n[a, p["state"]] += 1
+                n[a, p["state"], "needed"] += needed
+                n[a, p["state"], "harm"] += bool(p["harm"])
             if p.get("unsure"):
                 unsure[p["unsure"]] += 1
-        gone = [p["line"] for p in g.get("points", []) if p["state"] in ("changed", "missing")]
-        lost += len(gone)
+            if p["harm"]:
+                hows[p["how"]] += 1
+            if p["state"] in LOST:
+                kinds[p["kind"]] += 1
+                gone.append((p["line"], needed))
+                if needed:
+                    ends["wrong" if p["harm"] else "right", "after a look into the log" if g.get("looked") and g["looked"] < (p["harm"] or p["needed"]) else "without one"] += 1
+        lost.update({"all": len(gone), "needed": sum(x for _, x in gone)})
         if gone:
             log = px.Log(there(k["log"]))
             for size in sizes:
                 text = px.recall(log, 0, k["cut"], size)
-                shown[size] += sum(bool(re.search(rf"\bL{x}\b", text)) for x in gone)
-    total = sum(n[s] for s in STATES)
-    print(f"{len(notes)} compactions, {total} points that still held")
-    for s in STATES:
-        print(f"  {s:<8} {n[s]:>4}   Claude went wrong on {harm[s]}")
-    print(f"  unsure of: {', '.join(f'{k} {v}' for k, v in unsure.most_common()) or 'nothing'}; looked into the log: {sum(bool(g.get('looked')) for g in notes.values())} of {len(notes)}")
+                for x, needed in gone:
+                    if re.search(rf"\bL{x}\b", text):
+                        names[size, "all"] += 1
+                        names[size, "needed"] += needed
+    print(f"{len(notes)} compactions in {len(logs)} sessions, {sum(n['all', s] for s in STATES)} points that still held")
+    for age in ("all", "said since the last compaction", "carried through an earlier one"):
+        print(f"{age}:")
+        for s in STATES:
+            print(f"  {s:<8} {n[age, s]:>4}   needed later {n[age, s, 'needed']:>4}   Claude went wrong on {n[age, s, 'harm']}")
+    print(f"unsure of: {', '.join(f'{k} {v}' for k, v in unsure.most_common()) or 'nothing'}; looked into the log: {sum(bool(g.get('looked')) for g in notes.values())} of {len(notes)}")
     print("lost or changed by kind: " + (", ".join(f"{k} {v}" for k, v in kinds.most_common()) or "none"))
-    print("how it went wrong: " + (", ".join(f"{k} {v}" for k, v in hows.most_common()) or "nowhere") + f"; after a look into the log {n['harm with a look before it']}, without one {n['harm without a look']}")
-    print(f"of the {lost} lost or changed recall names the line: " + ", ".join(f"{shown[s]} at {s:,}" for s in sizes))
+    print("lost or changed and needed later: " + (", ".join(f"{a} {b} {v}" for (a, b), v in sorted(ends.items())) or "none"))
+    print("how it went wrong: " + (", ".join(f"{k} {v}" for k, v in hows.most_common()) or "nowhere"))
+    for what in ("all", "needed"):
+        print(f"of the {lost[what]} lost or changed{' and needed' if what == 'needed' else ''} recall names the line: " + ", ".join(f"{names[z, what]} at {z:,}" for z in sizes))
 
 
 def main(a):
     number = lambda flag: int(a[a.index(flag) + 1]) if flag in a else 0
     if a[:1] == ["cases"]: cases(a[a.index("--since") + 1] if "--since" in a else "")
-    elif a[:1] == ["words"] and len(a) > 1: words(case(int(a[1])))
+    elif a[:1] == ["words"] and len(a) > 1: words(case(int(a[1])), number("--from"))
     elif a[:1] == ["summary"] and len(a) > 1: summary(case(int(a[1])))
     elif a[:1] == ["after"] and len(a) > 1: after(case(int(a[1])), number("--from"))
     elif a[:1] == ["line"] and len(a) > 2: line(case(int(a[1])), int(a[2]))
