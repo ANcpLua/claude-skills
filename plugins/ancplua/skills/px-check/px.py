@@ -9017,15 +9017,15 @@ def may_hold(log: Log, heard: list[Ev], until: int = 0) -> list[tuple[int, int, 
                 kept = sum(x.has(s) for line, x in told[:-1] if line > e.line)
                 just = len(told) > 1 and told[-2][0] > e.line and told[-2][1].has(s)
                 total = much + (min(14, 7 * max(0, kept - 1)) or 7 * just)
-                if len(told) <= 1 or total >= 9:
+                if len(told) <= 1 or total >= 4:  # with 9 a ban said only once stayed out although there was room for it
                     per.append((total, e.line, s))
         out.extend(sorted(per, key=lambda x: -x[0])[: 1 if unw != e.text else 3])
     return sorted(out, key=lambda x: (-x[0], -x[1]))
 
 
 def faded(log: Log, heard: list[Ev], room: int, until: int = 0, ranked: list[tuple[int, int, str]] | None = None) -> list[str]:
-    """As much of that as finds room, in the order in which the user said it. A second and a third summary lose what an earlier one had carried on: of 78 such points 49 were gone or
-    changed, of 19 newer ones 1 (two long sessions, 2026-12-26)."""
+    """As much of that as finds room, in the order in which the user said it. A second and a third summary lose what an earlier one had carried on: of 385 such points 203 were gone or
+    changed, of 290 newer ones 11 (31 compactions, 2026-12-26)."""
     out, seen = [], []
     for _, line, s in may_hold(log, heard, until) if ranked is None else ranked:
         about = {w for w in Retelling.words(s) if len(w) > 3 and w not in GENERAL}
