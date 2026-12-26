@@ -258,6 +258,7 @@ on 2026-12-24 and left on purpose:
 | --- | --- |
 | The skill, its tests | `plugins/ancplua/skills/px-check`, copied as it is to claude.ai; on Alexander's Mac read from the clone |
 | The tools above, with 154 recorded runs for the pairs and 1,128 for `recorded_tools.py` | `scripts/px-check` |
+| What a compaction takes away in real sessions: the order for the readers, and the tool that shows them a case and counts their notes (since 2026-12-26) | `scripts/px-check/reading-compactions.md` and `compactions.py`; the notes lie in `~/px-gold/compactions` |
 | Hand notes, the tasks and answers of `readers.py`, and the logs that both are about | `~/px-gold` on Alexander's Mac (`readers/`, `logs/`). They quote private sessions, so they stay there |
 | Public logs to measure on | `scripts/px-check/public.py` names the sets, with licence and revision; the logs lie in `~/px-public` and not here |
 | How the skill came about | pull requests 163, 164, 168 and 170 of this repository, and their commit messages, which say what was wrong before each change |
