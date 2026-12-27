@@ -72,6 +72,10 @@ of such a commit and none the branch.
 - **Output:** every review, one after the other; `--out DIR` also writes one file per review. The exit code is 1
   when a reviewer failed, answered as another model than the one asked for or named none, or left a conversation the script
   could not delete.
+- **Helium or Neon:** on two pull requests on 2026-12-27 (agy 1.6.4, both at LOW, one run each) Helium took 18 and 24
+  seconds and Neon 57 and 46. Both found most of the cleanups; the three behaviour bugs, in one of the two, came from
+  Neon alone. So take Helium for a quick look at cleanups and Neon when bugs matter. `--effort` raises the
+  thinking level; no level above LOW was tried.
 - **Time:** 23 to 73 seconds per review for patches of 2 to 389 KB (sign-in route, 2026-12-11 to 2026-12-23).
   Eight reviews of 79 to 389 KB took about 1 % of the week's allowance (`agy usage`: 14 % left before, 13 % after,
   2026-12-23).
