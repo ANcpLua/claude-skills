@@ -6,7 +6,8 @@ description: "Use when something that others will build on has to be proven righ
 # Probes
 
 Each of these proves whether a check, a review, a parser or a claim is right. Find your moment and run the command with this folder in front
-of `tools/`. Python 3.9 without packages, no model (except `exam.py`), and no file of yours is changed, unless a command that you give does it.
+of `tools/`. Python 3.9 or newer without packages, no model (except `exam.py`), and no file of yours is changed, unless a command that you give or that stands
+in the text does it; `restore.py` and `exam.py --keep` write into the folder you name.
 The head of each file has an example, the form of its input, how it works and **when it misleads**: read it before you type the arguments
 (`head -45 tools/NAME.py`).
 
@@ -19,7 +20,7 @@ The head of each file has an example, the form of its input, how it works and **
 - **Several reviewers looked on their own.** Is another round worth it?
   `python3 tools/unseen.py found.txt`, with a line `what it is: ann ben` for each finding, estimates from their overlap how much nobody found.
 - **A message, bug report or README that says "this prints that"** is about to go out.
-  `python3 tools/proven.py NOTE.md --private 'WORDS' -- SEND COMMAND` runs every example in it and sends only when all of them hold.
+  `python3 tools/proven.py NOTE.md --private 'WORDS' -- SEND COMMAND` runs every example in it and sends only when there is one, all of them hold and none of the WORDS stands in the text.
 - **A summary, a handoff, notes or a CLAUDE.md.** What does somebody know who has only this text, and what is lost?
   `python3 tools/exam.py exam.json` puts questions with known answers to fresh readers (`claude -p`) who get one text and nothing else; several texts are compared, and a reader without any is the control.
 
