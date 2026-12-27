@@ -1,15 +1,17 @@
 ---
 name: competitive-review
-description: "Use when today's commits, or named commits, on Alexander's Mac should get a cheap second look before they are pushed, handed over or built on, in code or in instructions (CLAUDE.md, SKILL.md): Gemini reviewers (Neon LOW for a quick look, Neon XHIGH for a thorough one, Helium XHIGH for documents) compete for a promotion by finding bugs, redundant logic, parameter drift, dead code and copies of one rule that drift apart; the calling session checks each finding. Words that ask for it - neon review, helium review, neon low, neon xhigh, competing reviewers, competitive review, promotion prompt, review today's commits, review my CLAUDE.md or SKILL.md edit, dead code, parameter drift. Mac only: needs agy signed in to Alexander's Google account, or the neon-review key in Vitals. For a bug review by Claude subagents use /code-review; for two sessions working through one result together use pair-sessions; for checking a rule against its source use editing-instructions."
+description: "Use when today's commits, or named commits, on Alexander's Mac should get a second look before they are pushed, handed over or built on, in code or in instructions (CLAUDE.md, SKILL.md): Gemini reviewers (Neon LOW for a quick look, Neon XHIGH for a thorough one, Helium XHIGH for documents) compete for a promotion by finding bugs, redundant logic, parameter drift, dead code and copies of one rule that drift apart; the calling session checks each finding. Words that ask for it - neon review, helium review, neon low, neon xhigh, competing reviewers, competitive review, promotion prompt, review today's commits, review my CLAUDE.md or SKILL.md edit, dead code, parameter drift. Mac only: needs agy signed in to Alexander's Google account, or the neon-review key in Vitals. For a bug review by Claude subagents use /code-review; for two sessions working through one result together use pair-sessions; for checking a rule against its source use editing-instructions; for a whole document crew docs-review."
 ---
 
 # Competitive review on Neon or Helium
 
-Two reviewers read each commit against its predecessor and look for redundant logic, parameter drift and dead code.
+Two reviewers, unless told otherwise, read each commit against its predecessor and look for redundant logic, parameter
+drift and dead code; the bugs they meet on the way they report too.
 A commit that changes instructions (`CLAUDE.md`, a `SKILL.md`, a README) goes through `run.py` like one that changes
 code; [Instruction edits](#instruction-edits) says what the reviewers found and missed there. Each reviewer is told
 that it competes with another agent and that the one who finds more errors gets promoted. By default
-both are Gemini 4 Neon at thinking level LOW (`--model helium` takes Gemini Helium at XHIGH), started through Antigravity CLI (`agy`, since 2026-12-06;
+both are Gemini 4 Neon at thinking level LOW (`--model helium` takes Gemini Helium at XHIGH), started through
+Antigravity CLI (`agy`, since 2026-12-06;
 previously Gemini CLI, which `geminicli.com/docs/` states is not optimized for Gemini 4 Neon). They run on agy's
 Google AI Ultra sign-in by default: on 2026-12-11 that allowance had 56 % of its week left (`agy usage`), while the
 Gemini project behind the API key `neon-review`, the earlier route, had hit its monthly cap.
@@ -26,10 +28,11 @@ sentence is what they are about.
 
 | You want | Call |
 | --- | --- |
-| A look at code that nobody has read yet, within a minute | `run.py` (two Neon LOW) |
-| As many bugs as possible, with ten minutes to wait | `run.py --effort xhigh --reviewers 1` (Neon XHIGH) |
+| A look at code that nobody has read yet, in about a minute | `run.py` (two Neon LOW) |
+| Many bugs, with ten minutes to wait | `run.py --effort xhigh --reviewers 1` (one Neon XHIGH) |
+| As many bugs as possible, for twice the allowance | `run.py --effort xhigh` (two Neon XHIGH) |
 | Bugs in about two minutes, few findings to sort | `/code-review medium` with Claude Opus 5.6 |
-| A commit to documents or instructions | `run.py --model helium` (Helium XHIGH) |
+| A commit to documents or instructions | `run.py --model helium` (two Helium XHIGH) |
 | Whether a whole document is out of date | `crew docs-review` (skill `crew`) |
 
 A Neon LOW beside a Neon XHIGH added no bug in the measurement of 2026-12-27; a second Neon XHIGH added about seven to 44.
@@ -49,7 +52,8 @@ python3 -B SKILL_FOLDER/run.py --repo REPO --model helium           # Gemini Hel
 python3 -B SKILL_FOLDER/run.py --repo REPO --via key                # on the API key instead of the sign-in
 ```
 
-Every commit starts two reviewers unless `--reviewers` says otherwise, so name the commits on a busy day: nami had 42 on 2026-12-22, which would have
+Every commit starts two reviewers unless `--reviewers` says otherwise, so name the commits on a busy day: nami had 42 on
+2026-12-22, which would have
 been 84 reviewers.
 
 `run.py` takes commits whole; it has no option for a range or for leaving a file out. Give it a big change as one
@@ -92,6 +96,7 @@ of such a commit and none the branch.
   found most of the cleanups; the three behaviour bugs, all in one pull request, came from Neon alone. That is too
   small a sample to say that Helium misses bugs: runs vary ([What was measured](#what-was-measured)), and for bugs
   you run `/code-review` as well.
+- **How many, and how long they may take:** `--reviewers` takes 1 to 4, default 2. `--timeout` is 1200 seconds per reviewer.
 - **Thinking level:** `--effort` sets it (`low`, `medium`, `high`, `xhigh`). Neon starts at `low`, Helium at `xhigh`,
   since Alexander finds Helium LOW of no use.
 - **Time on Neon XHIGH:** 369 to 612 seconds per review (12 reviews, sign-in route, 2026-12-27; the Mac throttled for heat
@@ -114,12 +119,13 @@ of such a commit and none the branch.
    estimate as a loose lower bound: two runs of the same model share blind spots (on 2026-12-24, Chao's estimate was
    0.4 unseen while 58 of 131 known points were missed by both; `tools/unseen.py` head note).
 3. After Neon LOW or Helium run a plain bug review as well, for example `/code-review`. This prompt aims at cleanups; at
-   LOW the bugs it finds are a by-product and uneven from run to run. Neon XHIGH finds many with it, and still not all
-   that `/code-review` finds.
+   LOW the bugs it finds are a by-product and uneven from run to run. Neon XHIGH finds many bugs beside the cleanups, and
+   still not all that `/code-review` finds.
 
 ## What was measured
 
-On 2026-12-04, still through Gemini CLI 0.72.0, three commits (Python, C#, Rust) were reviewed twice with each prompt on Neon LOW. A Claude Opus
+On 2026-12-04, still through Gemini CLI 0.72.0, three commits (Python, C#, Rust) were reviewed twice with each prompt on
+Neon LOW. A Claude Opus
 judge per commit, who didn't know the prompt, confirmed 7 behaviour bugs and 13 cleanups in total.
 
 | Prompt | Bugs found | Cleanups found | Wrong claims |
@@ -134,7 +140,8 @@ The sample is small.
 
 ### Neon LOW, Neon XHIGH and /code-review
 
-On 2026-12-27 three commits of this repository, mostly Python (`7aab7d4`, `85e0af4`, `c0624b5`; 416 to 914 new lines each), went
+On 2026-12-27 three commits of this repository, mostly Python (`7aab7d4`, `85e0af4`, `c0624b5`; 416 to 914 new lines
+each), went
 to Neon through `run.py` (agy 1.6.4, sign-in route) and to `/code-review` on Claude Opus 5.6 (Claude Code 2.1.358). A bug is
 wrong behaviour on a plausible input. The numbers are different bugs in all three commits together, the mean of the runs.
 
@@ -148,18 +155,24 @@ wrong behaviour on a plausible input. The numbers are different bugs in all thre
 | `/code-review medium`, Claude Opus 5.6 | about 26 | 108 | $0.53 |
 | `/code-review high`, Claude Opus 5.6 | about 27 | 146 | $0.65 |
 
-- **What it costs to read:** one Neon XHIGH also brought about 57 edge cases and 24 cleanups. `/code-review` stops at ten findings
-  unless `--max-findings` says otherwise, and reached ten in every medium and high run; without that limit it wasn't tried.
-- **Each finds what the other doesn't:** `/code-review` alone saw that `standins` starts real programs when the line sets PATH.
+- **What it costs to read:** one Neon XHIGH also brought about 57 edge cases and 24 cleanups. `/code-review` stops at
+  ten findings
+  per commit unless `--max-findings` says otherwise, and reached ten in every medium and high run; without that limit it
+  wasn't tried.
+- **Each finds what the other doesn't:** `/code-review` alone saw that `standins` started real programs when
+  the line set PATH (mended in `bf1ce91`).
 - **Wrong claims:** 2 of 169 different points, both from Neon XHIGH.
 - **How far to trust it:** the judge was a Claude session. It judged the 373 Neon findings before it knew the level behind
   each, and counted `/code-review` afterwards, knowing whose they were. Neon XHIGH ran twice with two reviewers, Neon LOW
-  once, `/code-review medium` twice, `high` once. The prices are Google's and Anthropic's list prices; Neon ran on the
-  subscription.
+  once, `/code-review medium` twice, `high` once.
+- **Prices:** list prices of 2026-12-27 per million tokens of input, output and cached input: Neon $3, $15 and $0.15
+  ([Google](https://aistudio.google.com/docs/pricing)), with the thinking counted as output; for Claude the cost that Claude
+  Code reports ($4, $20 and $0.20). Neither was billed that way, both ran on a subscription. `run.py` prints no tokens.
 
 ### Documents with planted mistakes
 
-On 2026-12-27 five documents of this repository got 20 mistakes and a false `AGENTS.md`, and each model read them once with the
+On 2026-12-27 five documents of this repository got 20 mistakes and a false `AGENTS.md`, and each model read them once
+with the
 order of `crew docs-review`. Claude Fable XHIGH found 20 (764 s), Claude Opus XHIGH 18 (240 s), Helium XHIGH and Helium HIGH
 14 each (156 and 149 s). All four reported the `AGENTS.md`. Claude Opus had chosen the mistakes, which can favour Claude.
 
@@ -167,11 +180,13 @@ order of `crew docs-review`. Claude Fable XHIGH found 20 (764 s), Claude Opus XH
 
 Told on 2026-12-27, from a month of daily use on the API key and on the subscription. It wasn't measured again.
 
-- **Neon LOW:** for everything that nobody has looked at yet, and when it has to be really fast; the best pick there after Claude
+- **Neon LOW:** for everything that nobody has looked at yet, and when it has to be really fast; the best pick there
+  after Claude
   Opus XHIGH. On the API key very cheap and better than on the subscription.
 - **Neon medium:** always worse and slower than LOW. **Neon HIGH:** sometimes better than XHIGH.
 - **Neon XHIGH:** for everything that is already known, also as orchestrator. It thinks long and is steadily useful, on the
-  subscription much faster, with ideas of its own, and it takes feedback well. It needs clear instructions and a next one when
+  subscription much faster, with ideas of its own, and it takes feedback well. It needs clear instructions and a next
+  one when
   it is done. Up to five at once are manageable. As a writing worker XHIGH is the better level nine times in ten.
 - **Helium XHIGH:** the only one of the team for documents, 10 to 20 % ahead of the second best at finding what is out of
   date. More effort is not more knowledge there: on simpler documents HIGH often beats XHIGH. Helium LOW is of no use.

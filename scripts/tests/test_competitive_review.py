@@ -35,9 +35,13 @@ class SettingsTests(unittest.TestCase):
         for more, says in (([], "2 neon reviewer(s) each at low"), (["--model", "helium"], "2 helium reviewer(s) each at xhigh"),
                            (["--model", "helium", "--effort", "high"], "2 helium reviewer(s) each at high"),
                            (["--effort", "xhigh", "--reviewers", "1"], "1 neon reviewer(s) each at xhigh")):
-            done = subprocess.run([sys.executable, "-B", run.__file__, "--repo", str(ROOT), "--commit", "HEAD", "--dry-run", *more],
-                                  capture_output=True, text=True, check=True)
-            self.assertIn(says, done.stdout.splitlines()[0])
+            with self.subTest(more):
+                done = subprocess.run([sys.executable, "-B", run.__file__, "--repo", str(ROOT), "--commit", "HEAD", "--dry-run", *more],
+                                      capture_output=True, text=True, check=True)
+                self.assertIn(says, done.stdout.splitlines()[0])
+
+    def test_every_model_has_its_usual_level(self) -> None:
+        self.assertEqual(set(run.USUAL_EFFORT), set(run.MODELS))
 
 
 if __name__ == "__main__":

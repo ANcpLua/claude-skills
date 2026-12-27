@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Two competing reviewers per commit via `agy`: Gemini 4 Neon at thinking level LOW, or Helium at XHIGH with --model helium.
+"""Competing reviewers, two per commit by default, via `agy`: Gemini 4 Neon at thinking level LOW, or Helium at XHIGH with --model helium.
 SKILL.md says when to use them.
 
     run.py [--repo DIR] [--commit SHA ...] [--model neon|helium] [--effort LEVEL]
            [--reviewers N] [--via sign-in|key] [--out DIR] [--timeout SECONDS] [--dry-run]
 
 Without --commit it takes every commit of today on the current branch, oldest first. For each commit it unpacks that
-commit into a temporary folder and starts two reviewers there with the same text: look for redundant logic, parameter
+commit into a temporary folder and starts the reviewers there with the same text: look for redundant logic, parameter
 drift and dead code; you compete with another agent, and the one who finds more errors gets promoted. The reviewers
 read the folder with read-only permissions. By default they run on agy's sign-in in the real HOME, under a project
 agent that keeps GEMINI.md and MCP servers out, and each reviewer's conversation is deleted afterwards. --via key runs
@@ -263,7 +263,7 @@ def main():
     parser.add_argument("--commit", action="append", default=[], metavar="SHA",
                         help="a commit to review; repeat it for several (default: today's commits on this branch)")
     parser.add_argument("--model", choices=tuple(MODELS), default="neon",
-                        help="who reviews (default neon, the model the numbers in SKILL.md were measured with)")
+                        help="who reviews (default neon)")
     parser.add_argument("--effort", choices=EFFORTS,
                         help="thinking level (default low for neon, xhigh for helium)")
     parser.add_argument("--reviewers", type=int, choices=(1, 2, 3, 4), default=REVIEWERS,
