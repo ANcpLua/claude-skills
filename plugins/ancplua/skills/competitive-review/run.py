@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""Two competing reviewers per commit on Gemini 4 Neon at thinking level LOW via `agy`. SKILL.md says when to use them.
+"""Two competing reviewers per commit via `agy`: Gemini 4 Neon at thinking level LOW, or Helium with --model helium.
+SKILL.md says when to use them.
 
-    run.py [--repo DIR] [--commit SHA ...] [--via sign-in|key] [--out DIR] [--timeout SECONDS] [--dry-run]
+    run.py [--repo DIR] [--commit SHA ...] [--model neon|helium] [--effort LEVEL]
+           [--via sign-in|key] [--out DIR] [--timeout SECONDS] [--dry-run]
 
 Without --commit it takes every commit of today on the current branch, oldest first. For each commit it unpacks that
 commit into a temporary folder and starts two reviewers there with the same text: look for redundant logic, parameter
@@ -23,8 +25,8 @@ import tempfile
 import time
 import uuid
 
-MODEL = "gemini-4-neon"
-THINKING_LEVEL = "low"
+MODELS = {"neon": "gemini-4-neon", "helium": "gemini-helium"}
+EFFORTS = ("low", "medium", "high", "xhigh")
 KEY_NAME = "neon-review"
 REVIEWERS = 2
 AT_ONCE = 6  # twelve ran at once without a rate-limit error on 2026-12-04; six keeps a margin
@@ -188,10 +190,10 @@ def parse(out):
     return found
 
 
-def neon_low(prompt, folder, timeout, via):
-    """One headless Neon run at LOW via `agy` in folder. Returns status, text, seconds, models, stderr tail and, on the
-    sign-in route, what went wrong deleting its conversation."""
-    scratch = tempfile.mkdtemp(prefix="neon-low-")
+def run_reviewer(prompt, folder, timeout, via, model, effort):
+    """One headless run of model at effort via `agy` in folder. Returns status, text, seconds, models, stderr tail and,
+    on the sign-in route, what went wrong deleting its conversation."""
+    scratch = tempfile.mkdtemp(prefix="reviewer-")
     try:
         # Keep only minimal environment vars; calling CLAUDE* and ANTIGRAVITY* handles stay out.
         environment = {name: os.environ[name] for name in ("PATH", "TMPDIR", "LANG", "USER") if name in os.environ}
@@ -207,7 +209,7 @@ def neon_low(prompt, folder, timeout, via):
             write_agent(folder)
             environment.update(HOME=os.path.expanduser("~"), **quiet_hooks(scratch))
             command += ["--agent", AGENT]
-        command += ["--model", MODEL, "--effort", THINKING_LEVEL, "--disable-slash-commands", "--settings",
+        command += ["--model", model, "--effort", effort, "--disable-slash-commands", "--settings",
                     settings_path, "--input-format", "stream-json", "--output-format", "stream-json"]
         payload = json.dumps({"event": "user", "message": {"content": prompt}}, ensure_ascii=False) + "\n"
         started = time.monotonic()
@@ -224,7 +226,7 @@ def neon_low(prompt, folder, timeout, via):
         # A run that ended before agy named its conversation can still have left one: `agy conversations list`.
         cleanup = forget(found["conversation"]) if via == "sign-in" and found["conversation"] else ""
         return {"exit": code, "status": found["status"], "seconds": seconds, "text": found["text"].strip(),
-                "models": found["models"], "other_models": [name for name in found["models"] if name != MODEL],
+                "models": found["models"], "other_models": [name for name in found["models"] if name != model],
                 "stderr": err.strip()[-600:], "conversation": found["conversation"], "cleanup": cleanup}
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
@@ -240,7 +242,7 @@ def prompt_for(repo, sha):
             f"current directory is at that commit.\n\n{patch}\n")
 
 
-def review(repo, sha, reviewer, timeout, via):
+def review(repo, sha, timeout, via, model, effort):
     """One reviewer on one commit, in a temporary copy of the repository at that commit."""
     folder = tempfile.mkdtemp(prefix="competitive-review-")
     try:
@@ -249,7 +251,7 @@ def review(repo, sha, reviewer, timeout, via):
         if archive.wait() != 0:
             return {"exit": 1, "status": "ERROR", "seconds": 0, "text": "", "models": [], "other_models": [],
                     "stderr": f"git archive failed for {sha}", "conversation": "", "cleanup": ""}
-        return neon_low(prompt_for(repo, sha), folder, timeout, via)
+        return run_reviewer(prompt_for(repo, sha), folder, timeout, via, model, effort)
     finally:
         shutil.rmtree(folder, ignore_errors=True)
 
@@ -259,6 +261,9 @@ def main():
     parser.add_argument("--repo", default=".", help="the repository whose commits are reviewed (default: here)")
     parser.add_argument("--commit", action="append", default=[], metavar="SHA",
                         help="a commit to review; repeat it for several (default: today's commits on this branch)")
+    parser.add_argument("--model", choices=tuple(MODELS), default="neon",
+                        help="who reviews (default neon, the model the numbers in SKILL.md were measured with)")
+    parser.add_argument("--effort", choices=EFFORTS, default="low", help="thinking level (default low)")
     parser.add_argument("--via", choices=("sign-in", "key"), default="sign-in",
                         help=f"agy's sign-in (default) or the Gemini API key Vitals holds as {KEY_NAME}")
     parser.add_argument("--out", help="folder for one file per review, named <sha>-<reviewer>.md")
@@ -272,7 +277,8 @@ def main():
     if not commits:
         sys.exit("no commit of today on this branch; name one with --commit")
     if arguments.dry_run:
-        print(f"{len(commits)} commit(s), {REVIEWERS} reviewers each via {arguments.via}: {' '.join(commits)}\n")
+        print(f"{len(commits)} commit(s), {REVIEWERS} {arguments.model} reviewers each at {arguments.effort} via "
+              f"{arguments.via}: {' '.join(commits)}\n")
         print(prompt_for(repo, commits[0])[:1500])
         return
     if arguments.via == "key":
@@ -281,7 +287,8 @@ def main():
         require_sign_in()
     jobs = [(sha, reviewer) for sha in commits for reviewer in range(1, REVIEWERS + 1)]
     with concurrent.futures.ThreadPoolExecutor(AT_ONCE) as pool:
-        results = list(pool.map(lambda job: review(repo, job[0], job[1], arguments.timeout, arguments.via), jobs))
+        results = list(pool.map(lambda job: review(repo, job[0], arguments.timeout, arguments.via,
+                                                  MODELS[arguments.model], arguments.effort), jobs))
     failed = False
     for (sha, reviewer), result in zip(jobs, results):
         bad = (result["exit"] != 0 or result["status"] != "SUCCESS" or not result["text"]

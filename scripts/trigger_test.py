@@ -54,6 +54,7 @@ CASES = [
     ("document-requests", "I am in a claude.ai chat with the Mac agents connector. Have a Claude Code agent on my Mac write a feature spec for the Markdown import in my PRD app and show it to me as an artifact."),
     ("competitive-review", "Start two Neon reviewers at low effort over today's commits in this repository and let them compete: redundant logic, parameter drift and dead code."),
     ("competitive-review", "Before I push, have the competing Neon reviewers look over today's commits that changed CLAUDE.md and two SKILL.md files."),
+    ("competitive-review", "Lass Helium die Commits von heute gegenlesen, zwei Reviewer im Wettbewerb, bevor ich pushe."),
     ("px-check", "My subagent reports that all tests pass and that it pushed the fix. Check against its session log whether that is what happened."),
     ("px-check", "Die andere Session sagt, sie ist fertig und hat sonst nichts angefasst. Stimmt das? Prüf ihren Bericht."),
     # The same session before its compaction is px-check, earlier chats are tgc.

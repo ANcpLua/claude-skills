@@ -1,15 +1,15 @@
 ---
 name: competitive-review
-description: "Use when today's commits, or named commits, on Alexander's Mac should get a cheap second look before they are pushed, handed over or built on, in code or in instructions (CLAUDE.md, SKILL.md): two Gemini 4 Neon reviewers at thinking level LOW compete for a promotion by finding redundant logic, parameter drift, dead code and copies of one rule that drift apart, and the calling session checks each finding before acting on it. Words that ask for it - neon review, neon low, competing reviewers, competitive review, promotion prompt, review today's commits, review my CLAUDE.md or SKILL.md edit, dead code, parameter drift. Mac only: needs agy signed in to Alexander's Google account, or the neon-review key in Vitals. For a bug review by Claude subagents use /code-review; for two sessions working through one result together use pair-sessions; for checking a rule against its source use editing-instructions."
+description: "Use when today's commits, or named commits, on Alexander's Mac should get a cheap second look before they are pushed, handed over or built on, in code or in instructions (CLAUDE.md, SKILL.md): two Gemini reviewers (Neon, or Helium on request) at thinking level LOW compete for a promotion by finding redundant logic, parameter drift, dead code and copies of one rule that drift apart, and the calling session checks each finding before acting on it. Words that ask for it - neon review, helium review, neon low, competing reviewers, competitive review, promotion prompt, review today's commits, review my CLAUDE.md or SKILL.md edit, dead code, parameter drift. Mac only: needs agy signed in to Alexander's Google account, or the neon-review key in Vitals. For a bug review by Claude subagents use /code-review; for two sessions working through one result together use pair-sessions; for checking a rule against its source use editing-instructions."
 ---
 
-# Competitive review on Neon LOW
+# Competitive review on Neon LOW or Helium
 
 Two reviewers read each commit against its predecessor and look for redundant logic, parameter drift and dead code.
 A commit that changes instructions (`CLAUDE.md`, a `SKILL.md`, a README) goes through `run.py` like one that changes
 code; [Instruction edits](#instruction-edits) says what the reviewers found and missed there. Each reviewer is told
-that it competes with another agent and that the one who finds more errors gets promoted. Both are
-Gemini 4 Neon at thinking level LOW, started through Antigravity CLI (`agy`, since 2026-12-06;
+that it competes with another agent and that the one who finds more errors gets promoted. By default
+both are Gemini 4 Neon at thinking level LOW (`--model helium` takes Gemini Helium), started through Antigravity CLI (`agy`, since 2026-12-06;
 previously Gemini CLI, which `geminicli.com/docs/` states is not optimized for Gemini 4 Neon). They run on agy's
 Google AI Ultra sign-in by default: on 2026-12-11 that allowance had 56 % of its week left (`agy usage`), while the
 Gemini project behind the API key `neon-review`, the earlier route, had hit its monthly cap.
@@ -30,6 +30,7 @@ sentence is what they are about.
 python3 -B SKILL_FOLDER/run.py --repo REPO                          # every commit of today on the current branch
 python3 -B SKILL_FOLDER/run.py --repo REPO --commit SHA --commit SHA  # named commits
 python3 -B SKILL_FOLDER/run.py --repo REPO --dry-run                # shows the commits and the first prompt, starts nothing
+python3 -B SKILL_FOLDER/run.py --repo REPO --model helium           # Gemini Helium instead of Neon
 python3 -B SKILL_FOLDER/run.py --repo REPO --via key                # on the API key instead of the sign-in
 ```
 
@@ -69,9 +70,16 @@ of such a commit and none the branch.
   Alexander's Google account, on the key route to the Gemini API under the key's project. Leave out a commit whose
   content may not go there.
 - **Output:** every review, one after the other; `--out DIR` also writes one file per review. The exit code is 1
-  when a reviewer failed, answered as another model than `gemini-4-neon` or named none, or left a conversation the script
+  when a reviewer failed, answered as another model than the one asked for or named none, or left a conversation the script
   could not delete.
-- **Time:** 23 to 73 seconds per review for patches of 2 to 389 KB (sign-in route, 2026-12-11 to 2026-12-23).
+- **Helium or Neon:** in one run per model on each of two pull requests (2026-12-27, agy 1.6.4, sign-in route, both models at
+  LOW, throw-away commits of 77 and 26 KB), `run.py` took 18 and 24 seconds with Helium, 57 and 46 with Neon. Both
+  found most of the cleanups; the three behaviour bugs, all in one pull request, came from Neon alone. That is too
+  small a sample to say that Helium misses bugs: runs vary ([What was measured](#what-was-measured)), and for bugs
+  you run `/code-review` as well.
+- **Thinking level:** `--effort` sets it (`low`, `medium`, `high`, `xhigh`; default `low`). No level above `low` was
+  tried.
+- **Time on Neon:** 23 to 73 seconds per review for patches of 2 to 389 KB (sign-in route, 2026-12-11 to 2026-12-23).
   Eight reviews of 79 to 389 KB took about 1 % of the week's allowance (`agy usage`: 14 % left before, 13 % after,
   2026-12-23).
 
