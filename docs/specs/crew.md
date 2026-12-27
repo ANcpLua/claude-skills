@@ -25,6 +25,7 @@ onboarding for the coordinator that builds it: read "Before you start" first.
 | The plugin, its CLI, its tmux socket, its state folder | `crew` (`crew …`, `tmux -L crew`, `~/.local/state/crew/`) | a coordinator and its workers are a crew; the word is free on the Mac (PATH, `~/.claude/skills`, both harnesses' commands; checked 2026-12-14), where `team` reads as Claude Code's agent teams and agy's `/teamwork`, and `fleet` is tgc's |
 | A coordinator | `coord1`, `coord2`, … | Cowork calls the role Coordinator; Alexander starts each one |
 | A worker | `worker1`, `worker2`, … | "thread" is taken three times on the CLI: agent-mail's `thread` field, comment threads, OS threads |
+| An open Neon | its own name, `px-tako` | it stays, Alexander looks for it in a list and mails it, so whoever opens it names it (Open Neons, 2026-12-27) |
 | A worker's model | a column in `crew ls`, not part of the name | a name that carries the model invites comparisons and breaks when the model changes |
 
 Numbers only count up within a day: agent-mail keeps an ended chat's address for 24 hours
@@ -74,8 +75,8 @@ The plugin defines two kinds of agents, and the difference decides how each one 
 | Use for | short, read-only or scoped work whose result the coordinator needs in context | building in its own checkout or worktree, long or parallel work, or crossing harnesses (Neon/Helium from Claude Code, Claude from `agy`) |
 
 A worker runs in one of two modes: one-shot (`claude -p`, `agy -p`: one order, one report, then it exits)
-or interactive (a named session that joins agent-mail and takes several orders). One-shot works today;
-interactive is a later step.
+or interactive (a named session that joins agent-mail and takes several orders). One-shot is `crew worker`;
+interactive is `crew open` since 2026-12-27, for Neon and Helium (Open Neons below).
 
 Planned, with no file yet as of 2026-12-22: a role (writer, reviewer, evaluator) is a prompt in `skills/crew/roles/<role>.md`. A subagent's
 `agents/<role>.md` is a thin wrapper that points to that prompt, and a worker's work order quotes it, so one
@@ -88,6 +89,9 @@ role has one text for both kinds. A role names the work, not a rank (Delegation,
   starts the next free `worker<n>`, detached, and prints its name. `--neon` and `--helium` are mutually exclusive.
   It refuses a git checkout a running worker works in unless `--shared`. `--list` puts the worker's line on that
   Vitals checklist.
+- `crew open NAME [--helium] [--model M] [--effort E] [--dir DIR] [--report-to @ADDR] [--shared] [--list ID] [< order]`
+  opens a Neon that works without a window, stays after its order and can be entered; `crew enter NAME`, typed in a
+  terminal, leads into it (Open Neons).
 - `crew docs-review [--dir DIR] [--base REF] [--model M] [--effort E] [--round N] [--max-rounds N] [--timeout S] [--prior-findings FILE] [--json] [PATH ...]`
   runs a headless, read-only Helium XHigh documentation review against a snapshot of the repository and exits `0`
   (approved or no doc changes), `1` (changes requested), `3` (escalated at `--max-rounds`), `4` (approved, but a
@@ -95,7 +99,7 @@ role has one text for both kinds. A role names the work, not a rank (Delegation,
 - `crew ls [--json]` lists the workers: name, harness, model, folder, running or exited, and whether
   the work order still owes a report; then what is left behind, each with the command that removes it.
 - `crew peek <name> [--lines N]` prints the end of a worker's screen; `crew attach` shows the tmux server.
-- `crew stop <name> | --all [--owner '@ADDR [ref]' | --any-owner] | --orphans [--forget] [--grace S]` disposes of
+- `crew stop <name> [--delete] | --all [--owner '@ADDR [ref]' | --any-owner] | --orphans [--forget] [--grace S]` disposes of
   workers (below); `--all` takes the workers of one coordinator, `--orphans` those whose coordinator is gone,
   and `stop` exits 1 when something stayed behind and keeps the worker's files for another stop, unless
   `--forget`.
@@ -299,14 +303,8 @@ the clone too. Gemini Web doesn't get it either (below).
 - Mods: a hook module could count reads live instead of from transcripts and draw a status line. Check the
   Mods API on the installed Claude Code first (`claude --version`; 2.1.347 was installed on 2026-12-14, the
   session that wrote this ran 2.1.346). Logic stays in `scripts/`, because Neon cannot run a Mod.
-- Interactive workers: a named session that joins agent-mail (`agent-mail join --name`), a `--wait` until
-  it is reachable, and names allocated under a lock (`lockf` on `~/.local/state/crew/spawn.lock`) over the
-  live tmux windows and the agent-mail addresses, not over Vitals lists, which keep finished work forever.
-  Interactive agy hangs on the folder trust prompt unless the folder is an exact entry of
-  `trustedWorkspaces` in `~/.gemini/antigravity-cli/settings.json`; subfolders don't count. Passing
-  `--settings '{"trustedWorkspaces":["<real path>"]}'` skipped the prompt without changing that file
-  (threadneon1, agy 1.5.30, 2026-12-14), so `crew` resolves the folder to its real path and passes it that
-  way. A contract test checks that on every `mac-versions` run since 2026-12-15.
+- Interactive Claude workers: a session that stays, as `crew open` gives for Neon and Helium since 2026-12-27.
+  They would need `agent-mail join --name` or `--name`, and `claude --resume` or a tmux window to walk in by.
 - Where `doc-reads` and the A/B harness end up, and the cleanup that runs every 100 sessions (Sources).
 
 ## First slice
@@ -836,6 +834,66 @@ Open:
 - What Git looks up by the place of the repository isn't found from the snapshot: settings that a user includes with
   `includeIf "gitdir:…"`, a file in `.git` that the settings include, and a filter's own file there, where git-crypt
   keeps its key. The last ends the review with exit `2` (tried with a stand-in). The Mac uses none of them.
+
+### Open Neons (2026-12-27)
+
+Alexander asked for Neons that start without a window and that they can still walk into while the Neon works. `agy -p`,
+which a worker is, can't give that: a print run never comes onto the server that `agy`'s windows share
+(antigravity.google/docs/cli/agent-view, read 2026-12-27), so it can only be watched until it ends.
+
+Measured that day with throwaway chats on agy 1.6.4, by a session on the Mac that got the questions as a work order:
+
+| Way | What happened |
+| --- | --- |
+| `agy -i` in a tmux window | On the shared server, in the window's folder. What was typed in `agy agentview` in the middle of a turn arrived. The window was ended during a turn, and the turn went on to its answer. `agy --server -r <id>` led back into the chat, still in its folder. |
+| `CreateProject` for the folder, then `CreateConversation` with `projectId`, `title` and `model` | No window at all, right folder, title from the start. The model's name there is `gemini-4-neon-xhigh`. `CreateProject` is an internal call and writes a project file for each folder. |
+| `agy agentapi new-conversation` | Works from a plain script, but has no flag for the folder: the chat works in a scratch folder of its own. |
+
+Chosen: the tmux window. The flags that decide folder, model and effort are documented, the chat starts as any window of
+Alexander's does, and `crew ls` and `crew peek` read what they always read. The second way is the one to take when the
+window becomes a burden, which is one more agy process for each open chat; whether such a chat loads the folder's
+`GEMINI.md` is not checked.
+
+What follows from the measurements:
+
+- **`--server`:** the chat is on the shared server, or agy fails. Without the flag it could be a chat that ends with its
+  window, and nobody would see the difference before the window closes.
+- **crew starts the server when none runs**, through zsh and without the chat's mark. The server keeps the environment of
+  the shell that starts it for every chat on it, and `crew stop` finds processes by the mark.
+- **`agy server run` is on the core's list of shared servers** (`SHARED` in `tmux_core.py`). Since `sharedServer` is
+  `auto-start` on this Mac (2026-12-23), any `agy` in a worker's shell can be the one that starts the server. Its mark
+  would have led `crew stop` to it, and with it to every Neon on the Mac.
+- **`--settings '{"trustedWorkspaces":["<real path>"]}'`:** interactive agy waits at a trust question in a folder that is
+  no exact entry of `trustedWorkspaces` in its settings; subfolders don't count. The flag answers it for one chat and
+  leaves the file alone (agy 1.5.30, 2026-12-14; on the shared server 1.6.4). A contract test checks that.
+- **The first prompt says everything** (`OPEN_PROMPT`): name and address, folder, who may write, where the report goes,
+  that the chat stays, whom to ask. The chat has seen neither crew nor the conversation the order comes from. Its first
+  step is `agent-mail join --name`, as in `neon <name>` of the dotfiles, because only a call from the chat's own shell
+  starts the waiter that wakes it for mail.
+- **A stop asks the server** (`ForceStopCascadeTree`). Ctrl-c ended the turn alone: a `sleep` the chat had left in the
+  background ran on, and its end wakes the chat, which then goes on working. The call is internal, so when an update of
+  agy takes it away, the stop says so, names the key in `agy agentview` that does it by hand, and exits 1.
+- **Idle is not done.** The server calls a chat idle that waits for its own background command. An order is done when its
+  report has come, and `crew ls` says `open`, never `done`.
+- **`--all` and `--orphans` leave open chats**, because Alexander may sit in one. So they can pile up; `crew ls` lists them.
+- **What was said stays** unless the stop gets `--delete`. That uses `DeleteConversation`, because after `agy
+  conversations clean` such a chat still stood in Agent View and its brain folder was still there.
+
+Tried on the Mac the same day, before the merge, by a Neon that `crew worker` started and that knew nothing beforehand
+(agy 1.6.4, `812cc79`). The first chat was open after 25 s. It joined agent-mail first, worked in its folder, left `sleep
+120` in the background and ended its turn, answered what was typed into it meanwhile, went on when the command ended,
+reported to the chat that had opened it, and stayed. Mail woke it, and it still knew its first order. `crew stop` during
+another `sleep 180` took 2 s; the command was gone, nothing came from the chat in the next four minutes, and the server
+went on under the same pid. `--delete` left nothing of a second chat. The run found two faults, both mended:
+
+- `crew enter` stopped at agy's trust question when it was typed in a folder agy doesn't know. It goes to the chat's own
+  folder now and answers the question for it, as `crew open` does. `agy agentview` asks the same in such a folder.
+- With a terminal on stdin, tmux refused to open a detached window for a `TERM` it has no entry for. Agents have no
+  terminal there, so nobody had seen it, but Alexander does. The core gives the tools it runs no stdin now.
+
+Not built: cloud Neons. `agy --remote-agent -i` took a prompt and answered as Gemini Neon that day, so a window could open
+one the same way. It has no agent-mail there, since the cloud has no tools of this Mac, and what it takes from the
+subscription could not be told apart from other chats on the account.
 
 ## Sources
 

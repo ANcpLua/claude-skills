@@ -13,7 +13,7 @@
     {
       "name": "crew",
       "source": "./plugins/crew",
-      "description": "What a coordinator on Alexander's Mac uses to run its workers: start Claude Code or Neon one-shot sessions in tmux with a work order, see which still owe a report by agent-mail, read their screens, and dispose of each so nothing is left behind. The design is docs/specs/crew.md."
+      "description": "What a coordinator on Alexander's Mac uses to run its workers: start Claude Code, Neon or Helium one-shot sessions in tmux with a work order, open Neons that work without a window and that Alexander can walk into, see which still owe a report by agent-mail, read their screens, and dispose of each so nothing is left behind. The design is docs/specs/crew.md."
     }
   ]
 }

@@ -355,6 +355,83 @@ class AgentArgv(unittest.TestCase):
                 crew.agent_argv(False, bad, None, "s", "w")
 
 
+class OpenNeons(unittest.TestCase):
+    """The pure parts of `crew open`: names, the first prompt, the command lines."""
+
+    def test_names(self):
+        for good in ("px-tako", "tako", "a1", "neon-7", "workers", "alles", "locals"):
+            with self.subTest(good=good):
+                self.assertEqual(crew.open_name(good), good)
+        # A one-shot worker's, crew's start window, what agent-mail gives hosted, app and numbered chats, its fixed names.
+        for bad in ("worker3", "worker3b", crew.START, "cloud-07", "app-x", "localOrchestrator-3", "localorchestrator-3",
+                    "local-3", "human", "all", "orchestrator", "Px", "a", "3px", "px_tako", "px tako", "../x", "x" * 32, ""):
+            with self.subTest(bad=bad), self.assertRaises(crew.argparse.ArgumentTypeError):
+                crew.open_name(bad)
+
+    def test_one_shot_workers_come_first_and_by_number(self):
+        self.assertEqual(crew.in_order({"worker10", "px-tako", "worker2", "ada"}), ["worker2", "worker10", "ada", "px-tako"])
+
+    def test_a_taken_name_says_whose_it_is(self):
+        roster = [{"harness": "agy", "address": "localWorker-7", "aliases": ["px-tako"], "ref": "ab12"}]
+        self.assertIn("agent-mail knows @localWorker-7 [ab12]", crew.taken_by("px-tako", {}, roster, set()))
+        self.assertIn("`crew stop px-tako` ends it", crew.taken_by("px-tako", {"px-tako": {}}, [], set()))
+        self.assertIn("`crew ls` shows it", crew.taken_by("px-tako", {}, [], {"px-tako"}))
+        self.assertIsNone(crew.taken_by("px-kani", {"px-tako": {}}, roster, {"px-tako"}))
+
+    def test_the_first_prompt_explains_all_to_a_chat_that_knows_nothing(self):
+        text = crew.open_text("Count the files.\n", "px-tako", "Neon", Path("/w/x"), "coord1", "@coord1")
+        for told in ("You are px-tako, a Neon chat (agy) on Alexander's Mac, just started with `crew open` by @coord1.",
+                     "`agent-mail join --name px-tako`", "You work in /w/x.", "Alexander can come into this chat at any time",
+                     "`agent-mail report '<text>'`, which goes to @coord1", "This chat stays open.",
+                     "`agent-mail send '@coord1' '<question>'`", "The order:\n\nCount the files."):
+            with self.subTest(told=told):
+                self.assertIn(told, text)
+        # The lines agent-mail and other tools read stand alone at the end, once each.
+        self.assertTrue(text.endswith("\n\nWorker: px-tako\nReport to: @coord1\n"), text[-80:])
+        self.assertEqual(crew.REPORT_LINE.findall(text), ["@coord1"])
+        self.assertNotIn("{", text)
+
+    def test_the_orders_own_report_line_names_the_target_everywhere(self):
+        text = crew.open_text("Go.\nReport to: @boss", "px-tako", "Neon", Path("/w"), "@other", None)
+        self.assertIn("which goes to @boss", text)
+        self.assertNotIn("@other", text)
+        self.assertIn("just started with `crew open`. You know nothing yet", text)
+        self.assertEqual(crew.REPORT_LINE.findall(text), ["@boss"])
+
+    def test_an_order_nobody_waits_for_is_answered_in_the_chat(self):
+        text = crew.open_text("Count the files.\n", "px-tako", "Neon", Path("/w"), None, None)
+        self.assertIn("When it is done, say here what you did", text)
+        self.assertNotIn("agent-mail report", text)
+        self.assertTrue(text.endswith("The order:\n\nCount the files.\n\nWorker: px-tako\n"), text[-80:])
+
+    def test_without_an_order_nobody_waits_for_a_report(self):
+        for order in ("", " \n"):
+            text = crew.open_text(order, "px-tako", "Helium", Path("/w"), "@coord1", None)
+            self.assertIn("There is no order yet.", text)
+            self.assertIn("a Helium chat", text)
+            self.assertEqual(crew.REPORT_LINE.findall(text), [])
+            self.assertNotIn("The order:", text)
+            self.assertTrue(text.endswith("\n\nWorker: px-tako\n"))
+
+    def test_the_command_lines(self):
+        argv = crew.open_argv(False, None, None, Path("/w/C#x"))
+        self.assertEqual(argv[:2], ["agy", "--server"])
+        self.assertEqual((argv[argv.index("--model") + 1], argv[argv.index("--effort") + 1]),
+                         (crew.DEFAULTS["neon_model"], crew.DEFAULTS["neon_effort"]))
+        self.assertEqual(json.loads(argv[argv.index("--settings") + 1]), {"trustedWorkspaces": ["/w/C#x"]})
+        for never in ("-p", "--no-server", "--output-format"):
+            self.assertNotIn(never, argv)
+        helium = crew.open_argv(True, None, "low", Path("/w"))
+        self.assertEqual((helium[helium.index("--model") + 1], helium[helium.index("--effort") + 1]),
+                         (crew.DEFAULTS["helium_model"], "low"))
+        self.assertEqual(crew.enter_argv(UUID1, Path("/w")), ["agy", "--server", "--settings",
+                                                              '{"trustedWorkspaces": ["/w"]}', "--conversation", UUID1])
+        window = crew.window_argv(True, argv, Path("/s/l"), Path("/s/o"), Path("/w"), "CREW_WORKER=px-tako/t",
+                                  WindowArgv.ENV, stays=True)
+        zsh = window.index("/bin/zsh")
+        self.assertEqual(window[zsh:zsh + 6], ["/bin/zsh", "-c", crew.RUN_OPEN, "crew-open", "/s/o", "/w"])
+
+
 class WindowArgv(unittest.TestCase):
     ENV = {"HOME": "/h", "PATH": "/bin", "USER": "u", "CLAUDE_CODE_SESSION_ID": "caller", "TMUX": "/tmp/x,1,0",
            "ANTIGRAVITY_CONVERSATION_ID": "caller", "ANTHROPIC_API_KEY": "k", "LANG": "C.UTF-8",
@@ -487,6 +564,9 @@ class Processes(unittest.TestCase):
             "ssh -o ControlMaster=auto -o ControlPersist=600 git@github.com": "ssh connection master",
             "ssh: /h/.ssh/cm-git@github.com:22 [mux]": "ssh connection master",
             "/opt/homebrew/opt/git/libexec/git-core/git fsmonitor--daemon run --detach": "git fsmonitor daemon",
+            # sharedServer "auto-start": the first agy that needs it starts it, also from a worker's shell.
+            "/h/.local/libexec/agy server run": "agy server",
+            "agy --add-dir ../shared server run": "agy server",
         }
         for command, label in cases.items():
             with self.subTest(command=command):
@@ -500,7 +580,8 @@ class Processes(unittest.TestCase):
         for command in ("claude -p -- run tmux ls", "agy -p=fix the tmux test", "sleep 30", "",
                         "claude --name worker1 -p -- fix the VBCSCompiler crash and /nodemode: in gpg-agent",
                         "ssh git@github.com git-upload-pack x", "git log --grep fsmonitor--daemon",
-                        "dotnet build -c Release", "java -jar app.jar"):
+                        "dotnet build -c Release", "java -jar app.jar", "agy server status", "agy --server -i=run it",
+                        "agy -p=why does the server hang"):
             with self.subTest(command=command):
                 self.assertIsNone(crew.shared_server(command, True))
 
@@ -716,9 +797,12 @@ class Tools(unittest.TestCase):
         (crew.STATE / "worker7.meta.json").write_text("{}")
         (crew.STATE / "worker3.json").write_text('{"name": "worker3", "harness": "claude"}')
         (crew.STATE / "worker4.log").write_text("")
-        self.assertEqual(list(crew.known_workers()), ["worker3"])
+        (crew.STATE / "px-tako.json").write_text('{"name": "px-tako", "harness": "agy", "open": true}')
+        for foreign in ("spawn.lock", "notes.md", "Other.json", ".DS_Store"):
+            (crew.STATE / foreign).write_text("{}")
+        self.assertEqual(sorted(crew.known_workers()), ["px-tako", "worker3"])
         # Allocation errs on the safe side: any file of a name keeps that name taken.
-        self.assertEqual(crew.state_names(), {"worker3", "worker4", "worker7"})
+        self.assertEqual(crew.state_names(), {"px-tako", "worker3", "worker4", "worker7"})
 
     def test_an_older_record_takes_its_owner_from_its_order(self):
         crew.STATE.mkdir(parents=True, exist_ok=True)
@@ -757,6 +841,11 @@ class Parser(unittest.TestCase):
                      ["stop", "--all", "--owner", "@coord1", "--any-owner"], ["stop", "--all", "--orphans"],
                      ["stop", "worker1", "--orphans"], ["stop", "--orphans", "--owner", "@coord1"],
                      ["stop", "--orphans", "--any-owner"]):
+            self.refused(argv)
+
+    def test_open_and_enter_take_one_name(self):
+        for argv in (["open"], ["open", "worker3"], ["open", "../x"], ["open", "px-tako", "--neon"], ["enter"],
+                     ["enter", "../x"], ["stop", "worker1", "--delete"], ["stop", "--all", "--delete"]):
             self.refused(argv)
 
     def test_a_vitals_list_is_named_by_its_id(self):
@@ -1041,11 +1130,73 @@ signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM})
 time.sleep(120)
 """
 
+# The agy server all chats share, as far as crew talks to it: it writes pid, port and token into cli-server.json,
+# refuses a call without the token, and notes each call. A file `deaf` in HOME makes it refuse them all.
+AGY_SERVER = """
+import http.server, json, os
+home = os.environ["HOME"]
+class Calls(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        sent = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        known = self.headers["x-antigravity-csrf-token"] == "t0ken" and not os.path.exists(f"{home}/deaf")
+        if known:
+            with open(f"{home}/calls/agy-server.txt", "a") as log:
+                log.write(self.path.rsplit("/", 1)[1] + " " + json.dumps(sent) + "\\n")
+        self.send_response(200 if known else 403)
+        self.end_headers()
+        self.wfile.write(b"{}")
+    def log_message(self, *_): pass
+server = http.server.HTTPServer(("127.0.0.1", 0), Calls)
+folder = f"{home}/.gemini/antigravity-cli/daemon"
+os.makedirs(folder, exist_ok=True)
+json.dump(sorted(os.environ), open(f"{home}/calls/agy-server-env.json", "w"))
+open(f"{home}/calls/agy-server.pid", "w").write(str(os.getpid()))
+json.dump({"pid": os.getpid(), "port": server.server_port, "csrfToken": "t0ken"}, open(f"{folder}/new", "w"))
+os.rename(f"{folder}/new", f"{folder}/cli-server.json")
+server.serve_forever()
+"""
+
 FAKE_AGY = """
-import json, os, sys, uuid
+import json, os, re, signal, subprocess, sys, time, uuid
 home = os.environ["HOME"]
 args = sys.argv[1:]
 os.makedirs(f"{home}/calls", exist_ok=True)
+server_file = f"{home}/.gemini/antigravity-cli/daemon/cli-server.json"
+if args == ["server", "start"]:
+    if os.path.exists(f"{home}/signed-out"):
+        print("Error: run agy login first", file=sys.stderr)
+        sys.exit(1)
+    # The server every chat shares: a process of its own, named `agy ... server run`.
+    subprocess.Popen(["agy", "-c", AGY_SERVER, "server", "run"], executable=DAEMON_PYTHON, start_new_session=True,
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    sys.exit(0)
+if "--conversation" in args:
+    json.dump({"args": args, "cwd": os.getcwd(), "term": os.environ.get("TERM")}, open(f"{home}/calls/enter.json", "w"))
+    sys.exit(0)
+if "-i" in args:
+    # An open chat: agy keeps the terminal, the chat lives on the server, and its first turn joins agent-mail.
+    assert args[-2] == "-i" and "--server" in args, args
+    if not os.path.exists(server_file):
+        print("Error: no shared server is running", file=sys.stderr)
+        sys.exit(1)
+    prompt, cid = args[-1], str(uuid.uuid4())
+    json.dump({"args": args, "env": sorted(os.environ), "cwd": os.getcwd()}, open(f"{home}/calls/open-{cid}.json", "w"))
+    # agent-mail numbers every chat; the name it joins under stands beside the number (2026-12-27).
+    entry = {"harness": "agy", "session": cid, "ref": cid[:6], "live": True, "address": "localOrchestrator-9",
+             "name": "neon-work-9", "aliases": [re.search("agent-mail join --name ([a-z0-9-]+)", prompt).group(1)]}
+    if "Report to:" in prompt:
+        entry.update(reportTo=prompt.rsplit("Report to: ", 1)[1].splitlines()[0].strip(), reported=False)
+    def write(**more):
+        entry.update(more)
+        os.makedirs(f"{home}/roster", exist_ok=True)
+        json.dump(entry, open(f"{home}/roster/{cid}.json", "w"))
+    signal.signal(signal.SIGINT, lambda *_: write(live=False))  # Ctrl-c ends the turn, not the chat
+    print("agy says: " + ("Do you trust this folder?" if "SLOW" in prompt else "at work"), flush=True)
+    while "SLOW" in prompt and not os.path.exists(f"{home}/answered"):
+        time.sleep(0.1)
+    write()
+    while True:
+        time.sleep(1)
 if args[:1] == ["conversations"]:
     log = f"{home}/calls/agy-clean.txt"
     if os.path.exists(log) and args[-1] in open(log).read():
@@ -1171,7 +1322,7 @@ class OnTmux(Waiting, unittest.TestCase):
         bin_dir.mkdir()
         head = (f"#!{sys.executable}\nPYTHON = {sys.executable!r}\nCREW = {str(CREW)!r}\n"
                 f"SOCKET = {self.socket!r}\nDAEMON_PYTHON = {interpreter()!r}\nHYDRA = {HYDRA!r}\nDETACH = {DETACH!r}\n"
-                f"LIST = {self.LIST!r}\n")
+                f"LIST = {self.LIST!r}\nAGY_SERVER = {AGY_SERVER!r}\n")
         for name, body in (("claude", FAKE_CLAUDE), ("agy", FAKE_AGY), ("agent-mail", FAKE_AGENT_MAIL),
                            ("vitals", FAKE_VITALS)):
             path = bin_dir / name
@@ -1789,6 +1940,168 @@ class OnTmux(Waiting, unittest.TestCase):
         # Numbers count up within the day, also after every worker is gone.
         self.assertEqual(self.start("x\n"), "worker4")
         self.crew("stop", "--all", "--grace", "2")
+
+    def in_a_terminal(self, *args, cwd=None):
+        """crew as Alexander runs it: stdin is a terminal, whose TERM tmux has no entry for."""
+        ours, theirs = os.openpty()
+        self.addCleanup(os.close, ours)
+        try:
+            return subprocess.run([sys.executable, "-B", str(CREW), *args], stdin=theirs, capture_output=True, text=True,
+                                  env=self.shell, cwd=cwd, timeout=90)
+        finally:
+            os.close(theirs)
+
+    def open(self, order, *flags, name="px-tako", env=None):
+        done = self.crew_run("open", name, "--dir", str(self.work), *flags, stdin=order, env=env)
+        if self.calls("agy-server.pid"):
+            self.pid("agy-server.pid")
+        return done
+
+    def test_an_open_neon_works_without_a_window_and_stays(self):
+        # Nobody says where the report goes, so it goes to the chat that runs crew.
+        done = self.open("Count the files.\n")
+        self.assertEqual((done.returncode, done.stdout), (0, "px-tako\n"), done.stderr)
+        # Whoever ran it learns how to reach the chat, how Alexander gets in and what ends it.
+        for told in ("px-tako is @px-tako in agent-mail", "`crew enter px-tako` in a terminal", "`agy agentview`",
+                     "agent-mail send '@px-tako' '<text>'", "Only this ends it: crew stop px-tako"):
+            self.assertIn(told, done.stderr)
+        (call,) = (self.home / "calls").glob("open-*.json")
+        cid, call = call.stem.removeprefix("open-"), json.loads(call.read_text())
+        self.assertEqual(call["cwd"], str(self.work))
+        self.assertEqual(call["args"][-1], (self.state / "px-tako.order.txt").read_text().rstrip("\n"))
+        self.assertIn("The order:\n\nCount the files.\n\nWorker: px-tako\nReport to: @coord1", call["args"][-1])
+        self.assertIn("just started with `crew open` by @coord1.", call["args"][-1])
+        for leaked in ("CLAUDE_CODE_SESSION_ID", "ANTIGRAVITY_CONVERSATION_ID", "ANTHROPIC_API_KEY", "TMUX"):
+            self.assertNotIn(leaked, call["env"])
+
+        row = self.ls()["px-tako"]
+        self.assertEqual((row["state"], row["open"], row["address"], row["report"], row["harness"]),
+                         ("open, working", True, "@px-tako", "owes @coord1 a report", "agy"))
+        self.assertIn("px-tako    agy     gemini-4-neon   open, working", self.crew("ls"))
+        self.assertIn("agy says: at work", self.crew("peek", "px-tako"))
+        # An agent has no terminal to enter with, so it learns what to tell Alexander.
+        entered = self.crew_run("enter", "px-tako")
+        self.assertEqual((entered.returncode, entered.stdout), (1, ""))
+        self.assertIn("it is for Alexander to type: crew enter px-tako", entered.stderr)
+
+        # A second chat can't have the name, and a one-shot worker still gets the first number.
+        again = self.open("x", "--report-to", "coord1", "--shared")
+        self.assertEqual((again.returncode, again.stdout), (1, ""))
+        self.assertIn("px-tako is a chat of crew's already", again.stderr)
+        self.assertEqual(self.start("Go."), "worker1")
+
+        said = self.crew("stop", "px-tako")
+        # The server ends its work, also a command it left in the background, which would wake it again. What was said
+        # with Alexander stays.
+        self.assertEqual(self.calls("agy-server.txt"), f'ForceStopCascadeTree {{"conversationId": "{cid}"}}\n')
+        self.assertIn(f"what was said stays: `agy --conversation {cid}` opens it again", said)
+        self.assertEqual(self.calls("agy-clean.txt"), "")
+        self.assertEqual(self.calls("leave.txt"), f"@localOrchestrator-9 [{cid[:6]}]\n")
+        self.assertNotIn("px-tako", self.ls())
+        self.assertTrue(self.running(int(self.calls("agy-server.pid"))), "the server that all chats share ended")
+
+    def test_alexander_opens_and_enters_from_a_terminal(self):
+        # tmux refused the caller's TERM there, and agy asked about trust in the folder enter was typed in
+        # (a run on the Mac, 2026-12-27).
+        done = self.in_a_terminal("open", "px-tako", "--dir", str(self.work))
+        self.pid("agy-server.pid")
+        self.assertEqual((done.returncode, done.stdout), (0, "px-tako\n"), done.stderr)
+        self.assertIn("There is no order yet", (self.state / "px-tako.order.txt").read_text())
+        self.assertEqual(self.in_a_terminal("enter", "px-tako", cwd="/").returncode, 0)
+        entered = json.loads(self.calls("enter.json"))
+        self.assertEqual((entered["cwd"], entered["term"]), (str(self.work), "xterm-caller"))
+        self.assertIn(json.dumps({"trustedWorkspaces": [str(self.work)]}), entered["args"])
+        shutil.rmtree(self.work)  # a worktree that was removed meanwhile
+        self.assertEqual(self.in_a_terminal("enter", "px-tako", cwd="/").returncode, 0)
+        self.assertEqual(json.loads(self.calls("enter.json"))["cwd"], str(self.home))
+
+    def test_delete_takes_the_conversation_too(self):
+        self.open("Go.")
+        (cid,) = [p.stem.removeprefix("open-") for p in (self.home / "calls").glob("open-*.json")]
+        (self.home / "roster" / f"{cid}.json").unlink()  # crew wrote down whose conversation it is when it opened it
+        self.assertEqual(self.in_a_terminal("enter", "px-tako").returncode, 0)
+        self.assertEqual(json.loads(self.calls("enter.json"))["args"][-1], cid)
+        self.assertIn(f"its conversation {cid} deleted", self.crew("stop", "px-tako", "--delete"))
+        self.assertEqual([line.split()[0] for line in self.calls("agy-server.txt").splitlines()],
+                         ["ForceStopCascadeTree", "DeleteConversation"])
+
+    def test_a_stop_the_server_refuses_says_so_and_can_be_repeated(self):
+        self.open("Go.")
+        (self.home / "deaf").touch()
+        done = self.crew_run("stop", "px-tako", "--grace", "1")
+        self.assertEqual(done.returncode, 1, done.stdout)
+        self.assertIn("the agy server did not stop its work (HTTP 403), so it may go on: open `agy agentview`, pick px-tako "
+                      "and press s", done.stdout)
+        self.assertNotIn("t0ken", done.stdout + done.stderr)
+        (self.home / "deaf").unlink()
+        self.assertIn("what was said stays", self.crew("stop", "px-tako"))
+        self.assertIn("ForceStopCascadeTree", self.calls("agy-server.txt"))
+        self.assertEqual(self.ls(), {})
+
+    def test_an_order_without_a_coordinator_is_answered_in_the_chat(self):
+        done = self.open("Count the files.\n", env=self.shell)  # a plain terminal: no chat agent-mail knows
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("Alexander reads it here", (self.state / "px-tako.order.txt").read_text())
+        self.assertEqual(self.ls()["px-tako"]["report"], "no work order seen")
+
+    def test_the_shared_server_starts_once_and_without_a_chats_mark(self):
+        self.open("")
+        first = self.calls("agy-server.pid")
+        self.assertNotIn("CREW_WORKER", json.loads(self.calls("agy-server-env.json")))
+        self.open("", name="px-kani")
+        self.assertEqual(self.calls("agy-server.pid"), first)
+        # Without an order nothing is owed, also when the shell has a coordinator set.
+        self.assertEqual({r["report"] for r in self.ls().values()}, {"no work order seen"})
+
+    def test_without_the_shared_server_no_chat_opens(self):
+        (self.home / "signed-out").touch()
+        done = self.open("Go.", "--report-to", "coord1")
+        self.assertEqual((done.returncode, done.stdout), (1, ""))
+        self.assertIn("the shared agy server doesn't run, and `agy server start` didn't bring it up: Error: run agy login "
+                      "first", done.stderr)
+        self.assertEqual(self.ls(), {})
+
+    def test_a_chat_that_joins_late_is_found_by_its_name(self):
+        wait = {"DEFAULTS": lambda old: dict(old, open_wait=1.0)}
+        self.crew_in_process("open", "px-tako", "--dir", str(self.work), "--report-to", "@coord1", stdin="SLOW",
+                             replace=wait, code=1)
+        self.pid("agy-server.pid")
+        self.assertIn("Do you trust this folder?", self.crew("peek", "px-tako"))
+        refused = self.crew_run("enter", "px-tako")
+        self.assertIn("has not joined agent-mail", refused.stderr)
+        (self.home / "answered").touch()
+        self.wait(lambda: self.ls()["px-tako"]["address"], "the late chat")
+        (cid,) = [p.stem.removeprefix("open-") for p in (self.home / "calls").glob("open-*.json")]
+        self.in_a_terminal("enter", "px-tako")
+        self.assertEqual(json.loads(self.calls("enter.json"))["args"][-1], cid)
+        self.crew("stop", "px-tako")
+        self.assertEqual(self.calls("leave.txt"), f"@localOrchestrator-9 [{cid[:6]}]\n")
+        self.assertIn(cid, self.calls("agy-server.txt"))
+
+    def test_only_its_name_ends_an_open_chat(self):
+        self.open("Go.", "--report-to", "coord1")
+        self.start("SLEEP", "--shared")
+        for sweep in (("--all",), ("--all", "--any-owner"), ("--orphans",)):
+            said = self.crew("stop", *sweep, "--grace", "1")
+            self.assertIn("left the open chats, which only `crew stop NAME` ends: px-tako", said)
+        self.assertEqual(list(self.ls()), ["px-tako"])
+        self.crew("stop", "px-tako")
+        self.assertEqual(self.ls(), {})
+
+    def test_an_open_chat_leaves_the_days_count_of_workers_alone(self):
+        self.assertEqual(self.start("Go."), "worker1")
+        self.crew("stop", "worker1", "--grace", "1")
+        for path in (self.home / "roster").glob("*.json"):  # agent-mail has forgotten worker1, the count has not
+            if path.stem != "the-caller":
+                path.unlink()
+        self.open("Go.")
+        self.assertEqual(self.start("Go.", "--shared"), "worker2")
+
+    def test_an_open_chat_holds_its_checkout(self):
+        subprocess.run(["git", "init", "-q", str(self.work)], check=True)
+        self.open("Go.", "--report-to", "coord1")
+        refused = self.crew_run("worker", "--dir", str(self.work), "--report-to", "@coord1", stdin="Go.")
+        self.assertIn(f"px-tako runs in the checkout {self.work}", refused.stderr)
 
     def test_helium_worker_uses_no_server_and_disposes_cleanly(self):
         res = self.crew_run("worker", "--helium", "--dir", str(self.work), stdin="audit docs\nReport to: @coord1\n")

@@ -55,6 +55,9 @@ SHARED = (
     ("ssh-agent", r"ssh-agent", None, False),
     ("ssh connection master", r"ssh:?", r"\[mux\]|Control(?:Master|Persist)|(?:^|\s)-M(?:\s|$)", True),
     ("git fsmonitor daemon", r"git", r"^fsmonitor--daemon(?:\s|$)", False),
+    # The server that every agy chat of this Mac shares: with sharedServer "auto-start" the first agy that needs it
+    # starts it, also from an agent's shell, and ending it ends every chat on it.
+    ("agy server", r"agy", r"(?:^|\s)server\s+run(?:\s|$)", False),
 )
 
 
@@ -209,9 +212,10 @@ def select_processes(table, marked, roots, own, server: int | None) -> tuple[set
 
 def run(argv: list[str], *, env: dict[str, str] | None = None,
         timeout: float = DEFAULTS["tool_timeout"]) -> subprocess.CompletedProcess:
-    """A command's result; a tool that is missing or hangs is a failed result, not an exception."""
+    """A command's result; a tool that is missing or hangs is a failed result, not an exception. It gets no stdin: with a
+    terminal there, tmux wants to know the caller's TERM also for a detached window and refuses one it has no entry for."""
     try:
-        return subprocess.run(argv, capture_output=True, text=True, env=env, timeout=timeout)
+        return subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, text=True, env=env, timeout=timeout)
     except OSError as error:
         return subprocess.CompletedProcess(argv, 127, "", f"{argv[0]}: {error}")
     except subprocess.TimeoutExpired:

@@ -217,6 +217,26 @@ class Contracts(unittest.TestCase):
             with self.subTest(flag=flag):
                 self.assertIn(flag, out)
 
+    def test_agy_has_what_an_open_chat_needs(self):
+        # `crew open` and `crew enter`: a chat on the shared server, which any terminal can open again.
+        done = call([tool("agy"), "--help"])
+        for flag in ("--server", "--settings", "--conversation", "--prompt-interactive", "--effort"):
+            with self.subTest(flag=flag):
+                self.assertIn(flag, done.stdout + done.stderr)
+
+    def test_the_shared_agy_server_names_its_pid_port_and_token(self):
+        # crew reads the three from the file; no value of it goes into a message.
+        crew = load_crew()
+        crew.AGY_SERVER = REAL_HOME / crew.AGY_SERVER.relative_to(crew.HOME)
+        if not crew.agy_server_runs():
+            self.skipTest("no shared agy server runs now")
+        told = json.loads(crew.AGY_SERVER.read_text())
+        self.assertLessEqual({"pid", "port", "csrfToken"}, set(told))
+        # A conversation nobody has: the server answers, knows the call and changes nothing.
+        nobody = str(uuid.uuid4())
+        self.assertEqual(crew.agy_call(crew.AGY_DELETE, {"conversationId": nobody}), "HTTP 404")
+        self.assertNotIn(crew.agy_call(crew.AGY_FORCE_STOP + "NoSuchCall", {"conversationId": nobody}), (None,))
+
     def test_claude_names_its_version(self):
         self.assertRegex(call([tool("claude"), "--version"]).stdout.strip(), r"^\d+\.\d+\.\d+ \(Claude Code\)$")
 

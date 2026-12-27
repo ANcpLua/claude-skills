@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
-"""crew: start Claude Code, Neon or Helium (agy) workers with a work order, run read-only Helium docs reviews, see which still owe a report, dispose of them.
+"""crew: start Claude Code, Neon or Helium (agy) workers with a work order, open Neons that Alexander can walk into, run read-only Helium docs reviews, see which still owe a report, dispose of them.
 
     crew worker [--neon | --helium] [--model M] [--effort E] [--dir DIR] [--report-to @ADDR] [--shared] [--list ID] < order
+    crew open NAME [--helium] [--model M] [--effort E] [--dir DIR] [--report-to @ADDR] [--shared] [--list ID] [< order]
+                                 a Neon that works without a window, stays after its order and can be entered
+    crew enter NAME              go into an open Neon, also in the middle of its work; /detach leaves it working
     crew docs-review [--dir DIR] [--base REF] [--model M] [--effort E] [--round N] [--max-rounds N] [--timeout S] [--json] [PATH ...]
                                  run a headless read-only Helium XHigh docs review against a snapshot of the
                                  codebase (exit 0 approved, 1 changes requested, 3 max-rounds escalated, 4 approved
@@ -22,6 +25,10 @@ reminds the worker once at its Stop if it has not reported, and `crew ls` shows 
 or Helium worker is named worker<n> in agent-mail too, as a Claude worker is. With --list, a line on that Vitals
 checklist says what runs, and `crew stop` ticks it.
 
+An open Neon is the other kind: a chat with a name of its own (`crew open px-tako`), which is its mail address too. It
+lives on the agy server that all chats of this Mac share, so it works with no window open, `crew enter` and `agy
+agentview` lead into it at any time, and after its order it waits for the next one. Only `crew stop NAME` ends it.
+
 The design, its decisions and their dates are in docs/specs/crew.md of ANcpLua/claude-skills.
 """
 from __future__ import annotations
@@ -31,6 +38,7 @@ import contextlib
 import datetime as dt
 import fcntl
 import hashlib
+import http.client
 import io
 import itertools
 import json
@@ -43,6 +51,8 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
+import urllib.request
 import uuid
 from pathlib import Path
 from typing import NamedTuple
@@ -60,6 +70,11 @@ HOME = Path.home()
 STATE = HOME / ".local" / "state" / "crew"
 TRASH = HOME / ".Trash"
 AGY_BRAIN = HOME / ".gemini" / "antigravity-cli" / "brain"
+# The server all agy chats of this Mac share: agy writes its pid, port and token here. Two of its calls end an open
+# chat; ForceStopCascadeTree is internal, so a stop says when it no longer works (measured on agy 1.6.4, 2026-12-27).
+AGY_SERVER = HOME / ".gemini" / "antigravity-cli" / "daemon" / "cli-server.json"
+AGY_FORCE_STOP = "exa.language_server_pb.LanguageServerService/ForceStopCascadeTree"
+AGY_DELETE = "product.v1.ConversationService/DeleteConversation"
 SOCKET = os.environ.get("CREW_SOCKET", "crew")  # a test runs its own server; everything else uses crew
 SESSION = "crew"
 SERVER = tmux_core.Server(SOCKET, "crew")
@@ -80,6 +95,9 @@ DEFAULTS = {
     "docs_review_snapshot_bytes": 2**30,  # what a snapshot of the reviewed folder may take, which outside Git could be $HOME
     "grace": 10.0,  # seconds `stop` waits after the interrupt, and again for the processes after the window ends
     "agy_clean_timeout": 120.0,  # seconds `agy conversations clean` may take
+    "agy_server_wait": 20.0,  # seconds `crew open` waits for the shared agy server when none ran
+    "tool_wait": 10.0,  # seconds the shared agy server has to answer a call
+    "open_wait": 120.0,  # seconds `crew open` waits for the new chat's first turn to join agent-mail under its name
     "neon_name_wait": 60.0,  # seconds `crew worker --neon/--helium` waits for agy to name the conversation and agent-mail to list it
     # How long `claude -p` waits for a Claude worker's own background tasks (a reviewer subagent, a CI watch, a gate
     # in a heavy slot) after its last turn before it stops them, report unsent. Above an hour, which a gate with its
@@ -167,6 +185,10 @@ REPORT_LINE = re.compile(
     re.IGNORECASE | re.MULTILINE,
 )
 WORKER = re.compile(r"worker([1-9][0-9]*)")
+# An open chat's name: its window, its files in STATE and its address in agent-mail. Names that agent-mail or crew give
+# to others are out: a one-shot worker's, the start window's, a hosted chat's, an app's, a numbered local chat's.
+OPEN = re.compile(r"(?!(?:worker\d|crew-|cloud-|app-|local(?:orchestrator|worker)?-)|(?:human|all|orchestrator)$)"
+                  r"[a-z][a-z0-9-]{1,30}")
 # agent-mail's dynamic alias names whichever chat was set last, so no record is compared with it by name, and
 # re-pointing it moves no worker (docs/specs/crew.md, Fifth review).
 DYNAMIC = "orchestrator"
@@ -188,6 +210,25 @@ RUN_CLAUDE = ('log=$1 order=$2 dir=$3; shift 3; cd -- "$dir" || exit 111; '
 RUN_NEON = ('log=$1 order=$2 dir=$3 py=$4 crew=$5; shift 5; cd -- "$dir" || exit 111; '
             '"$@" "-p=$(<$order)" 2>&1 | tee "$log" | { "$py" "$crew" _render; cat >/dev/null; }; '
             'exit $pipestatus[1]')
+# An open chat keeps the terminal to itself, so no log: its first prompt goes in with -i, and the chat stays.
+RUN_OPEN = 'order=$1 dir=$2; shift 2; cd -- "$dir" || exit 111; exec "$@" -i "$(<$order)"'
+
+# What an open chat reads first. It has seen nothing before, neither crew nor the order, so this says who it is, who
+# may talk to it and what happens after the order (docs/specs/crew.md, Open Neons).
+OPEN_PROMPT = """\
+You are {name}, a {label} chat (agy) on Alexander's Mac, just started with `crew open`{starter}. You know nothing yet; \
+this message holds all you need to begin.
+
+1. First run `agent-mail join --name {name}` once with run_command. It makes @{name} your mail address, and from then \
+on mail wakes you.
+2. You work in {folder}. No window shows you, but Alexander can come into this chat at any time, also in the middle of \
+your work, and write to you. What they write here counts more than the order.
+3. {work}
+4. This chat stays open. When you are done, just end your turn: no waiting, no loop, no goodbye. The next order comes \
+by mail or from Alexander, and you will still know all of this.
+5. If something is missing or unclear and you can't find it out yourself, ask: {ask}. Don't guess, least of all where \
+a step can't be undone.
+"""
 
 # --- pure parts ------------------------------------------------------------------------------------------------
 
@@ -208,6 +249,25 @@ def order_text(order: str, name: str, report_to: str | None) -> str:
     if not report_to:
         raise SystemExit("crew: the order has no 'Report to:' line; pass --report-to @ADDR or set CREW_REPORT_TO")
     return text + f"Report to: {address(report_to)}\n"
+
+
+def open_text(order: str, name: str, label: str, folder: Path, report_to: str | None, starter: str | None) -> str:
+    """An open chat's first prompt: OPEN_PROMPT, then the order with the lines order_text adds. The report goes where the
+    order or report_to says; without either, as when Alexander opens the chat, it is said in the chat."""
+    order, target = order.strip(), None
+    if order and (report_to or REPORT_LINE.search(order)):
+        target = report_target(order, report_to)
+        work = (f"Your order is below. When it is done, run `agent-mail report '<text>'`, which goes to {target}: what "
+                f"you did, how you checked it, and what is still open.")
+        ask = f"`agent-mail send '{target}' '<question>'`, or here in the chat when Alexander is in it"
+    else:
+        work = ("Your order is below. When it is done, say here what you did, how you checked it, and what is still open; "
+                "Alexander reads it here." if order else "There is no order yet. Say in one sentence that you are ready.")
+        ask = "here in the chat"
+    text = OPEN_PROMPT.format(name=name, label=label, starter=f" by {starter}" if starter else "", folder=folder,
+                              work=work, ask=ask)
+    lines = order_text(order, name, report_to) if target else (f"{order}\n\n" if order else "") + f"Worker: {name}\n"
+    return text + ("\nThe order:\n\n" if order else "\n") + lines
 
 
 def report_target(order: str, report_to: str | None) -> str:
@@ -414,12 +474,30 @@ def agent_argv(neon: bool, model: str | None, effort: str | None, session_id: st
     return argv + ["-p"]
 
 
+def open_argv(helium: bool, model: str | None, effort: str | None, folder: Path) -> list[str]:
+    """An open chat's command line without its prompt, which the window adds (RUN_OPEN). --server puts it on the shared
+    server or fails, so it is never a chat that ends with its window. agy asks whether it may trust a folder that is
+    no exact entry of trustedWorkspaces and waits; --settings answers that for this chat alone (agy 1.5.30)."""
+    kind = "helium" if helium else "neon"
+    return ["agy", "--server", "--dangerously-skip-permissions",
+            "--model", flag_value(model or DEFAULTS[f"{kind}_model"], "model"),
+            "--effort", flag_value(effort or DEFAULTS[f"{kind}_effort"], "effort"),
+            "--settings", json.dumps({"trustedWorkspaces": [str(folder)]})]
+
+
+def enter_argv(session: str, folder: Path) -> list[str]:
+    """The command that leads into an open chat, run in folder: agy asks about trust there too, before it shows the chat."""
+    return ["agy", "--server", "--settings", json.dumps({"trustedWorkspaces": [str(folder)]}), "--conversation", session]
+
+
 def window_argv(neon: bool, agent: list[str], log: Path, order: Path, folder: Path, mark: str, environ,
-                python: str = sys.executable, crew: Path = SELF) -> list[str]:
+                python: str = sys.executable, crew: Path = SELF, *, stays: bool = False) -> list[str]:
     """What the tmux window runs: tmux's TERM and a clean environment, zsh (which reads ~/.zshenv), the agent, its
     log."""
     name, _, value = mark.partition("=")
     env = clean_env(environ) | ({} if neon else CLAUDE_ENV) | {name: value}
+    if stays:
+        return tmux_core.window_argv(env, RUN_OPEN, [order, folder, *agent], tool="crew", role="open")
     if neon:
         return tmux_core.window_argv(env, RUN_NEON, [log, order, folder, python, crew, *agent], tool="crew",
                                      role="worker")
@@ -428,6 +506,27 @@ def window_argv(neon: bool, agent: list[str], log: Path, order: Path, folder: Pa
 
 def worker_numbers(names) -> set[int]:
     return {int(m.group(1)) for n in names if n and (m := WORKER.fullmatch(n.lstrip("@")))}
+
+
+def is_name(value: str) -> bool:
+    """Whether value names a chat of crew's: worker<n>, or an open chat by its own name."""
+    return bool(WORKER.fullmatch(value) or OPEN.fullmatch(value))
+
+
+def in_order(names) -> list[str]:
+    """The one-shot workers by number, then the open chats by name."""
+    return sorted(names, key=lambda n: (0, int(m.group(1)), n) if (m := WORKER.fullmatch(n)) else (1, 0, n))
+
+
+def taken_by(name: str, windows, roster: list[dict], known) -> str | None:
+    """Who has the name already, or None: agent-mail keeps an ended chat's address for 24 hours, and a second chat
+    under it would make a send ambiguous."""
+    if name in known or name in windows:
+        return f"{name} is a chat of crew's already: `crew ls` shows it, `crew stop {name}` ends it"
+    for entry in roster:
+        if name in entry_names(entry, "address", "label", "name", "aliases"):
+            return f"agent-mail knows {leave_target(entry)} by the name {name}, also a day after a chat ended; take another"
+    return None
 
 
 def next_number(today: str, counter: str, windows, roster: list[dict], known) -> int:
@@ -854,7 +953,7 @@ def stale_files(files: dict[str, list[str]], wins: dict[str, dict]) -> list[dict
     stop kept them. A worker whose window exited is still a worker in `crew ls`, waiting for its coordinator's stop."""
     return [{"kind": "worker files", "what": f"{name}: {', '.join(sorted(files[name]))} and no window",
              "command": f"crew stop {name}"}
-            for name in sorted(files, key=lambda n: int(n[6:])) if name not in wins]
+            for name in in_order(files) if name not in wins]
 
 
 def stale_entries(roster: list[dict], workers: dict[tuple[str, str], str], running: set[str], files: set[str],
@@ -967,20 +1066,22 @@ def spawn_lock():
         yield lock
 
 
+FILES = ("json", "order.txt", "log")  # what crew keeps of a chat in STATE, each as <name>.<one of these>
+
+
 def files_of(name: str) -> list[Path]:
-    return [STATE / f"{name}.json", STATE / f"{name}.order.txt", STATE / f"{name}.log"]
+    return [STATE / f"{name}.{kind}" for kind in FILES]
 
 
 def state_names() -> set[str]:
-    """Every worker<n> with a file in the state folder, also one a launcher before crew left there."""
-    names = {p.name.split(".", 1)[0] for p in STATE.glob("worker*.*")} if STATE.is_dir() else set()
-    return {n for n in names if WORKER.fullmatch(n)}
+    """Every name with a file in the state folder, also a worker<n> that a launcher before crew left there."""
+    return set(state_files())
 
 
 def known_workers() -> dict[str, dict]:
     found = {}
-    for path in sorted(STATE.glob("worker*.json")):
-        if WORKER.fullmatch(path.stem):
+    for path in sorted(STATE.glob("*.json")):
+        if is_name(path.stem):
             try:
                 found[path.stem] = json.loads(path.read_text())
             except (OSError, json.JSONDecodeError):
@@ -989,13 +1090,24 @@ def known_workers() -> dict[str, dict]:
 
 
 def session_of(meta: dict) -> str | None:
-    if meta.get("harness") == "claude":
+    if meta.get("harness") == "claude" or meta.get("open"):
         return session_id(meta.get("session"))
     try:
         with open(STATE / f"{meta.get('name')}.log", errors="replace") as log:
             return conversation_id(line for _, line in zip(range(50), log))
     except OSError:
         return None
+
+
+def entry_of(meta: dict, mail: list[dict] | None) -> dict | None:
+    """A worker's entry in agent-mail's roster: by its session, or for an open chat that joined after `crew open` had
+    stopped waiting by its name, which no other chat had when it started."""
+    entry = roster_entry(mail or [], meta.get("harness", "?"), session_of(meta))
+    if entry is None and meta.get("open") and not meta.get("session"):
+        found = [e for e in mail or [] if e.get("harness") == "agy"
+                 and meta.get("name") in entry_names(e, "address", "label", "name", "aliases")]
+        entry = found[0] if len(found) == 1 else None
+    return entry
 
 
 def orchestrator_alias() -> str | None:
@@ -1046,6 +1158,50 @@ def processes() -> list[str]:
     return run(["ps", "-A", "-o", "pid=,ppid="]).stdout.splitlines()
 
 
+def agy_server_runs() -> bool:
+    """Whether the agy server that all chats of this Mac share runs. agy writes its pid into AGY_SERVER and leaves the
+    file behind, so the pid counts only while an `agy server run` has it."""
+    try:
+        pid = json.loads(AGY_SERVER.read_text())["pid"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    command = run(["ps", "-ww", "-p", str(pid), "-o", "command="]).stdout.strip()
+    return tmux_core.shared_server(command, True) == "agy server"
+
+
+def need_agy_server() -> None:
+    """Start the shared agy server when none runs. An open chat never starts it: the server keeps the environment of
+    the shell that starts it for all its chats, and there the chat's mark would stand. zsh reads ~/.zshenv, so the
+    server gets what one that Alexander's terminal starts has."""
+    if agy_server_runs():
+        return
+    done = run(["/bin/zsh", "-c", "exec agy server start"], env=tool_env(os.environ))
+    end = time.monotonic() + DEFAULTS["agy_server_wait"]
+    while not agy_server_runs():
+        if done.returncode or time.monotonic() > end:
+            raise SystemExit(f"crew: the shared agy server doesn't run, and `agy server start` didn't bring it up: "
+                             f"{failure(done)}")
+        time.sleep(0.3)
+
+
+def agy_call(method: str, payload: dict) -> str | None:
+    """Ask the shared agy server for method; None when it did it, else why not. Its port and its token stand in
+    AGY_SERVER. The token goes to 127.0.0.1 alone and never into a message: an error is named by its kind."""
+    try:
+        told = json.loads(AGY_SERVER.read_text())
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{int(told['port'])}/{method}", json.dumps(payload).encode(),
+            {"Content-Type": "application/json", "Connect-Protocol-Version": "1",
+             "x-antigravity-csrf-token": str(told["csrfToken"])})
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=DEFAULTS["tool_wait"]):
+            return None
+    except urllib.error.HTTPError as error:
+        error.close()
+        return f"HTTP {error.code}"
+    except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException) as error:
+        return type(error).__name__
+
+
 def to_trash(path: Path, label: str) -> str | None:
     """Move path to the Trash; the reason it stayed, or None."""
     stamp = time.strftime("%Y%m%d-%H%M%S")
@@ -1094,14 +1250,43 @@ def name_neon(name: str, log: Path, deadline: float) -> str:
     return f"agent-mail join --name {name} {leave_target(entry)} failed: {failure(done)}; it is @{entry['address']}"
 
 
+def wait_open(name: str, deadline: float) -> tuple[dict | None, str]:
+    """The new open chat's entry in agent-mail, once its first turn joined there under its name, and a note for the
+    caller. Without an entry the note says where it stands: agy may have ended, or ask something."""
+    meta = {"name": name, "harness": "agy", "open": True}
+    while time.monotonic() < deadline:
+        if entry := entry_of(meta, roster()):
+            return entry, f"{name} is @{name} in agent-mail"
+        win = windows().get(name)
+        if win is None or win["dead"]:
+            return None, f"agy ended before {name} began; `crew peek {name}` shows why, `crew stop {name}` clears it away"
+        time.sleep(0.5)
+    return None, (f"{name} has not joined agent-mail within {DEFAULTS['open_wait']:g} s; `crew peek {name}` shows where it "
+                  f"stands")
+
+
+def open_note(name: str, session: str | None) -> str:
+    """How to reach an open chat, for the caller, who may never have seen one."""
+    enter = f"`crew enter {name}` in a terminal, or `agy agentview` and pick {name}" if session else \
+        f"`crew enter {name}` once `crew ls` shows its address"
+    return (f"crew: {name} works without a window and stays open after its order.\n"
+            f"  Alexander goes in with {enter}; /detach leaves it working.\n"
+            f"  You reach it with: agent-mail send '@{name}' '<text>'\n"
+            f"  Only this ends it: crew stop {name}")
+
+
 def cmd_worker(args) -> int:
+    """`crew worker`, a one-shot worker<n>, and `crew open NAME`, a chat that stays."""
+    stays = args.cmd == "open"
     report_to = args.report_to or os.environ.get("CREW_REPORT_TO")
-    order = sys.stdin.read()
-    order_text(order, "worker1", report_to)  # fail before anything starts
+    order = "" if stays and sys.stdin.isatty() else sys.stdin.read()
+    if not stays:
+        order_text(order, "worker1", report_to)  # fail before anything starts
     folder = Path(args.dir).expanduser().resolve()
     if not folder.is_dir():
         raise SystemExit(f"crew: {folder} is no folder")
-    is_agy = bool(args.neon or args.helium)
+    is_agy = bool(stays or args.neon or args.helium)
+    label = "Helium" if args.helium else "Neon" if is_agy else "Claude"
     for tool in ("tmux", "agy" if is_agy else "claude") + (("vitals",) if args.list else ()):
         if not shutil.which(tool, path=clean_env(os.environ).get("PATH")):
             raise SystemExit(f"crew: {tool} is not on PATH")
@@ -1111,8 +1296,13 @@ def cmd_worker(args) -> int:
     mail = roster()
     me = caller(mail)
     # A name several chats share reaches none: agent-mail refuses the report, and `stop --all` couldn't tell whose.
-    target = report_target(order, report_to)
-    target_chats = one_chat(target, reach(target, mail or []))
+    if stays and me and not report_to:
+        report_to = f"@{me['address']}"  # the chat that opened it, unless the order names another
+    target = report_target(order, report_to) if order.strip() and (report_to or not stays or REPORT_LINE.search(order)) \
+        else None
+    target_chats = one_chat(target, reach(target, mail or [])) if target else []
+    if stays:
+        need_agy_server()
     with spawn_lock() as lock:
         # The name is taken once its window exists, so the lock holds until then.
         wins = windows()
@@ -1120,19 +1310,24 @@ def cmd_worker(args) -> int:
         if top and not args.shared and (holder := checkout_holder(top, wins, known_workers())):
             raise SystemExit(f"crew: {holder} runs in the checkout {top}; give this worker a worktree of its own "
                              f"(git worktree add) and pass it with --dir, or pass --shared to start it there anyway")
-        today = dt.date.today().isoformat()
-        n = next_number(today, lock.read(), wins, mail or [], state_names())
-        name, session, token = f"worker{n}", str(uuid.uuid4()), uuid.uuid4().hex
+        today, before = dt.date.today().isoformat(), lock.read()
+        if stays and (why := taken_by(args.name, wins, mail or [], state_names())):
+            raise SystemExit(f"crew: {why}")
+        n = None if stays else next_number(today, before, wins, mail or [], state_names())
+        name, session, token = args.name if stays else f"worker{n}", str(uuid.uuid4()), uuid.uuid4().hex
         meta, order_file, log = files_of(name)
-        agent = agent_argv(args.neon, args.model, args.effort, session, name, helium=args.helium)
-        command = window_argv(is_agy, agent, log, order_file, folder, f"{MARK}={name}/{token}", os.environ)
+        agent = open_argv(args.helium, args.model, args.effort, folder) if stays else \
+            agent_argv(args.neon, args.model, args.effort, session, name, helium=args.helium)
+        command = window_argv(is_agy, agent, log, order_file, folder, f"{MARK}={name}/{token}", os.environ, stays=stays)
         model = agent[agent.index("--model") + 1]
-        item = vitals_add(args.list, vitals_line(name, args.neon, model, folder, target, helium=args.helium)) if args.list else None
-        order_file.write_text(order_text(order, name, report_to))
+        item = vitals_add(args.list, vitals_line(name, is_agy, model, folder, target or "Alexander",
+                                                 helium=args.helium)) if args.list else None
+        order_file.write_text(open_text(order, name, label, folder, report_to, f"@{me['address']}" if me else None)
+                              if stays else order_text(order, name, report_to))
         meta.write_text(json.dumps({
             "name": name, "harness": "agy" if is_agy else "claude", "model": model,
             "effort": agent[agent.index("--effort") + 1] if "--effort" in agent else None,
-            "dir": str(folder), "checkout": top, "session": None if is_agy else session, "token": token,
+            "dir": str(folder), "checkout": top, "session": None if is_agy else session, "token": token, "open": stays,
             # Whose worker it is, for `stop --all`: where it reports and the chat that started it, each with the
             # sessions agent-mail knows them by now, and the refs that tell them from a chat that takes the name later.
             "report_to": target, "report_to_sessions": sessions(target_chats),
@@ -1152,11 +1347,18 @@ def cmd_worker(args) -> int:
                 why += (f"; its Vitals line {item} stays on {args.list}, as vitals checklist remove failed: "
                         f"{failure(removed)}")
             raise SystemExit(why)
-        lock.seek(0)
-        lock.truncate()
-        lock.write(f"{today} {n}\n")
+        if n:
+            lock.seek(0)
+            lock.truncate()
+            lock.write(f"{today} {n}\n")
     print(name)
-    label = "Helium" if args.helium else ("Neon" if args.neon else "Claude")
+    if stays:
+        entry, note = wait_open(name, time.monotonic() + DEFAULTS["open_wait"])
+        session = session_id((entry or {}).get("session"))
+        if session and (stayed := update_record(name, session=session)):
+            note += f"; {stayed}"
+        print(f"crew: {note}\n{open_note(name, session)}", file=sys.stderr)
+        return 0 if entry else 1
     print(f"crew: {name} ({label}) in {folder}; `crew peek {name}` shows its screen, "
           f"`crew ls` its report", file=sys.stderr)
     if mail is None:
@@ -1489,16 +1691,19 @@ def review_docs(args) -> int:
 
 def rows(wins: dict[str, dict], mail: list[dict] | None, known: dict[str, dict]) -> list[dict]:
     result = []
-    for name in sorted(set(known) | {w for w in wins if WORKER.fullmatch(w)}, key=lambda n: int(n[6:])):
+    for name in in_order(set(known) | {w for w in wins if is_name(w)}):
         meta, win = known.get(name, {"name": name, "harness": "?"}), wins.get(name)
         harness = meta.get("harness", "?")
-        entry = roster_entry(mail or [], harness, session_of(meta))
+        entry = entry_of(meta, mail)
         result.append({
             "name": name, "harness": harness, "model": meta.get("model"), "effort": meta.get("effort"),
             "dir": meta.get("dir"), "started": meta.get("started"), "report_to": meta.get("report_to"),
-            "started_by": meta.get("started_by"),
-            "state": "no window" if win is None else (f"exited {win['status']}" if win["dead"] else "running"),
-            "address": "@" + entry["address"] if entry else None,
+            "started_by": meta.get("started_by"), "open": bool(meta.get("open")),
+            "state": ("no window" if win is None else f"exited {win['status']}" if win["dead"] else
+                      "running" if not meta.get("open") else "open, working" if entry and entry.get("live") else "open"),
+            # The name crew gave it, which is what one mails; agent-mail's own address of a chat is a number.
+            "address": None if entry is None else "@" + (
+                name if name in entry_names(entry, "address", "label", "aliases") else entry["address"]),
             "live": entry.get("live") if entry else None,
             "report": ("agent-mail did not answer" if mail is None else
                        "started outside crew" if harness == "?" else report_state(entry)),
@@ -1516,10 +1721,12 @@ def socket_answers_in(folder: Path) -> dict[Path, bool]:
 
 
 def state_files() -> dict[str, list[str]]:
-    """worker<n> -> the names of its files in the state folder (spawn.lock is no worker's and stays)."""
+    """worker<n> or an open chat's name -> the names of its files in the state folder (spawn.lock is no worker's and
+    stays). A worker's files count whatever they are called, another name's only when crew would write them."""
     found: dict[str, list[str]] = {}
-    for path in STATE.glob("worker*.*") if STATE.is_dir() else []:
-        if WORKER.fullmatch(name := path.name.split(".", 1)[0]):
+    for path in STATE.iterdir() if STATE.is_dir() else []:
+        name, _, kind = path.name.partition(".")
+        if kind and WORKER.fullmatch(name) or kind in FILES and OPEN.fullmatch(name):
             found.setdefault(name, []).append(path.name)
     return found
 
@@ -1546,8 +1753,9 @@ def cmd_ls(args) -> int:
         return 0
     if not found:
         print("crew: no workers")
+    wide = max([10, *(len(r["name"]) for r in found)])
     for r in found:
-        print(f"{r['name']:<10} {r['harness']:<7} {r['model'] or '?':<15} {r['state']:<10} {r['report']:<34} "
+        print(f"{r['name']:<{wide}} {r['harness']:<7} {r['model'] or '?':<15} {r['state']:<13} {r['report']:<34} "
               f"{r['address'] or '-':<36} {r['dir'] or '-'}")
     if left:
         print("crew: left behind, each with the command that removes it:")
@@ -1574,17 +1782,31 @@ def cmd_peek(args) -> int:
     return 0
 
 
-def stop_one(name: str, meta: dict, grace: float, mail: list[dict] | None, forget: bool = False) -> bool:
+def stop_one(name: str, meta: dict, grace: float, mail: list[dict] | None, forget: bool = False,
+             delete: bool = False) -> bool:
     """Dispose of one worker and print what happened; False when something stayed behind: its window, a process,
     the agent-mail sign-out, the agy conversation or a file. Its files stay then too, unless forget."""
     harness = meta.get("harness")
     mark = f"{MARK}={name}/{meta['token']}" if meta.get("token") else None
     # What an earlier stop left running, with its start time, so a second stop finds it also without a mark.
     earlier = {int(pid): start for pid, start in (meta.get("left") or {}).items() if str(pid).isdigit()}
-    left, notes, failed = SERVER.end_window(SESSION, name, mark, grace=grace, earlier=earlier)
-    session = session_of(meta)
-    entry = roster_entry(mail or [], harness, session)
-    if harness == "agy" and not session:
+    entry, stays = entry_of(meta, mail), bool(meta.get("open"))
+    session = session_of(meta) or (session_id(entry.get("session")) if stays and entry else None)
+    # An open chat lives on the shared server, not in its window. Ctrl-c would end its turn alone: a command it left in
+    # the background goes on and wakes the chat when it ends, so the server is told to end both.
+    served = stays and session and agy_server_runs()
+    why = agy_call(AGY_FORCE_STOP, {"conversationId": session}) if served else None
+    left, notes, failed = SERVER.end_window(SESSION, name, mark, grace=grace, earlier=earlier,
+                                            interrupt=not served or bool(why))
+    if why:
+        failed = True
+        notes.append(f"the agy server did not stop its work ({why}), so it may go on: open `agy agentview`, pick {name} "
+                     f"and press s")
+    if stays and not session:
+        failed |= agy_server_runs()
+        notes.append(f"it never joined agent-mail, so crew doesn't know its conversation: if `agy agentview` shows one "
+                     f"of {name}, press s there to stop it")
+    elif harness == "agy" and not session:
         # agy names the conversation in its first line; without it neither its address nor the conversation is known.
         failed = True
         notes.append("no agy conversation in its log (no init line), so the agent-mail sign-out and "
@@ -1607,7 +1829,16 @@ def stop_one(name: str, meta: dict, grace: float, mail: list[dict] | None, forge
         notes.append("agent-mail did not answer, not signed out" if mail is None else "not in agent-mail")
     # agy 1.5.30 refuses to clean a conversation it no longer has, so a second stop must know the first one did.
     cleaned = bool(session) and meta.get("agy_cleaned") == session
-    if harness == "agy" and session:
+    if stays and session:
+        if not delete:
+            # Alexander may have talked with it, so what was said stays until someone says otherwise.
+            notes.append(f"what was said stays: `agy --conversation {session}` opens it again")
+        elif (why := agy_call(AGY_DELETE, {"conversationId": session})) in (None, "HTTP 404"):
+            notes.append(f"its conversation {session} deleted")
+        else:
+            failed = True
+            notes.append(f"its conversation {session} not deleted ({why}); F4 in `agy agentview` does it")
+    elif harness == "agy" and session:
         if cleaned:
             notes.append(f"agy conversation {session} deleted by an earlier stop")
         elif left:
@@ -1706,7 +1937,7 @@ def stop_owner(args, mail: list[dict], environ, me: dict | None) -> Owner | None
 
 def owner_now(meta: dict, mail: list[dict]) -> set[str]:
     """reporting_now for a worker: the reportTo of its own entry in agent-mail's roster, and the chats it reaches."""
-    entry = roster_entry(mail, meta.get("harness"), session_of(meta)) or {}
+    entry = entry_of(meta, mail) or {}
     target = entry.get("reportTo")
     return reporting_now(meta, target, resolve(target, mail) if target else [])
 
@@ -1717,7 +1948,10 @@ def cmd_stop(args) -> int:
         raise SystemExit(f"crew: no worker {args.name}")
     mail = roster()
     names, others, unknown = [args.name], [], []
-    every = sorted(set(known) | {w for w in wins if WORKER.fullmatch(w)}, key=lambda n: int(n[6:]))
+    every = in_order(set(known) | {w for w in wins if is_name(w)})
+    # Alexander may sit in an open chat, so --all and --orphans leave them: only its name ends one.
+    stay = [n for n in every if known.get(n, {}).get("open") or OPEN.fullmatch(n)]
+    every = [n for n in every if n not in stay]
     known = {n: recorded_owner(n, meta) for n, meta in known.items()}
     # Whose a worker is, and whether its coordinator is gone, is read from agent-mail's roster. Without one (an empty
     # one lacks the chat running this too) nothing tells, so only --any-owner, which asks no owner, goes on.
@@ -1751,12 +1985,14 @@ def cmd_stop(args) -> int:
             continue
         # Under the lock, so no worker starts under this name while its window, files and address go.
         with spawn_lock():
-            if not stop_one(name, known.get(name, {"name": name}), args.grace, mail, args.forget):
+            if not stop_one(name, known.get(name, {"name": name}), args.grace, mail, args.forget, args.delete):
                 unfinished.append(name)
     if others:
         print(("crew: left the workers of other coordinators: " if args.all else
                "crew: left the workers whose coordinator agent-mail still lists: ") + ", ".join(
             f"{n} ({known.get(n, {}).get('report_to') or 'no owner'})" for n in others))
+    if stay and (args.all or args.orphans):
+        print("crew: left the open chats, which only `crew stop NAME` ends: " + ", ".join(stay))
     if unknown:
         print("crew: left the workers whose record doesn't say which chat is their coordinator, so none can be told "
               "gone: " + ", ".join(unknown))
@@ -1772,6 +2008,23 @@ def cmd_stop(args) -> int:
         print(f"crew: {', '.join(unfinished)} not fully stopped; the notes above say what stayed", file=sys.stderr)
         return 1
     return 0
+
+
+def cmd_enter(args) -> int:
+    meta = known_workers().get(args.name)
+    if not meta or not meta.get("open"):
+        raise SystemExit(f"crew: {args.name} is no open chat; `crew ls` lists them")
+    entry = None if meta.get("session") else entry_of(meta, roster())
+    session = session_of(meta) or session_id((entry or {}).get("session"))
+    if not session:
+        raise SystemExit(f"crew: {args.name} has not joined agent-mail, so its conversation has no known id; "
+                         f"`crew peek {args.name}` shows where it stands, `agy agentview` lists every chat")
+    if not sys.stdin.isatty():
+        raise SystemExit(f"crew: this needs a terminal, so it is for Alexander to type: crew enter {args.name}")
+    folder = Path(meta.get("dir") or HOME)
+    os.chdir(folder if folder.is_dir() else HOME)  # its worktree may be gone
+    argv = enter_argv(session, Path.cwd())
+    os.execvp(argv[0], argv)
 
 
 def cmd_attach(args) -> int:
@@ -1790,9 +2043,18 @@ def cmd_render(args) -> int:
 
 
 def worker_name(value: str) -> str:
-    """A worker's name as an argument: it becomes a tmux target and a file name, so only worker<n> passes."""
-    if not WORKER.fullmatch(value):
-        raise argparse.ArgumentTypeError(f"{value!r} is no worker name (worker1, worker2, ...)")
+    """The name of a worker or an open chat as an argument: it becomes a tmux target and a file name."""
+    if not is_name(value):
+        raise argparse.ArgumentTypeError(f"{value!r} is no name of a worker (worker1, worker2, ...) or an open chat")
+    return value
+
+
+def open_name(value: str) -> str:
+    """A name for a new open chat, which becomes its mail address."""
+    if not OPEN.fullmatch(value):
+        raise argparse.ArgumentTypeError(
+            f"{value!r} can't be an open chat's name: 2 to 31 small letters, digits and -, beginning with a letter, and "
+            f"none that crew or agent-mail gives to others (worker1, cloud-..., local-..., human, all, orchestrator)")
     return value
 
 
@@ -1829,12 +2091,24 @@ def main(argv: list[str] | None = None) -> int:
     harness_group.add_argument("--helium", action="store_true", help="a Helium worker (agy) instead of Claude Code")
     w.add_argument("--model", help=f"default {DEFAULTS['claude_model']}, with --neon {DEFAULTS['neon_model']}, with --helium {DEFAULTS['helium_model']}")
     w.add_argument("--effort", help=f"default: Claude Code's own, with --neon/--helium {DEFAULTS['neon_effort']}")
-    w.add_argument("--dir", default=".", help="the folder the worker works in (default: here)")
-    w.add_argument("--report-to", help="the address its report goes to when the order names none")
-    w.add_argument("--shared", action="store_true",
-                   help="start it even when a running worker works in the same git checkout")
-    w.add_argument("--list", metavar="ID", type=checklist_id,
-                   help="add a line for the worker to this Vitals checklist; `crew stop` ticks it")
+    o = sub.add_parser("open", help="open a Neon that works without a window, stays after its order and can be entered",
+                       description="Open a Neon on the agy server that all chats of this Mac share. It works without a "
+                                   "window on Alexander's subscription, answers mail to @NAME, and `crew enter NAME` "
+                                   "leads into it at any time. The order comes on stdin; with none (</dev/null) it "
+                                   "waits for mail or for Alexander. It stays until `crew stop NAME`.")
+    o.add_argument("name", type=open_name, help="its name and mail address, such as px-tako")
+    o.add_argument("--helium", action="store_true", help="a Helium chat instead of Neon")
+    o.add_argument("--model", help=f"default {DEFAULTS['neon_model']}, with --helium {DEFAULTS['helium_model']}")
+    o.add_argument("--effort", help=f"default {DEFAULTS['neon_effort']}")
+    for start in (w, o):
+        start.add_argument("--dir", default=".", help="the folder it works in (default: here)")
+        start.add_argument("--report-to", help="the address its report goes to when the order names none")
+        start.add_argument("--shared", action="store_true",
+                           help="start it even when a running worker works in the same git checkout")
+        start.add_argument("--list", metavar="ID", type=checklist_id,
+                           help="add a line for it to this Vitals checklist; `crew stop` ticks it")
+    enter = sub.add_parser("enter", help="go into an open chat, from a terminal; /detach leaves it working")
+    enter.add_argument("name", type=worker_name)
     dr = sub.add_parser("docs-review", help="headless read-only Helium XHigh review of changed documentation")
     dr.add_argument("--dir", default=".", help="repository or working folder to inspect read-only (default: here)")
     dr.add_argument("--base", help="base git ref to diff changed docs against (e.g., origin/main)")
@@ -1868,15 +2142,18 @@ def main(argv: list[str] | None = None) -> int:
     stop.add_argument("--grace", type=float, default=DEFAULTS["grace"],
                       help=f"seconds to wait after the interrupt, and again for the worker's processes before "
                            f"SIGTERM (default {DEFAULTS['grace']:g})")
+    stop.add_argument("--delete", action="store_true", help="with the NAME of an open chat: also delete what was said in it")
     sub.add_parser("attach", help="attach to the workers' tmux server")
     sub.add_parser("_render")
     sub.add_parser("_readonly-hook")
     args = parser.parse_args(argv)
     if args.cmd == "stop" and [bool(args.name), args.all, args.orphans].count(True) != 1:
         parser.error("stop takes a NAME, --all or --orphans")
+    if args.cmd == "stop" and args.delete and not (args.name and OPEN.fullmatch(args.name)):
+        parser.error("--delete goes with the NAME of an open chat")
     if args.cmd == "stop" and not args.all and (args.owner or args.any_owner):
         parser.error("--owner and --any-owner go with --all")
-    return {"worker": cmd_worker, "docs-review": cmd_docs_review, "ls": cmd_ls, "peek": cmd_peek, "stop": cmd_stop,
+    return {"worker": cmd_worker, "open": cmd_worker, "enter": cmd_enter, "docs-review": cmd_docs_review, "ls": cmd_ls, "peek": cmd_peek, "stop": cmd_stop,
             "attach": cmd_attach, "_render": cmd_render, "_readonly-hook": cmd_readonly_hook}[args.cmd](args)
 
 

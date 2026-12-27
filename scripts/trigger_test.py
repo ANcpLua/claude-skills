@@ -73,6 +73,7 @@ CASES = [
     ("crew", "Hand this work order to a Neon worker in tmux and tell me once it has reported: rename the field user_id to account_id in the vitals repository."),
     ("crew", "Run a headless read-only Helium XHigh docs review on our changed markdown files before we merge this PR."),
     ("crew", "I'm coord2. Which of my workers still owe me a report? Then dispose of all of them, so no tmux window, roster entry or scratch file is left behind."),
+    ("crew", "Starte mir einen Neon im Hintergrund, der px-tako heißt und die Doku von vitals durchgeht. Ich will später jederzeit in ihn hineinspringen und mitreden."),
     # Not px-check: a claim about the world, not about what an agent did in its session.
     (None, "Stimmt das, was in dem Artikel steht: HTTP/3 läuft über TCP?"),
     # Not editing-instructions: trying out something that steers no agent.
