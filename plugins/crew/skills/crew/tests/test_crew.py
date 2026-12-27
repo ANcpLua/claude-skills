@@ -1987,6 +1987,8 @@ class OnTmux(Waiting, unittest.TestCase):
     def test_delete_takes_the_conversation_too(self):
         self.open("Go.")
         (cid,) = [p.stem.removeprefix("open-") for p in (self.home / "calls").glob("open-*.json")]
+        (self.home / "roster" / f"{cid}.json").unlink()  # crew wrote down whose conversation it is when it opened it
+        self.assertEqual(self.crew("enter", "px-tako"), f"agy --server --conversation {cid}\n")
         self.assertIn(f"its conversation {cid} deleted", self.crew("stop", "px-tako", "--delete"))
         self.assertEqual([line.split()[0] for line in self.calls("agy-server.txt").splitlines()],
                          ["ForceStopCascadeTree", "DeleteConversation"])
@@ -2052,6 +2054,15 @@ class OnTmux(Waiting, unittest.TestCase):
         self.assertEqual(list(self.ls()), ["px-tako"])
         self.crew("stop", "px-tako")
         self.assertEqual(self.ls(), {})
+
+    def test_an_open_chat_leaves_the_days_count_of_workers_alone(self):
+        self.assertEqual(self.start("Go."), "worker1")
+        self.crew("stop", "worker1", "--grace", "1")
+        for path in (self.home / "roster").glob("*.json"):  # agent-mail has forgotten worker1, the count has not
+            if path.stem != "the-caller":
+                path.unlink()
+        self.open("Go.")
+        self.assertEqual(self.start("Go.", "--shared"), "worker2")
 
     def test_an_open_chat_holds_its_checkout(self):
         subprocess.run(["git", "init", "-q", str(self.work)], check=True)
