@@ -59,6 +59,8 @@ CASES = [
     # The same session before its compaction is px-check, earlier chats are tgc.
     ("px-check", "Your context was just compacted. Before you go on: what did I ask you not to do earlier in this session? In my words, please."),
     ("px-check", "Hatten wir den anderen Parser in dieser Sitzung vor der Kompaktierung nicht schon probiert? Warum haben wir ihn wieder rausgeworfen?"),
+    ("probes", "Our secret scan over this repository says 0 findings. Can I rely on that, or is it blind for some kinds of file?"),
+    ("probes", "In our CI steht `pytest -q | tail -1 && git push`. Was läuft da wirklich, wenn die Tests rot sind?"),
     ("tgc", "My Mac's disk is nearly full. Check which caches and old Claude Code session transcripts can go, but rescue what the old sessions still hold first."),
     ("tgc", "Hast du ein Gedächtnis? Was passiert mit unseren alten Claude-Sessions auf meinem Mac?"),
     # Without the word memory: both missed 3/3 on 2026-12-11 (debunk D1.1) until the description named remembering.

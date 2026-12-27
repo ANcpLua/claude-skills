@@ -77,7 +77,7 @@ Each is a short section with an example in [references/ways.md](references/ways.
 - `pr-stage` (dotfiles) stages a pull request and holds the same probe against base, head and a mend, with hash seeds, both Pythons, arity,
   expressions in the diff, and which lines can carry a comment. What it could take from here: [references/for-pr-stage.md](references/for-pr-stage.md).
 - For work on `px.py` itself, claude-skills has its own in `scripts/px-check/`, made for that program: `real_bash.py` (random shell lines),
-  `neighbours.py`, `invariants.py`, `compare.py`, `handnotes.py`, `pairs.py`. On 2026-12-24 they were on the branch `px-check-round4-cloud`, not on `main`.
+  `neighbours.py`, `invariants.py`, `compare.py`, `handnotes.py`, `pairs.py`.
 - Mutation testing for C# is in `mstest` (Stryker.NET).
 
 A new tool earns its place when it proves something that reading can't, and serves more than one repository. `python3 -m unittest discover -s tests`

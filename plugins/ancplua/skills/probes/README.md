@@ -46,8 +46,8 @@ misleads, and what it said on a case where it had to say no.
 
 ## The rest
 
-- `SKILL.md` is the index for an agent, sorted by the moment and not by the tool. To load it as a skill, link this folder as `probes` into the
-  skills folder of Claude Code.
+- `SKILL.md` is the index for an agent, sorted by the moment and not by the tool. The plugin `ancplua` of `ANcpLua/claude-skills` brings this
+  folder as the skill `probes`, and a plain copy of the folder works too. Until 2026-12-27 it was a repository of its own, `ANcpLua/probes`.
 - `references/ways.md`: thirteen ways of working that need no tool. `references/for-pr-stage.md`: what the review tool `pr-stage` could take over.
 - `examples/`: small made-up inputs, so that every example runs as it stands.
 - `python3 -m unittest discover -s tests` tries each tool on a yes and on a no, and runs every example in every text here: about 20 seconds, no network.

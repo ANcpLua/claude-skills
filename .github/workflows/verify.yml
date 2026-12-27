@@ -29,6 +29,7 @@ jobs:
       mstest: ${{ steps.pick.outputs.mstest }}
       tgc: ${{ steps.pick.outputs.tgc }}
       nami_typespec: ${{ steps.pick.outputs.nami_typespec }}
+      probes: ${{ steps.pick.outputs.probes }}
       px_check: ${{ steps.pick.outputs.px_check }}
       crew: ${{ steps.pick.outputs.crew }}
     steps:
@@ -54,7 +55,7 @@ jobs:
             echo "$changed"
             if echo "$changed" | grep -qx '.github/workflows/verify.yml'; then all=true; fi
           fi
-          for skill in csharp-15 csharp-union-types mstest-assertions mstest tgc nami-typespec px-check; do
+          for skill in csharp-15 csharp-union-types mstest-assertions mstest tgc nami-typespec probes px-check; do
             run=$all
             if [ "$run" = false ] && echo "$changed" | grep -Eq "^(plugins/ancplua/skills|scripts)/$skill/"; then run=true; fi  # scripts/px-check holds the checks of px-check
             echo "$skill: $run"
@@ -191,6 +192,23 @@ jobs:
           bun-version: 1.5.0
       - name: Compile every probe with the pinned TypeSpec release and compare the skill with nami
         run: python3 scripts/verify.py --nami "$GITHUB_WORKSPACE/nami"
+
+  probes:
+    needs: changes
+    if: needs.changes.outputs.probes == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]  # macOS brings the oldest Python that the tools promise, 3.9 from Xcode's tools
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: plugins/ancplua/skills/probes
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Try each tool on a yes and on a no, and run every example in every text
+        run: /usr/bin/python3 --version && /usr/bin/python3 -B -m unittest discover -s tests
 
   px-check:
     needs: changes
