@@ -1,6 +1,6 @@
 ---
 name: competitive-review
-description: "Use when today's commits, or named commits, on Alexander's Mac should get a cheap second look before they are pushed, handed over or built on, in code or in instructions (CLAUDE.md, SKILL.md): two Gemini 4 Neon reviewers at thinking level LOW compete for a promotion by finding redundant logic, parameter drift, dead code and copies of one rule that drift apart, and the calling session checks each finding before acting on it. Words that ask for it - neon review, neon low, competing reviewers, competitive review, promotion prompt, review today's commits, review my CLAUDE.md or SKILL.md edit, dead code, parameter drift. Mac only: needs agy signed in to Alexander's Google account, or the neon-review key in Vitals. For a bug review by Claude subagents use /code-review; for two sessions working through one result together use pair-sessions; for checking a rule against its source use editing-instructions."
+description: "Use when today's commits, or named commits, on Alexander's Mac should get a cheap second look before they are pushed, handed over or built on, in code or in instructions (CLAUDE.md, SKILL.md): two Gemini reviewers (Neon, or Helium on request) at thinking level LOW compete for a promotion by finding redundant logic, parameter drift, dead code and copies of one rule that drift apart, and the calling session checks each finding before acting on it. Words that ask for it - neon review, helium review, neon low, competing reviewers, competitive review, promotion prompt, review today's commits, review my CLAUDE.md or SKILL.md edit, dead code, parameter drift. Mac only: needs agy signed in to Alexander's Google account, or the neon-review key in Vitals. For a bug review by Claude subagents use /code-review; for two sessions working through one result together use pair-sessions; for checking a rule against its source use editing-instructions."
 ---
 
 # Competitive review on Neon LOW or Helium
@@ -72,7 +72,7 @@ of such a commit and none the branch.
 - **Output:** every review, one after the other; `--out DIR` also writes one file per review. The exit code is 1
   when a reviewer failed, answered as another model than the one asked for or named none, or left a conversation the script
   could not delete.
-- **Helium or Neon:** in one run on each of two pull requests (2026-12-27, agy 1.6.4, sign-in route, both models at
+- **Helium or Neon:** in one run per model on each of two pull requests (2026-12-27, agy 1.6.4, sign-in route, both models at
   LOW, throw-away commits of 77 and 26 KB), `run.py` took 18 and 24 seconds with Helium, 57 and 46 with Neon. Both
   found most of the cleanups; the three behaviour bugs, all in one pull request, came from Neon alone. That is too
   small a sample to say that Helium misses bugs: runs vary ([What was measured](#what-was-measured)), and for bugs
