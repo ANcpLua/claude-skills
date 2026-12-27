@@ -1,0 +1,6 @@
+station 4 starts its self test
+the rain sensor is new, the old one had been broken since autumn
+the wind sensor answered at the third try
+while the mast is down nothing is sent
+9 sensors read in 2.1 s
+all fine

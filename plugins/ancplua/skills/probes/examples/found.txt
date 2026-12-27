@@ -1,0 +1,10 @@
+# what it is: who found it, each on their own
+empty list crashes the mean: ann ben cleo
+negative limit is taken: ann ben
+None sorts in front: ann cleo
+rounding goes the wrong way: ann
+time zone is lost: ann
+retry never ends: ann
+file stays open: ben
+header is read twice: ben
+unit is missing in the report: cleo
