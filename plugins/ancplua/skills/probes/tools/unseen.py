@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """unseen.py: about how much did nobody find? The overlap of people who looked on their own tells it.
 
+    Was nur einer sieht, verrät, was keiner sieht.
+    (What only one has seen tells what no one has seen.)
+
     $ python3 tools/unseen.py examples/found.txt
     9 findings by 3 readers; found by one: 6, by two: 2, by three: 1
     about 3 more that nobody found: seen so far 73 %

@@ -28,7 +28,7 @@ harmless scripts in the place of `pytest` and `git`. Without `export` there are 
 | Tool | The question it answers | Found by |
 | --- | --- | --- |
 | `witness` | The check says 0. In which files can it see anything at all? | 4 of 5 |
-| `unseen` | Several people looked. About how much did nobody find? | 5 of 5 |
+| `unseen` | Several people looked. About how much did nobody find? *Was nur einer sieht, verrät, was keiner sieht.* | 5 of 5 |
 | `recheck` | The code moved. Which findings of the review still hold, and where? | 4 of 5 |
 | `worse` | Two versions differ in 400 lines. Which of them got worse? | 2 of 5 |
 | `standins` | What does this line of shell run, in every way it can go? | 3 of 5 |
