@@ -70,7 +70,8 @@ of such a commit and none the branch.
   Alexander's Google account, on the key route to the Gemini API under the key's project. Leave out a commit whose
   content may not go there.
 - **Output:** every review, one after the other; `--out DIR` also writes one file per review. The line above each review
-  names its tokens; input leaves out what came from the cache, output holds the thinking. The exit code is 1
+  names its tokens when agy reports them (agy 1.6.4 does, 2026-12-27); input leaves out what came from the cache, output
+  holds the thinking. The exit code is 1
   when a reviewer failed, answered as another model than the one asked for or named none, or left a conversation the script
   could not delete.
 - **Helium or Neon:** in one run per model on each of two pull requests (2026-12-27, agy 1.6.4, sign-in route, both models at
@@ -117,21 +118,30 @@ The sample is small: measure again before you rely on it for another model or th
 
 ### Against /code-review, for the money
 
-On 2026-12-27 three Python commits of this repository (`7aab7d4`, `85e0af4`, `c0624b5`; 416 to 914 new lines) went to five
-pairs of Neon LOW (agy 1.6.4) and to `/code-review` on Claude Opus 5.6 (Claude Code 2.1.358). Later commits had mended 27
-mistakes in them. The costs are list prices per commit; the behaviour bugs are all three commits together, counted by
-the Claude session that ran the comparison, which was not blind to who had found what.
+On 2026-12-27 three commits of this repository, mostly Python (`7aab7d4`, `85e0af4`, `c0624b5`; 416 to 914 new lines each
+in total), went to pairs of Neon LOW (agy 1.6.4) and to `/code-review` on Claude Opus 5.6 (Claude Code 2.1.358). Later
+commits, above all `b1ee807` and `4af9ab4`, had mended 27 mistakes in the three.
 
-| Review | Cost | Seconds | Behaviour bugs | Of the 27 mended later |
-| --- | --- | --- | --- | --- |
-| Two Neon LOW, five times | $0.37 | 55 | 12 | 3.8 |
-| `/code-review low`, twice | $0.19 | 28 | 9 | 1 |
-| `/code-review medium`, twice | $0.53 | 108 | 29 | 6.5 |
-| `/code-review high`, once | $0.65 | 146 | 31 | 6 |
+Every number is the mean of one run (one pair, or one `/code-review`). Cost and seconds are per commit; the bugs and
+the mended mistakes are those that one run found in all three commits together, the bugs rounded to whole ones.
 
-All five pairs together found 16 behaviour bugs for $1.87 a commit, so more pairs don't replace the other review. Neon alone
-listed cleanups, and one mended mistake (`summary` in `c0624b5`) came from all five pairs and from no `/code-review`. The
-cost of checking the findings is not in the table.
+| Review | Runs per commit | Cost per commit | Seconds per commit | Behaviour bugs | Of the 27 mended later |
+| --- | --- | --- | --- | --- | --- |
+| Two Neon LOW | 5 | $0.37 | 55 | 12 | 3.8 |
+| `/code-review low` | 2 | $0.19 | 28 | 9 | 1 |
+| `/code-review medium` | 2 | $0.53 | 108 | 29 | 6.5 |
+| `/code-review high` | 1 | $0.65 | 146 | 31 | 6 |
+
+- **Prices:** list prices of 2026-12-27 per million tokens of input, output and cached input: Neon $3, $15 and $0.15
+  ([Google](https://aistudio.google.com/docs/pricing)), with the thinking counted as output; for Claude the cost that Claude
+  Code reports ($4, $20 and $0.20). Neither was billed that way: Neon ran on the sign-in route, where all 30 reviews took
+  about 2 % of the week's allowance.
+- **More pairs:** all five together found 16 behaviour bugs for $1.87 a commit (unrounded), so more pairs don't replace the
+  other review.
+- **What only Neon gave:** cleanups, and one of the mended mistakes (`summary` in `c0624b5`), which all five pairs found and
+  no `/code-review`.
+- **Limits:** the Claude session that ran the comparison counted the bugs and knew who had found what. The cost of
+  checking the findings is not in the table.
 
 ## Instruction edits
 
