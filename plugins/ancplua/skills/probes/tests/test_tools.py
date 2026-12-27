@@ -224,6 +224,12 @@ class Witness(Case):
         self.assertIn("UNSURE a.txt", tool("witness", self.box / "d", "boom", always)[1])
         self.assertIn("seen   a.txt", tool("witness", self.box / "d", "boom", always + "; grep -r boom .")[1], "the rest of its output still counts")
 
+    def test_an_id_whose_groups_have_no_digit_is_no_new_output(self):
+        self.file("d/a.txt", "a\n")
+        ids = self.file("ids", "0a1b2c3d-1a2b-4c3d-8e4f-0a1b2c3d4e5f\n1b2c3d4e-2b3c-4d5e-9f0a-1b2c3d4e5f6a\n" + "2c3d4e5f-cdef-4abc-abcd-2c3d4e5f6a7b\n" * 9)
+        always = f"head -1 {ids}; sed 1d {ids} > {ids}.new; mv {ids}.new {ids}"      # an id for each run, the later ones with groups of letters
+        self.assertIn("UNSURE a.txt", tool("witness", self.box / "d", "boom", always)[1])
+
     def test_a_check_that_minds_anything_new_has_not_seen_the_line(self):
         code = self.file("d/a.py", "def f():\n    return 1\n")
         self.assertIn("ANY    a.py", tool("witness", code.parent, "x = eval(y)", "wc -l a.py")[1])

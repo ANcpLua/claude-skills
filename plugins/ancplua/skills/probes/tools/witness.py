@@ -83,7 +83,8 @@ def main():
         before, again = check(), check()
         if before[0] in (126, 127):
             sys.exit(f"the check itself doesn't run inside the copy (it ended with {before[0]}): {before[1][-300:]}\nThe folder is `.` there, and a script needs its whole path.")
-        shape = lambda x: re.sub(r"[0-9a-fA-F]*\d[0-9a-fA-F]*", "#", x)
+        # A UUID as a whole first: in 45 of 1,000 one of its groups has no digit and would pass for a word.
+        shape = lambda x: re.sub(r"\b[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\b|[0-9a-fA-F]*\d[0-9a-fA-F]*", "#", x)
         moving = {shape(x) for x in set(before[1].splitlines()) ^ set(again[1].splitlines())}
         says = lambda r: (r[0], [x for x in r[1].splitlines() if shape(x) not in moving])
         print(f"without a planted line the check ends with {before[0]} and prints {(before[1].splitlines() or ['nothing'])[-1][:90]}")
