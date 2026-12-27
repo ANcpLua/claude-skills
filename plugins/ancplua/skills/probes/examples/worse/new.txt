@@ -1,0 +1,14 @@
+== case 1
+test: passed in 0.28 s
+note: read from /tmp/run-c02/log
+== case 2
+lint: passed
+== case 3
+test: failed, 1 of 4
+== case 4
+3 files read
+== case 5
+test: result not visible, 12 tests
+== case 6
+push: rejected (fetch first)
+summary: 6 cases

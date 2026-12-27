@@ -1,0 +1,8 @@
+[
+ {"name": "empty list crashes", "file": "stats.py", "anchor": "return sum(xs) / len(xs)",
+  "show": "python3 -c 'import stats; print(stats.mean([]))'", "wrong": "ZeroDivisionError", "right": "^0$"},
+ {"name": "negative limit is taken", "file": "stats.py", "anchor": "return xs[:n]",
+  "show": "python3 -c 'import stats; print(stats.first([1, 2, 3], -1))'", "wrong": "^\\[1, 2\\]$", "right": "^\\[\\]$|ValueError"},
+ {"name": "None sorts in front", "file": "stats.py", "anchor": "key=lambda x: x or 0",
+  "show": "python3 -c 'import stats; print(stats.ordered([3, None, 1]))'", "wrong": "^\\[None", "right": "None\\]$|TypeError"}
+]
