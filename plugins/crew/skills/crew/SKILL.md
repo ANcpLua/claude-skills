@@ -74,6 +74,21 @@ report is still owed. All four workers of the checks on 2026-12-14 reported from
   them after 10 minutes, report unsent. A failed start removes its Vitals line again, or says that the line
   stayed.
 
+## Several agents in one repository
+
+Observed on 2026-12-27, when six Neon chats worked on Ward and RefTrace at the same time for half an hour:
+
+1. **Split the files first, then start agents.** Ask by `agent-mail` who is there and settle which files each one
+   edits, before the first subagent or worker starts. In Ward three chats started 11 audits for 4 topics, because most
+   began before they had talked. Once each had its own files, no edits collided, and findings about another's files went
+   to that chat by mail.
+2. **One worktree for each agent that writes.** Other coordinators count too, not only your own workers. The three in Ward
+   shared one checkout, and half-finished edits broke each other's builds. In RefTrace every writer had a worktree and
+   its own pull request, and all six merged without a conflict.
+3. **At the end, a Helium attacks the diff.** Give a fresh read-only subagent the finished diff and ask for concrete
+   bugs with file and line, before the commit or the merge. In Ward this found seven bugs in one of the three parts,
+   among them a stack overflow, after its tests had been written.
+
 ## Opening a Neon that Alexander can walk into
 
 ```sh
