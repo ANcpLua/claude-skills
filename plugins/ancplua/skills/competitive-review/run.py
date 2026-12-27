@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Two competing reviewers per commit via `agy`: Gemini 4 Neon at thinking level LOW, or Helium with --model helium.
+"""Two competing reviewers per commit via `agy`: Gemini 4 Neon at thinking level LOW, or Helium at XHIGH with --model helium.
 SKILL.md says when to use them.
 
     run.py [--repo DIR] [--commit SHA ...] [--model neon|helium] [--effort LEVEL]
-           [--via sign-in|key] [--out DIR] [--timeout SECONDS] [--dry-run]
+           [--reviewers N] [--via sign-in|key] [--out DIR] [--timeout SECONDS] [--dry-run]
 
 Without --commit it takes every commit of today on the current branch, oldest first. For each commit it unpacks that
 commit into a temporary folder and starts two reviewers there with the same text: look for redundant logic, parameter
@@ -27,8 +27,9 @@ import uuid
 
 MODELS = {"neon": "gemini-4-neon", "helium": "gemini-helium"}
 EFFORTS = ("low", "medium", "high", "xhigh")
+USUAL_EFFORT = {"neon": "low", "helium": "xhigh"}  # SKILL.md, Which call when
 KEY_NAME = "neon-review"
-REVIEWERS = 2
+REVIEWERS = 2  # unless --reviewers says otherwise
 AT_ONCE = 6  # twelve ran at once without a rate-limit error on 2026-12-04; six keeps a margin
 DENY_RULES = ("write_file(*)", "command(*)", "mcp(*)", "read_url(*)", "execute_url(*)", "download_url(*)")
 # The text the measurement in SKILL.md was made with. The second sentence is the one it is about.
@@ -263,13 +264,18 @@ def main():
                         help="a commit to review; repeat it for several (default: today's commits on this branch)")
     parser.add_argument("--model", choices=tuple(MODELS), default="neon",
                         help="who reviews (default neon, the model the numbers in SKILL.md were measured with)")
-    parser.add_argument("--effort", choices=EFFORTS, default="low", help="thinking level (default low)")
+    parser.add_argument("--effort", choices=EFFORTS,
+                        help="thinking level (default low for neon, xhigh for helium)")
+    parser.add_argument("--reviewers", type=int, choices=(1, 2, 3, 4), default=REVIEWERS,
+                        help=f"how many read each commit (default {REVIEWERS})")
     parser.add_argument("--via", choices=("sign-in", "key"), default="sign-in",
                         help=f"agy's sign-in (default) or the Gemini API key Vitals holds as {KEY_NAME}")
     parser.add_argument("--out", help="folder for one file per review, named <sha>-<reviewer>.md")
-    parser.add_argument("--timeout", type=int, default=600, help="seconds per reviewer (default 600)")
+    parser.add_argument("--timeout", type=int, default=1200,
+                        help="seconds per reviewer (default 1200; Neon XHIGH took up to 612)")
     parser.add_argument("--dry-run", action="store_true", help="print the commits and the first prompt, call nothing")
     arguments = parser.parse_args()
+    effort = arguments.effort or USUAL_EFFORT[arguments.model]
     repo = git(arguments.repo, "rev-parse", "--show-toplevel").strip()
     wanted = arguments.commit or git(repo, "log", "--since=midnight", "--no-merges", "--reverse",
                                      "--format=%H").split()
@@ -277,7 +283,7 @@ def main():
     if not commits:
         sys.exit("no commit of today on this branch; name one with --commit")
     if arguments.dry_run:
-        print(f"{len(commits)} commit(s), {REVIEWERS} {arguments.model} reviewers each at {arguments.effort} via "
+        print(f"{len(commits)} commit(s), {arguments.reviewers} {arguments.model} reviewer(s) each at {effort} via "
               f"{arguments.via}: {' '.join(commits)}\n")
         print(prompt_for(repo, commits[0])[:1500])
         return
@@ -285,10 +291,10 @@ def main():
         api_key()
     else:
         require_sign_in()
-    jobs = [(sha, reviewer) for sha in commits for reviewer in range(1, REVIEWERS + 1)]
+    jobs = [(sha, reviewer) for sha in commits for reviewer in range(1, arguments.reviewers + 1)]
     with concurrent.futures.ThreadPoolExecutor(AT_ONCE) as pool:
         results = list(pool.map(lambda job: review(repo, job[0], arguments.timeout, arguments.via,
-                                                  MODELS[arguments.model], arguments.effort), jobs))
+                                                  MODELS[arguments.model], effort), jobs))
     failed = False
     for (sha, reviewer), result in zip(jobs, results):
         bad = (result["exit"] != 0 or result["status"] != "SUCCESS" or not result["text"]
