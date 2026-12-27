@@ -15,6 +15,7 @@ the code can't see them. So the program runs once, every expression that it comp
 How: the lines are plain words, one long token, a dict printed on one line, and the text that the expression itself describes, over and over
 and without its end: `.*: .*, .*` is slowest on `a: a, a: a, `, and no list of nasty strings holds that for every expression. They grow from
 30 to 9,000 characters until one takes more than a second (HANGS, exit status 1); SLOW needs more than 0.1 s for the longest.
+When the program itself fails, the first line says so and the exit status without a HANGS is 2: it may not have built everything.
 
 Misleads: "stays fast" is said about these four kinds of line and no other. An expression that hangs only matters where such a line can come
 from: look at who feeds it. A compiled one is tried with `search`, which can be slow where the program's own `match` is not. A `bytes`
@@ -109,12 +110,15 @@ def main():
     module = args[0] == "-m"
     sys.argv = args[1:] if module else args
     sys.path.insert(0, os.getcwd() if module else os.path.dirname(os.path.abspath(args[0])))
+    failed = ""
     try:
         runpy.run_module(sys.argv[0], run_name="__main__", alter_sys=True) if module else runpy.run_path(sys.argv[0], run_name="__main__")
-    except SystemExit:
-        pass
+    except SystemExit as e:
+        failed = f"{e.code!r}" if e.code else ""       # such as a message about its arguments, before anything was built
     except Exception as e:
-        print(f"the program ended with {type(e).__name__}: {e}; what it had built until then:")
+        failed = f"{type(e).__name__}: {e}"
+    if failed:
+        print(f"the program ended with {failed}; what it had built until then:")
     re._compile = real
 
     def late(*_):
@@ -127,7 +131,7 @@ def main():
             slow, hangs = slow + 1, hangs + (took >= LIMIT)
             print((f"HANGS   more than {LIMIT:g} s" if took >= LIMIT else f"SLOW    {took:.1f} s") + f" for {n:,} characters of {kind}\n        {where}   {text[:150]}")
     print(f"{len(built) - slow} of {len(built)} stay fast up to {SIZES[-1]:,} characters")
-    return 1 if hangs else 0
+    return 1 if hangs else 2 if failed else 0
 
 
 if __name__ == "__main__":

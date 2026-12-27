@@ -48,7 +48,8 @@ def examples(text):
 
 def fits(says, prints):
     pattern = re.escape(says).replace(re.escape("..."), "...")
-    pattern = re.sub(r"(?m)^\.\.\.(?:\\?\n|\Z)", lambda m: "(?:.*\n)*?(?:.*)", pattern).replace("...", ".*")
+    # what follows such a line begins a line of its own, or `...` and `3 errors` would fit `13 errors`
+    pattern = re.sub(r"(?m)^\.\.\.(\\?\n|\Z)", lambda m: "(?:.*\n)*?" + ".*" * (not m.group(1)), pattern).replace("...", ".*")
     return re.fullmatch(pattern, prints) is not None
 
 

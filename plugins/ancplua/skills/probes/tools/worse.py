@@ -47,12 +47,15 @@ def pairs(a, b, bare):
             above = next((x for x in reversed(a[i:j]) if x.strip()), above)
             continue
         minus, plus = a[i:j], b[k:m]
-        for x in list(minus):
-            like = ([y for y in plus if bare(y) == bare(x)] or [y for y in plus if x.split()[:1] == y.split()[:1] and re.search(r"\w", x)]
-                    or [y for y in plus if difflib.SequenceMatcher(None, x, y).ratio() > .6])
-            if like:
-                minus.remove(x), plus.remove(like[0])
-                yield above, x, like[0]
+        twin = {}                                      # the surest twins of all lines first, so that no line takes the twin of another
+        for alike in (lambda x, y: bare(y) == bare(x), lambda x, y: x.split()[:1] == y.split()[:1] and re.search(r"\w", x),
+                      lambda x, y: difflib.SequenceMatcher(None, x, y).ratio() > .6):
+            for i, x in enumerate(minus):
+                j = next((j for j, y in enumerate(plus) if i not in twin and j not in twin.values() and alike(x, y)), None)
+                if j is not None:
+                    twin[i] = j
+        yield from ((above, minus[i], plus[j]) for i, j in sorted(twin.items()))
+        minus, plus = [x for i, x in enumerate(minus) if i not in twin], [y for j, y in enumerate(plus) if j not in twin.values()]
         if len(minus) == len(plus) == 1:
             yield above, minus.pop(), plus.pop()
         yield from ((above, x, "") for x in minus)

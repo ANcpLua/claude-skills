@@ -19,15 +19,31 @@ PLAN.py sets FILE, SWAPS and CASES, see examples/ablate/plan.py:
     CASES = [("python3 verdict.py x", "what it should print last")]
 
 How: the folder of FILE is copied once; every variant is written into the copy, and every case runs there as a command. Your files stay as
-they are. Up to four swaps are tried in all combinations, more of them one by one and in pairs.
+they are. Up to four swaps are tried in all combinations, more of them one by one and in pairs. A case that doesn't end is stopped after 300
+seconds (or as many as the variable ABLATE_SECONDS says) and its place in the table says so.
 
 Misleads: a case that no variant changes may not reach the rules at all, so put one in that has to change (here case 2). A swap that hits
 nothing or two places stops the tool, because a variant that is no variant looks like an acquittal.
 
 Seen: both of that in the example; with the first rule's text misspelled it stops with `stands there 0 times`.
 """
-import itertools, runpy, shutil, subprocess, sys, tempfile
+import itertools, os, runpy, shutil, signal, subprocess, sys, tempfile
 from pathlib import Path
+
+MOST = float(os.environ.get("ABLATE_SECONDS", 300))    # for one case
+
+
+def last_line(command, folder):
+    # Python takes a stale .pyc for the file when a variant has the same length and is written in the same second
+    env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
+    p = subprocess.Popen(["bash", "-c", command], cwd=folder, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
+    try:
+        said = p.communicate(timeout=MOST)[0].decode("utf-8", "replace").strip().splitlines()
+    except subprocess.TimeoutExpired:
+        os.killpg(p.pid, signal.SIGKILL)
+        p.communicate()
+        return f"(no end in {MOST:g} s)"
+    return (said or [f"(nothing, ended with {p.returncode})"])[-1]
 
 
 def main():
@@ -58,8 +74,7 @@ def main():
                 if clash:
                     row.append(clash)
                     continue
-                r = subprocess.run(["bash", "-c", command], cwd=copy, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=300)
-                last = (r.stdout.decode("utf-8", "replace").strip().splitlines() or [f"(nothing, ended with {r.returncode})"])[-1]
+                last = last_line(command, copy)
                 row.append(last[:40] + " <<" * (last != should))
             rows.append((label(some), row))
     for n, (command, should) in enumerate(cases, 1):
