@@ -69,7 +69,8 @@ of such a commit and none the branch.
 - **Where the code goes:** the patch and every file a reviewer opens go to Google: on the sign-in route under
   Alexander's Google account, on the key route to the Gemini API under the key's project. Leave out a commit whose
   content may not go there.
-- **Output:** every review, one after the other; `--out DIR` also writes one file per review. The exit code is 1
+- **Output:** every review, one after the other; `--out DIR` also writes one file per review. The line above each review
+  names its tokens; input leaves out what came from the cache, output holds the thinking. The exit code is 1
   when a reviewer failed, answered as another model than the one asked for or named none, or left a conversation the script
   could not delete.
 - **Helium or Neon:** in one run per model on each of two pull requests (2026-12-27, agy 1.6.4, sign-in route, both models at

@@ -29,6 +29,14 @@ class SettingsTests(unittest.TestCase):
             self.assertEqual(quiet["INTEROCEPTION_HOME"], quiet["INTEROCEPTION_CONFIG"])
             self.assertEqual(os.listdir(quiet["AGENT_MAIL_STATE"]), [])
 
+    def test_the_tokens_of_the_whole_run_are_told(self) -> None:
+        step = {"event": "step_update", "usage": {"input_tokens": 2152, "output_tokens": 166}}
+        usage = {"input_tokens": 16078, "output_tokens": 498, "thinking_tokens": 194, "cache_read_tokens": 22219}
+        out = "\n".join(map(json.dumps, (step, {"event": "result", "result": {"status": "SUCCESS", "usage": usage}})))
+        self.assertEqual(run.tokens(run.parse(out)["usage"]),
+                         ", tokens: 16078 input, 22219 from the cache, 498 output with 194 of thinking")
+        self.assertEqual(run.tokens(run.parse("no JSON at all")["usage"]), "")
+
 
 if __name__ == "__main__":
     unittest.main()

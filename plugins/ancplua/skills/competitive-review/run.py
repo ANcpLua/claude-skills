@@ -158,9 +158,9 @@ def forget(conversation):
 
 
 def parse(out):
-    """The answer text, reported model(s), terminal status, error and conversation ID from `agy --output-format
-    stream-json`."""
-    found = {"text": "", "models": [], "status": "", "error": "", "conversation": ""}
+    """The answer text, reported model(s), terminal status, error, conversation ID and token usage of the whole run from
+    `agy --output-format stream-json`."""
+    found = {"text": "", "models": [], "status": "", "error": "", "conversation": "", "usage": {}}
     saw_json = False
     for line in out.splitlines():
         line = line.strip()
@@ -183,11 +183,20 @@ def parse(out):
         elif event == "result":
             result = data.get("result") or {}
             found.update(text=result.get("response") or "", status=result.get("status") or "",
-                         error=result.get("error") or "")
+                         error=result.get("error") or "", usage=result.get("usage") or {})
     if not saw_json:
         found["text"] = out
     found["models"].sort()
     return found
+
+
+def tokens(usage):
+    """What a run used, in words, or "". In agy's numbers `input_tokens` leaves out what came from the cache, and
+    `output_tokens` holds the thinking already (agy 1.6.4, 2026-12-27)."""
+    if not usage:
+        return ""
+    return (f", tokens: {usage.get('input_tokens', 0)} input, {usage.get('cache_read_tokens', 0)} from the cache, "
+            f"{usage.get('output_tokens', 0)} output with {usage.get('thinking_tokens', 0)} of thinking")
 
 
 def run_reviewer(prompt, folder, timeout, via, model, effort):
@@ -227,7 +236,8 @@ def run_reviewer(prompt, folder, timeout, via, model, effort):
         cleanup = forget(found["conversation"]) if via == "sign-in" and found["conversation"] else ""
         return {"exit": code, "status": found["status"], "seconds": seconds, "text": found["text"].strip(),
                 "models": found["models"], "other_models": [name for name in found["models"] if name != model],
-                "stderr": err.strip()[-600:], "conversation": found["conversation"], "cleanup": cleanup}
+                "stderr": err.strip()[-600:], "conversation": found["conversation"], "cleanup": cleanup,
+                "usage": found["usage"]}
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
 
@@ -250,7 +260,7 @@ def review(repo, sha, timeout, via, model, effort):
         subprocess.check_call(["tar", "-x", "-C", folder], stdin=archive.stdout)
         if archive.wait() != 0:
             return {"exit": 1, "status": "ERROR", "seconds": 0, "text": "", "models": [], "other_models": [],
-                    "stderr": f"git archive failed for {sha}", "conversation": "", "cleanup": ""}
+                    "stderr": f"git archive failed for {sha}", "conversation": "", "cleanup": "", "usage": {}}
         return run_reviewer(prompt_for(repo, sha), folder, timeout, via, model, effort)
     finally:
         shutil.rmtree(folder, ignore_errors=True)
@@ -297,7 +307,7 @@ def main():
         deleted = (f", conversation {result['conversation']} deleted"
                    if arguments.via == "sign-in" and result["conversation"] and not result["cleanup"] else "")
         print(f"=== {sha} reviewer {reviewer} via {arguments.via}: exit {result['exit']} after {result['seconds']} s, "
-              f"models {result['models']}{deleted}")
+              f"models {result['models']}{deleted}{tokens(result['usage'])}")
         if bad:
             print(f"    not usable: status {result['status']!r}, other models {result['other_models']}, "
                   f"stderr: {result['stderr']}")
