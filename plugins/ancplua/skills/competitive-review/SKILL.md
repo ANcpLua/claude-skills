@@ -96,7 +96,7 @@ of such a commit and none the branch.
   found most of the cleanups; the three behaviour bugs, all in one pull request, came from Neon alone. That is too
   small a sample to say that Helium misses bugs: runs vary ([What was measured](#what-was-measured)), and for bugs
   you run `/code-review` as well.
-- **How many, and how long they may take:** `--reviewers` takes 1 to 4, default 2. `--timeout` is 1200 seconds per reviewer.
+- **How many, and how long they may take:** `--reviewers` takes 1 to 4, default 2. `--timeout` defaults to 1200 seconds per reviewer.
 - **Thinking level:** `--effort` sets it (`low`, `medium`, `high`, `xhigh`). Neon starts at `low`, Helium at `xhigh`,
   since Alexander finds Helium LOW of no use.
 - **Time on Neon XHIGH:** 369 to 612 seconds per review (12 reviews, sign-in route, 2026-12-27; the Mac throttled for heat
@@ -166,8 +166,8 @@ wrong behaviour on a plausible input. The numbers are different bugs in all thre
   each, and counted `/code-review` afterwards, knowing whose they were. Neon XHIGH ran twice with two reviewers, Neon LOW
   once, `/code-review medium` twice, `high` once.
 - **Prices:** list prices of 2026-12-27 per million tokens of input, output and cached input: Neon $3, $15 and $0.15
-  ([Google](https://aistudio.google.com/docs/pricing)), with the thinking counted as output; for Claude the cost that Claude
-  Code reports ($4, $20 and $0.20). Neither was billed that way, both ran on a subscription. `run.py` prints no tokens.
+  ([Google](https://aistudio.google.com/docs/pricing)), with the thinking counted as output; for Claude the cost that
+  Claude Code reports (reckoned at $4, $20 and $0.20 per million tokens). Neither was billed that way, both ran on a subscription. `run.py` prints no tokens.
 
 ### Documents with planted mistakes
 
