@@ -2,6 +2,8 @@
 import importlib.util
 import json
 import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -28,6 +30,18 @@ class SettingsTests(unittest.TestCase):
             self.assertTrue((Path(quiet["INTEROCEPTION_CONFIG"]) / "off").exists())
             self.assertEqual(quiet["INTEROCEPTION_HOME"], quiet["INTEROCEPTION_CONFIG"])
             self.assertEqual(os.listdir(quiet["AGENT_MAIL_STATE"]), [])
+
+    def test_who_reads_a_commit_unless_told_otherwise(self) -> None:
+        for more, says in (([], "2 neon reviewer(s) each at low"), (["--model", "helium"], "2 helium reviewer(s) each at xhigh"),
+                           (["--model", "helium", "--effort", "high"], "2 helium reviewer(s) each at high"),
+                           (["--effort", "xhigh", "--reviewers", "1"], "1 neon reviewer(s) each at xhigh")):
+            with self.subTest(more):
+                done = subprocess.run([sys.executable, "-B", run.__file__, "--repo", str(ROOT), "--commit", "HEAD", "--dry-run", *more],
+                                      capture_output=True, text=True, check=True)
+                self.assertIn(says, done.stdout.splitlines()[0])
+
+    def test_every_model_has_its_usual_level(self) -> None:
+        self.assertEqual(set(run.USUAL_EFFORT), set(run.MODELS))
 
 
 if __name__ == "__main__":
