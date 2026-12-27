@@ -18,10 +18,10 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.dont_write_bytecode = True
 
 
-def tool(name, *args, stdin="", cwd=ROOT):
+def tool(name, *args, stdin="", cwd=ROOT, **env):
     """(exit status, everything it printed)"""
     r = subprocess.run([sys.executable, "-B", str(ROOT / "tools" / f"{name}.py"), *map(str, args)], cwd=str(cwd), input=stdin.encode(),
-                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
+                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1", **env})
     return r.returncode, r.stdout.decode("utf-8", "replace")
 
 
@@ -74,6 +74,12 @@ class Proven(Case):
         text = "```\n$ printf 'a\\n\\nb 17 c\\nd\\n'\na\n\nb ... c\n...\n$ cat <<E\n> x\n> E\nx\n```\nNot output.\n"
         self.assertEqual(tool("proven", self.file("a.md", text))[0], 0)
         self.assertEqual(tool("proven", self.file("b.md", text.replace("b ... c", "b ... e")))[0], 1)
+
+
+    def test_dots_end_where_a_line_ends(self):
+        for prints, says, end in (("13 errors", "...\n    3 errors", 1), ("a\\n3 errors", "...\n    3 errors", 0), ("3 errors", "...\n    3 errors", 0), ("a\\nb", "a\n    ...", 0), ("a\\nb", "...", 0)):
+            with self.subTest(prints=prints, says=says):
+                self.assertEqual(tool("proven", self.file("a.md", f"    $ printf '{prints}\\n'\n    {says}\n"))[0], end)
 
 
 class Unseen(Case):
@@ -158,6 +164,11 @@ class Worse(Case):
             (c, checker), (p, program) = self.both(old + "\n", new + "\n")
             self.assertEqual((c, p), (0, 1) if old == "5 passed" else (1, 0), old + checker + program)
 
+    def test_a_lost_failure_is_not_paired_with_the_twin_of_another_line(self):
+        (c, checker), _ = self.both("test alpha: failed\ntest beta: passed\n", "test beta: failed\n")
+        self.assertEqual(c, 1, checker)
+        self.assertRegex(checker, r"a failure is gone.*\n +before: test alpha: failed")
+
     def test_own_words(self):
         (c, checker), _ = self.both("door: open\n", "door: shut\n", "--red", "open", "--green", "shut")
         self.assertIn("turned green", checker)
@@ -205,6 +216,28 @@ class Standins(Case):
         self.assertIn("b = release.sh", self.ways('[ -n "$(git status --porcelain)" ] && ./release.sh')[1])
 
 
+    def test_a_line_that_sets_its_path_still_starts_nothing_real(self):
+        for line in ("export PATH=/usr/local/bin:/usr/bin:/bin; uname -s", "PATH=/usr/bin:$PATH uname -s", "PATH+=:/usr/bin; u=una; ${u}me -s",
+                     "env -i uname -s", "command -p uname -s", "env PATH=/usr/bin:/bin uname -s"):
+            with self.subTest(line):
+                out = self.ways(line)[1]
+                self.assertNotIn(os.uname().sysname, out)
+                self.assertIn("a = uname -s" if "una;" not in line else "ways in", out)
+
+    def test_a_path_behind_a_colon_or_a_default_stays_inside(self):
+        mark = f"probes-colon-{os.getpid()}"
+        self.ways(f'LOG=${{LOG:-/tmp/{mark}}}; echo x > "$LOG"; echo x > "${{A:-b}}"; B=a:/tmp/{mark}.2; echo x > "${{B#a:}}"')
+        self.assertEqual([p for p in Path("/tmp").glob(mark + "*")], [])
+        self.assertIn("a = curl https://tmp/x", self.ways("curl https://tmp/x")[1])
+
+    def test_the_same_call_twice_has_two_letters(self):
+        self.assertEqual(self.ways("a x; a x; b")[0][("0", "0", "0")][1], "<a> / <b> / <c>")
+        self.assertEqual(self.ways("a x > /dev/null; a x")[0][("0", "0")][1], "<b>")
+
+    def test_a_call_with_an_equals_sign_can_print(self):
+        self.assertEqual(self.ways("tool --as=json", "--prints", "tool --as=json=one=two")[0][("0",)][1], "one=two")
+
+
 class Witness(Case):
     def test_blind_for_what_a_filter_leaves_out(self):
         self.file("d/a.py", "x = 1\ny = 2\n"), self.file("d/run", "#!/bin/sh\n"), self.file("d/.hidden/b.yml", "k: v\n")
@@ -237,6 +270,11 @@ class Witness(Case):
         self.assertEqual((end, "ANY    a.py" in out), (1, True), out)
         self.assertEqual(tool("witness", code.parent, "x = eval(y)", "grep -n eval a.py", "--control", "x = 1")[0], 0)
 
+    def test_an_empty_folder_proves_nothing(self):
+        (self.box / "d").mkdir()
+        end, out = tool("witness", self.box / "d", "boom", "grep -r boom .")
+        self.assertEqual((end, "nothing is proven" in out, "means something" in out), (1, True, False), out)
+
     def test_a_check_that_does_not_run_there_says_nothing(self):
         self.file("d/a.txt", "a\n")
         end, out = tool("witness", self.box / "d", "boom", "./scan.sh d")
@@ -264,6 +302,16 @@ class Ablate(Case):
         self.assertNotIn("nothing is proven", tool("ablate", self.plan({"x": ("= quiet", "= never")}, [("sh m.sh a quiet", "unknown")]))[1])
 
 
+    def test_a_variant_of_the_same_length_is_the_one_that_runs(self):
+        self.file("q/m.py", "def v():\n    return 10\n")
+        plan = self.file("q/plan.py", "FILE = 'm.py'\nSWAPS = {'twenty': ('10', '20')}\nCASES = [('python3 -c \"import m; print(m.v())\"', '20')]\n")
+        self.assertRegex(tool("ablate", plan, PYTHONDONTWRITEBYTECODE="")[1], r"as it is +10 <<\ntwenty +20\n")
+
+    def test_a_case_without_an_end_leaves_the_others_their_row(self):
+        out = tool("ablate", self.plan({"x": ("= quiet", "= never")}, [("sleep 60 | cat", "a"), ("sh m.sh other", "unknown")]), ABLATE_SECONDS="0.5")[1]
+        self.assertRegex(out, r"as it is +\(no end in 0.5 s\) << +unknown")
+
+
 class Whodecided(Case):
     SCRIPT = "def a(n):\n    if n > 2:\n        return 'big'\n    return 'small'\n\n\ndef b(n):\n    return a(n)\n\n\nprint(b(3), b(1), b(1))\n"
 
@@ -276,6 +324,35 @@ class Whodecided(Case):
         script = self.file("s.py", "class J:\n    def __repr__(self): raise ValueError('no')\n    def sign(self): return self\n\n\nJ().sign()\nprint('went on')\n")
         end, out = tool("whodecided", "J.sign", "--show", "self", script)
         self.assertEqual((end, "went on" in out, "its repr fails with ValueError" in out), (0, True, True), out)
+
+    def test_the_return_inside_a_with_and_not_the_with(self):
+        code = """import threading
+def f(n):
+    with threading.Lock():
+        if n == 1: return 'one'
+        try:
+            if n == 2:
+                return int('no')
+        except ValueError:
+            n = 5
+        finally:
+            n = n + 0
+        if n == 3:
+            return (
+                'three')
+        n = 4
+f(1), f(2), f(3), f(4)
+"""
+        end, out = tool("whodecided", "f", self.file("s.py", code))
+        self.assertRegex(out, r"f -> 'one' +s\.py:4 ")
+        self.assertRegex(out, r"f -> 'three' +s\.py:1[34] ")
+        self.assertNotIn("s.py:7", out, "that return never came to its end")
+        self.assertRegex(out, r"2 times: f -> None +s\.py:(?:3|15) ")
+
+    def test_an_answer_in_a_thread_that_ends_late_is_counted(self):
+        code = "import threading, time\ndef f(): return 7\ndef late():\n    time.sleep(.5)\n    f()\nthreading.Thread(target=late).start()\n"
+        out = tool("whodecided", "f", self.file("s.py", code))[1]
+        self.assertEqual(("f -> 7" in out, "none of" in out), (True, False), out)
 
     def test_says_so_when_nothing_was_seen(self):
         self.assertIn("none of nosuch returned", tool("whodecided", "nosuch", self.file("s.py", self.SCRIPT))[1])
@@ -300,6 +377,15 @@ class Culprit(Case):
 
     def test_two_lines_that_need_each_other(self):
         self.assertRegex(self.ask("awk '/alpha/{a=1} /gamma/&&a{r=1} END{print r?\"red\":\"green\"}'")[1], r"these need both\n  line 1: alpha\n  line 5: gamma")
+
+    def test_a_third_verdict_is_no_guilt(self):
+        out = self.ask("t=$(cat); case $t in *alpha*beta*) echo failed;; *alpha*) echo warned;; *) echo fine;; esac")[1]
+        self.assertIn("line 1 alone turns it to warned, which is neither of the two", out)
+        self.assertRegex(out, r"these need both\n  line 1: alpha\n  line 3: beta")
+
+    def test_more_lines_to_keep_than_there_are(self):
+        end, out = self.ask("grep -q bad && echo red || echo green", keep=9)
+        self.assertEqual((end, "the text has 6 lines" in out), (1, True), out)
 
     def test_nothing_to_find(self):
         end, out = self.ask("echo green")
@@ -338,6 +424,19 @@ class Needless(Case):
         end, out = self.run_with("import m\nassert m.animal('cat') and m.animal('fish') and m.animal('bird')\n")
         self.assertEqual((end, "0 of 2 alternatives" in out, "not looked at: 2 strings" in out), (0, True, True), out)
 
+    def test_another_file_uses_the_expression_with_its_own_re(self):
+        end, out = self.run_with("import re, m\nassert re.search(m.WORDS, 'cat') and re.sub(m.WORDS, '', 'a dog') == 'a '\n")
+        self.assertEqual(re.findall(r"NOT NEEDED +(\S+)", out), ["ve", "[|]x", "fish"], out)
+
+    def test_only_as_many_as_sub_may_replace(self):
+        self.CODE = self.CODE.replace('"", s)', '"", s, count=1)')
+        out = self.run_with("import m\nm.animal('cat, dog')\n")[1]
+        self.assertEqual(re.findall(r"NOT NEEDED +(\S+)", out), ["do(?:g|ve)", "g", "ve", "[|]x", "fish"], out)
+
+    def test_plain_words_that_no_test_searches_with_are_named(self):
+        self.CODE += 'BAD = re.compile("error|failed")\n'
+        self.assertIn("perhaps only a text: m.py:11  'error|failed'", self.run_with("import m\nm.animal('cat')\n")[1])
+
     def test_a_verbose_one_and_a_copy(self):
         self.CODE = 'import copy, re\nV = re.compile(r"(?x) a | b  # two")\nW = copy.copy(re.compile(r"x|y"))\n\n\ndef animal(s):\n    return V.search(s) or W.search(s)\n'
         out = self.run_with("import m\nassert m.animal('a') and m.animal('x')\n")[1]
@@ -360,7 +459,10 @@ class Slowre(Case):
 
     def test_harmless_ones_and_a_program_that_fails(self):
         end, out = tool("slowre", self.file("p.py", "import re\nre.search('a+b', 'x')\nre.match(r'\\s*(\\w+)', 'x')\nraise ValueError('no')\n"))
-        self.assertEqual((end, "ValueError: no" in out, "2 of 2 stay fast" in out), (0, True, True), out)
+        self.assertEqual((end, "ValueError: no" in out, "2 of 2 stay fast" in out), (2, True, True), out)
+        end, out = tool("slowre", self.file("p.py", "import re, sys\nif len(sys.argv) < 2: sys.exit('usage: p.py FILE')\nre.compile('a+b')\n"))
+        self.assertEqual((end, "usage: p.py FILE" in out), (2, True), out)
+        self.assertEqual(tool("slowre", self.file("p.py", "import sys\nsys.exit(0)\n"))[0], 0)
 
 
 class Restore(Case):

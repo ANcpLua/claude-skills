@@ -80,6 +80,8 @@ def main():
             left = len(kinds) - len(places)
         else:
             places, left = [(root / target.name, where, where, "") for where in ("first", "in the middle", "last")], 0
+        if not places:
+            sys.exit("there is no file in the folder to plant the line in, so nothing is proven about the check")
         before, again = check(), check()
         if before[0] in (126, 127):
             sys.exit(f"the check itself doesn't run inside the copy (it ended with {before[0]}): {before[1][-300:]}\nThe folder is `.` there, and a script needs its whole path.")

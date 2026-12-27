@@ -166,10 +166,10 @@ def words(c, start):
     print(f"\n{c['typed']} messages before the compaction at L{c['cut']}, {len(c['kept'])} of them kept word for word")
 
 
-def shown(r, most_text=2500, most_call=700, most_result=300):
+def shown(r, most_text=2500, most_call=700, most_result=300, most_user=4000):
     """An entry as `after` prints it: [(who, text)]. Empty when it holds nothing that anybody said or did."""
     if typed(r):
-        return [("USER", short(typed(r), 4000))]
+        return [("USER", short(typed(r), most_user))]
     if r.get("type") not in ("assistant", "user") or r.get("isMeta") or r.get("isCompactSummary"):
         return []
     out = []
@@ -211,7 +211,7 @@ def summary(c):
     print(text)
     print(f"\n==== Besides the summary these stayed word for word (texts only, {len(kept_lines)} entries in all) ====")
     for n, r in before:
-        if n in kept_lines and (what := [w for w in shown(r, 6000) if w[0] in ("USER", "CLAUDE")]):
+        if n in kept_lines and (what := [w for w in shown(r, 6000, most_user=6000) if w[0] in ("USER", "CLAUDE")]):
             entry(n, r, what)
     print("\n==== Rule files that Claude got again ====")
     for f in files:
@@ -239,7 +239,7 @@ def after(c, start):
 def line(c, wanted):
     for n, r in records(c["log"]):
         if n == wanted:
-            entry(n, r, shown(r, 10**7, 10**7, 10**7) or [("SUMMARY", plain(r)) if r.get("isCompactSummary") else ("OTHER", json.dumps(r.get("attachment") or r, ensure_ascii=False)[:20000])])
+            entry(n, r, shown(r, 10**7, 10**7, 10**7, 10**7) or [("SUMMARY", plain(r)) if r.get("isCompactSummary") else ("OTHER", json.dumps(r.get("attachment") or r, ensure_ascii=False)[:20000])])
 
 
 def load(path):

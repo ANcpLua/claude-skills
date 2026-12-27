@@ -88,7 +88,8 @@ class Pattern:
         def asked(*args, **more):
             def shape(pattern):
                 if name in ("sub", "subn"):            # by its matches, so that a function given to `sub` is called once
-                    return [m.regs for m in pattern.finditer(args[1] if len(args) > 1 else more["string"])]
+                    most = args[2] if len(args) > 2 else more.get("count", 0)
+                    return [m.regs for m in pattern.finditer(args[1] if len(args) > 1 else more["string"])][:most or None]
                 x = getattr(pattern, name)(*args, **more)
                 return x.regs if isinstance(x, re.Match) else [m.regs for m in x] if name == "finditer" else x
             open_ = [(key, less) for key, less in self.less if key not in NEEDED]
@@ -144,6 +145,8 @@ def main():
         finally:
             sys.modules["re"] = before
     importlib.machinery.SourceFileLoader.exec_module = loading
+    real = re._compile                                 # another file may hand an expression of this one to its own `re`
+    re._compile = lambda p, flags: p if isinstance(p, Pattern) else real(p, flags)
     module, sys.argv = tests[0] == "-m", tests[1:] if tests[0] == "-m" else tests
     sys.path.insert(0, os.getcwd() if module else str(Path(tests[0]).resolve().parent))
     red = ""
@@ -157,7 +160,7 @@ def main():
         print(red or f"the tests never {'searched with an expression of' if looked else 'loaded'} {file.name} in this process", "so this says nothing about them", sep=", ")
         return 2
     print("the tests are green")
-    rows, tried = [], {k[0] for k in TRIED}
+    rows, plain, tried = [], [], {k[0] for k in TRIED}
     for p, line in KNOWN.items():
         if p in JOINED and p not in tried:
             continue
@@ -171,11 +174,14 @@ def main():
         used = p in tried
         looks = used or re.search(r"[\\^$*+?()\[\]]", p)
         rows += [(line, p, s, e, used) for s, e in parts if looks]
+        plain += [(line, p)] * (not looks)
     idle = [r for r in rows if (r[1], r[2]) not in NEEDED]
     for line, p, s, e, used in sorted(idle):
         why = f"tried {TRIED[p, s]} times, never made a difference" if used else "the tests never search with this expression"
         print(f"{file.name}:{line}".ljust(12) + ("NOT NEEDED" if used else "NOT TRIED").ljust(13) + p[s:e][:60].ljust(18) + why)
     print(f"{len(idle)} of {len(rows)} alternatives have no test that needs them")
+    for line, p in plain:
+        print(f"never searched with, and perhaps only a text: {file.name}:{line}  {p[:60]!r}")
     if JOINED - tried:
         print(f"not looked at: {len(JOINED - tried)} strings, verbose or put together to a longer expression while it runs")
     return 1 if idle else 0

@@ -33,6 +33,8 @@ def main():
         sys.exit(__doc__)
     text, keep, check = open(sys.argv[1], encoding="utf-8", errors="surrogateescape").read().split("\n"), int(sys.argv[2]), sys.argv[3]
     text = text[:-1] if text[-1] == "" else text
+    if not 0 <= keep <= len(text):
+        sys.exit(f"the text has {len(text)} lines, so {keep} of them can't stay")
     head, tail = text[: len(text) - keep], text[len(text) - keep:]
 
     def verdict(lines):
@@ -51,12 +53,12 @@ def main():
         return 1
     turns = [(n + 1, v) for n in range(len(head)) for v in [verdict(head[:n] + head[n + 1:])] if v != wrong]
     print("\n".join(f"leaving out line {n} turns it to {v or '(nothing)'}" for n, v in turns[:8]) or "leaving out any single line changes nothing")
-    guilty = 0
+    guilty = 0                                         # a line that gives a third verdict is named, but it doesn't explain the wrong one
     for n, line in enumerate(head, 1):
         turned = verdict([line])
         if turned == right:
             continue
-        guilty += 1
+        guilty += turned == wrong
         words, k = line.split(), 0
         while k < 2:                                    # from the front, then from the end, while the verdict stays turned
             less = words[1:] if k == 0 else words[:-1]
@@ -64,7 +66,7 @@ def main():
                 words = less
             else:
                 k += 1
-        print(f"line {n} alone turns it to {turned}, by: {' '.join(words)[:200]}".encode("utf-8", "replace").decode())
+        print(f"line {n} alone turns it to {turned}{', which is neither of the two' * (turned != wrong)}, by: {' '.join(words)[:200]}".encode("utf-8", "replace").decode())
     if not guilty:
         left = list(enumerate(head, 1))
         for pair in list(left):
