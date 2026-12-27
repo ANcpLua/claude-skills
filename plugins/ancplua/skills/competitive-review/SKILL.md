@@ -30,6 +30,7 @@ sentence is what they are about.
 python3 -B SKILL_FOLDER/run.py --repo REPO                          # every commit of today on the current branch
 python3 -B SKILL_FOLDER/run.py --repo REPO --commit SHA --commit SHA  # named commits
 python3 -B SKILL_FOLDER/run.py --repo REPO --dry-run                # shows the commits and the first prompt, starts nothing
+python3 -B SKILL_FOLDER/run.py --repo REPO --model helium           # Gemini Helium instead of Neon
 python3 -B SKILL_FOLDER/run.py --repo REPO --via key                # on the API key instead of the sign-in
 ```
 
@@ -69,7 +70,7 @@ of such a commit and none the branch.
   Alexander's Google account, on the key route to the Gemini API under the key's project. Leave out a commit whose
   content may not go there.
 - **Output:** every review, one after the other; `--out DIR` also writes one file per review. The exit code is 1
-  when a reviewer failed, answered as another model than `gemini-4-neon` or named none, or left a conversation the script
+  when a reviewer failed, answered as another model than the one asked for or named none, or left a conversation the script
   could not delete.
 - **Time:** 23 to 73 seconds per review for patches of 2 to 389 KB (sign-in route, 2026-12-11 to 2026-12-23).
   Eight reviews of 79 to 389 KB took about 1 % of the week's allowance (`agy usage`: 14 % left before, 13 % after,
