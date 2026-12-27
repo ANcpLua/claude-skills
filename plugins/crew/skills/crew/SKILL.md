@@ -95,9 +95,8 @@ any terminal can open it.
 - **Report:** goes to the order's `Report to:` line, else to `--report-to`, `$CREW_REPORT_TO` or the chat that runs
   `crew open`. Opened from a plain terminal with none of these, it answers in the chat.
 - **The next order:** `agent-mail send '@px-tako' '<text>'`. It still knows everything from before.
-- **Alexander goes in** with `crew enter px-tako`, or with `agy agentview` and that name, also in the middle of its
-  work. `/detach` or closing the window leaves it working. You have no terminal, so `crew enter` prints the command
-  for you: give it to Alexander.
+- **Alexander goes in** by typing `crew enter px-tako` in a terminal, or with `agy agentview` and that name, also in the
+  middle of its work. `/detach` or closing the window leaves it working. An agent has no terminal to enter with; mail it.
 - **Working or done:** `crew ls` shows `open, working` or `open`. `open` doesn't mean done: a chat that waits for a
   command it left in the background shows it too, and wakes when the command ends. Its order is done when its report
   has come.
@@ -105,7 +104,8 @@ any terminal can open it.
   stop ends its work, commands in the background included, and signs it out of agent-mail. What was said stays in
   `agy`; `--delete` removes that too. If the server refuses, the stop says so, exits 1 and can be run again.
 
-`crew open` prints the name, and on stderr how to reach the chat, how Alexander gets in and what ends it. Exit 1 means
+`crew open` takes about half a minute, prints the name, and on stderr how to reach the chat, how Alexander gets in and
+what ends it: pass that on to Alexander. Exit 1 means
 that no chat opened, or that it hasn't joined `agent-mail` within two minutes; the message says which, and
 `crew peek px-tako` shows its screen.
 

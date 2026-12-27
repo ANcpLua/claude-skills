@@ -212,9 +212,10 @@ def select_processes(table, marked, roots, own, server: int | None) -> tuple[set
 
 def run(argv: list[str], *, env: dict[str, str] | None = None,
         timeout: float = DEFAULTS["tool_timeout"]) -> subprocess.CompletedProcess:
-    """A command's result; a tool that is missing or hangs is a failed result, not an exception."""
+    """A command's result; a tool that is missing or hangs is a failed result, not an exception. It gets no stdin: with a
+    terminal there, tmux wants to know the caller's TERM also for a detached window and refuses one it has no entry for."""
     try:
-        return subprocess.run(argv, capture_output=True, text=True, env=env, timeout=timeout)
+        return subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, text=True, env=env, timeout=timeout)
     except OSError as error:
         return subprocess.CompletedProcess(argv, 127, "", f"{argv[0]}: {error}")
     except subprocess.TimeoutExpired:

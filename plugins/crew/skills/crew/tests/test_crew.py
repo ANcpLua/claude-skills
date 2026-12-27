@@ -424,7 +424,8 @@ class OpenNeons(unittest.TestCase):
         helium = crew.open_argv(True, None, "low", Path("/w"))
         self.assertEqual((helium[helium.index("--model") + 1], helium[helium.index("--effort") + 1]),
                          (crew.DEFAULTS["helium_model"], "low"))
-        self.assertEqual(crew.enter_argv(UUID1), ["agy", "--server", "--conversation", UUID1])
+        self.assertEqual(crew.enter_argv(UUID1, Path("/w")), ["agy", "--server", "--settings",
+                                                              '{"trustedWorkspaces": ["/w"]}', "--conversation", UUID1])
         window = crew.window_argv(True, argv, Path("/s/l"), Path("/s/o"), Path("/w"), "CREW_WORKER=px-tako/t",
                                   WindowArgv.ENV, stays=True)
         zsh = window.index("/bin/zsh")
@@ -1168,6 +1169,9 @@ if args == ["server", "start"]:
     # The server every chat shares: a process of its own, named `agy ... server run`.
     subprocess.Popen(["agy", "-c", AGY_SERVER, "server", "run"], executable=DAEMON_PYTHON, start_new_session=True,
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    sys.exit(0)
+if "--conversation" in args:
+    json.dump({"args": args, "cwd": os.getcwd(), "term": os.environ.get("TERM")}, open(f"{home}/calls/enter.json", "w"))
     sys.exit(0)
 if "-i" in args:
     # An open chat: agy keeps the terminal, the chat lives on the server, and its first turn joins agent-mail.
@@ -1937,6 +1941,16 @@ class OnTmux(Waiting, unittest.TestCase):
         self.assertEqual(self.start("x\n"), "worker4")
         self.crew("stop", "--all", "--grace", "2")
 
+    def in_a_terminal(self, *args, cwd=None):
+        """crew as Alexander runs it: stdin is a terminal, whose TERM tmux has no entry for."""
+        ours, theirs = os.openpty()
+        self.addCleanup(os.close, ours)
+        try:
+            return subprocess.run([sys.executable, "-B", str(CREW), *args], stdin=theirs, capture_output=True, text=True,
+                                  env=self.shell, cwd=cwd, timeout=90)
+        finally:
+            os.close(theirs)
+
     def open(self, order, *flags, name="px-tako", env=None):
         done = self.crew_run("open", name, "--dir", str(self.work), *flags, stdin=order, env=env)
         if self.calls("agy-server.pid"):
@@ -1962,11 +1976,13 @@ class OnTmux(Waiting, unittest.TestCase):
 
         row = self.ls()["px-tako"]
         self.assertEqual((row["state"], row["open"], row["address"], row["report"], row["harness"]),
-                         ("open, working", True, "@localOrchestrator-9", "owes @coord1 a report", "agy"))
+                         ("open, working", True, "@px-tako", "owes @coord1 a report", "agy"))
         self.assertIn("px-tako    agy     gemini-4-neon   open, working", self.crew("ls"))
         self.assertIn("agy says: at work", self.crew("peek", "px-tako"))
-        # Without a terminal, as an agent runs it, enter prints the command for Alexander.
-        self.assertEqual(self.crew("enter", "px-tako"), f"agy --server --conversation {cid}\n")
+        # An agent has no terminal to enter with, so it learns what to tell Alexander.
+        entered = self.crew_run("enter", "px-tako")
+        self.assertEqual((entered.returncode, entered.stdout), (1, ""))
+        self.assertIn("it is for Alexander to type: crew enter px-tako", entered.stderr)
 
         # A second chat can't have the name, and a one-shot worker still gets the first number.
         again = self.open("x", "--report-to", "coord1", "--shared")
@@ -1984,11 +2000,27 @@ class OnTmux(Waiting, unittest.TestCase):
         self.assertNotIn("px-tako", self.ls())
         self.assertTrue(self.running(int(self.calls("agy-server.pid"))), "the server that all chats share ended")
 
+    def test_alexander_opens_and_enters_from_a_terminal(self):
+        # tmux refused the caller's TERM there, and agy asked about trust in the folder enter was typed in
+        # (a run on the Mac, 2026-12-27).
+        done = self.in_a_terminal("open", "px-tako", "--dir", str(self.work))
+        self.pid("agy-server.pid")
+        self.assertEqual((done.returncode, done.stdout), (0, "px-tako\n"), done.stderr)
+        self.assertIn("There is no order yet", (self.state / "px-tako.order.txt").read_text())
+        self.assertEqual(self.in_a_terminal("enter", "px-tako", cwd="/").returncode, 0)
+        entered = json.loads(self.calls("enter.json"))
+        self.assertEqual((entered["cwd"], entered["term"]), (str(self.work), "xterm-caller"))
+        self.assertIn(json.dumps({"trustedWorkspaces": [str(self.work)]}), entered["args"])
+        shutil.rmtree(self.work)  # a worktree that was removed meanwhile
+        self.assertEqual(self.in_a_terminal("enter", "px-tako", cwd="/").returncode, 0)
+        self.assertEqual(json.loads(self.calls("enter.json"))["cwd"], str(self.home))
+
     def test_delete_takes_the_conversation_too(self):
         self.open("Go.")
         (cid,) = [p.stem.removeprefix("open-") for p in (self.home / "calls").glob("open-*.json")]
         (self.home / "roster" / f"{cid}.json").unlink()  # crew wrote down whose conversation it is when it opened it
-        self.assertEqual(self.crew("enter", "px-tako"), f"agy --server --conversation {cid}\n")
+        self.assertEqual(self.in_a_terminal("enter", "px-tako").returncode, 0)
+        self.assertEqual(json.loads(self.calls("enter.json"))["args"][-1], cid)
         self.assertIn(f"its conversation {cid} deleted", self.crew("stop", "px-tako", "--delete"))
         self.assertEqual([line.split()[0] for line in self.calls("agy-server.txt").splitlines()],
                          ["ForceStopCascadeTree", "DeleteConversation"])
@@ -2040,7 +2072,8 @@ class OnTmux(Waiting, unittest.TestCase):
         (self.home / "answered").touch()
         self.wait(lambda: self.ls()["px-tako"]["address"], "the late chat")
         (cid,) = [p.stem.removeprefix("open-") for p in (self.home / "calls").glob("open-*.json")]
-        self.assertEqual(self.crew("enter", "px-tako"), f"agy --server --conversation {cid}\n")
+        self.in_a_terminal("enter", "px-tako")
+        self.assertEqual(json.loads(self.calls("enter.json"))["args"][-1], cid)
         self.crew("stop", "px-tako")
         self.assertEqual(self.calls("leave.txt"), f"@localOrchestrator-9 [{cid[:6]}]\n")
         self.assertIn(cid, self.calls("agy-server.txt"))

@@ -485,9 +485,9 @@ def open_argv(helium: bool, model: str | None, effort: str | None, folder: Path)
             "--settings", json.dumps({"trustedWorkspaces": [str(folder)]})]
 
 
-def enter_argv(session: str) -> list[str]:
-    """The command that leads into an open chat, wherever it stands in its work."""
-    return ["agy", "--server", "--conversation", session]
+def enter_argv(session: str, folder: Path) -> list[str]:
+    """The command that leads into an open chat, run in folder: agy asks about trust there too, before it shows the chat."""
+    return ["agy", "--server", "--settings", json.dumps({"trustedWorkspaces": [str(folder)]}), "--conversation", session]
 
 
 def window_argv(neon: bool, agent: list[str], log: Path, order: Path, folder: Path, mark: str, environ,
@@ -1701,7 +1701,9 @@ def rows(wins: dict[str, dict], mail: list[dict] | None, known: dict[str, dict])
             "started_by": meta.get("started_by"), "open": bool(meta.get("open")),
             "state": ("no window" if win is None else f"exited {win['status']}" if win["dead"] else
                       "running" if not meta.get("open") else "open, working" if entry and entry.get("live") else "open"),
-            "address": "@" + entry["address"] if entry else None,
+            # The name crew gave it, which is what one mails; agent-mail's own address of a chat is a number.
+            "address": None if entry is None else "@" + (
+                name if name in entry_names(entry, "address", "label", "aliases") else entry["address"]),
             "live": entry.get("live") if entry else None,
             "report": ("agent-mail did not answer" if mail is None else
                        "started outside crew" if harness == "?" else report_state(entry)),
@@ -2017,10 +2019,11 @@ def cmd_enter(args) -> int:
     if not session:
         raise SystemExit(f"crew: {args.name} has not joined agent-mail, so its conversation has no known id; "
                          f"`crew peek {args.name}` shows where it stands, `agy agentview` lists every chat")
-    argv = enter_argv(session)
     if not sys.stdin.isatty():
-        print(shlex.join(argv))
-        return 0
+        raise SystemExit(f"crew: this needs a terminal, so it is for Alexander to type: crew enter {args.name}")
+    folder = Path(meta.get("dir") or HOME)
+    os.chdir(folder if folder.is_dir() else HOME)  # its worktree may be gone
+    argv = enter_argv(session, Path.cwd())
     os.execvp(argv[0], argv)
 
 
@@ -2104,7 +2107,7 @@ def main(argv: list[str] | None = None) -> int:
                            help="start it even when a running worker works in the same git checkout")
         start.add_argument("--list", metavar="ID", type=checklist_id,
                            help="add a line for it to this Vitals checklist; `crew stop` ticks it")
-    enter = sub.add_parser("enter", help="go into an open chat; without a terminal, print the command that does")
+    enter = sub.add_parser("enter", help="go into an open chat, from a terminal; /detach leaves it working")
     enter.add_argument("name", type=worker_name)
     dr = sub.add_parser("docs-review", help="headless read-only Helium XHigh review of changed documentation")
     dr.add_argument("--dir", default=".", help="repository or working folder to inspect read-only (default: here)")

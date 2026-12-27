@@ -90,8 +90,8 @@ role has one text for both kinds. A role names the work, not a rank (Delegation,
   It refuses a git checkout a running worker works in unless `--shared`. `--list` puts the worker's line on that
   Vitals checklist.
 - `crew open NAME [--helium] [--model M] [--effort E] [--dir DIR] [--report-to @ADDR] [--shared] [--list ID] [< order]`
-  opens a Neon that works without a window, stays after its order and can be entered; `crew enter NAME` leads into it, or
-  prints the command that does when there is no terminal (Open Neons).
+  opens a Neon that works without a window, stays after its order and can be entered; `crew enter NAME`, typed in a
+  terminal, leads into it (Open Neons).
 - `crew docs-review [--dir DIR] [--base REF] [--model M] [--effort E] [--round N] [--max-rounds N] [--timeout S] [--prior-findings FILE] [--json] [PATH ...]`
   runs a headless, read-only Helium XHigh documentation review against a snapshot of the repository and exits `0`
   (approved or no doc changes), `1` (changes requested), `3` (escalated at `--max-rounds`), `4` (approved, but a
@@ -878,6 +878,18 @@ What follows from the measurements:
 - **`--all` and `--orphans` leave open chats**, because Alexander may sit in one. So they can pile up; `crew ls` lists them.
 - **What was said stays** unless the stop gets `--delete`. That uses `DeleteConversation`, because after `agy
   conversations clean` such a chat still stood in Agent View and its brain folder was still there.
+
+Tried on the Mac the same day, before the merge, by a Neon that `crew worker` started and that knew nothing beforehand
+(agy 1.6.4, `812cc79`). The first chat was open after 25 s. It joined agent-mail first, worked in its folder, left `sleep
+120` in the background and ended its turn, answered what was typed into it meanwhile, went on when the command ended,
+reported to the chat that had opened it, and stayed. Mail woke it, and it still knew its first order. `crew stop` during
+another `sleep 180` took 2 s; the command was gone, nothing came from the chat in the next four minutes, and the server
+went on under the same pid. `--delete` left nothing of a second chat. The run found two faults, both mended:
+
+- `crew enter` stopped at agy's trust question when it was typed in a folder agy doesn't know. It goes to the chat's own
+  folder now and answers the question for it, as `crew open` does. `agy agentview` asks the same in such a folder.
+- With a terminal on stdin, tmux refused to open a detached window for a `TERM` it has no entry for. Agents have no
+  terminal there, so nobody had seen it, but Alexander does. The core gives the tools it runs no stdin now.
 
 Not built: cloud Neons. `agy --remote-agent -i` took a prompt and answered as Gemini Neon that day, so a window could open
 one the same way. It has no agent-mail there, since the cloud has no tools of this Mac, and what it takes from the
