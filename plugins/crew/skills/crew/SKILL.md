@@ -1,20 +1,29 @@
 ---
 name: crew
-description: "Use when a coordinator on Alexander's Mac hands work to workers - Claude Code, Neon or Helium (agy) one-shot sessions in tmux that build while the coordinator talks with Alexander - or runs a headless read-only Helium XHigh documentation review gate before merging doc changes: starting a worker with a work order, seeing which workers still owe a report, reading a worker's screen, running crew docs-review, or disposing of workers so nothing is left behind. Words that ask for it - crew, coord1, worker1, start a worker, helium worker, delegate this, hand this to a worker, who still owes a report, crew ls, crew peek, crew stop, crew docs-review, helium docs review, dispose of the workers. Mac only (tmux, agy, agent-mail). For a subagent inside your own session use the Agent tool (Claude Code) or invoke_subagent (agy); for Neon chats that mine old transcripts use tgc; for competing Neon Low commit reviews use competitive-review. The design is docs/specs/crew.md of ANcpLua/claude-skills."
+description: "Use when a coordinator on Alexander's Mac hands work to other agents or wants a Neon running in the background: a one-shot worker in tmux (Claude Code, Neon or Helium via agy) that takes a work order, reports and exits; an open Neon with a name that works without a window, answers mail and can be entered at any time (crew open, crew enter, offener Neon, Neon im Hintergrund, headless and attach, hineinspringen); or the read-only Helium XHigh docs review before doc changes merge. Also to see who still owes a report, read a screen or dispose of them all. Words: crew, coord1, worker1, start a worker, delegate this, who still owes a report, crew ls, crew peek, crew stop, crew docs-review. Mac only (tmux, agy, agent-mail). For a subagent inside your own session use the Agent tool (Claude Code) or invoke_subagent (agy); for Neon chats that mine old transcripts use tgc; for competing Neon Low commit reviews use competitive-review. The design is docs/specs/crew.md of ANcpLua/claude-skills."
 ---
 
 # crew
 
-`crew` starts workers, runs headless read-only Helium XHigh documentation reviews, shows which workers still
-owe a report and disposes of them. `crew <command> --help` lists the flags. On the Mac it is on PATH; elsewhere
-call `scripts/crew` in this skill's folder.
+`crew` starts workers, opens Neons that Alexander can walk into, runs headless read-only Helium XHigh
+documentation reviews, shows who still owes a report and disposes of them. `crew <command> --help` lists the
+flags. On the Mac it is on PATH; elsewhere call `scripts/crew` in this skill's folder.
 
 Before you change crew, read `docs/specs/crew.md` of ANcpLua/claude-skills: design, decisions, measurements.
 `scripts/tmux_core.py` is a byte-identical copy of tgc's, so change both and run tgc's `verify.py` too. In
 `tests/test_contracts.py` a failing contract means that a tool changed under crew; a failing canary means that
 upstream fixed a quirk and the workaround its docstring names can go.
 
-## Subagent or worker
+## Subagent, worker or open Neon
+
+| You need | Take | It ends |
+| --- | --- | --- |
+| a short answer inside your own session | a subagent (below) | with its answer |
+| one job done elsewhere, with a report by mail | `crew worker` | by itself, after its report |
+| a Neon that stays, takes one job after the other, and that Alexander can enter and talk to | `crew open NAME` | when someone runs `crew stop NAME` |
+
+Nobody can enter a worker while it runs, only watch it: `agy -p` never comes onto the server that `agy`'s
+windows share.
 
 A subagent runs inside your session and returns its result to you: Claude Code's Agent tool (Claude models)
 or `agy`'s `invoke_subagent` (any enabled Gemini model on Alexander's Ultra account; on this Mac, Neon or
@@ -65,6 +74,41 @@ report is still owed. All four workers of the checks on 2026-12-14 reported from
   them after 10 minutes, report unsent. A failed start removes its Vitals line again, or says that the line
   stayed.
 
+## Opening a Neon that Alexander can walk into
+
+```sh
+crew open NAME [--helium] [--model M] [--effort E] [--dir DIR] [--report-to @ADDR] [--shared] [--list ID] [< order.txt]
+crew enter NAME
+```
+
+`crew open px-tako < order.txt` starts a chat that works with no window open and stays after its order. A Neon is an
+`agy` chat on Gemini 4 Neon; it runs on Alexander's Google subscription and spends no API credit. It lives on the
+`agy` server, one background program that all `agy` chats of this Mac share, so it goes on when a window closes, and
+any terminal can open it.
+
+- **Name:** 2 to 31 small letters, digits and `-`. It is the chat's mail address (`@px-tako`) and its title in
+  `agy agentview`. A name that `agent-mail` still knows is refused, also a day after its chat ended.
+- **Order:** on stdin. crew puts a text before it (`OPEN_PROMPT` in `scripts/crew`) that tells the chat who it is,
+  where it works, who may write to it and where its report goes. The chat knows nothing else, so write the order for
+  someone who has seen none of your conversation: the goal, the files, what done means, what it must leave alone.
+  With no order (`< /dev/null`) it says that it is ready and waits.
+- **Report:** goes to the order's `Report to:` line, else to `--report-to`, `$CREW_REPORT_TO` or the chat that runs
+  `crew open`. Opened from a plain terminal with none of these, it answers in the chat.
+- **The next order:** `agent-mail send '@px-tako' '<text>'`. It still knows everything from before.
+- **Alexander goes in** with `crew enter px-tako`, or with `agy agentview` and that name, also in the middle of its
+  work. `/detach` or closing the window leaves it working. You have no terminal, so `crew enter` prints the command
+  for you: give it to Alexander.
+- **Working or done:** `crew ls` shows `open, working` or `open`. `open` doesn't mean done: a chat that waits for a
+  command it left in the background shows it too, and wakes when the command ends. Its order is done when its report
+  has come.
+- **The end:** only `crew stop px-tako` ends it. `--all` and `--orphans` leave it, because Alexander may sit in it. The
+  stop ends its work, commands in the background included, and signs it out of agent-mail. What was said stays in
+  `agy`; `--delete` removes that too. If the server refuses, the stop says so, exits 1 and can be run again.
+
+`crew open` prints the name, and on stderr how to reach the chat, how Alexander gets in and what ends it. Exit 1 means
+that no chat opened, or that it hasn't joined `agent-mail` within two minutes; the message says which, and
+`crew peek px-tako` shows its screen.
+
 ## Headless Helium XHigh docs review
 
 ```sh
@@ -99,7 +143,8 @@ against the repository's real source code before a PR merges or a commit is push
 
 ## Reports and screens
 
-- `crew ls [--json]`: each worker's harness, model, window state (`running`, `exited <status>`), report
+- `crew ls [--json]`: each worker's harness, model, window state (`running`, `exited <status>`, and for an open Neon
+  `open, working` or `open`), report
   (`owes @coord1 a report`, `reported to @coord1`) and agent-mail address. A window that another launcher
   started shows as `started outside crew`. Below them, what is left behind, each with the command that
   removes it: tmux socket files no server answers on (`rm <path>`), files in `~/.local/state/crew/` of a
@@ -119,8 +164,10 @@ next tool call.
 ## Disposing of workers
 
 ```sh
-crew stop NAME | --all [--owner '@ADDR [ref]' | --any-owner] | --orphans [--forget] [--grace SECONDS]
+crew stop NAME [--delete] | --all [--owner '@ADDR [ref]' | --any-owner] | --orphans [--forget] [--grace SECONDS]
 ```
+
+An open Neon ends only by its NAME (above); the rest of this section is about workers.
 
 `--all` takes the workers that report to your chat or that it started, `--orphans` those whose coordinator
 signed out of agent-mail or left its roster, and `NAME` takes that worker whoever owns it. A plain shell passes

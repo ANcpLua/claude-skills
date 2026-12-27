@@ -55,6 +55,9 @@ SHARED = (
     ("ssh-agent", r"ssh-agent", None, False),
     ("ssh connection master", r"ssh:?", r"\[mux\]|Control(?:Master|Persist)|(?:^|\s)-M(?:\s|$)", True),
     ("git fsmonitor daemon", r"git", r"^fsmonitor--daemon(?:\s|$)", False),
+    # The server that every agy chat of this Mac shares: with sharedServer "auto-start" the first agy that needs it
+    # starts it, also from an agent's shell, and ending it ends every chat on it.
+    ("agy server", r"agy", r"(?:^|\s)server\s+run(?:\s|$)", False),
 )
 
 
