@@ -115,6 +115,24 @@ On one commit a run found four bugs and its twin none, which is why two reviewer
 the competition sentence brought six wrong claims against none, so on a plan its answers are leads, not findings.
 The sample is small: measure again before you rely on it for another model or thinking level.
 
+### Against /code-review, for the money
+
+On 2026-12-27 three Python commits of this repository (`7aab7d4`, `85e0af4`, `c0624b5`; 416 to 914 new lines) went to five
+pairs of Neon LOW (agy 1.6.4) and to `/code-review` on Claude Opus 5.6 (Claude Code 2.1.358). Later commits had mended 27
+mistakes in them. The costs are list prices per commit; the behaviour bugs are all three commits together, counted by
+the Claude session that ran the comparison, which was not blind to who had found what.
+
+| Review | Cost | Seconds | Behaviour bugs | Of the 27 mended later |
+| --- | --- | --- | --- | --- |
+| Two Neon LOW, five times | $0.37 | 55 | 12 | 3.8 |
+| `/code-review low`, twice | $0.19 | 28 | 9 | 1 |
+| `/code-review medium`, twice | $0.53 | 108 | 29 | 6.5 |
+| `/code-review high`, once | $0.65 | 146 | 31 | 6 |
+
+All five pairs together found 16 behaviour bugs for $1.87 a commit, so more pairs don't replace the other review. Neon alone
+listed cleanups, and one mended mistake (`summary` in `c0624b5`) came from all five pairs and from no `/code-review`. The
+cost of checking the findings is not in the table.
+
 ## Instruction edits
 
 On four commits to `CLAUDE.md` and README files (2026-12-14) the reviewers found copies of a rule that disagree
