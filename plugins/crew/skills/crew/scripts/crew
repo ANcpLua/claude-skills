@@ -4,7 +4,7 @@
     crew worker [--neon | --helium] [--model M] [--effort E] [--dir DIR] [--report-to @ADDR] [--shared] [--list ID] < order
     crew open NAME [--helium] [--model M] [--effort E] [--dir DIR] [--report-to @ADDR] [--shared] [--list ID] [< order]
                                  a Neon that works without a window, stays after its order and can be entered
-    crew enter NAME              go into an open Neon, also in the middle of its work; /detach leaves it working
+    crew enter NAME              go into an open Neon, or any agy chat of that name; /detach leaves it working
     crew docs-review [--dir DIR] [--base REF] [--model M] [--effort E] [--round N] [--max-rounds N] [--timeout S] [--json] [PATH ...]
                                  run a headless read-only Helium XHigh docs review against a snapshot of the
                                  codebase (exit 0 approved, 1 changes requested, 3 max-rounds escalated, 4 approved
@@ -28,6 +28,7 @@ checklist says what runs, and `crew stop` ticks it.
 An open Neon is the other kind: a chat with a name of its own (`crew open px-tako`), which is its mail address too. It
 lives on the agy server that all chats of this Mac share, so it works with no window open, `crew enter` and `agy
 agentview` lead into it at any time, and after its order it waits for the next one. Only `crew stop NAME` ends it.
+`crew enter` leads into an agy chat that crew didn't open as well, by any name agent-mail has for it.
 
 The design, its decisions and their dates are in docs/specs/crew.md of ANcpLua/claude-skills.
 """
@@ -185,10 +186,13 @@ REPORT_LINE = re.compile(
     re.IGNORECASE | re.MULTILINE,
 )
 WORKER = re.compile(r"worker([1-9][0-9]*)")
-# An open chat's name: its window, its files in STATE and its address in agent-mail. Names that agent-mail or crew give
-# to others are out: a one-shot worker's, the start window's, a hosted chat's, an app's, a numbered local chat's.
-OPEN = re.compile(r"(?!(?:worker\d|crew-|cloud-|app-|local(?:orchestrator|worker)?-)|(?:human|all|orchestrator)$)"
-                  r"[a-z][a-z0-9-]{1,30}")
+# An open chat's name: its window, its files in STATE and its address in agent-mail, so what agent-mail takes as it
+# stands (test_contracts.py asks its rule). Names that agent-mail or crew give to others are out: a one-shot worker's,
+# the start window's, a hosted chat's, an app's, a numbered local chat's, the first address of any chat
+# (neon-<folder>-<hash>). It begins with a letter, because tmux reads a number as a window's index.
+OPEN = re.compile(r"(?!(?:worker\d|crew-|app-|cloud(?:orchestrator)?-|local(?:orchestrator|worker)?-)"
+                  r"|(?:(?:claude|neon|helium)-[a-z0-9_-]*-[0-9a-f]{10}|human|all|orchestrator|unbekannt)$)"
+                  r"[a-z][a-z0-9_-]{0,63}", re.IGNORECASE | re.ASCII)
 # agent-mail's dynamic alias names whichever chat was set last, so no record is compared with it by name, and
 # re-pointing it moves no worker (docs/specs/crew.md, Fifth review).
 DYNAMIC = "orchestrator"
@@ -518,14 +522,23 @@ def in_order(names) -> list[str]:
     return sorted(names, key=lambda n: (0, int(m.group(1)), n) if (m := WORKER.fullmatch(n)) else (1, 0, n))
 
 
+def spelled(name: str, known) -> str:
+    """name as it was written when its chat opened: agent-mail and the Mac's file system take no notice of case, so
+    neither does a command."""
+    return next((n for n in sorted(known) if n.lower() == name.lower()), name)
+
+
 def taken_by(name: str, windows, roster: list[dict], known) -> str | None:
     """Who has the name already, or None: agent-mail keeps an ended chat's address for 24 hours, and a second chat
     under it would make a send ambiguous."""
-    if name in known or name in windows:
-        return f"{name} is a chat of crew's already: `crew ls` shows it, `crew stop {name}` ends it"
+    mine = {*known, *windows}
+    if (own := spelled(name, mine)) in mine:
+        return f"{own} is a chat of crew's already: `crew enter {own}` goes into it, `crew stop {own}` ends it"
     for entry in roster:
-        if name in entry_names(entry, "address", "label", "name", "aliases"):
-            return f"agent-mail knows {leave_target(entry)} by the name {name}, also a day after a chat ended; take another"
+        if address_key(name) in entry_names(entry, "address", "label", "name", "aliases"):
+            into = f". `crew enter {name}` goes into it" if entry.get("harness") == "agy" and not entry.get("oneshot") else ""
+            return (f"agent-mail knows {leave_target(entry)} by the name {name}, also a day after a chat ended{into}; a new "
+                    f"chat takes another name")
     return None
 
 
@@ -1105,7 +1118,7 @@ def entry_of(meta: dict, mail: list[dict] | None) -> dict | None:
     entry = roster_entry(mail or [], meta.get("harness", "?"), session_of(meta))
     if entry is None and meta.get("open") and not meta.get("session"):
         found = [e for e in mail or [] if e.get("harness") == "agy"
-                 and meta.get("name") in entry_names(e, "address", "label", "name", "aliases")]
+                 and address_key(meta.get("name")) in entry_names(e, "address", "label", "name", "aliases")]
         entry = found[0] if len(found) == 1 else None
     return entry
 
@@ -1703,7 +1716,7 @@ def rows(wins: dict[str, dict], mail: list[dict] | None, known: dict[str, dict])
                       "running" if not meta.get("open") else "open, working" if entry and entry.get("live") else "open"),
             # The name crew gave it, which is what one mails; agent-mail's own address of a chat is a number.
             "address": None if entry is None else "@" + (
-                name if name in entry_names(entry, "address", "label", "aliases") else entry["address"]),
+                name if address_key(name) in entry_names(entry, "address", "label", "aliases") else entry["address"]),
             "live": entry.get("live") if entry else None,
             "report": ("agent-mail did not answer" if mail is None else
                        "started outside crew" if harness == "?" else report_state(entry)),
@@ -1945,7 +1958,9 @@ def owner_now(meta: dict, mail: list[dict]) -> set[str]:
 def cmd_stop(args) -> int:
     wins, known = windows(), known_workers()
     if args.name and args.name not in known and args.name not in wins and args.name not in state_names():
-        raise SystemExit(f"crew: no worker {args.name}")
+        raise SystemExit(f"crew: no worker {args.name}" + (
+            f"; {args.name} is a chat that crew didn't open, so crew doesn't end it either. In `agy agentview`, s stops its "
+            f"work and F4 deletes it" if any(e.get("harness") == "agy" for e in resolve(args.name, roster() or [])) else ""))
     mail = roster()
     names, others, unknown = [args.name], [], []
     every = in_order(set(known) | {w for w in wins if is_name(w)})
@@ -1996,11 +2011,13 @@ def cmd_stop(args) -> int:
     if unknown:
         print("crew: left the workers whose record doesn't say which chat is their coordinator, so none can be told "
               "gone: " + ", ".join(unknown))
-    if args.all or args.orphans:
-        with spawn_lock():
+    with spawn_lock():
+        if args.all or args.orphans:
             # Under the lock no worker starts meanwhile, so a START window is one a failed start left behind.
             tmux("kill-window", "-t", f"={SESSION}:={START}")
-            SERVER.remove_dead_socket()
+        if not windows():
+            # tmux ends with its last window but leaves its socket file, which `crew ls` would list as left behind.
+            SERVER.remove_dead_socket(wait=2)
     if not names:
         print("crew: no workers" + (" of this coordinator" if args.all and others else
                                     " whose coordinator is gone" if args.orphans else ""))
@@ -2010,18 +2027,49 @@ def cmd_stop(args) -> int:
     return 0
 
 
+def agy_chat(name: str, mail: list[dict] | None) -> dict:
+    """The agy chat that agent-mail has under name, whoever started it; refused when nobody can enter it. One that mail
+    doesn't reach just now counts too: a restarted server or an hour without a waiter ends that, not the conversation."""
+    every = "`agy agentview` lists every chat one can enter"
+    if not mail:
+        raise SystemExit(f"crew: agent-mail gave no list of chats, so crew can't look up {name}; {every}")
+    found = resolve(name, mail)
+    if not found:
+        raise SystemExit(f"crew: agent-mail knows no chat called {name}; {every}")
+    chats = [e for e in found if e.get("harness") == "agy" and session_id(e.get("session"))]
+    if not chats:
+        raise SystemExit(f"crew: {name} is no agy chat, so only its own window leads into it")
+    stay = [e for e in chats if not e.get("oneshot")]
+    if not stay:
+        raise SystemExit(f"crew: {name} is a run of `agy -p`, which nobody can enter while it works; afterwards "
+                         f"`agy --conversation {session_id(chats[0].get('session'))}` opens it")
+    # A name goes on after its chat ended, so the one that still runs comes first.
+    stay = [e for e in stay if e.get("reachable")] or stay
+    if len(stay) > 1:
+        raise SystemExit(f"crew: {len(stay)} chats have the name {name}; take one:" + "".join(
+            f"\n  crew enter {shlex.quote(leave_target(e).removeprefix('@'))}   in {e.get('cwd') or 'no known folder'}"
+            for e in stay))
+    return stay[0]
+
+
 def cmd_enter(args) -> int:
+    """Into an open chat of crew's, or into any other agy chat by a name agent-mail has for it, such as one that
+    Alexander started by hand and named with `neon NAME` or /rename. Both live on the shared server, because sharedServer
+    is "auto-start" on this Mac."""
+    if WORKER.fullmatch(args.name):
+        raise SystemExit(f"crew: {args.name} is a one-shot worker, which nobody can enter; `crew peek {args.name}` shows "
+                         f"its screen")
     meta = known_workers().get(args.name)
-    if not meta or not meta.get("open"):
-        raise SystemExit(f"crew: {args.name} is no open chat; `crew ls` lists them")
-    entry = None if meta.get("session") else entry_of(meta, roster())
-    session = session_of(meta) or session_id((entry or {}).get("session"))
+    session, folder = (session_of(meta), meta.get("dir")) if meta else (None, None)
+    if not session:
+        entry = (entry_of(meta, roster()) if meta else agy_chat(args.name, roster())) or {}
+        session, folder = session_id(entry.get("session")), folder or entry.get("cwd")
     if not session:
         raise SystemExit(f"crew: {args.name} has not joined agent-mail, so its conversation has no known id; "
                          f"`crew peek {args.name}` shows where it stands, `agy agentview` lists every chat")
     if not sys.stdin.isatty():
-        raise SystemExit(f"crew: this needs a terminal, so it is for Alexander to type: crew enter {args.name}")
-    folder = Path(meta.get("dir") or HOME)
+        raise SystemExit(f"crew: this needs a terminal, so it is for Alexander to type: crew enter {shlex.quote(args.name)}")
+    folder = Path(folder or HOME)
     os.chdir(folder if folder.is_dir() else HOME)  # its worktree may be gone
     argv = enter_argv(session, Path.cwd())
     os.execvp(argv[0], argv)
@@ -2044,16 +2092,24 @@ def cmd_render(args) -> int:
 
 def worker_name(value: str) -> str:
     """The name of a worker or an open chat as an argument: it becomes a tmux target and a file name."""
-    if not is_name(value):
+    if not is_name(value := value.removeprefix("@")):
         raise argparse.ArgumentTypeError(f"{value!r} is no name of a worker (worker1, worker2, ...) or an open chat")
+    return value
+
+
+def chat_name(value: str) -> str:
+    """Any name agent-mail can have for a chat, also a title with spaces from /rename, or its address, with or without
+    the [ref] that tells two of one name apart: `crew enter` only looks it up."""
+    if not (value := value.strip().removeprefix("@")) or not value.isprintable():
+        raise argparse.ArgumentTypeError(f"{value!r} is no chat's name")
     return value
 
 
 def open_name(value: str) -> str:
     """A name for a new open chat, which becomes its mail address."""
-    if not OPEN.fullmatch(value):
+    if not OPEN.fullmatch(value := value.removeprefix("@")):
         raise argparse.ArgumentTypeError(
-            f"{value!r} can't be an open chat's name: 2 to 31 small letters, digits and -, beginning with a letter, and "
+            f"{value!r} can't be an open chat's name: up to 64 letters, digits, _ and -, beginning with a letter, and "
             f"none that crew or agent-mail gives to others (worker1, cloud-..., local-..., human, all, orchestrator)")
     return value
 
@@ -2107,8 +2163,10 @@ def main(argv: list[str] | None = None) -> int:
                            help="start it even when a running worker works in the same git checkout")
         start.add_argument("--list", metavar="ID", type=checklist_id,
                            help="add a line for it to this Vitals checklist; `crew stop` ticks it")
-    enter = sub.add_parser("enter", help="go into an open chat, from a terminal; /detach leaves it working")
-    enter.add_argument("name", type=worker_name)
+    enter = sub.add_parser("enter", help="go into an open chat, from a terminal; /detach leaves it working",
+                           description="Go into an open chat, or into any agy chat by the name or address agent-mail has "
+                                       "for it, also one started by hand. /detach leaves it working.")
+    enter.add_argument("name", type=chat_name, help="such as px-tako, or the name you gave a chat with /rename")
     dr = sub.add_parser("docs-review", help="headless read-only Helium XHigh review of changed documentation")
     dr.add_argument("--dir", default=".", help="repository or working folder to inspect read-only (default: here)")
     dr.add_argument("--base", help="base git ref to diff changed docs against (e.g., origin/main)")
@@ -2153,6 +2211,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--delete goes with the NAME of an open chat")
     if args.cmd == "stop" and not args.all and (args.owner or args.any_owner):
         parser.error("--owner and --any-owner go with --all")
+    if args.cmd in ("enter", "peek", "stop") and args.name:
+        args.name = spelled(args.name, state_names())
     return {"worker": cmd_worker, "open": cmd_worker, "enter": cmd_enter, "docs-review": cmd_docs_review, "ls": cmd_ls, "peek": cmd_peek, "stop": cmd_stop,
             "attach": cmd_attach, "_render": cmd_render, "_readonly-hook": cmd_readonly_hook}[args.cmd](args)
 

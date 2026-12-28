@@ -101,8 +101,9 @@ crew enter NAME
 `agy` server, one background program that all `agy` chats of this Mac share, so it goes on when a window closes, and
 any terminal can open it.
 
-- **Name:** 2 to 31 small letters, digits and `-`. It is the chat's mail address (`@px-tako`) and its title in
-  `agy agentview`. A name that `agent-mail` still knows is refused, also a day after its chat ended.
+- **Name:** any, such as `px-tako` or `probantforCrew1`: up to 64 letters, digits, `-` and `_`, beginning with a letter.
+  It is the chat's mail address (`@px-tako`) and its title in `agy agentview`; case doesn't matter in a command. A name
+  that `agent-mail` still knows is refused, also a day after its chat ended.
 - **Order:** on stdin. crew puts a text before it (`OPEN_PROMPT` in `scripts/crew`) that tells the chat who it is,
   where it works, who may write to it and where its report goes. The chat knows nothing else, so write the order for
   someone who has seen none of your conversation: the goal, the files, what done means, what it must leave alone.
@@ -112,6 +113,10 @@ any terminal can open it.
 - **The next order:** `agent-mail send '@px-tako' '<text>'`. It still knows everything from before.
 - **Alexander goes in** by typing `crew enter px-tako` in a terminal, or with `agy agentview` and that name, also in the
   middle of its work. `/detach` or closing the window leaves it working. An agent has no terminal to enter with; mail it.
+- **A chat that crew didn't open** can be entered the same way: `crew enter` takes every name and address that
+  `agent-mail list` shows for an `agy` chat, such as one that Alexander started with `agy` and named with `/rename` or
+  `neon NAME`. When two chats have the name, it prints the command for each. `crew ls` doesn't list such a chat and `crew
+  stop` doesn't end it; in `agy agentview`, `s` stops its work and F4 deletes it.
 - **Working or done:** `crew ls` shows `open, working` or `open`. `open` doesn't mean done: a chat that waits for a
   command it left in the background shows it too, and wakes when the command ends. Its order is done when its report
   has come.
