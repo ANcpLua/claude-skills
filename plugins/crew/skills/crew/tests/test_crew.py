@@ -55,6 +55,7 @@ def interpreter() -> str:
 
 crew = load()
 UUID1 = "4db12805-d19c-4a51-9c6e-0f3b8e2a7c11"
+UUID2 = "5ec23916-e2ad-4b62-8d7f-1a4c9f3b8d22"
 
 
 class OrderText(unittest.TestCase):
@@ -359,14 +360,29 @@ class OpenNeons(unittest.TestCase):
     """The pure parts of `crew open`: names, the first prompt, the command lines."""
 
     def test_names(self):
-        for good in ("px-tako", "tako", "a1", "neon-7", "workers", "alles", "locals"):
+        for good in ("px-tako", "tako", "a", "neon-7", "workers", "alles", "locals", "probantforCrew1", "Px_tako", "x" * 64):
             with self.subTest(good=good):
                 self.assertEqual(crew.open_name(good), good)
         # A one-shot worker's, crew's start window, what agent-mail gives hosted, app and numbered chats, its fixed names.
-        for bad in ("worker3", "worker3b", crew.START, "cloud-07", "app-x", "localOrchestrator-3", "localorchestrator-3",
-                    "local-3", "human", "all", "orchestrator", "Px", "a", "3px", "px_tako", "px tako", "../x", "x" * 32, ""):
+        # tmux would take a number for a window's index, and the name is a file's too.
+        for bad in ("worker3", "worker3b", "Worker3", crew.START, "cloud-07", "cloudOrchestrator-7", "app-x", "local-3",
+                    "localOrchestrator-3", "localorchestrator-3", "human", "All", "orchestrator", "unbekannt", "3", "3px",
+                    "neon-nami-0123456789",
+                    "px tako", "px.tako", "../x", "täko", "\u212aarl", "x" * 65, ""):
             with self.subTest(bad=bad), self.assertRaises(crew.argparse.ArgumentTypeError):
                 crew.open_name(bad)
+
+    def test_case_and_the_at_sign_make_no_difference(self):
+        self.assertEqual(crew.open_name("@px-tako"), "px-tako")
+        self.assertEqual(crew.worker_name("@worker3"), "worker3")
+        self.assertEqual(crew.spelled("PROBANTFORCREW1", {"probantforCrew1", "worker1"}), "probantforCrew1")
+        self.assertEqual(crew.spelled("px-tako", {"probantforCrew1"}), "px-tako")
+        self.assertIn("probantforCrew1 is a chat of crew's already", crew.taken_by("Probantforcrew1", {}, [], {"probantforCrew1"}))
+        roster = [{"harness": "agy", "address": "localOrchestrator-574", "label": "probantforCrew1", "ref": "ab12"}]
+        self.assertIn("`crew enter Probantforcrew1` goes into it", crew.taken_by("Probantforcrew1", {}, roster, set()))
+        # Nobody can enter a Claude Code chat or a run of `agy -p`, so nothing promises it.
+        for other in ({"harness": "claude"}, {"oneshot": True}):
+            self.assertNotIn("crew enter", crew.taken_by("Probantforcrew1", {}, [roster[0] | other], set()))
 
     def test_one_shot_workers_come_first_and_by_number(self):
         self.assertEqual(crew.in_order({"worker10", "px-tako", "worker2", "ada"}), ["worker2", "worker10", "ada", "px-tako"])
@@ -375,7 +391,7 @@ class OpenNeons(unittest.TestCase):
         roster = [{"harness": "agy", "address": "localWorker-7", "aliases": ["px-tako"], "ref": "ab12"}]
         self.assertIn("agent-mail knows @localWorker-7 [ab12]", crew.taken_by("px-tako", {}, roster, set()))
         self.assertIn("`crew stop px-tako` ends it", crew.taken_by("px-tako", {"px-tako": {}}, [], set()))
-        self.assertIn("`crew ls` shows it", crew.taken_by("px-tako", {}, [], {"px-tako"}))
+        self.assertIn("`crew enter px-tako` goes into it", crew.taken_by("px-tako", {}, [], {"px-tako"}))
         self.assertIsNone(crew.taken_by("px-kani", {"px-tako": {}}, roster, {"px-tako"}))
 
     def test_the_first_prompt_explains_all_to_a_chat_that_knows_nothing(self):
@@ -798,7 +814,7 @@ class Tools(unittest.TestCase):
         (crew.STATE / "worker3.json").write_text('{"name": "worker3", "harness": "claude"}')
         (crew.STATE / "worker4.log").write_text("")
         (crew.STATE / "px-tako.json").write_text('{"name": "px-tako", "harness": "agy", "open": true}')
-        for foreign in ("spawn.lock", "notes.md", "Other.json", ".DS_Store"):
+        for foreign in ("spawn.lock", "notes.md", "a copy.json", ".DS_Store"):
             (crew.STATE / foreign).write_text("{}")
         self.assertEqual(sorted(crew.known_workers()), ["px-tako", "worker3"])
         # Allocation errs on the safe side: any file of a name keeps that name taken.
@@ -845,7 +861,7 @@ class Parser(unittest.TestCase):
 
     def test_open_and_enter_take_one_name(self):
         for argv in (["open"], ["open", "worker3"], ["open", "../x"], ["open", "px-tako", "--neon"], ["enter"],
-                     ["enter", "../x"], ["stop", "worker1", "--delete"], ["stop", "--all", "--delete"]):
+                     ["enter", "@"], ["peek", "../x"], ["stop", "worker1", "--delete"], ["stop", "--all", "--delete"]):
             self.refused(argv)
 
     def test_a_vitals_list_is_named_by_its_id(self):
@@ -1183,7 +1199,7 @@ if "-i" in args:
     json.dump({"args": args, "env": sorted(os.environ), "cwd": os.getcwd()}, open(f"{home}/calls/open-{cid}.json", "w"))
     # agent-mail numbers every chat; the name it joins under stands beside the number (2026-12-27).
     entry = {"harness": "agy", "session": cid, "ref": cid[:6], "live": True, "address": "localOrchestrator-9",
-             "name": "neon-work-9", "aliases": [re.search("agent-mail join --name ([a-z0-9-]+)", prompt).group(1)]}
+             "name": "neon-work-9", "aliases": [re.search("agent-mail join --name ([A-Za-z0-9_-]+)", prompt).group(1)]}
     if "Report to:" in prompt:
         entry.update(reportTo=prompt.rsplit("Report to: ", 1)[1].splitlines()[0].strip(), reported=False)
     def write(**more):
@@ -2014,6 +2030,84 @@ class OnTmux(Waiting, unittest.TestCase):
         shutil.rmtree(self.work)  # a worktree that was removed meanwhile
         self.assertEqual(self.in_a_terminal("enter", "px-tako", cwd="/").returncode, 0)
         self.assertEqual(json.loads(self.calls("enter.json"))["cwd"], str(self.home))
+
+    def test_a_name_stays_as_it_was_written(self):
+        self.assertEqual(self.open("Go.", name="probantforCrew1").stdout, "probantforCrew1\n")
+        self.assertEqual(self.ls()["probantforCrew1"]["address"], "@probantforCrew1")
+        # agent-mail and the Mac's disk take no notice of case, so a second one can't have the name in another case.
+        self.assertIn("probantforCrew1 is a chat of crew's already", self.open("Go.", "--shared", name="ProbantForCrew1").stderr)
+        self.assertEqual(self.in_a_terminal("enter", "probantforcrew1").returncode, 0)
+        self.assertIn("at work", self.crew("peek", "PROBANTFORCREW1"))
+        self.assertIn("probantforCrew1: stopped", self.crew("stop", "@probantforcrew1"))
+        self.assertEqual(self.ls(), {})
+
+    def by_hand(self, name="by-hand", **more):
+        """agent-mail's entry of a chat that Alexander started with `agy` and named with /rename (as seen 2026-12-28)."""
+        entry = {"name": "neon-ancplua-task-engine-fbdfc10d51", "address": "localOrchestrator-574", "ref": "ab12cd34ef56",
+                 "aliases": ["probantforCrew1"], "label": "probantforCrew1", "harness": "agy", "session": UUID2,
+                 "live": False, "cwd": str(self.work), "reachable": True, "signedOut": None, **more}
+        (self.home / "roster" / f"{name}.json").write_text(json.dumps(entry))
+
+    def test_enter_leads_into_a_chat_that_crew_never_opened(self):
+        self.by_hand()
+        for name in ("probantforCrew1", "@probantforcrew1", "localOrchestrator-574", "neon-ancplua-task-engine-fbdfc10d51",
+                     "probantforCrew1 [ab12cd34ef56]"):
+            with self.subTest(name=name):
+                done = self.in_a_terminal("enter", name, cwd="/")
+                self.assertEqual(done.returncode, 0, done.stderr)
+                entered = json.loads(self.calls("enter.json"))
+                self.assertEqual((entered["args"][-2:], entered["cwd"]), (["--conversation", UUID2], str(self.work)))
+                (self.home / "calls/enter.json").unlink()
+        # crew ends only what it opened, and says what does.
+        stopped = self.crew_run("stop", "probantforCrew1")
+        self.assertEqual(stopped.returncode, 1)
+        self.assertIn("crew didn't open, so crew doesn't end it either. In `agy agentview`, s stops its work", stopped.stderr)
+        self.assertEqual(self.calls("leave.txt"), "")
+
+    def test_enter_takes_a_chat_that_mail_does_not_reach_and_prefers_one_that_runs(self):
+        # After a restart of the server, or an hour without a waiter, the conversation is still there.
+        self.by_hand(reachable=False, signedOut="2026-12-28T13:00:00Z")
+        self.assertEqual(self.in_a_terminal("enter", "probantforCrew1").returncode, 0)
+        self.assertEqual(json.loads(self.calls("enter.json"))["args"][-1], UUID2)
+        # Of two with one name, the one that runs; of two that run, the one whose [ref] is named.
+        self.by_hand("second", session=UUID1, ref="ff00ff00ff00", address="localOrchestrator-600")
+        self.assertEqual(self.in_a_terminal("enter", "probantforCrew1").returncode, 0)
+        self.assertEqual(json.loads(self.calls("enter.json"))["args"][-1], UUID1)
+        self.by_hand()
+        both = self.in_a_terminal("enter", "probantforCrew1")
+        self.assertEqual(both.returncode, 1)
+        self.assertIn(f"2 chats have the name probantforCrew1; take one:\n  crew enter 'localOrchestrator-574 [ab12cd34ef56]'"
+                      f"   in {self.work}\n  crew enter 'localOrchestrator-600 [ff00ff00ff00]'   in ", both.stderr)
+        for name in ("localOrchestrator-574 [ab12cd34ef56]", "probantforCrew1 [ab12cd34ef56]", "localOrchestrator-574"):
+            self.assertEqual(self.in_a_terminal("enter", name).returncode, 0)
+            self.assertEqual(json.loads(self.calls("enter.json"))["args"][-1], UUID2)
+            (self.home / "calls/enter.json").unlink()
+
+    def test_enter_takes_a_title_with_spaces(self):
+        self.by_hand(label="Probant f\u00fcr Crew 1", aliases=["Probant-fur-Crew-1"])  # as /rename and agent-mail leave it
+        for name in ("Probant f\u00fcr Crew 1", "probant f\u00fcr crew 1", "@probant-fur-crew-1"):
+            with self.subTest(name=name):
+                done = self.in_a_terminal("enter", name)
+                self.assertEqual(done.returncode, 0, done.stderr)
+                self.assertEqual(json.loads(self.calls("enter.json"))["args"][-1], UUID2)
+                (self.home / "calls/enter.json").unlink()
+
+    def test_enter_says_why_it_leads_nowhere(self):
+        for more, name, why in (({}, "px-kani", "agent-mail knows no chat called px-kani"),
+                                ({"harness": "claude"}, "probantforCrew1", "is no agy chat, so only its own window"),
+                                ({"oneshot": True, "reachable": False}, "probantforCrew1",
+                                 f"which nobody can enter while it works; afterwards `agy --conversation {UUID2}` opens it"),
+                                ({}, "worker1", "is a one-shot worker, which nobody can enter; `crew peek worker1`")):
+            with self.subTest(why=why):
+                self.by_hand(**more)
+                refused = self.in_a_terminal("enter", name)
+                self.assertEqual((refused.returncode, self.calls("enter.json")), (1, ""))
+                self.assertIn(why, refused.stderr)
+        for bad in ("", " ", "@", "px\ttako", "px\x1b[2Jtako"):  # a title goes into a message, so no control characters
+            self.assertEqual(self.in_a_terminal("enter", bad).returncode, 2, bad)
+        for entry in (self.home / "roster").iterdir():
+            entry.unlink()
+        self.assertIn("agent-mail gave no list of chats", self.in_a_terminal("enter", "probantforCrew1").stderr)
 
     def test_delete_takes_the_conversation_too(self):
         self.open("Go.")

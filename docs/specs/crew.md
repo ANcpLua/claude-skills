@@ -91,7 +91,7 @@ role has one text for both kinds. A role names the work, not a rank (Delegation,
   Vitals checklist.
 - `crew open NAME [--helium] [--model M] [--effort E] [--dir DIR] [--report-to @ADDR] [--shared] [--list ID] [< order]`
   opens a Neon that works without a window, stays after its order and can be entered; `crew enter NAME`, typed in a
-  terminal, leads into it (Open Neons).
+  terminal, leads into it, and into any other `agy` chat that agent-mail knows by that name (Open Neons).
 - `crew docs-review [--dir DIR] [--base REF] [--model M] [--effort E] [--round N] [--max-rounds N] [--timeout S] [--prior-findings FILE] [--json] [PATH ...]`
   runs a headless, read-only Helium XHigh documentation review against a snapshot of the repository and exits `0`
   (approved or no doc changes), `1` (changes requested), `3` (escalated at `--max-rounds`), `4` (approved, but a
@@ -890,6 +890,22 @@ went on under the same pid. `--delete` left nothing of a second chat. The run fo
   folder now and answers the question for it, as `crew open` does. `agy agentview` asks the same in such a folder.
 - With a terminal on stdin, tmux refused to open a detached window for a `TERM` it has no entry for. Agents have no
   terminal there, so nobody had seen it, but Alexander does. The core gives the tools it runs no stdin now.
+
+### Any name, any agy chat (2026-12-28)
+
+The next day Alexander started a Neon by hand (`agy`, then `/rename probantforCrew1`) and asked how crew goes with that
+one. It didn't: a name took small letters only, and `crew enter` knew only what crew had opened.
+
+- **A name is what agent-mail takes as it stands:** up to 64 letters, digits, `_` and `-`. Small letters and 31 characters
+  had no reason but caution. It begins with a letter, because tmux reads a number as a window's index. A contract test
+  asks agent-mail's own rule (`validate_agy_name`), so that crew doesn't open a chat whose join is then refused.
+- **Case doesn't count in a command** (`spelled`), as in agent-mail and on the Mac's disk, where `Px-Tako.json` and
+  `px-tako.json` are one file. So a second chat can't have a name that differs in case alone.
+- **`crew enter` looks a name up in agent-mail** when crew has no record of it, and opens that conversation the way it
+  opens its own. Of two chats with one name it takes the one that runs, and when both run it prints the command for each.
+- **It enters a chat that mail doesn't reach, too.** A restart of the server or an hour without a waiter ends a chat's
+  registration, not its conversation. Only a run of `agy -p` is refused, with the command that opens it afterwards.
+- **`crew stop` ends only what crew opened.** For another chat it names the keys in `agy agentview` that do it.
 
 Not built: cloud Neons. `agy --remote-agent -i` took a prompt and answered as Gemini Neon that day, so a window could open
 one the same way. It has no agent-mail there, since the cloud has no tools of this Mac, and what it takes from the

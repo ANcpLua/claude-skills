@@ -331,15 +331,31 @@ class Contracts(unittest.TestCase):
         # crew refuses --list for a checklist `show` doesn't find.
         self.assertNotEqual(call([vitals, "checklist", "show", str(uuid.uuid4())], env=private).returncode, 0)
 
-    def test_report_line_is_agent_mails_own_pattern(self):
-        # crew adds a Report to line exactly when agent-mail would find none, so the two patterns must not drift.
+    def agent_mails_addressing(self) -> dict:
+        """What agent-mail's own module of rules for addresses defines."""
         source = REAL_HOME / ".agents" / "skills" / "agent-messaging" / "mail_addressing.py"
         if not source.is_file():
             self.skipTest(f"agent-messaging is not installed ({source})")
         namespace = {"__name__": "agent_mail_addressing"}
         exec(compile(source.read_text(), str(source), "exec"), namespace)  # noqa: S102 - a stdlib-only leaf module
-        theirs, ours = namespace["WORK_ORDER"], load_crew().REPORT_LINE
+        return namespace
+
+    def test_report_line_is_agent_mails_own_pattern(self):
+        # crew adds a Report to line exactly when agent-mail would find none, so the two patterns must not drift.
+        theirs, ours = self.agent_mails_addressing()["WORK_ORDER"], load_crew().REPORT_LINE
         self.assertEqual((ours.pattern, ours.flags), (theirs.pattern, theirs.flags))
+
+    def test_agent_mail_takes_an_open_chats_name_as_it_stands(self):
+        # A chat joins agent-mail under its name only once it runs, so crew has to refuse what agent-mail would.
+        theirs, ours = self.agent_mails_addressing(), load_crew().OPEN
+        for name in ("px-tako", "probantforCrew1", "Px_tako", "a", "px-", "x" * 64):
+            with self.subTest(name=name):
+                self.assertTrue(ours.fullmatch(name))
+                self.assertEqual(theirs["validate_agy_name"](name), (name, name))
+        for name in (*theirs["RESERVED"], *(start + "7" for start in theirs["OTHERS"]), "neon-nami-0123456789"):
+            with self.subTest(name=name):
+                self.assertRaises(ValueError, theirs["validate_agy_name"], name)
+                self.assertIsNone(ours.fullmatch(name))
 
 
 @unittest.skipUnless(sys.platform == "darwin", "the canaries describe the tools on Alexander's Mac; crew is Mac only")
