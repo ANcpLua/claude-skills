@@ -188,7 +188,7 @@ which tests exist), so a change upstream shows up as a red check instead of a si
   Quirks known on 2026-12-14: agy 1.5.30 renames skills
   whose path contains `/plugins/`; `/rename` fails in `agy -p`; `env -i` with `sh -c` loses the skip
   variable; agy 1.5.30's `conversations clean` leaves the conversation's `brain/<id>` folder, which
-  `crew stop` moves to the Trash; tmux 3.8a leaves an ended server's socket file, which `crew stop --all`
+  `crew stop` moves to the Trash; tmux 3.8a leaves an ended server's socket file, which `crew stop`
   removes. These two are the only files of other tools that `crew` touches.
 - Canaries in `tests/test_contracts.py` since 2026-12-15: tmux leaves an ended server's socket file; agy's
   `conversations clean` leaves the brain folder (it spends a Neon turn to make a conversation, so it runs
@@ -906,6 +906,16 @@ one. It didn't: a name took small letters only, and `crew enter` knew only what 
 - **It enters a chat that mail doesn't reach, too.** A restart of the server or an hour without a waiter ends a chat's
   registration, not its conversation. Only a run of `agy -p` is refused, with the command that opens it afterwards.
 - **`crew stop` ends only what crew opened.** For another chat it names the keys in `agy agentview` that do it.
+
+Tried on the Mac the same day, before the merge, by that very chat (agy 1.6.4, `dfc9b7a`). It entered itself from a
+terminal in `/` while its own turn ran: the right conversation, in its folder, no question from agy, and `/detach` left it
+working. A new `ProbantNr2` was `@ProbantNr2` at once, `crew enter probantnr2` led into it, a command typed there ran without
+a permission question, and `crew stop PROBANTNR2 --delete` ended it while the server kept its pid. All 194 tests passed
+there, contracts included. The run found two leftovers, both mended:
+
+- After `crew stop NAME` of the last chat, `crew ls` listed the socket file of crew's own ended tmux server. Only `--all`
+  and `--orphans` had removed it; now every stop does.
+- The stand-in for agy's server in `tests/test_crew.py` outlived a test that failed early. It ends with its test's folder now.
 
 Not built: cloud Neons. `agy --remote-agent -i` took a prompt and answered as Gemini Neon that day, so a window could open
 one the same way. It has no agent-mail there, since the cloud has no tools of this Mac, and what it takes from the

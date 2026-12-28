@@ -2011,11 +2011,13 @@ def cmd_stop(args) -> int:
     if unknown:
         print("crew: left the workers whose record doesn't say which chat is their coordinator, so none can be told "
               "gone: " + ", ".join(unknown))
-    if args.all or args.orphans:
-        with spawn_lock():
+    with spawn_lock():
+        if args.all or args.orphans:
             # Under the lock no worker starts meanwhile, so a START window is one a failed start left behind.
             tmux("kill-window", "-t", f"={SESSION}:={START}")
-            SERVER.remove_dead_socket()
+        if not windows():
+            # tmux ends with its last window but leaves its socket file, which `crew ls` would list as left behind.
+            SERVER.remove_dead_socket(wait=2)
     if not names:
         print("crew: no workers" + (" of this coordinator" if args.all and others else
                                     " whose coordinator is gone" if args.orphans else ""))

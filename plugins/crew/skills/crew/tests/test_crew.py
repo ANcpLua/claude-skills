@@ -1147,7 +1147,8 @@ time.sleep(120)
 """
 
 # The agy server all chats share, as far as crew talks to it: it writes pid, port and token into cli-server.json,
-# refuses a call without the token, and notes each call. A file `deaf` in HOME makes it refuse them all.
+# refuses a call without the token, and notes each call. A file `deaf` in HOME makes it refuse them all. It ends with
+# its test's HOME, because no test waits for it: one of 2026-12-27 still ran on the Mac a day later.
 AGY_SERVER = """
 import http.server, json, os
 home = os.environ["HOME"]
@@ -1169,7 +1170,9 @@ json.dump(sorted(os.environ), open(f"{home}/calls/agy-server-env.json", "w"))
 open(f"{home}/calls/agy-server.pid", "w").write(str(os.getpid()))
 json.dump({"pid": os.getpid(), "port": server.server_port, "csrfToken": "t0ken"}, open(f"{folder}/new", "w"))
 os.rename(f"{folder}/new", f"{folder}/cli-server.json")
-server.serve_forever()
+server.timeout = 1
+while os.path.isdir(home):
+    server.handle_request()
 """
 
 FAKE_AGY = """
@@ -2040,6 +2043,7 @@ class OnTmux(Waiting, unittest.TestCase):
         self.assertIn("at work", self.crew("peek", "PROBANTFORCREW1"))
         self.assertIn("probantforCrew1: stopped", self.crew("stop", "@probantforcrew1"))
         self.assertEqual(self.ls(), {})
+        self.assertFalse(self.socket_file.exists(), "tmux ended with its last window, and `crew ls` lists its socket file")
 
     def by_hand(self, name="by-hand", **more):
         """agent-mail's entry of a chat that Alexander started with `agy` and named with /rename (as seen 2026-12-28)."""
