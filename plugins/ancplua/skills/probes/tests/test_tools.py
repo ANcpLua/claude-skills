@@ -45,6 +45,132 @@ class Case(unittest.TestCase):
         return path
 
 
+class Bites(Case):
+    GREEN = "from shop import free\nassert free(20)\nassert not free(5)\n"
+
+    def shop(self, tests=GREEN, code="def free(n):\n    return n >= 10\n"):
+        self.file("shop.py", code)
+        self.file("check.py", tests)
+        return self.box
+
+    def bites(self, *bugs, command=("check.py",), **more):
+        return tool("bites", self.box, *(x for bug in bugs for x in ("--bug", *bug)), "--", sys.executable, *command, **more)
+
+    def test_a_bug_that_no_test_sees_is_named_and_one_that_is_seen_too(self):
+        self.shop()
+        end, out = self.bites(("shop.py", ">= 10", "> 10"), ("shop.py", ">= 10", "<= 10"))
+        self.assertRegex(out, r"(?m)^NOT NOTICED  shop.py:2  >= 10  ->  > 10$")
+        self.assertRegex(out, r"(?m)^noticed      shop.py:2  >= 10  ->  <= 10  \S")
+        self.assertIn("1 of 2 bugs would go through", out)
+        self.assertEqual(end, 1)
+        self.shop(self.GREEN + "assert free(10)\n")
+        self.assertEqual(self.bites(("shop.py", ">= 10", "> 10"))[0], 0, "the test that was missing")
+        self.assertEqual((self.box / "shop.py").read_text(), "def free(n):\n    return n >= 10\n", "the folder itself stays as it was")
+
+    def test_red_from_the_start_or_red_at_the_end_proves_nothing(self):
+        self.shop("import shop\nassert shop.free(3), 'three is free'\n")
+        end, out = self.bites(("shop.py", ">= 10", "> 10"))
+        self.assertEqual((end, "as it is: RED" in out, "three is free" in out, "NOTICED" in out), (2, True, True, False), out)
+        self.shop("import pathlib\nn = pathlib.Path('n')\nn.write_text(n.read_text() + 'x' if n.exists() else 'x')\nassert len(n.read_text()) < 2, 'only once'\n")
+        end, out = self.bites(("shop.py", ">= 10", "> 10"))
+        self.assertEqual((end, "once more: RED" in out), (2, True), out)
+
+    def test_a_file_that_the_tests_never_load(self):
+        self.shop()
+        self.file("other.py", "limit = 5\n")
+        end, out = self.bites(("other.py", "5", "6"))
+        self.assertEqual((end, "NOT READ     other.py:1" in out, "would go through" in out), (1, True, False), out)
+        apart = ("-c", "import sys; sys.path.pop(0); import shop; assert shop.free(20)")
+        with tempfile.TemporaryDirectory() as installed:
+            Path(installed, "shop.py").write_text("def free(n):\n    return n >= 10\n")
+            self.assertIn("NOT READ", self.bites(("shop.py", ">= 10", "<= 10"), command=apart, PYTHONPATH=installed)[1], "an installed copy is loaded")
+        self.assertEqual(self.bites(("shop.py", ">= 10", "<= 10"), command=apart, PYTHONPATH=str(self.box))[0], 0, "a path to the folder leads to the copy")
+
+    def test_no_name_of_the_folder_leads_back_to_the_original(self):
+        """Each of these once wrote the bug into the folder itself, or ran the tests there."""
+        box, near = self.box / "app", self.box / "app-tools"
+        for name, text in (("app/real/shop.py", "def free(n):\n    return n >= 10\n"), ("app-tools/run.py", "import runpy, sys\nsys.path.insert(0, '.')\nrunpy.run_path('check.py')\n"),
+                           ("app/check.py", "import pathlib\npathlib.Path(__file__).with_name('ran').touch()\nimport sys\nsys.path.insert(0, 'link')\nimport shop\nassert shop.free(10)\n")):
+            self.file(name, text)
+        (box / "link").symlink_to(box / "real")
+        (self.box / "other").symlink_to(box)
+        subprocess.run(["git", "init", "-q", str(box)])
+        before = {f: (f.read_bytes(), f.stat().st_mtime_ns) for f in box.rglob("*") if f.is_file() and ".git" not in f.parts}
+        for folder, file, command in ((box, box / "real/shop.py", "check.py"), (box, "link/shop.py", "check.py"), (self.box / "other", "real/shop.py", self.box / "other/check.py"),
+                                      (box, "real/shop.py", box / "check.py"), (box, "real/shop.py", near / "run.py")):
+            end, out = tool("bites", folder, "--bug", file, ">= 10", "> 10", "--", sys.executable, command)
+            self.assertEqual((end, "these tests notice the bug" in out), (0, True), f"{folder} {file} {command}\n{out}")
+        end, out = tool("bites", box, "--bug", near / "run.py", "check", "chek", "--", sys.executable, "check.py")
+        self.assertEqual((end != 0, "not in the copy" in out), (True, True), out)
+        self.assertEqual({f: (f.read_bytes(), f.stat().st_mtime_ns) for f in box.rglob("*") if f.is_file() and ".git" not in f.parts}, before)
+
+    def test_installed_packages_come_along_and_lead_into_the_copy(self):
+        for name, text in (("packages/core/shop.py", "def free(n):\n    return n >= 10\n"), (".gitignore", "node_modules\n.venv\n"), ("package.json", "{}"), ("node_modules/x/a.py", "limit = 1\n"),
+                           (".venv/bin/check", f"#!{sys.executable}\nimport sys\nsys.path[:0] = ['{self.box}/packages/core', 'node_modules/x']\nimport shop, a\nassert shop.free(10) and a.limit == 1\n")):
+            self.file(name, text).chmod(0o555)
+        (self.box / "node_modules/core").symlink_to("../packages/core")
+        subprocess.run(["git", "init", "-q", str(self.box)])
+        for file, old, new in (("packages/core/shop.py", ">= 10", "> 10"), ("node_modules/core/shop.py", ">= 10", "> 10"), ("node_modules/x/a.py", "1", "2")):
+            end, out = tool("bites", self.box, "--bug", file, old, new, "--", ".venv/bin/check")
+            self.assertEqual((end, "these tests notice the bug" in out), (0, True), out)
+        self.assertEqual((self.box / "node_modules/x/a.py").read_text(), "limit = 1\n")
+
+    def test_what_cannot_start_and_what_never_lets_go(self):
+        self.shop()
+        end, out = tool("bites", self.box, "--bug", "shop.py", ">= 10", "> 10", "--", "no-such-runner", "check.py")
+        self.assertEqual((end, "RED, so nothing is proven. no-such-runner" in out), (2, True), out)
+        began = time.time()
+        self.assertEqual(tool("bites", self.box, "--bug", "shop.py", ">= 10", "<= 10", "--", f"sleep 20 & {sys.executable} check.py")[0], 0, "a program that stays behind")
+        self.assertLess(time.time() - began, 15)
+        self.file("busy.sh", f"[ -e tried ] || {{ touch tried; exit 75; }}\n{sys.executable} check.py\n")
+        self.assertEqual(tool("bites", self.box, "--bug", "shop.py", ">= 10", "<= 10", "--", "sh", "busy.sh")[0], 0, "75 says: try again later")
+        for more, says in ((("--with", "nothing"), "is not in"), (("--with", "/etc"), "is not in")):
+            self.assertIn(says, tool("bites", self.box, "--bug", "shop.py", ">= 10", "> 10", *more, "--", "true")[1])
+
+    def test_a_bug_that_does_not_build_says_nothing(self):
+        self.shop()
+        end, out = self.bites(("shop.py", "return n", "return return n"))
+        self.assertEqual((end, "NO TEST RAN" in out, "SyntaxError" in out, "would go through" in out), (1, True, True, False), out)
+
+    def test_a_bug_that_never_ends_is_noticed(self):
+        self.shop(code="def free(n):\n    k = n\n    while k > 10:\n        k -= 1\n    return n >= 10\n")
+        end, out = tool("bites", self.box, "--bug", "shop.py", "k -= 1", "k += 1", "--timeout", 2, "--", sys.executable, "check.py")
+        self.assertEqual((end, "no end within 2 s" in out), (0, True), out)
+
+    def test_the_old_text_has_to_stand_there_once(self):
+        self.shop()
+        for bug, says in ((("shop.py", "nn", "m"), "0 times"), (("shop.py", "n", "m"), "3 times"), (("no.py", "a", "b"), "not in the copy"), (("shop.py", ">=", ">="), "no bug")):
+            end, out = self.bites(bug)
+            self.assertEqual((end != 0, says in out, "as it is" in out), (True, True, False), out)
+
+    def test_in_a_checkout_the_whole_repository_comes_along_and_ignored_files_only_when_named(self):
+        self.shop()
+        for name, text in ((".gitignore", "secret\n"), ("sub/test.py", "import sys\nsys.path.insert(0, '..')\nimport shop, pathlib\nassert shop.free(10)\nassert pathlib.Path('secret').exists(), 'no secret'\n"), ("sub/secret", "x")):
+            self.file(name, text)
+        git = lambda *a: subprocess.run(["git", "-C", str(self.box), *a], stdout=subprocess.PIPE, stderr=subprocess.STDOUT).stdout.decode()
+        git("init", "-q")
+        git("add", "shop.py")
+        before = git("status", "--porcelain")
+        call = lambda *more: tool("bites", self.box / "sub", "--bug", "../shop.py", ">= 10", "> 10", *more, "--", sys.executable, "test.py")
+        self.assertIn("RED, so nothing is proven. AssertionError: no secret", call()[1])
+        end, out = call("--with", "secret")
+        self.assertEqual((end, "these tests notice the bug" in out), (0, True), out)
+        self.assertEqual(git("status", "--porcelain"), before)
+
+    def test_a_pipe_does_not_hide_a_red_run(self):
+        self.shop()
+        end, out = tool("bites", self.box, "--bug", "shop.py", ">= 10", "<= 10", "--", f"{sys.executable} check.py 2>&1 | tail -3")
+        self.assertEqual((end, "noticed" in out), (0, True), out)
+
+    def test_the_line_names_the_red_test(self):
+        said = {"unittest": "ok\nFAIL: test_a (x.T.test_a)\nAssertionError: 1 != 2\nFAILED (failures=1)", "pytest": "E   assert 1 == 2\n=== short test summary info ===\nFAILED t.py::test_a - assert 1 == 2\n=== 1 failed in 0.1s ===",
+                "mstest": "failed test_a (12ms)\n  Assert.AreEqual failed. Expected:<1>. Actual:<2>.\nTest run summary: Failed!\n  failed: 1", "go": "--- FAIL: test_a (0.00s)\n    x_test.go:9: got 1\nFAIL\nexit status 1"}
+        self.shop()
+        for runner, text in said.items():
+            self.file("run.py", f"import shop\nif not shop.free(10):\n    print({text!r})\n    raise SystemExit(1)\n")
+            self.assertRegex(self.bites(("shop.py", ">= 10", "> 10"), command=("run.py",))[1], r"noticed .*->  > 10  .*test_a", runner)
+
+
 class Proven(Case):
     def test_every_example_in_this_repository_prints_what_it_says(self):
         texts = [*sorted((ROOT / "tools").glob("*.py")), ROOT / "SKILL.md", ROOT / "README.md", *sorted((ROOT / "references").glob("*.md"))]

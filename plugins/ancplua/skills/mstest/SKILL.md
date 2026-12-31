@@ -63,7 +63,14 @@ Where a miss is expensive (money and limits, deletion, access, a bug that must n
 come back), put the bug the test is for into the code once and see that test turn
 red. If it stays green, it proves nothing about that bug: change the test.
 
-Do this in a worktree or copy outside the checkout, because other sessions build from
+Where the skill `probes` is installed, one call does the steps below. On the Mac:
+
+```sh
+python3 -B ~/.claude/skills/probes/tools/bites.py . --bug src/Shop/MonthlyLimit.cs '<= max' '< max' \
+  -- dotnet test --filter 'FullyQualifiedName~MonthlyLimitTests'
+```
+
+By hand, do this in a worktree or copy outside the checkout, because other sessions build from
 the checkout, and remove it afterwards with its build output. On macOS enter a copy under
 `/tmp` or from `mktemp -d` with `cd "$(pwd -P)"`: both are links, and started from there the
 .NET 11.0.100 and 11.0.101 SDKs build two spellings of the path, so every test is red with
