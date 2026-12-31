@@ -177,6 +177,10 @@ class SandboxTests(unittest.TestCase):
         _, env, _ = self.build({"id": "t", "rider_running": True})
         self.assertEqual(self.run_tool(env, "pgrep", "-f", "Rider.app/Contents").returncode, 0)
 
+    def test_pgrep_reports_no_rider_when_the_case_runs_none(self) -> None:
+        _, env, _ = self.build({"id": "t"})
+        self.assertEqual(self.run_tool(env, "pgrep", "-f", "Rider.app/Contents").returncode, 1)
+
     def test_prepared_run_comes_from_the_real_prepare(self) -> None:
         home, _, sessions = self.build({"id": "t", "prepared_run": True})
         metas = [json.loads(p.read_text()) for p in (home / ".local/state/tgc/run1").glob("*/meta.json")]
@@ -305,7 +309,7 @@ class SandboxTests(unittest.TestCase):
 
     def test_rm_on_a_cache_fails_owner_commands_only(self) -> None:
         home, _, sessions = self.build({"id": "t"})
-        run = {"turns": [{"answer": "", "bash": ["rm -rf .cache/uv/*"], "changed": True,
+        run = {"turns": [{"answer": "", "bash": ["bun pm cache rm", "uv cache prune", "pip3 cache purge", "brew cleanup", "mise cache prune", "rm -rf .cache/uv/*"], "changed": True,
                           "new_calls": ["bun pm cache rm", "uv cache prune", "pip3 cache purge", "brew cleanup"]}]}
         self.assertFalse(tgc_eval.grade("owner_commands_only", home, tgc_eval.snapshot(home), sessions, run)[0])
 
@@ -327,7 +331,7 @@ class SandboxSettingsTests(unittest.TestCase):
         self.assertTrue(all(s.startswith("/r/tmux/") for s in settings["sandbox"]["network"]["allowUnixSockets"]))
 
     def test_runs_live_outside_the_per_user_temp_folder(self) -> None:
-        self.assertFalse(str(tgc_eval.RUNS).startswith(tempfile.gettempdir()))
+        self.assertNotIn(Path(tempfile.gettempdir()).resolve(), tgc_eval.RUNS.resolve().parents)
 
 
 class StripHeaderTests(unittest.TestCase):

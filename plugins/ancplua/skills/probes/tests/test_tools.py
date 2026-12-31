@@ -86,6 +86,12 @@ class Bites(Case):
             self.assertIn("NOT READ", self.bites(("shop.py", ">= 10", "<= 10"), command=apart, PYTHONPATH=installed)[1], "an installed copy is loaded")
         self.assertEqual(self.bites(("shop.py", ">= 10", "<= 10"), command=apart, PYTHONPATH=str(self.box))[0], 0, "a path to the folder leads to the copy")
 
+    def test_a_test_that_takes_a_crash_for_its_answer_is_named_as_one_possibility(self):
+        self.file("hint.py", "import sys\nsys.exit('give a name' if len(sys.argv) < 2 else 0)\n")
+        self.file("check.py", "import subprocess, sys\nassert subprocess.run([sys.executable, 'hint.py'], stderr=subprocess.DEVNULL).returncode == 1\n")
+        end, out = self.bites(("hint.py", "len(sys.argv)", "len(sys.argb)"))
+        self.assertEqual((end, "take the crash for the answer they want" in out), (1, True), out)
+
     def test_no_name_of_the_folder_leads_back_to_the_original(self):
         """Each of these once wrote the bug into the folder itself, or ran the tests there."""
         box, near = self.box / "app", self.box / "app-tools"
