@@ -91,6 +91,19 @@ class ExportGeminiWebTests(unittest.TestCase):
             exported_skill_md = (out / "csharp-union-types" / "SKILL.md").read_text(encoding="utf-8")
             self.assertIn("(examples/work-estimates.cs.md)", exported_skill_md)
 
+    def test_hidden_files_and_leftovers_stay_out(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            skill = Path(tmp) / "demo"
+            for name in ("SKILL.md", ".notes/private.md", "references/.draft.md", "__pycache__/old.md", "references/kept.md"):
+                (skill / name).parent.mkdir(parents=True, exist_ok=True)
+                (skill / name).write_text("text\n", encoding="utf-8")
+
+            info = exporter.export_skill(skill, Path(tmp) / "out")
+
+            self.assertEqual(sorted(info["kept"]), ["SKILL.md", "references/kept.md"])
+            exported = (Path(tmp) / "out").rglob("*.md")
+            self.assertEqual(sorted(f.name for f in exported), ["SKILL.md", "kept.md"])
+
     def test_zip_writes_valid_archive(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / "out"

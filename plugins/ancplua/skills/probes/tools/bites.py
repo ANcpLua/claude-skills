@@ -15,7 +15,8 @@ command that runs the tests, or only those that the bug is for:
 How: it works in a copy of the whole repository, with your changes that aren't committed and without what git ignores, except `node_modules` and
 `.venv`. Another ignored file that the tests need comes along with `--with local.properties`. There the tests have to be green first. Then each bug
 goes in on its own, and the tests have to turn red. When they stay green, the file is broken altogether: if they don't see even that, they never read
-it, and the line says NOT READ. At the end the code as it was has to be green again. A run that ends with 75 ("try again later") is tried again.
+it, or a crash is all they ask for, and the line says NOT READ. At the end the code as it was has to be green again. A run that ends with 75 ("try
+again later") is tried again.
 
 Misleads: a red run counts whatever made it red, so read what stands behind the bug: is it the test you meant? NO TEST RAN goes by what common
 compilers and runners print; another one's error passes for `noticed`. What the tests reach outside the copy (a database, a port, a home folder) is the
@@ -23,7 +24,7 @@ real one, and a server that an earlier run left behind answers with the old code
 go through.
 
 Seen: with `assert total([60, 40]) == 90` added both bugs are noticed. In three real C# repositories it tried five bugs, and the tests noticed all five
-(2026-12-31). NOT READ came from tests that took an installed copy of the package.
+(2026-12-31). NOT READ came from tests that took an installed copy of the package, and from three that only asked for the exit status 1.
 """
 import argparse, os, re, shutil, signal, subprocess, sys, tempfile, time
 from pathlib import Path
@@ -191,7 +192,7 @@ def judge(a, command, top):
     if "NO TEST RAN" in verdicts:
         print("NO TEST RAN: that says nothing about the tests. Take a bug that builds")
     if "NOT READ" in verdicts:
-        print("NOT READ: with the whole file broken they are green, too. They don't load it, or load it from another place, such as an installed package")
+        print("NOT READ: with the whole file broken they are green, too. They don't load it, load it from another place such as an installed package, or take the crash for the answer they want")
     if "NOT NOTICED" in verdicts:
         print(f"{verdicts.count('NOT NOTICED')} of {len(bugs)} bugs would go through these tests")
     elif set(verdicts) == {"noticed"}:
