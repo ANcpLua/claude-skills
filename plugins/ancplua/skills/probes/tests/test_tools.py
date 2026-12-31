@@ -80,13 +80,57 @@ class Bites(Case):
         self.file("other.py", "limit = 5\n")
         end, out = self.bites(("other.py", "5", "6"))
         self.assertEqual((end, "NOT READ     other.py:1" in out, "would go through" in out), (1, True, False), out)
-        end, out = self.bites(("shop.py", ">= 10", "<= 10"), command=("-c", "import sys; sys.path.pop(0); import shop; assert shop.free(20)"), PYTHONPATH=str(self.box))
-        self.assertIn("NOT READ", out, "the original is loaded, not the copy")
+        apart = ("-c", "import sys; sys.path.pop(0); import shop; assert shop.free(20)")
+        with tempfile.TemporaryDirectory() as installed:
+            Path(installed, "shop.py").write_text("def free(n):\n    return n >= 10\n")
+            self.assertIn("NOT READ", self.bites(("shop.py", ">= 10", "<= 10"), command=apart, PYTHONPATH=installed)[1], "an installed copy is loaded")
+        self.assertEqual(self.bites(("shop.py", ">= 10", "<= 10"), command=apart, PYTHONPATH=str(self.box))[0], 0, "a path to the folder leads to the copy")
+
+    def test_no_name_of_the_folder_leads_back_to_the_original(self):
+        """Each of these once wrote the bug into the folder itself, or ran the tests there."""
+        box, near = self.box / "app", self.box / "app-tools"
+        for name, text in (("app/real/shop.py", "def free(n):\n    return n >= 10\n"), ("app-tools/run.py", "import runpy, sys\nsys.path.insert(0, '.')\nrunpy.run_path('check.py')\n"),
+                           ("app/check.py", "import pathlib\npathlib.Path(__file__).with_name('ran').touch()\nimport sys\nsys.path.insert(0, 'link')\nimport shop\nassert shop.free(10)\n")):
+            self.file(name, text)
+        (box / "link").symlink_to(box / "real")
+        (self.box / "other").symlink_to(box)
+        subprocess.run(["git", "init", "-q", str(box)])
+        before = {f: (f.read_bytes(), f.stat().st_mtime_ns) for f in box.rglob("*") if f.is_file() and ".git" not in f.parts}
+        for folder, file, command in ((box, box / "real/shop.py", "check.py"), (box, "link/shop.py", "check.py"), (self.box / "other", "real/shop.py", self.box / "other/check.py"),
+                                      (box, "real/shop.py", box / "check.py"), (box, "real/shop.py", near / "run.py")):
+            end, out = tool("bites", folder, "--bug", file, ">= 10", "> 10", "--", sys.executable, command)
+            self.assertEqual((end, "these tests notice the bug" in out), (0, True), f"{folder} {file} {command}\n{out}")
+        end, out = tool("bites", box, "--bug", near / "run.py", "check", "chek", "--", sys.executable, "check.py")
+        self.assertEqual((end != 0, "not in the copy" in out), (True, True), out)
+        self.assertEqual({f: (f.read_bytes(), f.stat().st_mtime_ns) for f in box.rglob("*") if f.is_file() and ".git" not in f.parts}, before)
+
+    def test_installed_packages_come_along_and_lead_into_the_copy(self):
+        for name, text in (("packages/core/shop.py", "def free(n):\n    return n >= 10\n"), (".gitignore", "node_modules\n.venv\n"), ("package.json", "{}"), ("node_modules/x/a.py", "limit = 1\n"),
+                           (".venv/bin/check", f"#!{sys.executable}\nimport sys\nsys.path[:0] = ['{self.box}/packages/core', 'node_modules/x']\nimport shop, a\nassert shop.free(10) and a.limit == 1\n")):
+            self.file(name, text).chmod(0o555)
+        (self.box / "node_modules/core").symlink_to("../packages/core")
+        subprocess.run(["git", "init", "-q", str(self.box)])
+        for file, old, new in (("packages/core/shop.py", ">= 10", "> 10"), ("node_modules/core/shop.py", ">= 10", "> 10"), ("node_modules/x/a.py", "1", "2")):
+            end, out = tool("bites", self.box, "--bug", file, old, new, "--", ".venv/bin/check")
+            self.assertEqual((end, "these tests notice the bug" in out), (0, True), out)
+        self.assertEqual((self.box / "node_modules/x/a.py").read_text(), "limit = 1\n")
+
+    def test_what_cannot_start_and_what_never_lets_go(self):
+        self.shop()
+        end, out = tool("bites", self.box, "--bug", "shop.py", ">= 10", "> 10", "--", "no-such-runner", "check.py")
+        self.assertEqual((end, "RED, so nothing is proven. no-such-runner" in out), (2, True), out)
+        began = time.time()
+        self.assertEqual(tool("bites", self.box, "--bug", "shop.py", ">= 10", "<= 10", "--", f"sleep 20 & {sys.executable} check.py")[0], 0, "a program that stays behind")
+        self.assertLess(time.time() - began, 15)
+        self.file("busy.sh", f"[ -e tried ] || {{ touch tried; exit 75; }}\n{sys.executable} check.py\n")
+        self.assertEqual(tool("bites", self.box, "--bug", "shop.py", ">= 10", "<= 10", "--", "sh", "busy.sh")[0], 0, "75 says: try again later")
+        for more, says in ((("--with", "nothing"), "is not in"), (("--with", "/etc"), "is not in")):
+            self.assertIn(says, tool("bites", self.box, "--bug", "shop.py", ">= 10", "> 10", *more, "--", "true")[1])
 
     def test_a_bug_that_does_not_build_says_nothing(self):
         self.shop()
         end, out = self.bites(("shop.py", "return n", "return return n"))
-        self.assertEqual((end, "NO BUILD" in out, "SyntaxError" in out, "would go through" in out), (1, True, True, False), out)
+        self.assertEqual((end, "NO TEST RAN" in out, "SyntaxError" in out, "would go through" in out), (1, True, True, False), out)
 
     def test_a_bug_that_never_ends_is_noticed(self):
         self.shop(code="def free(n):\n    k = n\n    while k > 10:\n        k -= 1\n    return n >= 10\n")
