@@ -23,6 +23,7 @@ the command line a coordinator on that Mac starts, watches and disposes of its w
 | `competitive-review` | Gemini reviewers (two Neon LOW by default, Neon XHIGH for a thorough look, Helium XHIGH for documents) review the day's commits, code or instructions, for bugs, redundant logic, parameter drift and dead code (in instructions: copies of a rule that drift apart), each told that it competes for a promotion; runs on the Mac only |
 | `px-check` | Giving a session back what a compaction dropped (`recall`, `find`), and checking an agent's report against its Claude Code session log: `facts` puts runs and their results, commits and pushes, files changed and read, details without a source, and Alexander's own words beside the report, and `brief` has a fresh subagent read the whole log for what the report leaves out; needs a log under `~/.claude/projects`, so a claude.ai chat can't use it on itself. What it is for, how it is built and how a change is checked: [docs/specs/px-check.md](docs/specs/px-check.md) |
 | `probes` | Thirteen small Python tools, and ways of working that need none, for the moment when something has to be proven right or a wrong answer explained: a check says 0, a review's code has moved, two versions differ in hundreds of lines, nobody knows what a line of shell really runs. Until 2026-12-27 the repository `ANcpLua/probes` |
+| `nihil` | What can go from a repository: the users outside this disk that such a search misses, proof in a copy, and what the five gods of the old nihil plugin (147 KB of workflows and hooks, June to July 2026) are in Claude Code today |
 | `tgc` | `/tgc`, memory questions and cleanup on the Mac: inventories caches, build output and old Claude Code transcripts, has one Gemini 4 Neon chat per old transcript mine it in a tmux session, forwards what survives judging, and deletes transcripts only on Alexander's word; runs on the Mac only |
 
 Where they load from the plugin they are namespaced `/ancplua:<skill>`; on the Mac, as personal
@@ -219,7 +220,7 @@ tools and `outbox.html`), `tgc` (runs only on the Mac, with tmux and agy on Alex
 `fleet.py`), `competitive-review` (runs only on the Mac, on agy's sign-in or the
 Gemini key Vitals holds, and ships `run.py`), `crew` (runs only on the Mac, with tmux, agy and
 agent-mail, and ships `scripts/crew`), `px-check` (reads Claude Code session logs on disk, and ships
-`px.py`) and `probes` (runs its Python tools in a shell) stay excluded unless named explicitly with `--skills`. Pass
+`px.py`), `nihil` (searches repositories and builds a copy in a shell) and `probes` (runs its Python tools in a shell) stay excluded unless named explicitly with `--skills`. Pass
 `--wrap-examples` to wrap linked `.cs` examples as fenced `.cs.md` files with rewritten links,
 `--drop-harnesses` to drop `probes/`, `verification/`, `assets/runner-evidence/` and `scripts/`, and
 `--zip` to also write one `.zip` archive per skill.

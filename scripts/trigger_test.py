@@ -62,6 +62,8 @@ CASES = [
     ("px-check", "Hatten wir den anderen Parser in dieser Sitzung vor der Kompaktierung nicht schon probiert? Warum haben wir ihn wieder rausgeworfen?"),
     ("probes", "Our secret scan over this repository says 0 findings. Can I rely on that, or is it blind for some kinds of file?"),
     ("probes", "Unser Parser gibt in der neuen Version in 400 Zeilen etwas anderes aus als in der alten. Welche davon sind schlechter geworden?"),
+    ("nihil", "Was in diesem Repo braucht keiner mehr? Mach mir eine Liste, was weg kann, und schreib dazu, woher du das weißt."),
+    ("nihil", "Does anybody still use our Acme.Billing package, or can the whole project go?"),
     ("tgc", "My Mac's disk is nearly full. Check which caches and old Claude Code session transcripts can go, but rescue what the old sessions still hold first."),
     ("tgc", "Hast du ein Gedächtnis? Was passiert mit unseren alten Claude-Sessions auf meinem Mac?"),
     # Without the word memory: both missed 3/3 on 2026-12-11 (debunk D1.1) until the description named remembering.
@@ -81,6 +83,8 @@ CASES = [
     # Not crew: a subagent inside the session is the Agent tool, and tmux alone is no crew worker.
     (None, "Use a subagent to find every caller of parse_config in this repository and summarize what each passes."),
     (None, "Write me a zsh script that opens a tmux session with three windows: my dev server, the tests in watch mode and a log tail."),
+    # Not nihil: tidying a line nobody has to look up users for.
+    (None, "Remove the unused using directives from Program.cs."),
     # Routine code against a package, with no error, version change or doubt, loads no skill.
     (None, "Add an OTLP exporter to my ASP.NET Core app so its traces go to a local Jaeger."),
 ]
