@@ -37,10 +37,10 @@ merge of a pull request, not on a push. After a direct push the account copy wai
 merged pull request or for **Check for updates**.
 
 No plugin here has a `version` in its `plugin.json` or its marketplace entry, and `check_skills.py` refuses one.
-Until 2026-12-13 every plugin change raised it. Then nobody did, and it stood at 1.10.12 through 87 commits, until
-it went on 2026-12-31. claude.ai numbers each synced copy with its own counter (`ancplua` was at 0144 on 2026-12-27,
-`~/.claude/plugins/synced/*/manifest.json`) and only showed the manifest's: Customize > Plugins > Files listed ten
-synced copies in a row as 1.10.12 (seen 2026-12-31). Where someone installs the plugin from
+Until 2026-12-13 every change to `ancplua` raised its number. Then nobody did, and it stood at 1.10.12 through 87
+commits to `plugins/ancplua`, until it went on 2026-12-31. claude.ai numbers each synced copy with its own counter
+(`ancplua` was at 0144 on 2026-12-27, `~/.claude/plugins/synced/*/manifest.json`) and used the one in `plugin.json`
+only as a label: Customize > Plugins > Files listed ten synced copies in a row as 1.10.12 (seen 2026-12-31). Where someone installs the plugin from
 GitHub, a `version` holds them on their first copy until the number changes, and without one the commit is the
 version (code.claude.com/docs/en/plugins/loading.md, How Claude Code computes the version, read 2026-12-31).
 `claude plugin validate` warns that the number is missing, which `--strict` turns into a failure, so run it without.

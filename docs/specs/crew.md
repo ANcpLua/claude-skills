@@ -245,17 +245,17 @@ not from prose about them. Every change to `scripts/crew` aims at this shape:
 ## Distribution
 
 `crew` lives in this repository as `plugins/crew`, beside `ancplua`, and reaches the Mac the same way: a merged
-pull request and the clone on the Mac pulled at once. It has no claude.ai account copy (the coordinator's
-decision, 2026-12-15): the Mac reads it from the clone through `~/.claude/skills/crew` and `~/.local/bin/crew`,
+pull request and the clone on the Mac pulled at once. It needs no claude.ai account copy (the coordinator's
+decision, 2026-12-15) and has none: the Mac reads it from the clone through `~/.claude/skills/crew` and `~/.local/bin/crew`,
 claude.ai, Cowork and cloud sessions can't run it, and agents or hooks it ships later can load on the Mac from
 the clone too. Gemini Web doesn't get it either (below).
 
 - The marketplace doesn't list crew since 2026-12-31: `MAC_ONLY` in `scripts/repo_plugins.py` names it with the
-  reason, and `check_skills.py` refuses an entry. From 2026-12-15 on there was one, and nothing used it. Listing
-  didn't install crew on the account (pull request 107), and the Mac read the clone. Customize > Plugins meanwhile
-  offered crew with an Add button, though it runs nowhere there, and showed "1 notice" after a merge that changed
-  its scripts (both seen 2026-12-31). While the account held it (server version 0008, read 2026-12-22), the Mac
-  needed a switch, `crew@synced`, to keep it from loading twice.
+  reason, and `check_skills.py` refuses an entry. From 2026-12-15 on there was one, and it only cost something. The
+  Mac read the clone all along. claude.ai offered crew under Customize > Plugins with an Add button, though it runs
+  nowhere there, and showed "1 notice" after a merge that changed its scripts (both seen 2026-12-31). For some days
+  the account held a copy (seen 2026-12-19 and 2026-12-22, gone by 2026-12-26), and the Mac needed the switch
+  `crew@synced` to keep it from loading twice. That switch is dead now, and `check_sync.py` names it if it is left.
 - crew's skill folder is self-contained like every one here: `scripts/crew` and `tests/` sit in
   `plugins/crew/skills/crew`.
 - Since 2026-12-15 `check_skills.py`, `check_sync.py`, `trigger_test.py` and `export_gemini_web.py`
@@ -277,8 +277,9 @@ the clone too. Gemini Web doesn't get it either (below).
   Mods, and `ancplua@synced` doesn't load as a plugin on the Mac since 2026-12-13. The cost is that
   `check_skills.py`, `export_gemini_web.py`, `check_sync.py`, `trigger_test.py` and `link-skills` go
   through every folder in `plugins/` instead of naming `plugins/ancplua`.
-- Once `crew` ships agents or hooks, Claude Code has to load it as a plugin, which takes a marketplace entry again,
-  here or in a marketplace of the Mac's own; its skill is then not also linked
+- Once `crew` ships agents or hooks, Claude Code has to load it as a plugin. That takes an entry in a marketplace of
+  the Mac's own, or here again after crew leaves `MAC_ONLY`, and then claude.ai offers it too. Its skill is then not
+  also linked
   into `~/.claude/skills`, because two copies of one skill break `check_sync.py`'s no-duplicates check. agy
   gets the skill through the link `~/.gemini/config/skills/crew` to
   `~/RiderProjects/claude-skills/plugins/crew/skills/crew`, never through a `skills.json` entry under

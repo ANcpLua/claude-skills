@@ -15,8 +15,9 @@ and a plugin listed in Claude's directory reaches everyone who uses Claude.
 - Every change to `main` goes through a pull request, made on a branch in a worktree: a ruleset refuses
   direct pushes, and claude.ai syncs the account copy on a merge, not on a push (measurements in the
   README). Leave the clone `~/RiderProjects/claude-skills` on a clean `main`, because Claude Code and agy
-  on the Mac read the skills from it live. No `plugin.json` has a `version`: a number that nobody raises keeps
-  an install from GitHub on its first copy (`check_skills.py` refuses one; README, How an edit reaches each surface).
+  on the Mac read the skills from it live. No `plugin.json` and no marketplace entry has a `version`: a number
+  that nobody raises keeps an install from GitHub on its first copy (`check_skills.py` refuses one; README, How an
+  edit reaches each surface).
 - Whoever merges runs `git pull --ff-only` in that clone at once and follows "After a merge" in dotfiles
   `docs/mac/skills.md`, which covers what Alexander is told and the copies in Gemini Web
   (`gemini-web-skill-sync`). `ancplua@synced` and `ancplua@inline` stay off on the Mac, so that only the clone's
