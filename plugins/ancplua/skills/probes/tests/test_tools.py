@@ -132,6 +132,14 @@ class Bites(Case):
         end, out = self.bites(("shop.py", "return n", "return return n"))
         self.assertEqual((end, "NO TEST RAN" in out, "SyntaxError" in out, "would go through" in out), (1, True, True, False), out)
 
+    def test_a_compiler_error_that_a_red_test_quotes_is_no_broken_build(self):
+        self.shop(tests="from shop import free\nimport sys\nfree(10) or sys.exit('failed Free_from_ten (3ms)\\n  error WD8302: free fails for some inputs')\n")
+        end, out = self.bites(("shop.py", ">= 10", "> 10"))
+        self.assertEqual((end, "noticed      shop.py" in out, "NO TEST RAN" in out), (0, True, False), out)
+        self.file("check.py", "from shop import free\nimport sys\nfree(10) or sys.exit('Shop.cs(3,5): error CS1002: ; expected')\n")
+        end, out = self.bites(("shop.py", ">= 10", "> 10"))
+        self.assertEqual((end, "NO TEST RAN" in out), (1, True), out)
+
     def test_a_bug_that_never_ends_is_noticed(self):
         self.shop(code="def free(n):\n    k = n\n    while k > 10:\n        k -= 1\n    return n >= 10\n")
         end, out = tool("bites", self.box, "--bug", "shop.py", "k -= 1", "k += 1", "--timeout", 2, "--", sys.executable, "check.py")

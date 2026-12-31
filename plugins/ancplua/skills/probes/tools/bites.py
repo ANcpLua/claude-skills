@@ -28,8 +28,9 @@ Seen: with `assert total([60, 40]) == 90` added both bugs are noticed. In three 
 import argparse, os, re, shutil, signal, subprocess, sys, tempfile, time
 from pathlib import Path
 
-NONE = re.compile(r"SyntaxError(?!.*(?:JSON|regular expression))|IndentationError|\berror [A-Za-z]+\d+: |error\[E\d|could not compile|\[build failed\]"
+NONE = re.compile(r"SyntaxError(?!.*(?:JSON|regular expression))|IndentationError|error\[E\d|could not compile|\[build failed\]"
                   r"|:\d+: (?:fatal )?error: |^e: file:|^# Unhandled error between tests|(?i:\b(?:zero|no) tests? (?:ran|found|matched))")
+QUOTED = re.compile(r"\berror [A-Za-z]+\d+: ")          # error CS1002: a broken build, or what a red test of an analyzer says it got
 NAMES = re.compile(r"(?:FAILED|failed|FAIL:|ERROR:|--- FAIL:|\(fail\)|not ok|\[FAIL\]|[✗✘×●]) \S")      # what runners put before the name of a red test
 TELLS = re.compile(r"(?i)assert|error|expected|panic|\bfail")
 ENV = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}                                    # inside a hook git names its own folder there
@@ -151,8 +152,9 @@ def judge(a, command, top):
             green.update(lines)
             return True, "", False
         new = [x for x in lines if x not in green] or [f"it ended with {r.returncode} and said nothing"]
-        none = [x for x in new if NONE.search(x)]
-        return False, (none or [x for x in new if NAMES.match(x)] or [x for x in new if TELLS.search(x)][-1:] or new[-1:])[0][:140], bool(none)
+        names = [x for x in new if NAMES.match(x)]
+        none = [x for x in new if NONE.search(x) or not names and QUOTED.search(x)]
+        return False, (none or names or [x for x in new if TELLS.search(x)][-1:] or new[-1:])[0][:140], bool(none)
 
     bugs = []
     for name, old, new in a.bug:
