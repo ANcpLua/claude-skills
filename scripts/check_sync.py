@@ -2,11 +2,9 @@
 """Check on the Mac that every skill of this repository loads exactly once: on the Mac from this clone, elsewhere
 from the account copy of `main`.
 
-It goes through every plugin in plugins/ (scripts/repo_plugins.py), `ancplua` and, since 2026-12-15, `crew`.
-`<plugin>@synced` below stands for each. A plugin that the marketplace on `origin/main` doesn't list yet
-can't be on the account, so it gets a NOTE instead of the sync and drift checks. So does a plugin in
-MAC_ONLY that the account doesn't hold: the Mac reads it from the clone and no other surface can run it,
-so its account copy is optional. Once the account holds it, it gets the same checks as any plugin.
+It goes through every plugin in plugins/ (scripts/repo_plugins.py). `<plugin>@synced` below stands for each. A
+plugin that the marketplace on `origin/main` doesn't list can't be on the account, so it gets a NOTE instead of
+the sync and drift checks: `crew`, which only the Mac can run (MAC_ONLY), and a new plugin until it merges.
 
 Invariants, each reported as PASS or FAIL:
 
@@ -47,7 +45,7 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 
-from repo_plugins import plugins, skills as skill_folders
+from repo_plugins import MAC_ONLY, plugins, skills as skill_folders
 
 HOME = Path.home()
 ANTHROPIC_SOURCES = {"anthropic", "anthropic-example"}
@@ -134,14 +132,6 @@ def files(root: Path) -> dict[str, bytes]:
             if p.is_file() and not set(p.relative_to(root).parts) & IGNORED and "__pycache__" not in p.parts}
 
 
-# Plugins the claude.ai account needn't hold, with the reason. While the account holds one, as it does crew (server
-# version 0008, read 2026-12-22), the plugin gets the usual checks.
-MAC_ONLY = {
-    "crew": "read from the clone through ~/.claude/skills/crew and ~/.local/bin/crew; claude.ai, Cowork and cloud "
-            "sessions can't run it (it needs tmux, agy and agent-mail)",
-}
-
-
 def published() -> set[str]:
     """The plugins the marketplace on origin/main lists, which are the ones the account can hold."""
     subprocess.run(["git", "-C", str(REPO), "fetch", "--quiet", "origin", "main"], check=True)
@@ -160,24 +150,21 @@ def main_files(plugin: str) -> dict[str, bytes]:
 
 def plugin_checks(expected: list[str], synced: dict[str, tuple[Path, dict]], enabled: dict[str, bool],
                   missing: list[str], doubles: list[str],
-                  upstream: Callable[[str], dict[str, bytes]] = main_files) -> tuple[list[tuple[bool, str]], list[str]]:
-    """Invariants 2 (one pipe) and 3 (no drift) for the plugins the marketplace on origin/main lists, and a NOTE for
-    each MAC_ONLY plugin the account doesn't hold. A MAC_ONLY plugin the account holds gets the same checks as any."""
-    optional = [plugin for plugin in expected if plugin in MAC_ONLY and plugin not in synced]
-    checked = [plugin for plugin in expected if plugin not in optional]
-    on = [plugin for plugin in checked if plugin in synced and enabled.get(f"{plugin}@synced") is not False]
-    handed = [plugin for plugin in checked if plugin in synced and enabled.get(f"{plugin}@inline") is not False]
-    unsynced = [plugin for plugin in checked if plugin not in synced]
+                  upstream: Callable[[str], dict[str, bytes]] = main_files) -> list[tuple[bool, str]]:
+    """Invariants 2 (one pipe) and 3 (no drift) for the plugins the marketplace on origin/main lists."""
+    on = [plugin for plugin in expected if plugin in synced and enabled.get(f"{plugin}@synced") is not False]
+    handed = [plugin for plugin in expected if plugin in synced and enabled.get(f"{plugin}@inline") is not False]
+    unsynced = [plugin for plugin in expected if plugin not in synced]
     results = [(not on and not handed and not unsynced and not missing and not doubles,
                 "one pipe: the Mac reads the clone (every skill linked into ~/.claude/skills, "
-                + ", ".join(f"{plugin}@synced and {plugin}@inline" for plugin in checked) + " off)"
+                + ", ".join(f"{plugin}@synced and {plugin}@inline" for plugin in expected) + " off)"
                 + (f"; not linked: {', '.join(missing[:5])} (run link-skills)" if missing else "")
                 + "".join(f"; claude plugin disable {plugin}@synced" for plugin in on)
                 + "".join(f'; set "{plugin}@inline": false in enabledPlugins of ~/.claude/settings.json, because Claude.app '
                           "hands the account copy to the sessions it starts" for plugin in handed)
                 + (f"; also enabled from a marketplace: {', '.join(doubles)}" if doubles else "")
                 + "".join(f"; {plugin} has not synced yet (is it on in Customize > Plugins?)" for plugin in unsynced))]
-    for plugin in checked:
+    for plugin in expected:
         if plugin in synced:
             folder, entry = synced[plugin]
             local, remote = files(folder), upstream(plugin)
@@ -187,9 +174,14 @@ def plugin_checks(expected: list[str], synced: dict[str, tuple[Path, dict]], ena
                                          + (f"; differs in {len(changed)} file(s): {', '.join(changed[:5])}" if changed else "")))
         else:
             results.append((False, f"no drift: nothing to compare until {plugin} syncs"))
-    notes = [f"{plugin}: Mac only, {MAC_ONLY[plugin]}; its account copy is optional, so no sync or drift check "
-             "until the account holds it" for plugin in optional]
-    return results, notes
+    return results
+
+
+def unlisted(names: list[str], on_main: set[str]) -> list[str]:
+    """Why each plugin that the marketplace on origin/main doesn't list gets no sync and no drift check."""
+    return [f"{plugin}: Mac only, {MAC_ONLY[plugin]}" if plugin in MAC_ONLY else
+            f"{plugin}: not in the marketplace on origin/main yet, so the account can't hold it; "
+            "no sync or drift check until it merges" for plugin in names if plugin not in on_main]
 
 
 def main() -> int:
@@ -201,15 +193,12 @@ def main() -> int:
 
     synced = synced_plugins()
     on_main = published()
-    notes = [f"{plugin}: not in the marketplace on origin/main yet, so the account can't hold it; "
-             "no sync or drift check until it merges" for plugin in PLUGINS if plugin not in on_main]
+    notes = unlisted(PLUGINS, on_main)
     expected = [plugin for plugin in PLUGINS if plugin in on_main]
     doubles = sorted(key for key, on in enabled.items()
                      if on and "@" in key and not key.endswith("@synced") and key.split("@")[0] in synced)
     skills = {name: folder.relative_to(REPO) for name, folder in skill_folders(REPO).items()}
-    checks, optional = plugin_checks(expected, synced, enabled, unlinked({name: skills[name] for name in skills if name not in WEB_ONLY}, SKILLS_DIR, CLONE), doubles)
-    results += checks
-    notes += optional
+    results += plugin_checks(expected, synced, enabled, unlinked({name: skills[name] for name in skills if name not in WEB_ONLY}, SKILLS_DIR, CLONE), doubles)
     head = subprocess.run(["git", "-C", str(CLONE), "rev-parse", "HEAD", "origin/main"], capture_output=True, text=True).stdout.split()
     branch = subprocess.run(["git", "-C", str(CLONE), "symbolic-ref", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
     dirty = subprocess.run(["git", "-C", str(CLONE), "status", "--porcelain", "--untracked-files=no"],

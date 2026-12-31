@@ -245,31 +245,28 @@ not from prose about them. Every change to `scripts/crew` aims at this shape:
 ## Distribution
 
 `crew` lives in this repository as `plugins/crew`, beside `ancplua`, and reaches the Mac the same way: a merged
-pull request and the clone on the Mac pulled at once. It needs no claude.ai account copy (the coordinator's
+pull request and the clone on the Mac pulled at once. It has no claude.ai account copy (the coordinator's
 decision, 2026-12-15): the Mac reads it from the clone through `~/.claude/skills/crew` and `~/.local/bin/crew`,
 claude.ai, Cowork and cloud sessions can't run it, and agents or hooks it ships later can load on the Mac from
 the clone too. Gemini Web doesn't get it either (below).
 
-- Listing a plugin in the marketplace doesn't install it on the account. After pull request 107 (`2ed81c8`)
-  merged, neither a `claude -p` start nor an interactive Claude Code start brought crew to the Mac: `claude
-  plugin list` showed no `crew@synced`, and the bucket manifest under `~/.claude/plugins/synced` had no crew
-  and kept its time of 2026-12-14 20:42 UTC (coordinator, 2026-12-15 about 02:30 CET; `claude plugin list`
-  read again with the same result about 02:40 CET). Turning it on is a click in claude.ai's Customize > Plugins. While
-  the account doesn't hold crew, `check_sync.py` prints a NOTE instead of failing (`MAC_ONLY`). On 2026-12-22 the
-  account held it (server version 0008), so `check_sync.py` checks it like `ancplua` (`crew@synced` off, the
-  account copy equal to `origin/main`).
-- Since 2026-12-15 `.claude-plugin/marketplace.json` lists `crew`; until then nothing loaded it. Its skill
-  folder is self-contained like every one here: `scripts/crew` and `tests/` sit in `plugins/crew/skills/crew`.
-- Since the same day `check_skills.py`, `check_sync.py`, `trigger_test.py` and `export_gemini_web.py`
+- The marketplace doesn't list crew since 2026-12-31: `MAC_ONLY` in `scripts/repo_plugins.py` names it with the
+  reason, and `check_skills.py` refuses an entry. From 2026-12-15 on there was one, and nothing used it. Listing
+  didn't install crew on the account (pull request 107), and the Mac read the clone. Customize > Plugins meanwhile
+  offered crew with an Add button, though it runs nowhere there, and showed "1 notice" after a merge that changed
+  its scripts (both seen 2026-12-31). While the account held it (server version 0008, read 2026-12-22), the Mac
+  needed a switch, `crew@synced`, to keep it from loading twice.
+- crew's skill folder is self-contained like every one here: `scripts/crew` and `tests/` sit in
+  `plugins/crew/skills/crew`.
+- Since 2026-12-15 `check_skills.py`, `check_sync.py`, `trigger_test.py` and `export_gemini_web.py`
   go through every folder in `plugins/` (`scripts/repo_plugins.py`) instead of
-  naming `plugins/ancplua`. `check_skills.py` also fails for a plugin folder the marketplace doesn't list,
-  and for a skill name two plugins share, because `~/.claude/skills` holds one of each. `check_sync.py`
-  gives a plugin that the marketplace on `origin/main` doesn't list yet a NOTE instead of its sync and drift
+  naming `plugins/ancplua`. `check_skills.py` also fails for a plugin folder that neither the marketplace nor
+  `MAC_ONLY` names, and for a skill name two plugins share, because `~/.claude/skills` holds one of each. `check_sync.py`
+  gives a plugin that the marketplace on `origin/main` doesn't list a NOTE instead of its sync and drift
   checks. `ab_eval.py`, `tgc_eval.py`, `typespec_watch.py`, `check_pinned_versions.py` and
   `adopt_account_skill.py` still name `plugins/ancplua`: they measure, pin or adopt skills of that plugin.
 - On the Mac (dotfiles, 2026-12-15) `link-skills` links `~/.claude/skills/crew` to the clone's skill folder
-  as it links ancplua's, so Claude Code reads the clone live (and `crew@synced` goes off like
-  `ancplua@synced` if the account holds crew); `~/.local/bin/crew` links to the clone's `scripts/crew`, so `crew` is
+  as it links ancplua's, so Claude Code reads the clone live; `~/.local/bin/crew` links to the clone's `scripts/crew`, so `crew` is
   on PATH and follows a `git pull` of the clone.
 - Alexander chose this repository on 2026-12-14, against a proposal to keep the Mac-only code in the
   dotfiles so that claude.ai stays clean: one repository keeps one review and sync path, and `ancplua`
@@ -280,10 +277,8 @@ the clone too. Gemini Web doesn't get it either (below).
   Mods, and `ancplua@synced` doesn't load as a plugin on the Mac since 2026-12-13. The cost is that
   `check_skills.py`, `export_gemini_web.py`, `check_sync.py`, `trigger_test.py` and `link-skills` go
   through every folder in `plugins/` instead of naming `plugins/ancplua`.
-- The "1 notice" claude.ai shows after a merge that changes scripts asks for nothing (dotfiles
-  `docs/mac/skills.md`, seen 2026-12-09); `ancplua` shipped 17 scripts then. It is no reason to keep
-  `crew` out of this repository.
-- Once `crew` ships agents or hooks, Claude Code loads it as a plugin from the clone; its skill is then not also linked
+- Once `crew` ships agents or hooks, Claude Code has to load it as a plugin, which takes a marketplace entry again,
+  here or in a marketplace of the Mac's own; its skill is then not also linked
   into `~/.claude/skills`, because two copies of one skill break `check_sync.py`'s no-duplicates check. agy
   gets the skill through the link `~/.gemini/config/skills/crew` to
   `~/RiderProjects/claude-skills/plugins/crew/skills/crew`, never through a `skills.json` entry under
@@ -322,8 +317,8 @@ Done when a coordinator can run this and nothing is left behind:
 4. Then `marketplace.json` lists `crew`, it loads as a plugin in Claude Code and through
    `~/.gemini/config/skills/crew` in agy, the checks above learn it, and Alexander hears about the restart.
    Done on 2026-12-15 except the plugin load: crew ships no agents, hooks or commands yet, so Claude Code
-   reads its skill through the link in `~/.claude/skills` like ancplua's, and no restart is needed
-   (Distribution).
+   reads its skill through the link in `~/.claude/skills` like ancplua's, and no restart is needed. The
+   marketplace entry went on 2026-12-31 (Distribution).
 
 Points 1 to 3 were built and run on 2026-12-14 by `worker1`, itself a `claude -p` worker of `orchestrator1`
 in the tmux session `crew`. What that run measured:

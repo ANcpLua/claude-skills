@@ -1,8 +1,9 @@
 """The plugins in plugins/ and their skills, for the scripts that go through every plugin of this repository.
 
-Since 2026-12-15 the marketplace has two plugins, `ancplua` and `crew` (docs/specs/crew.md, Distribution).
+Two plugins since 2026-12-15, `ancplua` and `crew`. The marketplace lists the ones claude.ai can run, which leaves
+out those in MAC_ONLY since 2026-12-31 (docs/specs/crew.md, Distribution).
 On the Mac every skill of every plugin is linked side by side into ~/.claude/skills, so a skill's name is
-unique across plugins; check_skills.py checks that.
+unique across plugins; check_skills.py checks both.
 """
 
 from __future__ import annotations
@@ -10,6 +11,11 @@ from __future__ import annotations
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+# Plugins only the Mac can run, with the reason. The marketplace doesn't list them.
+MAC_ONLY = {
+    "crew": "read from the clone through ~/.claude/skills/crew and ~/.local/bin/crew; claude.ai, Cowork and cloud "
+            "sessions can't run it (it needs tmux, agy and agent-mail)",
+}
 
 
 def plugins(root: Path = ROOT) -> list[str]:

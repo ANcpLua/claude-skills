@@ -15,19 +15,21 @@ and a plugin listed in Claude's directory reaches everyone who uses Claude.
 - Every change to `main` goes through a pull request, made on a branch in a worktree: a ruleset refuses
   direct pushes, and claude.ai syncs the account copy on a merge, not on a push (measurements in the
   README). Leave the clone `~/RiderProjects/claude-skills` on a clean `main`, because Claude Code and agy
-  on the Mac read the skills from it live. A change needs no raise of `version` in `plugin.json`.
+  on the Mac read the skills from it live. No `plugin.json` has a `version`: a number that nobody raises keeps
+  an install from GitHub on its first copy (`check_skills.py` refuses one; README, How an edit reaches each surface).
 - Whoever merges runs `git pull --ff-only` in that clone at once and follows "After a merge" in dotfiles
   `docs/mac/skills.md`, which covers what Alexander is told and the copies in Gemini Web
-  (`gemini-web-skill-sync`). `ancplua@synced` and `ancplua@inline` stay off on the Mac, and `crew`'s two
-  once the account holds it, so that only the clone's copy loads there: `@synced` is the copy Claude Code
-  downloads, `@inline` the one Claude.app hands to the sessions it starts (`scripts/check_sync.py`, invariant 2).
+  (`gemini-web-skill-sync`). `ancplua@synced` and `ancplua@inline` stay off on the Mac, so that only the clone's
+  copy loads there: `@synced` is the copy Claude Code downloads, `@inline` the one Claude.app hands to the sessions
+  it starts (`scripts/check_sync.py`, invariant 2). `crew` has no account copy: the marketplace leaves out what only
+  the Mac can run (`MAC_ONLY` in `scripts/repo_plugins.py`, since 2026-12-31).
 - A skill folder is self-contained: `SKILL.md`, its references, examples and scripts, and the
   verifier that proves them. It works as an ordinary directory copy, with no other files from this
   repository. A file two skill folders share is therefore a byte-identical copy in each, listed in `COPIES` of
   `scripts/check_skills.py`, which fails when the copies differ (since 2026-12-15 `tmux_core.py` of crew and
   tgc, `docs/specs/crew.md`, One tmux core).
-- Before merging, run `python3 scripts/check_skills.py` and `claude plugin validate --strict` on `.`,
-  `plugins/ancplua` and `plugins/crew`; of these, CI runs only `check_skills.py`. Then try the working tree
+- Before merging, run `python3 scripts/check_skills.py` and `claude plugin validate` on `.`, `plugins/ancplua` and
+  `plugins/crew`, where the missing version is the only warning; of these, CI runs only `check_skills.py`. Then try the working tree
   with `claude --setting-sources project --plugin-dir plugins` on a prompt that should load the changed skill
   and on one that should not. Without `--setting-sources project` the personal settings apply, and since
   2026-12-26 they switch `ancplua@inline` off, which is also the name of the working tree's copy.

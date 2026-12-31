@@ -9,8 +9,13 @@ A description also holds no angle brackets: the sync of 2026-11-30 (commit b9b9a
 without the brackets, while Claude Code read the full text from the file.
 
 It goes through every plugin in plugins/ (scripts/repo_plugins.py): each needs an entry in the marketplace,
-or nothing loads it, and a skill's name is unique across plugins, because the Mac links all of them side by
-side into ~/.claude/skills.
+or claude.ai can't load it, except those in MAC_ONLY, which have none, because claude.ai would offer what it
+can't run. A skill's name is unique across plugins, because the Mac links all of them side by side into
+~/.claude/skills.
+
+No manifest names a `version`: nobody raises it, claude.ai counts its own, and Claude Code keeps a plugin
+installed from GitHub on its first copy until the number changes. Without one the commit is the version
+(code.claude.com/docs/en/plugins/loading.md, How Claude Code computes the version, read 2026-12-31).
 
 A file two skill folders share is kept as a byte-identical copy in each (COPIES), so that every folder still
 works as a plain directory copy; the check fails when the copies differ, one is missing, or a copy turns up
@@ -22,9 +27,10 @@ import sys
 from collections import Counter
 from pathlib import Path
 
-from repo_plugins import plugins, skill_folders
+from repo_plugins import MAC_ONLY, plugins, skill_folders
 
 ROOT = Path(__file__).resolve().parents[1]
+MARKETPLACE = ".claude-plugin/marketplace.json"
 ALLOWED = {"name", "description", "license", "compatibility", "metadata", "allowed-tools"}
 # File name -> every copy of it. The tmux core of crew's workers and tgc's fleet since 2026-12-15
 # (docs/specs/crew.md, One tmux core).
@@ -83,19 +89,22 @@ def copy_problems(root: Path) -> list[str]:
 
 def main() -> int:
     problems = []
-    marketplace = ROOT / ".claude-plugin/marketplace.json"
     names = plugins(ROOT)
-    for manifest in [marketplace, *(ROOT / "plugins" / name / ".claude-plugin/plugin.json" for name in names)]:
+    manifests = {}
+    for path in [MARKETPLACE, *(f"plugins/{name}/.claude-plugin/plugin.json" for name in names)]:
         try:
-            json.loads(manifest.read_text(encoding="utf-8"))
+            manifests[path] = json.loads((ROOT / path).read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as error:
-            problems.append(f"{manifest.relative_to(ROOT)}: {error}")
-    try:
-        listed = {entry.get("source") for entry in json.loads(marketplace.read_text(encoding="utf-8")).get("plugins", [])}
-    except (OSError, json.JSONDecodeError):
-        listed = set()
-    problems += [f"plugins/{name}: not in .claude-plugin/marketplace.json, so nothing loads it"
-                 for name in names if f"./plugins/{name}" not in listed]
+            problems.append(f"{path}: {error}")
+    entries = manifests.get(MARKETPLACE, {}).get("plugins", [])
+    listed = {entry.get("source") for entry in entries}
+    problems += [f"plugins/{name}: not in {MARKETPLACE}, so claude.ai can't load it"
+                 for name in names if name not in MAC_ONLY and f"./plugins/{name}" not in listed]
+    problems += [f"plugins/{name}: in {MARKETPLACE}, though only the Mac can run it (MAC_ONLY)"
+                 for name in names if name in MAC_ONLY and f"./plugins/{name}" in listed]
+    problems += [f"{path}: names a version, which keeps an install from GitHub on its first copy; leave it out"
+                 for path, manifest in manifests.items()
+                 if any("version" in part for part in (entries if path == MARKETPLACE else [manifest]))]
     folders = skill_folders(ROOT)
     problems += [f"skill name {name!r} is in {count} plugins; ~/.claude/skills on the Mac holds one"
                  for name, count in sorted(Counter(folder.name for folder in folders).items()) if count > 1]
