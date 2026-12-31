@@ -63,6 +63,34 @@ class EveryPluginFolderTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("skill name 'first' is in 2 plugins", out)
 
+    def write(self, path: str, content: dict) -> None:
+        (self.root / path).parent.mkdir(parents=True, exist_ok=True)
+        (self.root / path).write_text(json.dumps(content), encoding="utf-8")
+
+    def test_a_plugin_only_the_mac_can_run_stays_out_of_the_marketplace(self) -> None:
+        # Until 2026-12-31 claude.ai offered crew with an Add button, though it needs tmux and agy on the Mac.
+        skill(self.root, "crew", "crew")
+        self.write("plugins/crew/.claude-plugin/plugin.json", {"name": "crew"})
+        self.assertEqual(self.check(), (0, "2 skills in 2 plugins checked, 0 problem(s)\n"))
+        self.write(".claude-plugin/marketplace.json",
+                   {"name": "m", "plugins": [{"name": "one", "source": "./plugins/one"},
+                                             {"name": "crew", "source": "./plugins/crew"}]})
+        self.assertEqual(self.check(), (1, "plugins/crew: in .claude-plugin/marketplace.json, though only the Mac can "
+                                           "run it (MAC_ONLY)\n2 skills in 2 plugins checked, 1 problem(s)\n"))
+
+    def test_a_version_in_a_plugins_manifest_fails(self) -> None:
+        # ancplua stood at 1.10.12 through 87 commits: `claude plugin update` compares that number alone.
+        self.write("plugins/one/.claude-plugin/plugin.json", {"name": "one", "version": "1.10.12"})
+        code, out = self.check()
+        self.assertEqual(code, 1)
+        self.assertIn("plugins/one/.claude-plugin/plugin.json: names a version", out)
+
+    def test_a_version_in_the_marketplace_entry_fails(self) -> None:
+        self.write(".claude-plugin/marketplace.json",
+                   {"name": "m", "plugins": [{"name": "one", "source": "./plugins/one", "version": "1.0.0"}]})
+        code, out = self.check()
+        self.assertEqual(code, 1)
+        self.assertIn(".claude-plugin/marketplace.json: names a version", out)
 
 
 class CopiesTests(unittest.TestCase):

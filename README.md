@@ -1,12 +1,12 @@
 # claude-skills
 
 The single source for ANcpLua's portable Claude skills. The repository is a plugin marketplace
-named `ancplua` that offers two plugins: `ancplua` at `plugins/ancplua`, the skills below, and, since
-2026-12-15, `crew` at `plugins/crew`, the command line a coordinator on Alexander's Mac starts, watches
-and disposes of its workers with (Mac only; [docs/specs/crew.md](docs/specs/crew.md)). claude.ai syncs
-the plugins from this repository, and every Claude surface loads them from the account, except Claude
-Code and agy on Alexander's Mac, which read the clone. `crew` needs no account copy, because only the Mac
-can run it. The repository's scripts go through every folder in `plugins/` (`scripts/repo_plugins.py`).
+named `ancplua` that offers one plugin, `ancplua` at `plugins/ancplua`, the skills below. claude.ai syncs
+it from this repository, and every Claude surface loads it from the account, except Claude Code and agy on
+Alexander's Mac, which read the clone. A second plugin lives here since 2026-12-15, `crew` at `plugins/crew`:
+the command line a coordinator on that Mac starts, watches and disposes of its workers with
+([docs/specs/crew.md](docs/specs/crew.md)). Only the Mac can run it, so the marketplace leaves it out since
+2026-12-31. The repository's scripts go through every folder in `plugins/` (`scripts/repo_plugins.py`).
 
 | Skill | Use it for |
 | --- | --- |
@@ -36,15 +36,14 @@ because a direct push to `main` puts the same commit there, but claude.ai starts
 merge of a pull request, not on a push. After a direct push the account copy waits for the next
 merged pull request or for **Check for updates**.
 
-The pull request needs no raise of `version` in `plugins/ancplua/.claude-plugin/plugin.json`. Until
-2026-12-13 every plugin change raised it and CI refused one that didn't. claude.ai numbers each
-synced copy with its own counter instead: `~/.claude/plugins/synced/*/manifest.json` listed
-`ancplua` at 0059 after pull request 80 and at 0061 after pull request 82, while `plugin.json` went
-from 1.10.10 to 1.10.12 (read 2026-12-13). The plugin loading reference says that for a marketplace
-hosted on claude.ai the version claude.ai records is the plugin's version and the manifest's
-`version` isn't read (code.claude.com/docs/en/plugins/loading.md, read 2026-12-13). `check_sync.py`
-after a merge shows whether the account copy followed; if it reports drift after a merge without a
-raise, the raise comes back.
+No plugin here has a `version` in its `plugin.json` or its marketplace entry, and `check_skills.py` refuses one.
+Until 2026-12-13 every change to `ancplua` raised its number. Then nobody did, and it stood at 1.10.12 through 87
+commits to `plugins/ancplua`, until it went on 2026-12-31. claude.ai numbers each synced copy with its own counter
+(`ancplua` was at 0144 on 2026-12-27, `~/.claude/plugins/synced/*/manifest.json`) and used the one in `plugin.json`
+only as a label: Customize > Plugins > Files listed ten synced copies in a row as 1.10.12 (seen 2026-12-31). Where someone installs the plugin from
+GitHub, a `version` holds them on their first copy until the number changes, and without one the commit is the
+version (code.claude.com/docs/en/plugins/loading.md, How Claude Code computes the version, read 2026-12-31).
+`claude plugin validate` warns that the number is missing, which `--strict` turns into a failure, so run it without.
 
 | Surface | Gets the new version | Source |
 | --- | --- | --- |
@@ -60,9 +59,7 @@ raise, the raise comes back.
 
 1. On claude.ai, under Customize > Plugins > Add > Add marketplace: select `ANcpLua/claude-skills`,
    then turn on **Sync automatically** for it under Manage marketplaces, and turn on the plugin
-   `ancplua`. Claude can't operate Customize, so a person does this step. The account holds `crew` too
-   (server version 0008, read 2026-12-22), although the Mac reads it from the clone and no other surface
-   can run it, so `check_sync.py` checks its copy as well.
+   `ancplua`. Claude can't operate Customize, so a person does this step.
 2. In `~/.claude/settings.json` on the Mac: `syncClaudeAiPlugins` and `syncClaudeAiSkills` are
    `true`, so the Mac gets everything the account holds.
 3. Also in that file: `skillOverrides` hides the synced Anthropic skills that duplicate a Claude
@@ -71,14 +68,13 @@ raise, the raise comes back.
    (`debug-trace@reftrace`).
 4. On the Mac, `~/.claude/skills/<skill>` links to each skill folder of the clone but `mac-agents`, which is for web chats (`link-skills`,
    run by every `chezmoi apply` of the dotfiles), and `claude plugin disable ancplua@synced` keeps
-   the account copy from loading beside them; the same holds for `crew@synced` if the account holds crew.
+   the account copy from loading beside them.
    Claude.app hands the account's plugins to the sessions it starts by itself, as `<plugin>@inline`, so
    `"ancplua@inline": false` stands in `enabledPlugins` too (since 2026-12-26: until then such a session
    listed each skill that the Mac links twice). No other personal copy of these skills belongs there.
 
 `python3 scripts/check_sync.py` checks the result: both syncs on, the Mac reading the clone (every
-skill linked, `<plugin>@synced` and `<plugin>@inline` off), each plugin's account copy equal to `origin/main` (crew's only if
-the account holds it), the clone at `origin/main`, no other personal skill of the same name, and no skill on the
+skill linked, `<plugin>@synced` and `<plugin>@inline` off), the account copy equal to `origin/main`, the clone at `origin/main`, no other personal skill of the same name, and no skill on the
 account that isn't Anthropic's or this repository's, no settings entry that points at nothing, and no
 memory: auto memory off, no memory files, and the declined `import-memory` skill neither on the account
 nor runnable on the Mac. It also names synced plugins that run hooks, MCP or LSP servers or executables
@@ -106,9 +102,9 @@ directly, and the Mac through skill sync. To make it part of this source:
   `--plugin-dir` plugin loads beside the clone's links in `~/.claude/skills`, and on the Mac not at all since
   2026-12-26, when `ancplua@inline` went off there (dotfiles `docs/mac/skills.md`). Measured that day on Claude
   Code 2.1.358: 30 skills, the 14 of the working tree under `ancplua:` and `crew:`, and no personal one.
-- Run `python3 scripts/check_skills.py`, `claude plugin validate --strict .`,
-  `claude plugin validate --strict plugins/ancplua` and `claude plugin validate --strict plugins/crew`. CI repeats the first
-  check and runs every skill's verifier.
+- Run `python3 scripts/check_skills.py`, `claude plugin validate .`, `claude plugin validate plugins/ancplua` and
+  `claude plugin validate plugins/crew`; the missing version is the only warning they should have. CI repeats the
+  first check and runs every skill's verifier.
 - Follow the `editing-instructions` skill for descriptions: the trigger comes first, at most
   1,024 characters, and only the six frontmatter keys of the Agent Skills spec.
 - Merge the pull request and follow dotfiles `docs/mac/skills.md` ("After a merge", summarized in
