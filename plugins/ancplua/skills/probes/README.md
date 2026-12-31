@@ -28,6 +28,7 @@ harmless scripts in the place of `pytest` and `git`. Without `export` there are 
 | Tool | The question it answers | Found by |
 | --- | --- | --- |
 | `witness` | The check says 0. In which files can it see anything at all? | 4 of 5 |
+| `bites` | The tests are green. Would they notice the bug they are there for? | see below |
 | `unseen` | Several people looked. About how much did nobody find? *Was nur einer sieht, verrät, was keiner sieht.* | 5 of 5 |
 | `recheck` | The code moved. Which findings of the review still hold, and where? | 4 of 5 |
 | `worse` | Two versions differ in 400 lines. Which of them got worse? | 2 of 5 |
@@ -40,6 +41,9 @@ harmless scripts in the place of `pytest` and `git`. Without `export` there are 
 | `exam` | What does somebody know who has only this summary? | 2 of 5 |
 | `restore` | The file is gone. Can the session log write it again? | 1 of 5 |
 | `proven` | Does this note still print what it says? Then send it. | 1 of 5 |
+
+`bites` is what was good about `fertig`, a program of its own from 2026-12-22 that kept such bugs as rules and stood before each push. The gate helped
+nobody and went after a day. The one question stayed.
 
 Each is one file in `tools/`, Python 3.9 or newer without packages, to be copied anywhere. The top of the file says how it works, when it
 misleads, and what it said on a case where it had to say no.

@@ -61,7 +61,9 @@ Stryker.NET had put a bug into a small limit class, and noticed 6 of them.
 
 Where a miss is expensive (money and limits, deletion, access, a bug that must not
 come back), put the bug the test is for into the code once and see that test turn
-red. If it stays green, it proves nothing about that bug: change the test.
+red. If it stays green, it proves nothing about that bug: change the test. The skill
+`probes` beside this one does the steps below in one call:
+`bites.py . --bug src/Shop/MonthlyLimit.cs '<= max' '< max' -- dotnet test --filter 'FullyQualifiedName~MonthlyLimitTests'`.
 
 Do this in a worktree or copy outside the checkout, because other sessions build from
 the checkout, and remove it afterwards with its build output. On macOS enter a copy under

@@ -1,6 +1,6 @@
 ---
 name: probes
-description: "Use when something that others will build on has to be proven right, or a wrong answer explained: a check, search or scan says 0, clean or no findings; a review has findings and the code has moved; two versions print something else in hundreds of lines; a line of shell, a hook or a CI step, and nobody knows what really ran; a wrong verdict with several suspected rules; a big function, and which return decided; a long log that is judged wrong; several reviewers, and is another round worth it; a regex with alternatives that no test needs, or one that hangs; a summary, handoff or CLAUDE.md, and what is lost with it; a message or README with examples about to go out; a file that an agent wrote, gone and never committed; how often something really happens in logs. Holds 13 small tools and ways of working, found by the moment. For the review of a whole pull request use pr-stage; for an agent's report against its session log px-check; for .NET code, packages and warnings ref."
+description: "Use when something that others will build on has to be proven right, or a wrong answer explained: a check, search or scan says 0, clean or no findings; tests are green, and would they notice the bug; a review has findings and the code has moved; two versions print something else in hundreds of lines; a line of shell, a hook or a CI step, and nobody knows what really ran; a wrong verdict with several suspected rules; a big function, and which return decided; a long log that is judged wrong; several reviewers, and is another round worth it; a regex with alternatives that no test needs, or one that hangs; a summary, handoff or CLAUDE.md, and what is lost with it; a message or README with examples about to go out; a file that an agent wrote, gone and never committed. Holds 14 small tools and ways of working, found by the moment. For the review of a whole pull request use pr-stage; for an agent's report against its session log px-check; for .NET code, packages and warnings ref."
 ---
 
 # Probes
@@ -15,6 +15,8 @@ The head of each file has an example, the form of its input, how it works and **
 
 - **A check, a search or a count says 0**, clean, "nothing found".
   `python3 tools/witness.py FOLDER 'A LINE IT HAS TO FIND' '/WHOLE/PATH/scan.sh .'` plants the line into a copy, in one file of each kind, runs the check inside that copy (so the folder is `.`), and names the kinds for which it is blind.
+- **The tests are green.** Would they notice the bug they are there for?
+  `python3 tools/bites.py FOLDER --bug FILE OLD NEW -- TEST COMMAND` puts the bug into a copy of the repository and says whether the tests turn red, stay green, or never read that file. Give several `--bug` at once.
 - **A line of shell, a hook or a CI step, and nobody knows what ran**, or what a failure in the middle does.
   `python3 tools/standins.py 'THE LINE' --shell 'bash -e'` lets that shell run it with harmless stand-ins for the tools and shows every way it can go. Name the shell that your CI or hook uses (`bash` without the option): `-e` and `pipefail` change the answer.
 - **Several reviewers looked on their own.** Is another round worth it?
@@ -79,7 +81,7 @@ Each is a short section with an example in [references/ways.md](references/ways.
   expressions in the diff, and which lines can carry a comment. What it could take from here: [references/for-pr-stage.md](references/for-pr-stage.md).
 - For work on `px.py` itself, claude-skills has its own in `scripts/px-check/`, made for that program: `real_bash.py` (random shell lines),
   `neighbours.py`, `invariants.py`, `compare.py`, `handnotes.py`, `pairs.py`.
-- Mutation testing for C# is in `mstest` (Stryker.NET).
+- Every small change to a whole C# class, tried by Stryker.NET, is in `mstest`. `bites.py` is for the few bugs you have in mind, in any language.
 
 A new tool earns its place when it proves something that reading can't, and serves more than one repository. `python3 -m unittest discover -s tests`
 runs every example in these files, so a changed output shows there.
