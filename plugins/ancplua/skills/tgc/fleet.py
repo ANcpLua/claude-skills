@@ -690,11 +690,14 @@ def cmd_transcripts(args: argparse.Namespace) -> None:
 
 def cmd_prepare(args: argparse.Namespace) -> None:
     folder = run_dir(args.run)
+    if any(not o.strip() for o in args.session):
+        sys.exit("tgc: --session wants a session id or prefix, not an empty string")
     found = inventory(args.days, args.keep, args.session)
     if not found:
         sys.exit("tgc: no session matches")
-    if args.session and len(found) < len(args.session):
-        print(f"{len(args.session) - len(found)} named sessions left out: unknown, open, or touched within the last hour")
+    missing = [o for o in args.session if not any(s.id.startswith(o) for s in found)]
+    if missing:
+        print(f"{len(missing)} named sessions left out ({', '.join(missing)}): unknown, open, or touched within the last hour")
     trusted, today, used = trusted_folders(), time.strftime("%Y-%m-%d"), set()
     for s in found:
         name = window_name(s)
@@ -918,9 +921,9 @@ def cmd_finish(args: argparse.Namespace) -> None:
         except subprocess.TimeoutExpired:
             done = None
         if done is None or done.returncode != 0:
-            print(f"agy conversations clean failed; {len(ids)} conversations and their brain folders stay: "
-                  f"{(done.stderr or done.stdout).strip()[:200] if done else 'no answer in 120 s'}")
-            ids = []
+            why = (done.stderr or done.stdout).strip()[:200] if done else "no answer in 120 s"
+            sys.exit(f"tgc: agy conversations clean failed ({why}); {len(ids)} conversations ({', '.join(ids)}) "
+                     f"and {folder} stay. Run `fleet.py finish {args.run} --yes` again")
         for cid in ids:
             brain = AGY_HOME / "brain" / cid
             if brain.is_dir():
