@@ -81,7 +81,9 @@ of such a commit and none the branch.
   servers and hooks stay out (`write_settings`, `DENY_RULES`, `AGENT_FILE` and `quiet_hooks` in `run.py`, with their
   measurements).
 - **Alexander's agy history:** the script deletes each reviewer's conversation, so `/resume` lists Alexander's
-  own. A run that stops early can leave one; `agy conversations list` shows it.
+  own. A run that stops early can leave one; `agy conversations clean --agent competitive-review --dry-run` lists
+  it and `--yes` deletes it (agy 1.6.7+; filter-based clean skips conversations modified in the last 10 minutes
+  unless a shorter positive `--older-than` is passed, and leaves `brain/<id>` behind).
 - **Keep the sign-in route in the real `HOME`:** agy keeps its sign-in in the macOS Keychain. With a copied token in
   another `HOME`, the first refresh after an hour made macOS show "Keychain Not Found" on Alexander's screen
   (agy 1.5.28, 2026-12-11).

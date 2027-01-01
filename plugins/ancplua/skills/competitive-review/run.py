@@ -224,7 +224,9 @@ def run_reviewer(prompt, folder, timeout, via, model, effort):
         if found["error"] and found["error"] not in err:
             err = f"{err}\n{found['error']}".strip()
         seconds = round(time.monotonic() - started)
-        # A run that ended before agy named its conversation can still have left one: `agy conversations list`.
+        # A run that ended before agy named its conversation can still have left one:
+        # `agy conversations clean --agent competitive-review --dry-run` (agy 1.6.7+; `--yes` deletes, and a shorter
+        # positive `--older-than` overrides the 10-minute default idle guard).
         cleanup = forget(found["conversation"]) if via == "sign-in" and found["conversation"] else ""
         return {"exit": code, "status": found["status"], "seconds": seconds, "text": found["text"].strip(),
                 "models": found["models"], "other_models": [name for name in found["models"] if name != model],
