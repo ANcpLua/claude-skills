@@ -370,7 +370,7 @@ class Standins(Case):
 
     def test_a_line_that_sets_its_path_still_starts_nothing_real(self):
         for line in ("export PATH=/usr/local/bin:/usr/bin:/bin; uname -s", "PATH=/usr/bin:$PATH uname -s", "PATH+=:/usr/bin; u=una; ${u}me -s",
-                     "env -i uname -s", "command -p uname -s", "env PATH=/usr/bin:/bin uname -s"):
+                     "env -i uname -s", "env -u PATH uname -s", "command -p uname -s", "env PATH=/usr/bin:/bin uname -s"):
             with self.subTest(line):
                 out = self.ways(line)[1]
                 self.assertNotIn(os.uname().sysname, out)
@@ -388,6 +388,10 @@ class Standins(Case):
 
     def test_a_call_with_an_equals_sign_can_print(self):
         self.assertEqual(self.ways("tool --as=json", "--prints", "tool --as=json=one=two")[0][("0",)][1], "one=two")
+
+    def test_a_grep_behind_a_call_does_not_find_the_status_that_the_call_was_given(self):
+        rows, out = self.ways("mycheck | grep -q 1 && rollback")
+        self.assertEqual((sorted(rows), "rollback" in out), ([("0",), ("1",)], False), out)
 
 
 class Witness(Case):

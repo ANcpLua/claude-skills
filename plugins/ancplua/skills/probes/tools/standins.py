@@ -25,6 +25,7 @@ nothing); --stdin TEXT for a hook that reads; --most 40 ways; --shell, which dec
 
 Misleads: a condition that no command decides (`[ -f x ]`, a variable from outside) looks into an empty folder, so only one of its sides is
 shown. A real tool can end with other numbers, or print something that the line asks for: give it with --prints.
+The mark holds the words of its call, so `curl x.org/ok | grep -q ok` always finds one: give what that prints, too.
 
 Seen: with `set -o pipefail; ` in front the push no longer runs in the ways with red tests; `f || echo` around a function switches its `set -e` off.
 """
@@ -41,7 +42,7 @@ n=$(($(grep -c -F -x -e "$call" "$RAN") + 1)); printf '%s\n' "$call" >> "$RAN"; 
 end=0; while IFS=$tab read -r s k c; do [ "$k" = "$n" ] && [ "$c" = "$call" ] && end=$s; done < "$ENDS"
 while IFS=$tab read -r c text; do [ "$c" = "$call" ] && { [ -z "$text" ] || printf '%s\n' "$text"; exit "$end"; }; done < "$SAYS"
 again=; [ "$n" = 1 ] || again=" #$n"
-case ${0##*/} in QUIET) ;; *) printf '<%s: %s%s>\n' "$call" "$end" "$again";; esac; exit "$end"
+case ${0##*/} in QUIET) ;; *) printf '<%s:%s>\n' "$call" "$again";; esac; exit "$end"
 """
 QUIET = "cd kill source sleep mkdir rmdir rm cp mv ln touch chmod chown".replace(" ", "|")
 BUILTINS = "".join(f'{b}() {{ "$BOX/{b}" "$@"; }}; ' for b in ("cd", "pushd", "popd", "kill", "source"))
@@ -61,7 +62,7 @@ def prepare(line, box):
         elif re.search(rf"\b{name}\b", line):
             sys.exit(f"this machine has no `{name}`, so the line can't be run here")
     line = re.sub(r"(?<![\w$-])PATH(?=\+?=)", "PATH_", line)                             # a line that sets PATH would find the real tools
-    line = re.sub(r"\b(env\s+)(?:-i|--ignore-environment|-)(?=\s)", r"\1", line)       # so would one without any PATH
+    line = re.sub(r"\b(env\s+)(?:-i|--ignore-environment|-|-u\s*PATH)(?=\s)", r"\1", line)  # so would one without any PATH
     line = re.sub(r"\bcommand\s+-p(?=\s)", "command", line)
     line = re.sub(ROOT + r"(?:[\w.+-]+/)*s?bin/([\w.+-]+)", r"\1", line)                # /usr/bin/git is git here
     line = re.sub(r"(?m)(^|[;&|({]|\b(?:then|do|else))(\s*)\.(?=\s+\S)", r"\1\2source", line)                      # `. env.sh` is `source env.sh`
@@ -140,7 +141,7 @@ def main():
 
     def short(text):
         for call, n in sorted(columns, key=lambda c: (-len(c[0]), c[1])):       # the outer one of two calls first
-            text = re.sub("<" + re.escape(call) + r": \d+" + f" #{n}" * (n > 1) + ">", f"<{label[call, n]}>", text)
+            text = text.replace(f"<{call}:" + f" #{n}" * (n > 1) + ">", f"<{label[call, n]}>")
         return text.replace(str(tmp / "run/a/b/c/d/e/f/g/work"), ".")
     for call, n in columns:
         print(f"{label[call, n]} = {short(call)[:150]}" + f"   (time {n})" * (n > 1))
