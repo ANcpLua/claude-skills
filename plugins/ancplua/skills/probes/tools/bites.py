@@ -74,7 +74,9 @@ def copy(target, top, more):
     if names:
         subprocess.run("git init -q . && git add -A", shell=True, cwd=str(top), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=ENV)
     packages = {source, source / way, *((source / n).parent for n in names if Path(n).name in ("package.json", "pyproject.toml", "requirements.txt"))}
-    for file in (*(f / n for f in packages if names for n in ("node_modules", ".venv", "venv") if (f / n).is_dir()), *(source / way / moved(n).replace(str(top), str(source)) for n in more)):
+    auto = [f / n for f in packages if names for n in ("node_modules", ".venv", "venv") if (f / n).is_dir()]
+    extra = [(source / way / moved(n).replace(str(top), str(source))).resolve() for n in more]
+    for file in (*auto, *extra):
         if source not in file.parents or not file.exists():
             sys.exit(f"--with {file}: that is not in {source}")
         there = top / file.relative_to(source)
@@ -153,8 +155,8 @@ def judge(a, command, top):
             green.update(lines)
             return True, "", False
         new = [x for x in lines if x not in green] or [f"it ended with {r.returncode} and said nothing"]
-        names = [x for x in new if NAMES.match(x)]
-        none = [x for x in new if NONE.search(x) or not names and QUOTED.search(x)]
+        names = [x for x in new if NAMES.match(x) and "_FailedTest" not in x]
+        none = [x for x in new if not names and (NONE.search(x) or QUOTED.search(x))]
         return False, (none or names or [x for x in new if TELLS.search(x)][-1:] or new[-1:])[0][:140], bool(none)
 
     bugs = []

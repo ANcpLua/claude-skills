@@ -146,6 +146,25 @@ class Bites(Case):
         end, out = self.bites(("shop.py", ">= 10", "> 10"))
         self.assertEqual((end, "NO TEST RAN" in out), (1, True), out)
 
+    def test_red_test_quoting_syntax_error_is_noticed_while_loader_failure_is_not(self):
+        self.shop(tests="from shop import free\nimport sys\nfree(10) or sys.exit(\"FAILED test_parse.py::test_bad - Failed: DID NOT RAISE <class 'SyntaxError'>\")\n")
+        end_ok, out_ok = self.bites(("shop.py", ">= 10", "> 10"))
+        self.assertEqual(end_ok, 0, out_ok)
+        self.assertIn("noticed      shop.py", out_ok)
+        self.assertNotIn("NO TEST RAN", out_ok)
+        self.file("check.py", "from shop import free\nimport sys\nfree(10) or sys.exit('ERROR: test_shop (unittest.loader._FailedTest.test_shop)\\nSyntaxError: bad')\n")
+        end_loader, out_loader = self.bites(("shop.py", ">= 10", "> 10"))
+        self.assertEqual(end_loader, 1, out_loader)
+        self.assertIn("NO TEST RAN", out_loader)
+
+    def test_with_parent_escape_is_refused(self):
+        self.file("outside.txt", "secret\n")
+        self.file("repo/shop.py", "def free(n):\n    return n >= 10\n")
+        self.file("repo/check.py", "from shop import free\nassert free(10)\n")
+        end, out = tool("bites", self.box / "repo", "--bug", "shop.py", ">= 10", "> 10", "--with", "../outside.txt", "--", sys.executable, "check.py")
+        self.assertNotEqual(end, 0, out)
+        self.assertIn("is not in", out)
+
     def test_a_bug_that_never_ends_is_noticed(self):
         self.shop(code="def free(n):\n    k = n\n    while k > 10:\n        k -= 1\n    return n >= 10\n")
         end, out = tool("bites", self.box, "--bug", "shop.py", "k -= 1", "k += 1", "--timeout", 2, "--", sys.executable, "check.py")
