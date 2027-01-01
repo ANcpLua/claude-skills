@@ -27,8 +27,10 @@ names) are left out of the comparison; when nothing else changes either, it says
 Seen: `grep -r API_KEY .` in the place of the check above sees all four kinds. In a real repository a plain `rg WORD` was blind for `.github/` and
 other hidden files, and a review tool's "0 hits" about 1,000 new lines came from one filter on `.py`.
 """
-import argparse, collections, re, shutil, subprocess, sys, tempfile
+import argparse, collections, os, re, shutil, subprocess, sys, tempfile
 from pathlib import Path
+
+ENV = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
 
 
 def plant(file, line, where):
@@ -52,20 +54,25 @@ def main():
     target = Path(a.target)
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp) / "copy"
-        tracked = subprocess.run(["git", "-C", str(target), "ls-files", "-zco", "--exclude-standard"], capture_output=True) if target.is_dir() else None
+        tracked = subprocess.run(["git", "-C", str(target), "ls-files", "-zco", "--exclude-standard"], capture_output=True, env=ENV) if target.is_dir() else None
         if tracked and tracked.returncode == 0 and tracked.stdout:
+            root.mkdir(parents=True, exist_ok=True)
             for name in filter(None, tracked.stdout.decode().split("\0")):
-                if (target / name).is_file():
-                    (root / name).parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copy(target / name, root / name)
-            subprocess.run("git init -q . && git add -A", shell=True, cwd=root, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                src, dst = target / name, root / name
+                if src.is_symlink():
+                    dst.parent.mkdir(parents=True, exist_ok=True)
+                    dst.symlink_to(os.readlink(src))
+                elif src.is_file():
+                    dst.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy(src, dst)
+            subprocess.run("git init -q . && git add -A", shell=True, cwd=root, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=ENV)
         elif target.is_dir():
             shutil.copytree(target, root, symlinks=True)
         else:
             root.mkdir(), shutil.copy(target, root)
 
         def check():
-            r = subprocess.run(["bash", "-c", a.check.replace(str(target.resolve()), str(root))], cwd=root, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            r = subprocess.run(["bash", "-c", a.check.replace(str(target.resolve()), str(root))], cwd=root, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=ENV)
             return r.returncode, r.stdout.decode("utf-8", "replace").strip()
         places = []
         if target.is_dir():

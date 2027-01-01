@@ -420,6 +420,35 @@ class Witness(Case):
         end, out = tool("witness", self.box / "d", "boom", "./scan.sh d")
         self.assertEqual((end, "doesn't run inside the copy" in out), (1, True), out)
 
+    def test_inherited_git_env_does_not_drop_files_or_dirty_another_repo(self):
+        self.file("target/a.py", "x = 1\n")
+        self.file("target/secret.txt", "s = 1\n")
+        self.file("other/a.py", "x = 1\n")
+        subprocess.run(["git", "-C", str(self.box / "other"), "init", "-q"], check=True)
+        subprocess.run(["git", "-C", str(self.box / "other"), "add", "a.py"], check=True)
+        subprocess.run(["git", "-C", str(self.box / "target"), "init", "-q"], check=True)
+        subprocess.run(["git", "-C", str(self.box / "target"), "add", "."], check=True)
+        end, out = tool("witness", self.box / "target", "API_KEY", "grep -rl --include='*.py' API_KEY .",
+                        GIT_DIR=str(self.box / "other/.git"), GIT_WORK_TREE=str(self.box / "other"))
+        self.assertEqual(end, 1, out)
+        self.assertIn("BLIND  secret.txt", out)
+        end2, out2 = tool("witness", self.box / "target", "API_KEY", "grep -rl API_KEY .",
+                          GIT_DIR=str(self.box / "other/.git"))
+        self.assertEqual(end2, 0, out2)
+        status = subprocess.run(["git", "-C", str(self.box / "other"), "status", "--short"], capture_output=True, text=True, check=True).stdout
+        self.assertEqual(status, "A  a.py\n")
+
+    def test_git_tracked_symlink_stays_a_symlink_in_the_copy(self):
+        self.file("outside.py", "z = 1\n")
+        self.file("repo/z_real.py", "x = 1\n")
+        (self.box / "repo/a_link.py").symlink_to(self.box / "outside.py")
+        subprocess.run(["git", "-C", str(self.box / "repo"), "init", "-q"], check=True)
+        subprocess.run(["git", "-C", str(self.box / "repo"), "add", "."], check=True)
+        end, out = tool("witness", self.box / "repo", "API_KEY", "find . -type f -exec grep -l API_KEY {} +")
+        self.assertEqual(end, 0, out)
+        self.assertIn("seen   z_real.py", out)
+        self.assertNotIn("a_link.py", out)
+
 
 class Ablate(Case):
     def plan(self, swaps, cases):
