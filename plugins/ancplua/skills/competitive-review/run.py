@@ -240,7 +240,8 @@ def git(repo, *arguments):
 
 
 def prompt_for(repo, sha):
-    patch = git(repo, "show", "--stat", "--patch", "--format=commit %H%nSubject: %s%n%n%b", sha)
+    patch = git(repo, "show", "-m", "--first-parent", "--no-color", "--no-ext-diff", "--no-textconv",
+                "--stat", "--patch", "--format=commit %H%nSubject: %s%n%n%b", sha)
     return (f"{INSTRUCTION} {COMPETITION}\n\nReview commit {sha} of {os.path.basename(repo)}. The repository in the "
             f"current directory is at that commit.\n\n{patch}\n")
 
