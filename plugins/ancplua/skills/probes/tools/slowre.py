@@ -17,9 +17,9 @@ and without its end: `.*: .*, .*` is slowest on `a: a, a: a, `, and no list of n
 30 to 9,000 characters until one takes more than a second (HANGS, exit status 1); SLOW needs more than 0.1 s for the longest.
 When the program itself fails, the first line says so and the exit status without a HANGS is 2: it may not have built everything.
 
-Misleads: "stays fast" is said about these four kinds of line and no other. An expression that hangs only matters where such a line can come
-from: look at who feeds it. A compiled one is tried with `search`, which can be slow where the program's own `match` is not. A `bytes`
-expression isn't tried, and what another process compiles isn't seen.
+Misleads: "stays fast" is said about these four kinds of line and no other. For a `\W` or a `[^a-z]` they hold an `a`, which
+it doesn't match. An expression that hangs only matters where such a line can come from: look at who feeds it. A compiled one is tried with `search`,
+which can be slow where the program's own `match` is not. A `bytes` expression isn't tried, and what another process compiles isn't seen.
 
 Seen: the hanging one in the example takes 0.04 s for 9,000 characters of prose; `(a+)+$` hangs at 30 characters.
 """
@@ -104,7 +104,8 @@ def main():
             f = f.f_back
         file = os.path.realpath(f.f_code.co_filename) if f else ""
         if isinstance(p.pattern, str) and file and (not file.startswith(library) or "site-packages" in file):
-            built.setdefault((p.pattern, p.flags), (p, way, f"{os.path.basename(file)}:{f.f_lineno}"))
+            if way == "search" or (p.pattern, p.flags) not in built:           # the slowest way that the program takes
+                built[p.pattern, p.flags] = p, way, f"{os.path.basename(file)}:{f.f_lineno}"
         return p
     re._compile = caught
     module = args[0] == "-m"

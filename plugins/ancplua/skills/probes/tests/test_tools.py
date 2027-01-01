@@ -665,6 +665,10 @@ class Slowre(Case):
         self.assertEqual((end, "usage: p.py FILE" in out), (2, True), out)
         self.assertEqual(tool("slowre", self.file("p.py", "import sys\nsys.exit(0)\n"))[0], 0)
 
+    def test_an_expression_used_in_two_ways_is_tried_in_the_slower_one(self):
+        end, out = tool("slowre", self.file("p.py", "import re\np = r'0(?:z|[Ab09+/]+)+!'\nre.match(p, 'x')\nre.search(p, 'x')\n"))
+        self.assertEqual((end, "HANGS" in out), (1, True), out)
+
 
 class Restore(Case):
     def test_calls_of_another_agent_and_an_edit_that_does_not_fit(self):
