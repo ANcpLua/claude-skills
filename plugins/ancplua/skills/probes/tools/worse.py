@@ -12,8 +12,9 @@
 
 A checker (a linter, a gate, a parser of logs, a review tool) does harm when a failure that it used to see is gone. A program under the same
 tests does harm when a new one appears or a success is gone. So say which it is; the other half of the differences isn't shown.
-    --of checker   turned green, lost its failure, a failure is gone, fewer failures (`5 errors` to `1 error`)
-    --of program   turned red, lost its success, a success is gone, a new failure, more failures, fewer successes (`12 passed` to `3 passed`)
+    --of checker   turned green, lost its failure, a failure is gone, another failure, fewer failures (`5 errors` to `1 error`)
+    --of program   turned red, lost its success, a success is gone, a new failure, another failure, more failures,
+                   fewer successes (`12 passed` to `3 passed`)
 
 The two files are what the same probes print with both versions, each under a heading that both share:
     for p in probes/*.py; do echo "== $p"; python3 "$p"; done > old.txt 2>&1        # then the other version, > new.txt
@@ -22,16 +23,16 @@ How: times, dates, addresses and temporary paths are evened out, lines that diff
 first word, or much alike), and each is red, green or unclear by its words. Give your own words with --red and --green, and --noise for what
 else always differs.
 
-Misleads: it judges a line by its words. `no errors`, `0 failed` and `Failed: 0` are not red, but `error handling: ok` is. A change that got
-better or is only different isn't shown: the number at the top says how many. A right change can stand in the list too, and a line that only
-moved shows as gone, so read it.
+Misleads: it judges a line by its words. `no errors`, `0 failed` and `Failed: 0` are not red, but `error handling: ok` is. It
+counts in `5 errors` and `errors: 5`, and not in `3/10 failed`. A change that got better or is only different isn't shown: the number at the top says
+how many. A right change can stand in the list too, and a line that only moved shows as gone, so read it.
 
 Seen: the example has 7 changed lines, 2 of which count for a checker and 2 others for a program; two runs of one version give 0. In a real
 round of 189 probes 975 lines differed; with that checker's own words 79 were left, and a script made for that checker alone had kept 78.
 """
 import argparse, difflib, itertools, re, sys
 
-RED = (r"(?<!\b0 )(?<!\bno )\b(?:fail(?:s|ed|ures?)?|errors?|crash(?:ed)?|traceback|exception|fatal|panic(?:ked)?|aborted|killed|rejected|denied|timed? ?out|broken|red"
+RED = (r"(?<!\b0 )(?<!\bno )\b(?:fail(?:s|ed|ures?)?|\w*errors?|crash(?:ed)?|traceback|\w*exception|fatal|panic(?:ked)?|aborted|killed|rejected|denied|timed? ?out|broken|red"
        r"|not (?:ok|passed|clean|green))\b(?!\s*[:=]\s*0\b)|[✗✘❌]")
 GREEN = r"(?<!\b0 )(?<!\bno )\b(?:pass(?:es|ed)?|ok|success(?:ful)?|succeeded|clean|green)\b(?!\s*[:=]\s*0\b)|[✓✔✅]"
 NOISE = ((r"\x1b\[[0-9;]*[A-Za-z]", ""),                      # colours
@@ -88,6 +89,8 @@ def main():
     def kind(x, y):
         if (state(x), state(y)) in names:
             return names[state(x), state(y)]
+        if state(x) == state(y) == "red" and set(bare(x)) - set(bare(y)) and set(bare(y)) - set(bare(x)):
+            return "another failure"                   # each names something that the other doesn't: `FAIL: a`, `FAIL: b`
         fewer = lambda word: 0 < many(word, y) < many(word, x)
         if a.of == "checker":
             return "fewer failures" if state(x) == state(y) == "red" and fewer(red) else ""
