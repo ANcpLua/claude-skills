@@ -432,6 +432,21 @@ class Witness(Case):
         end, out = tool("witness", self.box / "d", "boom", "./scan.sh d")
         self.assertEqual((end, "doesn't run inside the copy" in out), (1, True), out)
 
+    def test_inside_a_hook_the_index_of_the_repository_stays_as_it_was(self):
+        self.file("d/a.py", "x = 1\n"), self.file("other/b.py", "y = 1\n")
+        subprocess.run(["git", "init", "-q", str(self.box / "d")], check=True)
+        subprocess.run(["git", "init", "-q", str(self.box / "other")], check=True)
+        out = tool("witness", self.box / "d", "boom", "grep -r boom .", GIT_DIR=str(self.box / "other/.git"))[1]
+        self.assertIn("seen   a.py", out)
+        self.assertFalse((self.box / "other/.git/index").exists())
+
+    def test_a_link_stays_a_link(self):
+        self.file("d/z.py", "x = 1\n")
+        (self.box / "d/a.py").symlink_to("z.py")
+        subprocess.run(["git", "init", "-q", str(self.box / "d")], check=True)
+        end, out = tool("witness", self.box / "d", "boom", "find . -type f | xargs grep boom")
+        self.assertEqual((end, "seen   z.py" in out), (0, True), out)
+
 
 class Ablate(Case):
     def plan(self, swaps, cases):
