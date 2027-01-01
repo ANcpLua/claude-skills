@@ -451,6 +451,14 @@ class Ablate(Case):
         out = tool("ablate", self.plan({"x": ("= quiet", "= never")}, [("sleep 60 | cat", "a"), ("sh m.sh other", "unknown")]), ABLATE_SECONDS="0.5")[1]
         self.assertRegex(out, r"as it is +\(no end in 0.5 s\) << +unknown")
 
+    def test_make_rebuilds_variant_written_within_the_same_second(self):
+        self.file("mk/rule.txt", "bad_a\nbad_b\n")
+        self.file("mk/Makefile", "out: rule.txt\n\tcp rule.txt out\n")
+        plan = self.file("mk/plan.py", "FILE = 'rule.txt'\nSWAPS = {'without a': ('bad_a', 'ok_a'), 'without b': ('bad_b', 'ok_b')}\nCASES = [('make -s out && grep -q bad out && echo bad || echo good', 'good')]\n")
+        out = tool("ablate", plan)[1]
+        self.assertNotIn("no swap changes any case", out)
+        self.assertRegex(out, r"without a, b +good\n")
+
 
 class Whodecided(Case):
     SCRIPT = "def a(n):\n    if n > 2:\n        return 'big'\n    return 'small'\n\n\ndef b(n):\n    return a(n)\n\n\nprint(b(3), b(1), b(1))\n"

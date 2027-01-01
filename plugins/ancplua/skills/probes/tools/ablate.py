@@ -27,7 +27,7 @@ nothing or two places stops the tool, because a variant that is no variant looks
 
 Seen: both of that in the example; with the first rule's text misspelled it stops with `stands there 0 times`.
 """
-import itertools, os, runpy, shutil, signal, subprocess, sys, tempfile
+import itertools, os, runpy, shutil, signal, subprocess, sys, tempfile, time
 from pathlib import Path
 
 MOST = float(os.environ.get("ABLATE_SECONDS", 300))    # for one case
@@ -60,7 +60,7 @@ def main():
     label = lambda some: "without " + ", ".join(x[8:] if x.startswith("without ") else x for x in some) if some and all(x.startswith("without ") for x in some) else " + ".join(some) or "as it is"
     rows = []
     with tempfile.TemporaryDirectory() as tmp:
-        copy = Path(tmp) / "copy"
+        copy, clock = Path(tmp) / "copy", time.time()
         shutil.copytree(source.parent, copy, symlinks=True, ignore=shutil.ignore_patterns("__pycache__", ".git"))
         for some in variants:
             new, clash = text, ""
@@ -68,7 +68,10 @@ def main():
                 old, to = swaps[name]
                 clash = clash or ("(they overlap)" if new.count(old) != 1 else "")
                 new = new.replace(old, to)
-            (copy / source.name).write_text(new, encoding="utf-8")
+            target = copy / source.name
+            target.write_text(new, encoding="utf-8")
+            clock = max(time.time(), clock + 2)
+            os.utime(target, (clock, clock))
             row = []
             for command, should in cases:
                 if clash:
