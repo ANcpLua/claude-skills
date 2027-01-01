@@ -493,6 +493,11 @@ class Ablate(Case):
         out = tool("ablate", self.plan({"x": ("= quiet", "= never")}, [("sleep 60 | cat", "a"), ("sh m.sh other", "unknown")]), ABLATE_SECONDS="0.5")[1]
         self.assertRegex(out, r"as it is +\(no end in 0.5 s\) << +unknown")
 
+    def test_make_builds_each_variant_again(self):
+        self.file("k/Makefile", "out: rule\n\tcp rule out\n"), self.file("k/rule", "bad\n")
+        plan = self.file("k/plan.py", "FILE = 'rule'\nSWAPS = {'good': ('bad', 'good')}\nCASES = [('make -s out; cat out', 'good')]\n")
+        self.assertRegex(tool("ablate", plan)[1], r"as it is +bad <<\ngood +good\n")
+
 
 class Whodecided(Case):
     SCRIPT = "def a(n):\n    if n > 2:\n        return 'big'\n    return 'small'\n\n\ndef b(n):\n    return a(n)\n\n\nprint(b(3), b(1), b(1))\n"
