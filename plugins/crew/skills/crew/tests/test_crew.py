@@ -977,6 +977,25 @@ class TurnsAndBranches(unittest.TestCase):
         self.assertEqual(crew.turn_answer(["Error: sign in first\n"]), ("", "Error: sign in first"))
         self.assertEqual(crew.turn_answer([init]), ("", "agy ended without an answer"))
 
+    def test_turn_answer_uses_last_result_and_flags_success_with_error(self):
+        init = '{"event": "init", "conversation_id": "x"}'
+        ok = '{"event": "result", "result": {"status": "SUCCESS", "response": "First.", "error": ""}}'
+        later_err = '{"event": "result", "result": {"status": "ERROR", "response": "Stopped.", "error": "quota"}}'
+        ok_with_err = '{"event": "result", "result": {"status": "SUCCESS", "response": "Done.", "error": "quota exceeded"}}'
+        self.assertEqual(crew.turn_answer([init, ok, later_err]), ("Stopped.", "quota"))
+        self.assertEqual(crew.turn_answer([init, ok_with_err]), ("Done.", "quota exceeded"))
+
+    def test_neon_turn_reports_nonzero_exit_after_success_event(self):
+        ok = '{"event": "result", "result": {"status": "SUCCESS", "response": "Done.", "error": ""}}\n'
+        fake = mock.MagicMock()
+        fake.__enter__.return_value = fake
+        fake.stdout = [ok]
+        fake.returncode = 137
+        meta = {"model": "gemini-4-neon", "effort": "high", "dir": "/tmp"}
+        with mock.patch.object(crew.subprocess, "Popen", return_value=fake), mock.patch.object(crew, "render"):
+            _, turned = crew.neon_turn("worker1", meta, "hi", "11111111-1111-1111-1111-111111111111", io.StringIO())
+        self.assertEqual(turned.broke, "agy exited 137")
+
     def test_a_window_that_crew_did_not_open_is_nobodys_neon(self):
         row = {"name": "worker4", "harness": "?", "model": None, "checked": False, "task": "(crew has no order of them)", "state": "running",
                "started": None, "now": None, "how": None, "report": "started outside crew", "place": ""}
@@ -1075,6 +1094,45 @@ class DocsReviewPure(unittest.TestCase):
                     json.dumps({"status": "SUCCESS", "structured_output": {"summary": "missing approved"}})):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 crew.parse_docs_review_verdict(bad)
+
+    def test_parse_reading_rejects_non_object_findings(self):
+        raw = json.dumps({"status": "SUCCESS", "structured_output": {"summary": "ok", "findings": ["missing flag"]}})
+        with self.assertRaises(ValueError):
+            crew.parse_reading(raw)
+
+    def test_parse_docs_review_verdict_normalizes_case_and_rejects_bad_findings(self):
+        upper = json.dumps({
+            "status": "SUCCESS",
+            "conversation_id": UUID1,
+            "structured_output": {
+                "approved": True,
+                "summary": "Upper.",
+                "findings": [{"severity": "BLOCKER", "file": "README.md", "issue": "broken", "fix": "fix"}],
+            },
+        })
+        verdict = crew.parse_docs_review_verdict(upper)
+        self.assertFalse(verdict["approved"])
+        self.assertEqual(verdict["findings"][0]["severity"], "blocker")
+
+        unknown = json.dumps({
+            "status": "SUCCESS",
+            "conversation_id": UUID1,
+            "structured_output": {
+                "approved": True,
+                "summary": "Unknown.",
+                "findings": [{"severity": "critical", "file": "README.md", "issue": "bad", "fix": "fix"}],
+            },
+        })
+        with self.assertRaises(ValueError):
+            crew.parse_docs_review_verdict(unknown)
+
+        non_dict = json.dumps({
+            "status": "SUCCESS",
+            "conversation_id": UUID1,
+            "structured_output": {"approved": True, "summary": "Bad.", "findings": ["not an object"]},
+        })
+        with self.assertRaises(ValueError):
+            crew.parse_docs_review_verdict(non_dict)
 
     def test_an_approval_counts_only_for_the_text_the_reviewer_read(self):
         outcome = crew.docs_review_outcome
@@ -3145,6 +3203,15 @@ class Snapshot(unittest.TestCase):
         crew.take_snapshot(self.repo, self.tree)
         self.assertEqual(crew.changed_doc_files(self.repo, self.tree, None), ["README.md"])
         self.assertIn("+1", crew.docs_diff(self.tree, ["README.md"], None))
+
+    def test_docs_diff_ignores_git_color_config(self):
+        self.commit(self.repo, {"README.md": "1\n"})
+        self.git(self.repo, "config", "color.ui", "always")
+        self.write(self.repo, {"README.md": "2\n"})
+        crew.take_snapshot(self.repo, self.tree)
+        diff = crew.docs_diff(self.tree, ["README.md"], None)
+        self.assertNotIn("\x1b[", diff)
+        self.assertIn("+2", diff)
 
     def test_a_folder_outside_git(self):
         self.write(self.repo, {"README.md": "1\n", "src/app.py": "1\n"})

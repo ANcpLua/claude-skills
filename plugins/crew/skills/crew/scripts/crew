@@ -871,6 +871,8 @@ def structured_answer(raw_stdout: str) -> tuple[dict, dict]:
             raise ValueError(f"agy returned no structured_output: {err}") from err
     if not isinstance(structured, dict) or not isinstance(structured.get("findings"), list):
         raise ValueError("structured_output missing list `findings`")
+    if not all(isinstance(f, dict) for f in structured["findings"]):
+        raise ValueError("structured_output `findings` must contain only objects")
     return payload, structured
 
 
@@ -878,7 +880,7 @@ def parse_reading(raw_stdout: str) -> dict:
     """agy's answer to reading_prompt: a summary and the findings."""
     _, structured = structured_answer(raw_stdout)
     return {"summary": str(structured.get("summary") or "").strip(),
-            "findings": [f for f in structured["findings"] if isinstance(f, dict)]}
+            "findings": list(structured["findings"])}
 
 
 def parse_docs_review_verdict(raw_stdout: str) -> dict:
@@ -886,8 +888,14 @@ def parse_docs_review_verdict(raw_stdout: str) -> dict:
     payload, structured = structured_answer(raw_stdout)
     if not isinstance(structured.get("approved"), bool):
         raise ValueError("structured_output missing boolean `approved`")
-    findings = structured["findings"]
-    blocking = [f for f in findings if isinstance(f, dict) and f.get("severity") in ("blocker", "major")]
+    findings = []
+    for f in structured["findings"]:
+        raw_sev = f.get("severity")
+        sev = raw_sev.strip().lower() if isinstance(raw_sev, str) else ""
+        if sev not in ("blocker", "major", "minor"):
+            raise ValueError(f"structured_output finding has unknown severity {raw_sev!r}")
+        findings.append({**f, "severity": sev})
+    blocking = [f for f in findings if f["severity"] in ("blocker", "major")]
     approved = bool(structured["approved"]) and not blocking
     return {
         "approved": approved,
@@ -998,7 +1006,7 @@ def branch_name(task: str, name: str, taken) -> str:
 
 def turn_answer(lines) -> tuple[str, str | None]:
     """What an agy turn ended with, from its stream-json: the answer, and why it broke off or None."""
-    said, rest = "", []
+    said, broke, saw_result, rest = "", None, False, []
     for line in lines:
         try:
             event = json.loads(line)
@@ -1007,8 +1015,12 @@ def turn_answer(lines) -> tuple[str, str | None]:
             rest.append(line.strip())
             continue
         if isinstance(result, dict):
+            saw_result = True
             said = str(result.get("response") or "")
-            return said, None if result.get("status") == "SUCCESS" else str(result.get("error") or result.get("status"))
+            err = str(result.get("error") or "").strip()
+            broke = None if result.get("status") == "SUCCESS" and not err else err or str(result.get("status"))
+    if saw_result:
+        return said, broke
     return said, " ".join(rest[-3:]) or "agy ended without an answer"
 
 
@@ -1486,6 +1498,8 @@ def neon_turn(name: str, meta: dict, prompt: str, conversation: str | None, log)
                     take_order(conversation, meta["report_to"])
                 update_record(name, named=named)
     said, broke = turn_answer(lines)
+    if not broke and agy.returncode:
+        broke = f"agy exited {agy.returncode}"
     return conversation, Round(with_repository_paths(said.replace("file://", ""), Path(meta["dir"]), Path(meta["dir"])), broke)
 
 
@@ -1863,9 +1877,11 @@ def docs_diff(tree: Path, files: list[str], base: str | None) -> str:
     def text(name: str) -> str:
         return (tree / name).read_text(encoding="utf-8", errors="replace")
 
-    parts = [git(tree, "diff", f"{base}...HEAD", "--", *files)] if base else []
+    diff_args = ("-c", "core.quotePath=false", "diff", "--no-ext-diff", "--no-textconv", "--no-color",
+                 "--src-prefix=a/", "--dst-prefix=b/")
+    parts = [git(tree, *diff_args, f"{base}...HEAD", "--", *files)] if base else []
     with contextlib.suppress(RuntimeError):  # before the first commit there is no HEAD
-        parts.append(git(tree, "diff", "HEAD", "--", *files))
+        parts.append(git(tree, *diff_args, "HEAD", "--", *files))
     tracked = git(tree, "ls-files", "-z", "--", *files).split("\0")
     parts += [f"--- /dev/null\n+++ b/{f}\n" + "\n".join("+" + line for line in text(f).splitlines())
               for f in files if f not in tracked]
