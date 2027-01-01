@@ -12,9 +12,11 @@ import contextlib
 import importlib.machinery
 import importlib.util
 import io
+import itertools
 import json
 import os
 import pwd
+import re
 import shlex
 import shutil
 import signal
@@ -473,13 +475,12 @@ class WindowArgv(unittest.TestCase):
                          ["-c", crew.RUN_CLAUDE, "crew-worker", "/s/w.log", "/s/w.order.txt", "/w/C#x"])
         self.assertEqual(argv[-2:], ["claude", "-p"])
 
-    def test_neon_gets_no_skip_variable_and_a_renderer(self):
+    def test_neon_gets_no_skip_variable_and_runs_under_a_process_of_crews(self):
         argv = crew.window_argv(True, ["agy"], Path("/s/w.log"), Path("/s/w.order.txt"), Path("/w"), self.MARK,
                                 self.ENV, python="/py", crew=Path("/c/crew"))
         self.assertEqual(set(self.pairs(argv)) - set(crew.KEEP_ENV), {"CREW_WORKER"})
         zsh = argv.index("/bin/zsh")
-        self.assertEqual(argv[zsh + 2:zsh + 9],
-                         [crew.RUN_NEON, "crew-worker", "/s/w.log", "/s/w.order.txt", "/w", "/py", "/c/crew"])
+        self.assertEqual(argv[zsh + 2:], [crew.RUN_TURNS, "crew-worker", "/py", "/c/crew", "_run", "worker1"])
 
     def test_the_pane_keeps_tmuxs_term_and_nothing_else(self):
         self.assertNotIn("TERM", self.pairs(crew.window_argv(False, ["claude"], Path("/l"), Path("/o"), Path("/w"),
@@ -761,6 +762,20 @@ class NeonName(unittest.TestCase):
                          ["agent-mail", "join", "--name", "worker2", "@neon-work-123 [c1c1c1]"])
 
 
+    def test_a_chat_that_agent_mail_does_not_list_has_no_name(self):
+        with mock.patch.object(crew, "roster", return_value=[]):
+            note = crew.name_neon("worker2", UUID1, 0)
+        self.assertEqual(note, f"agent-mail did not list agy conversation {UUID1} within 0 s, so worker2 has no name in agent-mail")
+        args = mock.Mock(cmd="n")
+        with mock.patch.object(crew, "known_workers", return_value={"worker2": {"named": note}}):
+            self.assertIn(f"\n  {note}.\n", crew.run_note(args, "worker2", "@coord1", Path("/w"), {}))
+
+    def test_what_the_caller_hears_when_a_run_does_not_begin(self):
+        running, log = {"worker2": {"dead": False}}, mock.Mock()
+        with mock.patch.object(crew, "windows", return_value=running), mock.patch.object(crew, "known_workers", return_value={}):
+            self.assertEqual(crew.wait_named("worker2", log, 0), "neither agy nor agent-mail has named the chat within 0 s")
+
+
 class Render(unittest.TestCase):
     def test_stream_json_as_text(self):
         events = [
@@ -890,6 +905,91 @@ class Parser(unittest.TestCase):
             self.refused(argv)
 
 
+class Help(unittest.TestCase):
+    """What somebody sees who types crew for the first time."""
+
+    def crew(self, *args):
+        done = subprocess.run([sys.executable, "-B", str(CREW), *args], capture_output=True, text=True, timeout=30)
+        return done.returncode, done.stdout, done.stderr
+
+    def test_the_help_is_six_lines_and_what_to_type(self):
+        code, shown, _ = self.crew("--help")
+        self.assertEqual(code, 0)
+        self.assertEqual(shown, """\
+crew: Neon and Helium (Gemini) do the work, and you get the report
+Usage: crew <command> [<task>]
+
+  nh "<task>"       Neon builds it, Helium checks it, until it holds.
+  n "<task>"        Neon does it and reports.
+  h ["<what>"]      What is wrong with what I have changed here? Helium reads, and changes nothing.
+  (no command)      Who is working, and who still owes me a report?
+  enter <name>      Go in and talk to them.
+  stop <name>       End them. Nothing they built is lost.
+
+A long task comes on stdin: crew nh < task.md
+Details: crew help <command>   Everything else: crew help all
+""")
+        self.assertEqual(self.crew("help")[1], shown)
+        self.assertEqual(self.crew("-h")[1], shown)
+
+    def test_everything_else_stands_one_step_further(self):
+        code, shown, _ = self.crew("help", "all")
+        self.assertEqual(code, 0)
+        self.assertEqual(re.findall(r"(?m)^  ([a-z-]+)(?= ).* {2}\S", shown),
+                         ["nh", "n", "h", "enter", "stop", "worker", "open", "docs-review", "ls", "peek", "attach"])
+        self.assertEqual(self.crew("help", "stop")[:2], self.crew("stop", "--help")[:2])
+        self.assertIn("--foreign-ok", self.crew("help", "nh")[1])
+
+    def wrong(self, *argv):
+        code, shown, error = self.crew(*argv)
+        self.assertEqual((code, shown), (2, ""))
+        return error
+
+    def test_a_wrong_call_learns_the_right_one(self):
+        self.assertIn("crew: there is no command nn. Did you mean: crew n\n", self.wrong("nn"))
+        self.assertIn("crew: there is no command wroker. Did you mean: crew worker\n", self.wrong("wroker"))
+        self.assertIn("crew: there is no command nobody. crew --help shows them", self.wrong("help", "nobody"))
+        self.assertIn('To have that built and checked: crew nh "fix the typo"', self.wrong("fix the typo"))
+        self.assertIn('To have that built and checked: crew nh "fix the typo"', self.wrong("fix", "the", "typo"))
+        self.assertIn("crew stop: whom? crew stop NAME, or crew stop --all for every worker of yours. crew shows the names",
+                      self.wrong("stop"))
+        self.assertIn("crew enter: whom? crew enter NAME. crew shows the names", self.wrong("enter"))
+
+
+class TurnsAndBranches(unittest.TestCase):
+    """The pure parts of `crew n` and `crew nh`."""
+
+    def test_a_branch_has_the_first_words_of_the_task(self):
+        self.assertEqual(crew.branch_name("Pr\u00fcfe die Breite!\nAnd more.", "worker1", []), "crew/prufe-die-breite")
+        self.assertEqual(crew.branch_name("\u6771\u4eac", "worker1", []), "crew/worker1")
+        self.assertEqual(crew.branch_name("Say more", "worker1", ["main", "crew/say-more", "crew/say-more-2"]), "crew/say-more-3")
+        self.assertEqual(crew.branch_name("word " * 40, "worker1", []), "crew/word-word-word-word-word-word-word-word")
+
+    def test_a_long_task_is_named_by_whole_words(self):
+        self.assertEqual(crew.first_line("\n Name the demo \nand more"), "Name the demo")
+        self.assertEqual(crew.first_line("word " * 40), "word " * 19 + "\u2026")
+
+    def test_what_a_turn_ended_with(self):
+        init = '{"event": "init", "conversation_id": "x"}'
+        result = '{"event": "result", "result": {"status": "%s", "response": "Done.", "error": "%s"}}'
+        self.assertEqual(crew.turn_answer([init, result % ("SUCCESS", "")]), ("Done.", None))
+        self.assertEqual(crew.turn_answer([init, result % ("ERROR", "out of quota")]), ("Done.", "out of quota"))
+        self.assertEqual(crew.turn_answer(["Error: sign in first\n"]), ("", "Error: sign in first"))
+        self.assertEqual(crew.turn_answer([init]), ("", "agy ended without an answer"))
+
+    def test_a_window_that_crew_did_not_open_is_nobodys_neon(self):
+        row = {"name": "worker4", "harness": "?", "model": None, "checked": False, "task": "(crew has no order of them)", "state": "running",
+               "started": None, "now": None, "how": None, "report": "started outside crew", "place": ""}
+        self.assertEqual(crew.who_text(row, 7, "coord1", crew.dt.datetime.now().astimezone()),
+                         "worker4  Somebody: (crew has no order of them)\n         at work for 0 s; started outside crew")
+
+    def test_how_long_ago(self):
+        now = crew.dt.datetime.fromisoformat("2027-01-01T13:00:00+01:00")
+        self.assertEqual(crew.ago("2027-01-01T12:59:18+01:00", now), "42 s")
+        self.assertEqual(crew.ago("2027-01-01T11:48:00+00:00", now), "12 min")
+        self.assertEqual(crew.ago("2027-01-01T10:55:00+01:00", now), "2 h 5 min")
+
+
 class DocsReviewPure(unittest.TestCase):
     def test_is_doc_path(self):
         for yes in ("README.md", "docs/specs/crew.md", "docs/guide.mdx", "NOTES.txt", "doc.rst", "guide.adoc",
@@ -900,86 +1000,25 @@ class DocsReviewPure(unittest.TestCase):
             with self.subTest(path=no):
                 self.assertFalse(crew.is_doc_path(no))
 
-    def test_is_readonly_command_allows_read_only_pipelines(self):
-        allowed = [
-            "rg -n 'docs_review' plugins/crew/ 2>/dev/null | head -n 20",
-            "cd /tmp/repo && git --no-pager diff origin/main...HEAD 2>&1",
-            "git -C /tmp/repo log -n 5 --oneline",
-            "sed -n '1,40p' README.md",
-            "find docs -maxdepth 2 -name '*.md' | sort",
-            'rg "a > b" docs/',
-            "git branch --list",
-            "cat README.md | wc -l >/dev/null",
-        ]
-        for cmd in allowed:
-            with self.subTest(cmd=cmd):
-                ok, why = crew.is_readonly_command(cmd)
-                self.assertTrue(ok, f"expected allow for {cmd!r}, got deny: {why}")
+    def decision(self, name, **args):
+        return crew.readonly_tool_decision({"toolCall": {"name": name, "args": args}})["decision"]
 
-    def test_is_readonly_command_rejects_mutations_and_escapes(self):
-        denied = [
-            "",
-            "touch evil.txt",
-            "rm -rf /tmp/x",
-            "echo hi > out.txt",
-            "echo hi >/dev/null2",
-            "echo hi >> /dev/null",
-            "cat a | tee b",
-            "rg --pre sh foo",
-            "rg --pre=sh foo",
-            "sed -i 's/a/b/' README.md",
-            "sed --in-place 's/a/b/' README.md",
-            "sed -f script.sed README.md",
-            "find . -delete",
-            "find . -exec rm {} +",
-            "awk 'BEGIN{system(\"id\")}'",
-            "git -c core.fsmonitor=evil status",
-            "git --config-env=x=y status",
-            "git diff --output=/tmp/out",
-            "git commit -m nope",
-            "git branch -D main",
-            "git branch new-branch",
-            "git branch --unset-upstream",
-            "git branch --set-upstream-to=origin/main",
-            "python3 -c 'open(\"x\",\"w\")'",
-            "echo $(id)",
-            "echo `id`",
-            "ls &",
-            "ls\nrm x",
-            "echo 'unterminated",
-        ]
-        for cmd in denied:
-            with self.subTest(cmd=cmd):
-                ok, _ = crew.is_readonly_command(cmd)
-                self.assertFalse(ok, f"expected deny for {cmd!r}")
+    def test_a_reader_has_the_tools_that_read_and_no_other(self):
+        self.assertEqual(set(map(self.decision, ("read_file", "finish", "update_steps"))), {"allow"})
+        # The six in the middle are names that agy's tools once had.
+        others = ("write_file", "edit_file", "view_file", "view_file_outline", "view_code_item", "find_by_name", "grep_search",
+                  "list_dir", "call_mcp_tool", "invoke_subagent", "future_unknown_tool", "")
+        self.assertEqual(set(map(self.decision, others)), {"deny"})
+        self.assertEqual(crew.readonly_tool_decision({})["decision"], "deny")
 
-    def test_readonly_tool_decision(self):
-        self.assertEqual(crew.readonly_tool_decision({"toolCall": {"name": "read_file", "args": {"Path": "/x"}}}),
-                         {"decision": "allow"})
-        self.assertEqual(crew.readonly_tool_decision({"toolCall": {"name": "finish", "args": {"approved": True}}}),
-                         {"decision": "allow"})
-        self.assertEqual(
-            crew.readonly_tool_decision({"toolCall": {"name": "run_command", "args": {"CommandLine": "rg foo ."}}}),
-            {"decision": "allow"},
-        )
-        for bad in (
-            {"toolCall": {"name": "write_file", "args": {"Path": "/x"}}},
-            {"toolCall": {"name": "edit_file", "args": {"Path": "/x"}}},
-            {"toolCall": {"name": "view_file", "args": {"Path": "/x"}}},
-            {"toolCall": {"name": "view_file_outline", "args": {}}},
-            {"toolCall": {"name": "view_code_item", "args": {}}},
-            {"toolCall": {"name": "find_by_name", "args": {}}},
-            {"toolCall": {"name": "grep_search", "args": {}}},
-            {"toolCall": {"name": "list_dir", "args": {}}},
-            {"toolCall": {"name": "call_mcp_tool", "args": {}}},
-            {"toolCall": {"name": "invoke_subagent", "args": {}}},
-            {"toolCall": {"name": "future_unknown_tool", "args": {}}},
-            {"toolCall": {"name": "run_command", "args": {"CommandLine": "echo x > y"}}},
-            {},
-        ):
-            with self.subTest(payload=bad):
-                out = crew.readonly_tool_decision(bad)
-                self.assertEqual(out["decision"], "deny")
+    def test_a_shell_command_runs_in_the_sandbox_or_not_at_all(self):
+        said = crew.readonly_tool_decision({"toolCall": {"name": "run_command", "args": {"CommandLine": "rg 'a b' ."}}})
+        self.assertEqual(said["decision"], "allow")
+        words = shlex.split(said["overwrite"]["CommandLine"])
+        self.assertEqual(words[3:5] + words[-3:], ["/usr/bin/sandbox-exec", "-p", "/bin/zsh", "-fc", "rg 'a b' ."])
+        # A command that agy names in another way would run as it is.
+        self.assertEqual([self.decision("run_command", command="rg x"), self.decision("run_command", CommandLine=" "),
+                          self.decision("run_command")], ["deny"] * 3)
 
     def test_docs_review_hooks_matches_all_tools(self):
         hooks = crew.docs_review_hooks("/usr/bin/python3", Path("/opt/crew"))
@@ -987,6 +1026,13 @@ class DocsReviewPure(unittest.TestCase):
         self.assertEqual(len(pre), 1)
         self.assertEqual(pre[0]["matcher"], "*")
         self.assertIn("_readonly-hook", pre[0]["hooks"][0]["command"])
+
+    def test_a_hook_that_cannot_answer_says_no(self):
+        # agy lets a call through when a hook fails or is late (its docs/hooks.md, 1.6.7), and this Mac can be slow.
+        (hook,) = crew.docs_review_hooks(sys.executable, Path("/gone/crew"))["crew-readonly"]["PreToolUse"][0]["hooks"]
+        done = subprocess.run(["/bin/sh", "-c", hook["command"]], input="{}", capture_output=True, text=True)
+        self.assertEqual((done.returncode, json.loads(done.stdout)["decision"]), (0, "deny"))
+        self.assertGreaterEqual(hook["timeout"], 60)
 
     def test_parse_docs_review_verdict(self):
         ok_raw = json.dumps({
@@ -1075,6 +1121,102 @@ class DocsReviewPure(unittest.TestCase):
         malformed = subprocess.run([sys.executable, "-B", str(CREW), "_readonly-hook"],
                                    input="{not-json", capture_output=True, text=True, check=True)
         self.assertEqual(json.loads(malformed.stdout)["decision"], "deny")
+
+
+# An invented password, put together here so that no scanner stumbles over this file.
+SECRET = "".join(("Hx7", "!kub", "Zaun", "42"))
+# How a credential stands in a file: HERE is the value.
+FORMS = tuple(map(lambda row: (row[0], row[1].replace("HERE", SECRET)), (
+    ("app.config", '<add name="Db" connectionString="Server=srv;User Id=app;Password=HERE;Encrypt=True"/>'),
+    ("app.config", '<add key="MailPassword" value="HERE"/>'),
+    ("web.config", '<network host="mail" userName="app" password="HERE"/>'),
+    ("Release.pubxml", "<Password>HERE</Password>"),
+    ("appsettings.json", '{ "Smtp": { "Password": "HERE" } }'),
+    ("appsettings.Test.json", '{ "ConnectionStrings": { "Db": "Server=srv;Password=HERE;" } }'),
+    ("latest.json", '{ "client_secret": "HERE" }'),
+    ("a.yml", "password: HERE"),
+    ("a.yml", "  password: 'HERE' # old"),
+    ("compose.yml", "      - DB_PASSWORD=HERE"),
+    (".env", "DB_PASS=HERE"),
+    (".env.local", 'export TOKEN="HERE"'),
+    ("app.ini", "Kennwort = HERE"),
+    ("Dockerfile", "ENV A=1 DB_PASSWORD=HERE B=2"),
+    ("compose.yml", "      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-HERE}"),
+    ("web.config", '<machineKey validationKey="q8ZrT2mVb5LxW9keJ3uf" decryptionKey="AutoGenerate"/>'),
+    ("run.ps1", "$s = ConvertTo-SecureString 'HERE' -AsPlainText -Force"),
+    ("make.sql", "CREATE USER app IDENTIFIED BY 'HERE';"),
+    ("README.md", "Das Passwort ist HERE und gilt noch."),
+    ("run.sh", "PGPASSWORD=HERE psql -h srv"),
+    ("run.cmd", 'set "DB_PASSWORD=HERE"'),
+    ("run.ps1", "$env:DB_PASSWORD = 'HERE'"),
+    ("run.ps1", 'Connect-Server -User app -Password "HERE"'),
+    ("make.sql", "CREATE LOGIN app WITH PASSWORD = N'HERE';"),
+    ("A.cs", 'string password = "HERE";'),
+    ("A.cs", 'public string Password { get; set; } = "HERE";'),
+    ("A.cs", 'client.Credentials = new NetworkCredential("app", "HERE");'),
+    ("A.cs", 'h["X-Api-Key"] = "HERE";'),
+    ("a.vb", 'Dim password As String = "HERE"'),
+    ("a.py", 'pw = os.getenv("DB_PASSWORD", "HERE")'),
+    ("a.ts", 'const pw = process.env.DB_PASSWORD || "HERE";'),
+    ("a.go", 'password := "HERE"'),
+    ("README.md", "- **Passwort:** `HERE`"),
+    ("README.md", "Authorization: Bearer HERE"),
+    ("run.sh", 'curl -H "Authorization: Bearer HERE" https://srv/api'),
+    ("a.http", "Authorization: Basic q8ZrT2mVb5LxW9keJ3uf=="),
+    ("README.md", "curl -s -u app:HERE https://srv/api"),
+    ("A.cs", 'var u = "https://app:HERE@git.example/r.git";'),
+    ("tests/a.txt", "gh" + "p_" + "q8ZrT2mVb5LxW9keJ3ufq8ZrT2mVb5LxW9ke"),
+    ("id_rsa", "-----BEGIN OPENSSH " + "PRIVATE KEY-----"),
+)))
+# What only looks like one: empty, a variable, a name, an example, an address, a flag, a version, invented test data.
+LOOK_ALIKES = tuple(map(lambda row: (row[0], row[1].replace("HERE", SECRET)), (
+    ("app.config", '<add key="MailPassword" value=""/>'),
+    ("app.config", '<assemblyIdentity name="Newtonsoft.Json" publicKeyToken="30ad4fe6b2a6aeed"/>'),
+    ("appsettings.json", '{ "Password": "${DB_PASSWORD}", "TokenUrl": "https://login.example/v2/token" }'),
+    ("appsettings.json", '{ "ApiKey": "YOUR-API-KEY", "Secret": "vault:db/till#pw7" }'),
+    ("a.yml", "token: ${{ secrets.DEPLOY_TOKEN_2 }}"),
+    (".env", "DB_PASSWORD=$OTHER_PW"),
+    ("Dockerfile", "ENV DB_PASSWORD=$DB_PASSWORD_1"),
+    ("run.sh", "PGPASSWORD=$(cat /run/pw1) psql"),
+    ("run.ps1", "Connect-Server -Password $Password1 -Token $env:TOKEN2"),
+    ("a.sql", "SELECT * FROM t WHERE Token = @token1"),
+    ("A.cs", "string password = request.Password2;"),
+    ("A.cs", 'var c = $";Password={pw1};Encrypt=True";'),
+    ("A.cs", 'var pw = config.GetPassword("Db2:Password");'),
+    ("A.cs", 'string resetPasswordUrl = "/account/password2/new";'),
+    ("Page.xaml", '<TextBox x:Name="PasswordBox1" Tag="input1" PasswordChar="*"/>'),
+    ("a.py", 'password = os.environ["DB_PASSWORD2"]'),
+    ("a.ts", 'test("password", () => login({ password: getPassword2() }));'),
+    ("a.py", 'run_id = secrets.token_hex(16), text("model", "claude-opus-5-6")'),
+    ("README.md", 'Set `Password = "YourPassword123"` and `--token <TOKEN1>`.'),
+    ("README.md", "`dotnet pack -c Release -o artifacts/packages -p:Version=0.12.0`"),
+    ("README.md", "**26 judged** pass; **74 of 92** without `Fp0123Ab`, and pass `ErrorLog=file2.sarif`."),
+    ("README.md", "one of `agy -p` starts with `active=1` and its token in `cli-server.json`"),
+    ("a.yml", "url: https://app:${TOKEN}@git.example"),
+    ("tests/RackTests.cs", 'string password = "HERE";'),
+    ("src/test/java/LoginTest.java", 'String password = "HERE";'),
+    ("a.py", 'password = "HERE"  # gitleaks:allow'),
+)))
+
+
+class LeavesThisMac(unittest.TestCase):
+    """What agy reads goes to Google: whose checkout it is, and what looks like a credential."""
+
+    def test_the_owner_stands_before_the_repository_in_its_address(self):
+        ours = ("https://github.com/ANcpLua/nami/", "git@github.com:ancplua/nami.git", "ssh://git@github.com:22/ANCPLUA/x",
+                "https://someone:t0ken@forge.example/ANcpLua/x.git", "https://forge.example/git/ANcpLua/x")
+        self.assertEqual(set(map(crew.owner_in, ours)), {"ancplua"})
+        # Retired repositories move to an organization of their own.
+        self.assertIn(crew.owner_in("https://github.com/ancplua-attic/skill-forge.git"), crew.OURS)
+        others = ("https://github.com/someone/ancplua.git", "https://github.com/ancplua-evil/x", "git@ancplua.example:a/x",
+                  "https://ancplua.example/someone/x", "https://github.com/ANcpLua", "")
+        self.assertEqual(set(map(crew.owner_in, others)) & crew.OURS, set())
+
+    def test_every_form_of_a_credential(self):
+        self.assertEqual(list(itertools.filterfalse(lambda row: crew.credential(row[1], row[0]), FORMS)), [])
+
+    def test_what_only_looks_like_a_credential(self):
+        self.assertEqual(list(filter(lambda row: crew.credential(row[1], row[0]), LOOK_ALIKES)), [])
 
 
 FAKE_CLAUDE = """
@@ -1182,7 +1324,7 @@ while os.path.isdir(home):
 """
 
 FAKE_AGY = """
-import json, os, re, signal, subprocess, sys, time, uuid
+import glob, json, os, re, signal, subprocess, sys, time, uuid
 home = os.environ["HOME"]
 args = sys.argv[1:]
 os.makedirs(f"{home}/calls", exist_ok=True)
@@ -1195,7 +1337,7 @@ if args == ["server", "start"]:
     subprocess.Popen(["agy", "-c", AGY_SERVER, "server", "run"], executable=DAEMON_PYTHON, start_new_session=True,
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     sys.exit(0)
-if "--conversation" in args:
+if "--conversation" in args and not args[-1].startswith("-p="):
     json.dump({"args": args, "cwd": os.getcwd(), "term": os.environ.get("TERM")}, open(f"{home}/calls/enter.json", "w"))
     sys.exit(0)
 if "-i" in args:
@@ -1230,24 +1372,42 @@ if args[:1] == ["conversations"]:
     open(log, "a").write(" ".join(args) + "\\n")
     sys.exit(0)
 assert args[-1].startswith("-p="), args
+if "--json-schema" in args:
+    # Helium reads a copy: the next of verdicts.json, with what they were asked and what lay there.
+    n, tree = 1 + len(glob.glob(f"{home}/calls/helium-*.json")), args[args.index("--add-dir") + 1]
+    json.dump({"prompt": args[-1], "files": sorted(os.listdir(tree))}, open(f"{home}/calls/helium-{n}.json", "w"))
+    print(json.dumps({"status": "SUCCESS", "conversation_id": str(uuid.uuid4()),
+                      "structured_output": json.load(open(f"{home}/verdicts.json"))[n - 1]}))
+    sys.exit(0)
 if "NOINIT" in args[-1]:
     print("agy: the model is not available", file=sys.stderr)
     sys.exit(1)
-cid = str(uuid.uuid4())
+cid = args[args.index("--conversation") + 1] if "--conversation" in args else str(uuid.uuid4())
 json.dump({"args": args, "env": sorted(os.environ)}, open(f"{home}/calls/agy-{cid}.json", "w"))
 os.makedirs(f"{home}/.gemini/antigravity-cli/brain/{cid}/scratch", exist_ok=True)
 os.makedirs(f"{home}/roster", exist_ok=True)
 model_val = args[args.index("--model") + 1] if "--model" in args else "fake"
 prefix = "helium" if "helium" in model_val else "neon"
-json.dump({"harness": "agy", "session": cid, "address": f"{prefix}-work-123", "ref": cid[:6], "live": True,
-           "reportTo": "@coord1", "reported": True, "leaveFails": "NOLEAVE" in args[-1]},
-          open(f"{home}/roster/{cid}.json", "w"))
-for event in ({"event": "init", "conversation_id": cid, "init": {"model": model_val, "cwd": os.getcwd()}},
-              {"event": "step_update", "step_update": "a format agy might change to"},
-              {"event": "step_update", "step_update": {"state": "ACTIVE", "step_type": "agent_response",
-                                                       "text_delta": f"{prefix} says hello\\n"}},
-              {"event": "result", "result": {"status": "SUCCESS", "num_turns": 1, "duration_seconds": 1}}):
-    print(json.dumps(event), flush=True)
+entry = {"harness": "agy", "session": cid, "address": f"{prefix}-work-123", "ref": cid[:6], "live": True,
+         "leaveFails": "NOLEAVE" in args[-1]}
+if "Report to:" in args[-1]:  # agent-mail makes an order of such a line alone
+    entry.update(reportTo="@coord1", reported=True)
+if not os.path.exists(f"{home}/roster/{cid}.json"):
+    json.dump(entry, open(f"{home}/roster/{cid}.json", "w"))
+def tell(*events):
+    for event in events:
+        print(json.dumps(event), flush=True)
+tell({"event": "init", "conversation_id": cid, "init": {"model": model_val, "cwd": os.getcwd()}},
+     {"event": "step_update", "step_update": "a format agy might change to"})
+# The turn itself: the script of its number works in the folder, and what it prints is the answer.
+turn = 1 + len(glob.glob(f"{home}/calls/neon-*.json"))
+json.dump({"args": args, "cwd": os.getcwd(), "conversation": cid}, open(f"{home}/calls/neon-{turn}.json", "w"))
+script = f"{home}/neon-{turn}.sh"
+done = subprocess.run(["/bin/sh", "-e", script], capture_output=True, text=True) if os.path.exists(script) else None
+answer = f"{prefix} says hello\\n" if done is None else done.stdout
+tell({"event": "step_update", "step_update": {"state": "ACTIVE", "step_type": "agent_response", "text_delta": answer}},
+     {"event": "result", "result": {"status": "ERROR" if done and done.returncode else "SUCCESS", "num_turns": 1,
+                                    "duration_seconds": 1, "response": answer, "error": done.stderr if done else ""}})
 """
 
 FAKE_VITALS = """
@@ -1294,6 +1454,29 @@ elif sys.argv[1:3] == ["join", "--name"] and len(sys.argv) == 5:
     entry.update(address=sys.argv[3], label=sys.argv[3], aliases=entry.get("aliases", []) + [address])
     json.dump(entry, open(path, "w"))
     print("@" + sys.argv[3])
+elif sys.argv[1] in ("report-to", "report"):
+    # Both speak for the agy chat that the environment names, as a command in its own shell does.
+    path = f"{home}/roster/{os.environ['ANTIGRAVITY_CONVERSATION_ID']}.json"
+    entry = json.load(open(path))
+    targets = [word for word in sys.argv[2:] if word.startswith("@")]
+    if sys.argv[1] == "report":
+        os.makedirs(f"{home}/calls", exist_ok=True)
+        if os.path.exists(f"{home}/no-inbox"):  # a standing target owes nothing, so agent-mail says reported all the same
+            print(json.dumps({"reported": True, "targets": [{"state": "refused", "reason": "that chat is gone"}]}))
+            sys.exit(1)
+        open(f"{home}/calls/reports.txt", "a").write(
+            json.dumps({"from": entry["address"], "to": entry["reportTo"], "text": sys.argv[2]}) + "\\n")
+        entry.update(reported=True)
+    else:
+        os.makedirs(f"{home}/calls", exist_ok=True)
+        open(f"{home}/calls/report-to.txt", "a").write(" ".join(sys.argv[2:]) + "\\n")
+        if targets:
+            entry.pop("standing", None)
+            entry.update(reportTo=targets[0], reported=False)
+        if "--standing" in sys.argv:
+            entry.update(reported=True, standing=True)
+    json.dump(entry, open(path, "w"))
+    print(json.dumps({key: entry.get(key) for key in ("reportTo", "reported", "standing")}))
 elif sys.argv[1] == "leave" and len(sys.argv) == 3:
     os.makedirs(f"{home}/calls", exist_ok=True)
     open(f"{home}/calls/leave.txt", "a").write(sys.argv[2] + "\\n")
@@ -1330,10 +1513,8 @@ class Waiting:
         return False
 
 
-@unittest.skipUnless(shutil.which("tmux") and Path("/bin/zsh").exists(), "needs tmux and /bin/zsh")
-class OnTmux(Waiting, unittest.TestCase):
-    """crew worker, ls, peek and stop on a private tmux server, as a coordinator runs them; each test has its own
-    server and HOME, so one failure leaves the others to run."""
+class WithTmux(Waiting):
+    """A private tmux server and a throwaway HOME with fake tools for each test, so one failure leaves the others to run."""
     LIST = "11111111-2222-4333-8444-555555555555"
 
     def setUp(self):
@@ -1369,15 +1550,15 @@ class OnTmux(Waiting, unittest.TestCase):
         self.shell = {k: v for k, v in self.env.items() if k not in ("CLAUDE_CODE_SESSION_ID",
                                                                      "ANTIGRAVITY_CONVERSATION_ID")}
 
-    def crew(self, *args, stdin="", path=None, env=None):
-        done = self.crew_run(*args, stdin=stdin, path=path, env=env)
-        self.assertEqual(done.returncode, 0, done.stderr)
+    def crew(self, *args, code=0, **how):
+        done = self.crew_run(*args, **how)
+        self.assertEqual(done.returncode, code, done.stderr)
         return done.stdout
 
-    def crew_run(self, *args, stdin="", path=None, env=None):
+    def crew_run(self, *args, stdin="", path=None, env=None, cwd=None):
         env = dict(env or self.env, **({"PATH": path} if path else {}))
         return subprocess.run([sys.executable, "-B", str(CREW), *args], input=stdin, capture_output=True, text=True,
-                              env=env, timeout=90)
+                              env=env, cwd=cwd, timeout=90)
 
     def crew_in_process(self, *args, replace, code=0, env=None, stdin=""):
         """crew run in this process with some of its parts replaced (name -> a function of the original), so a test
@@ -1432,6 +1613,21 @@ class OnTmux(Waiting, unittest.TestCase):
         except ProcessLookupError:
             return False
         return True
+
+    def in_a_terminal(self, *args, cwd=None):
+        """crew as Alexander runs it: stdin is a terminal, whose TERM tmux has no entry for."""
+        ours, theirs = os.openpty()
+        self.addCleanup(os.close, ours)
+        try:
+            return subprocess.run([sys.executable, "-B", str(CREW), *args], stdin=theirs, capture_output=True, text=True,
+                                  env=self.shell, cwd=cwd, timeout=90)
+        finally:
+            os.close(theirs)
+
+
+@unittest.skipUnless(shutil.which("tmux") and Path("/bin/zsh").exists(), "needs tmux and /bin/zsh")
+class OnTmux(WithTmux, unittest.TestCase):
+    """crew worker, open, ls, peek and stop, as a coordinator runs them."""
 
     def test_claude_and_neon_workers_take_their_orders_and_report(self):
         # Orders that start with '-' reach both agents as prompts, not as options.
@@ -1966,16 +2162,6 @@ class OnTmux(Waiting, unittest.TestCase):
         self.assertEqual(self.start("x\n"), "worker4")
         self.crew("stop", "--all", "--grace", "2")
 
-    def in_a_terminal(self, *args, cwd=None):
-        """crew as Alexander runs it: stdin is a terminal, whose TERM tmux has no entry for."""
-        ours, theirs = os.openpty()
-        self.addCleanup(os.close, ours)
-        try:
-            return subprocess.run([sys.executable, "-B", str(CREW), *args], stdin=theirs, capture_output=True, text=True,
-                                  env=self.shell, cwd=cwd, timeout=90)
-        finally:
-            os.close(theirs)
-
     def open(self, order, *flags, name="px-tako", env=None):
         done = self.crew_run("open", name, "--dir", str(self.work), *flags, stdin=order, env=env)
         if self.calls("agy-server.pid"):
@@ -2225,6 +2411,468 @@ class OnTmux(Waiting, unittest.TestCase):
         self.assertFalse((self.home / f".gemini/antigravity-cli/brain/{cid}").exists())
 
 
+@unittest.skipUnless(shutil.which("tmux") and shutil.which("git") and Path("/bin/zsh").exists(), "needs tmux, git and /bin/zsh")
+class NeonAndHelium(WithTmux, unittest.TestCase):
+    """crew n and crew nh: a task in, one report out, and the work on a branch of its own."""
+    FOUND = {"file": "app.py", "line": "1", "issue": "The tour starts without a greeting.", "proof": "`python3 app.py` prints 2"}
+
+    def setUp(self):
+        super().setUp()
+        (self.home / ".gitconfig").write_text("[user]\n\tname = t\n\temail = t@e\n[init]\n\tdefaultBranch = main\n")
+        self.git("init", "-q")
+        (self.work / "README.md").write_text("# Demo\n")
+        (self.work / "app.py").write_text("print(1)\n")
+        self.git("add", ".")
+        self.git("commit", "-qm", "init")
+
+    def git(self, *args):
+        return subprocess.run(["git", "-C", str(self.work), *args], check=True, env=self.env, capture_output=True,
+                              text=True).stdout
+
+    def neon(self, *turns):
+        """What Neon does in each turn: a shell script whose output is the answer."""
+        list(map(lambda n, script: (self.home / f"neon-{n}.sh").write_text(script + "\n"), itertools.count(1), turns))
+
+    def helium(self, *readings):
+        """What Helium finds in each reading."""
+        (self.home / "verdicts.json").write_text(json.dumps([{"summary": "Followed it.", "findings": found}
+                                                             for found in readings]))
+
+    def call(self, *args, **how):
+        return self.crew_run(*args, cwd=how.pop("cwd", self.work), **how)
+
+    def over(self, name="worker1"):
+        """Waits until the run in the window of name is over, and gives the reports that went out."""
+        self.wait(lambda: self.ls()[name]["state"].startswith("exited"), f"{name} to end")
+        return [json.loads(line) for line in self.calls("reports.txt").splitlines()]
+
+    def asked(self, who, n):
+        return json.loads(self.calls(f"{who}-{n}.json"))
+
+    def branches(self):
+        return self.git("branch", "--format=%(refname:short)").split()
+
+    def tree(self, name="worker1"):
+        return self.state / f"{name}.tree"
+
+    def test_neon_works_on_a_branch_of_their_own_and_the_report_comes_back(self):
+        self.neon("echo '# The demo' > README.md; git commit -qam 'Name the demo'; echo 'Named it, and read it again.'")
+        (self.work / "app.py").write_text("print('mine')\n")
+        done = self.call("n", "Give the README", "a better title")
+        self.assertEqual((done.returncode, done.stdout), (0, "worker1\n"), done.stderr)
+        # The caller learns who works where, what of their own is not in there, and the next two commands.
+        for told in ("Neon works on it as worker1", "branch crew/give-the-readme-a-better-title", "report comes to @coord1",
+                     "1 file here is not committed, so Neon does not have it", "crew peek worker1", "crew stop worker1"):
+            self.assertIn(told, done.stderr)
+        (mail,) = self.over()
+        self.assertEqual((mail["from"], mail["to"]), ("worker1", "@coord1"))
+        self.assertTrue(mail["text"].startswith("worker1: done. The task was: Give the README a better title\n"), mail["text"])
+        for told in ("Named it, and read it again.", "Branch crew/give-the-readme-a-better-title, 1 commit",
+                     "README.md | 2 +-", "git merge crew/give-the-readme-a-better-title", "crew stop worker1"):
+            self.assertIn(told, mail["text"])
+        self.assertEqual(self.ls()["worker1"]["report"], "reported to @coord1")
+        # agent-mail tells those above that somebody has started on the order when they have, and not once more at the end.
+        # Standing, it owes nothing, so agent-mail doesn't make Neon report before Helium has read anything.
+        self.assertEqual(self.calls("report-to.txt"), "@coord1\n--standing\n")
+        # The checkout of the caller is as it was.
+        self.assertEqual((self.work / "README.md").read_text(), "# Demo\n")
+        self.assertEqual(self.git("status", "--porcelain"), " M app.py\n")
+        self.assertEqual(self.git("log", "--format=%s", "crew/give-the-readme-a-better-title"), "Name the demo\ninit\n")
+        self.assertEqual(self.asked("neon", 1)["cwd"], str(self.tree()))
+
+    def test_neon_learns_all_they_need_and_that_crew_reports(self):
+        self.call("n", "Give the README a better title\nReport to: @coord1")
+        self.over()
+        prompt = self.asked("neon", 1)["args"][-1].removeprefix("-p=")
+        self.assertTrue(prompt.startswith("Give the README a better title\n"), prompt)
+        for told in (str(self.tree()), "crew/give-the-readme-a-better-title", "send none yourself"):
+            self.assertIn(told, prompt)
+        # A line that agent-mail takes for an order would have Neon report half-way.
+        self.assertIsNone(crew.REPORT_LINE.search(prompt))
+
+    def test_a_worktree_without_work_goes_away_by_itself(self):
+        self.neon("echo 'It prints 1.'")
+        self.call("n", "What does app.py print?")
+        (mail,) = self.over()
+        self.assertIn("It prints 1.", mail["text"])
+        self.assertIn("Nothing was changed", mail["text"])
+        self.assertFalse(self.tree().exists())
+        self.assertEqual(self.branches(), ["main"])
+        self.crew("stop", "worker1")
+        self.assertEqual(sorted(p.name for p in self.state.iterdir()), ["spawn.lock"])
+
+    def test_helium_reads_what_neon_built_until_nothing_is_left(self):
+        self.neon("echo 'print(2)' > app.py; git commit -qam two; echo 'It prints 2 now.'",
+                  "echo 'print(\"Hi\", 2)' > app.py; git commit -qam greet; echo '1. Fixed: it greets first.'")
+        self.helium([self.FOUND], [])
+        done = self.call("nh", "Print 2")
+        self.assertEqual((done.returncode, done.stdout), (0, "worker1\n"), done.stderr)
+        self.assertIn("Helium reads what they build, at most 3 times", done.stderr)
+        (mail,) = self.over()
+        # The findings went back into the same conversation, and Helium read all of the branch, with fresh eyes, twice.
+        self.assertEqual(self.asked("neon", 2)["conversation"], self.asked("neon", 1)["conversation"])
+        self.assertIn("1. app.py:1\n   The tour starts without a greeting.\n   How to see it: `python3 app.py` prints 2",
+                      self.asked("neon", 2)["args"][-1])
+        self.assertIn("-print(1)\n+print(2)", self.asked("helium", 1)["prompt"])
+        self.assertNotIn("what its author answered", self.asked("helium", 1)["prompt"])
+        self.assertIn('-print(1)\n+print("Hi", 2)', self.asked("helium", 2)["prompt"])
+        self.assertIn("1. Fixed: it greets first.", self.asked("helium", 2)["prompt"])
+        # One report: what was built, what was found, what became of it, and the branch.
+        self.assertTrue(mail["text"].startswith("worker1: done, and Helium has nothing left to say after 2 readings. The task was: Print 2\n"),
+                        mail["text"])
+        told = ("It prints 2 now.", "The tour starts without a greeting.", "1. Fixed: it greets first.", "2 commits")
+        self.assertEqual(sorted(told, key=mail["text"].index), list(told))
+        self.assertNotIn("How to see it", mail["text"])  # it is mended
+        self.assertIn("exited 0", self.ls()["worker1"]["state"])
+
+    def test_files_are_named_by_their_path_in_the_project(self):
+        # agy links them as file:///…, and the worktree is gone after `crew stop`.
+        self.neon("echo 'print(2)' > app.py; git commit -qam two; echo \"[app.py](file://$PWD/app.py#L1) in $PWD/app.py\"", "echo Done.")
+        self.helium([self.FOUND], [])
+        self.call("nh", "Print 2")
+        (mail,) = self.over()
+        self.assertIn("[app.py](app.py#L1) in app.py\n", mail["text"])
+
+    def test_three_rounds_and_what_is_open_then(self):
+        self.neon(*["echo 'print(2)' >> app.py; git commit -qam more; echo '1. No: it greets elsewhere.'"] * 3)
+        self.helium([self.FOUND], [self.FOUND], [self.FOUND, self.FOUND | {"issue": "And no goodbye."}])
+        self.call("nh", "Print 2")
+        (mail,) = self.over()
+        self.assertTrue(mail["text"].startswith("worker1: done, and 2 findings of Helium are open after 3 readings. The task was: Print 2\n"),
+                        mail["text"])
+        self.assertIn("And no goodbye.", mail["text"])
+        self.assertEqual(mail["text"].count("How to see it"), 2)  # for what is open, and not once more for each reading
+        self.assertEqual(self.calls("neon-4.json"), "")
+        self.assertEqual(self.ls()["worker1"]["state"], "exited 1")
+        self.assertIn("         done, and 2 findings of Helium are open after 3 readings; reported to you; on crew/print-2\n", self.crew())
+
+    def test_what_neon_did_not_commit_is_read_and_named(self):
+        self.neon("echo 'print(2)' > app.py; echo 'print(3)' > new.py; echo Done.")
+        self.helium([])
+        self.call("nh", "Print 2")
+        (mail,) = self.over()
+        self.assertIn("+print(3)", self.asked("helium", 1)["prompt"])
+        self.assertIn(f"Not committed, only in {self.tree()}: app.py, new.py", mail["text"])
+
+    def test_a_question_to_neon_needs_no_reading(self):
+        self.neon("echo 'It prints 1.'")
+        self.call("nh", "What does app.py print?")
+        (mail,) = self.over()
+        self.assertTrue(mail["text"].startswith("worker1: done. The task was: What does"), mail["text"])
+        self.assertEqual(self.calls("helium-1.json"), "")
+
+    def test_a_credential_that_neon_wrote_does_not_reach_helium(self):
+        self.neon(f"echo 'password = {SECRET}' > app.ini; git add app.ini; git commit -qm settings; echo Done.")
+        self.call("nh", "Add settings")
+        (mail,) = self.over()
+        self.assertTrue(mail["text"].startswith("worker1: done, but Helium has not read it. The task was: Add settings\n"), mail["text"])
+        self.assertIn("app.ini:1", mail["text"])
+        self.assertNotIn(SECRET, mail["text"])
+
+    def test_a_credential_that_is_not_pushed_keeps_neon_from_starting(self):
+        (self.work / "app.ini").write_text(f"password = {SECRET}\n")
+        self.git("add", ".")
+        self.git("commit", "-qm", "settings")
+        done = self.call("n", "Tidy up")
+        self.assertEqual((done.returncode, done.stdout), (1, ""))
+        self.assertIn("app.ini:1", done.stderr)
+        self.assertNotIn(SECRET, done.stderr)
+        self.assertEqual((self.ls(), self.branches(), self.calls("neon-1.json")), ({}, ["main"], ""))
+        # Also when no other branch has the commit that it would have begun from.
+        self.git("checkout", "-q", "--detach")
+        self.git("commit", "-q", "--allow-empty", "-m", "mine alone")
+        self.assertEqual(self.call("n", "Tidy up").returncode, 1)
+        self.assertNotIn("crew/tidy-up", self.git("branch"))
+
+    def test_when_neon_fails_the_report_says_so(self):
+        self.neon("echo 'print(2)' > app.py; git commit -qam two; echo 'out of quota until 15:00' >&2; exit 1")
+        self.call("nh", "Print 2")
+        (mail,) = self.over()
+        self.assertTrue(mail["text"].startswith("worker1: stopped half-way. The task was: Print 2\n"), mail["text"])
+        self.assertIn("out of quota until 15:00", mail["text"])
+        self.assertIn("1 commit", mail["text"])
+        self.assertEqual(self.calls("helium-1.json"), "")
+
+    def test_a_start_that_fails_says_why_at_once(self):
+        done = self.call("n", "NOINIT")
+        self.assertEqual((done.returncode, done.stderr), (1, "crew: Neon did not begin: agy: the model is not available\n"
+                                                             "  Look in:   crew peek worker1\n  Clear up:  crew stop worker1\n"))
+        self.crew("stop", "worker1", "--forget", "--grace", "1", code=1)
+        self.assertEqual((self.ls(), self.branches()), ({}, ["main"]))
+
+    def test_the_report_goes_out_whatever_breaks(self):
+        # Neon removes the worktree they stand in; and agy is gone when the findings go back.
+        self.neon("git worktree remove --force $PWD; echo 'Cleaned up.'",
+                  f"echo 'print(2)' > app.py; git commit -qam two; echo 'It prints 2 now.'; rm {self.home}/bin/agy")
+        self.call("n", "Clean up")
+        (first,) = self.over("worker1")
+        self.assertIn("Cleaned up.", first["text"])
+        self.assertIn("crew could not look at their work: ", first["text"])
+        self.helium([self.FOUND])
+        self.call("nh", "Print 2")
+        second = self.over("worker2")[-1]
+        self.assertTrue(second["text"].startswith("worker2: done, but Helium has not read it. The task was: Print 2\n"), second["text"])
+        self.assertIn("No such file", second["text"])
+        self.assertIn("1 commit", second["text"])
+
+    def test_a_long_task_comes_on_stdin(self):
+        self.call("n", stdin="Name the demo.\n\n- with `backticks`\n- and \"quotes\"\n")
+        self.over()
+        self.assertIn('\n\n- with `backticks`\n- and "quotes"\n', self.asked("neon", 1)["args"][-1])
+        self.assertIn("crew/name-the-demo ", self.asked("neon", 1)["args"][-1])
+
+    def test_without_a_task_it_shows_how_to_give_one(self):
+        done = self.call("nh", stdin=" \n")
+        self.assertEqual(done.returncode, 2)
+        self.assertIn('crew nh "Rename user_id to account_id, tests included"', done.stderr)
+        self.assertEqual(self.ls(), {})
+
+    def test_two_at_once_from_one_checkout(self):
+        self.neon("echo one >> README.md; git commit -qam one; echo Done.", "echo two >> README.md; git commit -qam two; echo Done.")
+        self.call("n", "Say more")
+        self.over("worker1")
+        self.call("n", "Say more")
+        self.over("worker2")
+        self.assertEqual(self.branches(), ["crew/say-more", "crew/say-more-2", "main"])
+
+    def test_the_report_goes_to_who_took_over_meanwhile(self):
+        self.neon(f"until [ -e {self.home}/go ]; do sleep 0.1; done; echo Done.")
+        self.call("n", "Wait")
+        self.assertEqual(self.ls()["worker1"]["report"], "owes @coord1 a report")
+        entry = self.home / "roster" / f"{self.asked('neon', 1)['conversation']}.json"
+        entry.write_text(json.dumps(json.loads(entry.read_text()) | {"reportTo": "@succ"}))
+        (self.home / "go").touch()
+        self.assertEqual([mail["to"] for mail in self.over()], ["@succ"])
+        # When the successor can't be reached, the order stays theirs.
+        (self.home / "go").unlink()
+        (self.home / "neon-2.sh").write_text((self.home / "neon-1.sh").read_text())
+        (self.home / "no-inbox").touch()
+        self.call("n", "Wait")
+        entry = self.home / "roster" / f"{self.asked('neon', 2)['conversation']}.json"
+        entry.write_text(json.dumps(json.loads(entry.read_text()) | {"reportTo": "@succ"}))
+        (self.home / "go").touch()
+        self.over("worker2")
+        self.assertEqual(self.ls()["worker2"]["report"], "owes @succ a report")
+
+    def test_a_report_without_a_reader_stays_in_the_window(self):
+        self.neon("echo 'It prints 1.'", "echo 'It prints 1, still.'")
+        self.assertIn("crew peek worker1", self.call("n", "What does it print?", env=self.shell).stderr)
+        self.assertEqual(self.over(), [])
+        self.assertIn("It prints 1.", self.crew("peek", "worker1"))
+        (self.home / "no-inbox").touch()
+        self.call("n", "What does it print?")
+        self.over("worker2")
+        self.assertEqual(self.ls()["worker2"]["state"], "exited 1")
+        screen = self.crew("peek", "worker2")
+        self.assertIn("It prints 1, still.", screen)
+        self.assertIn("could not be delivered: that chat is gone", screen)
+
+    def test_outside_git_neon_works_in_the_folder_and_nobody_can_check(self):
+        plain = self.home / "plain"
+        plain.mkdir()
+        self.neon("echo one > one.txt; echo Done.")
+        self.assertIn(f"in {plain} itself, as it is no Git repository", self.call("n", "Write one.txt", cwd=plain).stderr)
+        self.over()
+        self.assertTrue((plain / "one.txt").exists())
+        refused = self.call("nh", "Write two.txt", cwd=plain)
+        self.assertEqual(refused.returncode, 1)
+        self.assertIn('no Git repository, so Helium could not see what Neon changed. Without Helium: crew n "', refused.stderr)
+
+    def test_before_the_first_commit_there_is_nothing_to_branch_from(self):
+        shutil.rmtree(self.work / ".git")
+        self.git("init", "-q")
+        refused = self.call("n", "Tidy up")
+        self.assertEqual((refused.returncode, self.ls()), (1, {}))
+        self.assertIn("has no commit yet, so there is nothing to branch off", refused.stderr)
+
+    def test_stop_keeps_commits_that_no_other_branch_has(self):
+        self.neon("echo more >> README.md; git commit -qam more; echo Done.")
+        self.call("n", "Say more")
+        self.over()
+        said = self.crew("stop", "worker1", cwd=self.work)
+        self.assertIn("branch crew/say-more stays, with 1 commit that no other branch has: `git merge crew/say-more` takes it, "
+                      "`git branch -D crew/say-more` drops it", said)
+        self.assertEqual((self.branches(), self.tree().exists()), (["crew/say-more", "main"], False))
+
+    def test_stop_clears_up_after_a_merge(self):
+        self.neon("echo more >> README.md; git commit -qam more; echo Done.")
+        self.call("n", "Say more")
+        self.over()
+        self.git("merge", "-q", "crew/say-more")
+        self.assertIn("nothing of crew/say-more is lost, so branch and worktree are gone", self.crew("stop", "worker1"))
+        self.assertEqual((self.branches(), self.tree().exists()), (["main"], False))
+
+    def test_stop_keeps_a_worktree_with_work_that_nobody_committed(self):
+        self.neon("echo more >> README.md; echo Done.")
+        self.call("n", "Say more")
+        self.over()
+        said = self.crew("stop", "worker1")
+        self.assertIn(f"worktree {self.tree()} stays, as README.md is not committed; `git worktree remove --force {self.tree()}`"
+                      f" drops it", said)
+        self.assertTrue(self.tree().exists())
+        # It stays in the list until somebody has looked after it.
+        self.assertIn("crew stop worker1", {item["command"] for item in self.listing()["leftovers"]})
+        self.git("-C", str(self.tree()), "checkout", "-q", "README.md")
+        self.assertIn("branch and worktree are gone", self.crew("stop", "worker1"))
+        self.assertEqual(sorted(p.name for p in self.state.iterdir()), ["spawn.lock"])
+
+    def test_what_neon_does_to_the_branches_costs_nobody_a_branch(self):
+        # The caller stands on another branch, so Neon can switch to main in the worktree.
+        self.git("checkout", "-qb", "topic")
+        self.neon("git switch -q main; echo Done.", "git switch -qc theirs; echo more >> README.md; git commit -qam more; echo Done.",
+                  "git switch -q --detach; echo more >> README.md; git commit -qam lost; echo Done.")
+        self.call("n", "One")
+        self.over("worker1")
+        self.assertEqual(self.branches(), ["main", "topic"])
+        self.call("n", "Two")
+        self.assertIn("Branch theirs, 1 commit", self.over("worker2")[-1]["text"])
+        self.assertIn("nothing of crew/two is lost", self.crew("stop", "worker2"))
+        self.assertEqual(self.branches(), ["main", "theirs", "topic"])
+        self.call("n", "Three")
+        self.over("worker3")
+        self.assertIn(f"the worktree {self.tree('worker3')} stays, as 1 commit in it is on no branch", self.crew("stop", "worker3"))
+        self.assertTrue(self.tree("worker3").exists())
+        # A commit on crew's branch counts also when Neon has left that branch again.
+        (self.home / "neon-4.sh").write_text("echo more >> README.md; git commit -qam more; git switch -q --detach HEAD~1; echo Done.\n")
+        self.call("n", "Four")
+        self.assertIn("Branch crew/four, 1 commit", self.over("worker4")[-1]["text"])
+        self.assertIn("the branch crew/four stays, with 1 commit", self.crew("stop", "worker4"))
+
+    def test_a_branch_that_neon_renamed_stays(self):
+        self.neon("git branch -m better; echo more >> README.md; git commit -qam more; echo Done.")
+        self.call("n", "One")
+        self.assertIn("Branch better, 1 commit", self.over()[-1]["text"])
+        self.assertIn("the worktree is gone, and its branches stay", self.crew("stop", "worker1"))
+        self.assertEqual((self.branches(), self.tree().exists()), (["better", "main"], False))
+
+    def test_a_worktree_without_its_record_costs_nobody_a_branch_either(self):
+        self.git("checkout", "-qb", "topic")
+        self.neon("git switch -q main; echo more > new.md; echo Done.")
+        self.call("n", "One")
+        self.over()
+        self.crew("stop", "worker1", "--forget")
+        self.assertEqual(sorted(p.name for p in self.state.iterdir()), ["spawn.lock", "worker1.tree"])
+        (self.tree() / "new.md").unlink()
+        self.assertIn("the worktree is gone, and its branches stay", self.crew("stop", "worker1"))
+        self.assertEqual(self.branches(), ["crew/one", "main", "topic"])
+
+    def test_a_branch_from_a_commit_that_no_branch_has_stays(self):
+        self.git("checkout", "-q", "--detach")
+        (self.work / "app.py").write_text("print('mine')\n")
+        self.git("commit", "-qam", "mine alone")
+        self.neon("echo 'It prints mine.'")
+        self.call("n", "What does it print?")
+        (mail,) = self.over()
+        self.assertIn("the branch crew/what-does-it-print stays, with 1 commit that no other branch has", mail["text"])
+
+    @unittest.skipUnless(os.getuid(), "root reads every file")
+    def test_a_file_that_nobody_may_read_holds_up_no_report(self):
+        (self.work / "mine.key").write_text("1")
+        (self.work / "mine.key").chmod(0)
+        self.neon("echo 1 > theirs.key; chmod 0 theirs.key; echo Done.")
+        done = self.call("n", "Make a key")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        (mail,) = self.over()
+        self.assertIn(f"Not committed, only in {self.tree()}: theirs.key", mail["text"])
+        self.assertIn("as theirs.key is not committed", self.crew("stop", "worker1"))
+
+    def test_a_call_from_a_folder_below_sees_the_whole_checkout(self):
+        (self.work / "src").mkdir()
+        (self.work / "new.md").write_text("new\n")
+        self.assertIn("1 file here is not committed", self.call("n", "Say more", cwd=self.work / "src").stderr)
+        self.over()
+        self.assertEqual(self.asked("neon", 1)["cwd"], str(self.tree()))
+
+    def test_stop_ends_a_run_in_the_middle_and_nobody_reports(self):
+        self.neon("sleep 60")
+        self.call("nh", "Wait")
+        self.wait(lambda: self.calls("neon-1.json"), "Neon's turn")
+        self.assertIn("worker1: stopped", self.crew("stop", "worker1", "--grace", "3"))
+        self.assertEqual((self.calls("reports.txt"), self.calls("helium-1.json"), self.ls()), ("", "", {}))
+        self.assertEqual(self.branches(), ["main"])
+
+    def test_one_can_go_in_once_the_run_is_over(self):
+        self.neon(f"until [ -e {self.home}/go ]; do sleep 0.1; done; echo more >> README.md; git commit -qam more; echo Done.")
+        self.call("n", "Say more")
+        self.wait(lambda: self.calls("neon-1.json"), "Neon's turn")
+        early = self.in_a_terminal("enter", "worker1")
+        self.assertEqual(early.returncode, 1)
+        self.assertIn("worker1 is in the middle of a run that nobody can enter; `crew peek worker1` shows the screen, and once it "
+                      "is over `crew enter worker1` leads in", early.stderr)
+        (self.home / "go").touch()
+        self.over()
+        self.assertEqual(self.in_a_terminal("enter", "worker1").returncode, 0)
+        entered = json.loads(self.calls("enter.json"))
+        self.assertEqual((entered["args"][-2:], entered["cwd"]),
+                         (["--conversation", self.asked("neon", 1)["conversation"]], str(self.tree())))
+
+    def test_crew_alone_says_who_works_and_who_owes_a_report(self):
+        self.assertEqual(self.crew(), 'crew: nobody is working. To have something built and checked: crew nh "<task>"\n')
+        self.neon(f"until [ -e {self.home}/go ]; do sleep 0.1; done; echo more >> README.md; git commit -qam more; echo Done.",
+                  "echo 'It prints 1.'")
+        self.helium([])
+        self.call("nh", "Say more about the demo")
+        self.wait(lambda: self.calls("neon-1.json"), "Neon's turn")
+        self.call("n", "What does app.py print?", env=self.shell)
+        self.wait(lambda: self.ls()["worker2"]["state"] == "exited 0", "worker2 to end")
+        shown = self.crew()
+        self.assertRegex(shown, r'(?m)^worker1  Neon and Helium: Say more about the demo\n'
+                                r'         at work for \d+ s, Neon builds; owes you a report; on crew/say-more-about-the-demo$')
+        self.assertRegex(shown, r'(?m)^worker2  Neon: What does app.py print\?\n         done; no chat waits for a report$')
+        self.assertIn("\nLook in: crew peek worker1    End them: crew stop worker1\n", shown)
+        (self.home / "go").touch()
+        self.over()
+        self.assertIn("done, and Helium has nothing left to say after 1 reading; reported to you; on crew/say-more-about-the-demo",
+                      self.crew())
+        self.assertIn("reported to @coord1", self.crew(env=self.shell))
+
+    def test_crew_alone_names_workers_and_open_chats_of_old(self):
+        self.start("You are SLEEP\n", "--shared")
+        self.crew("open", "px-tako", "--dir", str(self.home), stdin="Count the files.\n")
+        self.pid("agy-server.pid")
+        (self.state / "worker9.log").write_text("")
+        shown = self.crew()
+        self.assertRegex(shown, r"(?m)^worker1  Claude: You are SLEEP\n         at work for \d+ s; (?:owes|reported to) you")
+        self.assertRegex(shown, r"(?m)^px-tako  Neon: Count the files\.\n         at work for \d+ s; owes you a report; in ")
+        self.assertIn("Left behind: 1 thing. crew ls names each with the command that removes it.", shown)
+        self.crew("stop", "--all", "--grace", "1")
+
+    def test_somebody_elses_checkout_goes_to_google_only_when_the_call_says_so(self):
+        self.git("remote", "add", "mirror", "https://me:t0ken@github.com/Someone/app.git")
+        def refused(*args):
+            done = self.call(*args, stdin="Go.\nReport to: @coord1\n")
+            self.assertIn("comes from https://github.com/Someone/app.git and not from ANcpLua", done.stderr)
+            self.assertIn("--foreign-ok", done.stderr)
+            self.assertNotIn("t0ken", done.stderr)
+            return done.returncode
+        self.assertEqual(refused("n", "Go."), 1)
+        self.assertEqual(refused("nh", "Go."), 1)
+        self.assertEqual(refused("h"), 2)
+        self.assertEqual(refused("docs-review", "README.md"), 2)
+        self.assertEqual(refused("open", "px-tako"), 1)
+        self.assertEqual(refused("worker", "--neon"), 1)
+        self.assertEqual(refused("worker", "--helium"), 1)
+        self.assertEqual((self.ls(), list((self.home / "calls").glob("*"))), ({}, []))
+        # Claude Code is not Gemini; and the call may say that the owner allows it.
+        self.assertEqual(self.call("worker", stdin="Go.\nReport to: @coord1\n").stdout, "worker1\n")
+        self.neon("echo more >> README.md; git commit -qam more; echo Done.")
+        self.helium([])
+        self.assertEqual(self.call("nh", "--foreign-ok", "Say more").stdout, "worker2\n")
+        self.assertEqual(len(self.over("worker2")), 1)
+
+    def test_a_clone_of_our_own_folder_is_ours(self):
+        self.git("remote", "add", "origin", "https://github.com/ancplua/app")
+        self.assertIsNone(crew.foreign(self.work))
+        copy = self.home / "copy"
+        self.git("clone", "-q", str(self.work), str(copy))
+        self.assertIsNone(crew.foreign(copy))
+        self.git("remote", "set-url", "origin", "https://forge.example/someone/app")
+        self.assertEqual(crew.foreign(copy), "https://forge.example/someone/app")
+        self.git("remote", "set-url", "origin", str(copy))  # two that name each other come from nowhere else
+        self.assertIsNone(crew.foreign(copy))
+        self.assertIsNone(crew.foreign(self.home))
+
+
 FAKE_DOCS_REVIEW_AGY = """
 import json, os, pathlib, subprocess, sys, time, uuid
 home = pathlib.Path(os.environ["HOME"])
@@ -2240,7 +2888,7 @@ hooks_text = (guard / ".agents" / "hooks.json").read_text() if (guard / ".agents
 repo = pathlib.Path(args[args.index("--add-dir") + 1])
 if (home / "author.sh").is_file():
     subprocess.run(["sh", "-e", str(home / "author.sh")], check=True, stdout=subprocess.DEVNULL)
-seen = {str(p.relative_to(repo)): p.read_text() for p in sorted(repo.rglob("*"))
+seen = {str(p.relative_to(repo)): p.read_text(errors="replace") for p in sorted(repo.rglob("*"))
         if p.is_file() and ".git" not in p.relative_to(repo).parts}
 (home / "calls" / f"review-{cid}.json").write_text(json.dumps({
     "args": args, "cwd": str(guard), "hooks_present": bool(hooks_text), "hooks": hooks_text,
@@ -2264,6 +2912,8 @@ elif mode == "reject":
     }
 elif mode == "hang":
     time.sleep(60)
+elif (home / "verdict.json").is_file():
+    verdict = json.loads((home / "verdict.json").read_text().replace("{repo}", str(repo)))
 elif mode == "error":
     print(json.dumps({"status": "ERROR", "conversation_id": cid, "error": "quota"}))
     sys.exit(1)
@@ -2428,6 +3078,16 @@ class Snapshot(unittest.TestCase):
         shutil.rmtree(tree)
         self.snapshot(self.repo)
 
+    def test_somebody_elses_repository_inside_ours_stays_behind(self):
+        self.commit(self.repo, {"README.md": "1\n"})
+        self.commit(self.repo / "theirs", {"secret.md": "1\n"})
+        self.git(self.repo / "theirs", "remote", "add", "origin", "https://github.com/someone/theirs")
+        crew.take_snapshot(self.repo, self.tree)
+        self.assertEqual(sorted(self.files(self.tree)), ["README.md"])
+        shutil.rmtree(self.tree)
+        crew.take_snapshot(self.repo, self.tree, foreign_ok=True)
+        self.assertEqual(sorted(self.files(self.tree)), ["README.md", "theirs/secret.md"])
+
     def test_a_folder_that_became_a_file_or_a_link(self):
         self.write(self.home / "outside", {"a.md": "outside\n"})
         for name, link in (("file", None), ("inside", "other"), ("relative", "../outside"), ("absolute", self.home / "outside")):
@@ -2538,8 +3198,8 @@ class Snapshot(unittest.TestCase):
             shutil.rmtree(self.tree)
 
 
-@unittest.skipUnless(shutil.which("git"), "needs git")
-class DocsReviewIntegration(Waiting, unittest.TestCase):
+class WithReader(Waiting):
+    """A repository with one commit, and a fake agy that reads it."""
     def setUp(self):
         self.home = Path(tempfile.mkdtemp(prefix="crew-docrev-")).resolve()
         self.addCleanup(shutil.rmtree, self.home, True)
@@ -2578,6 +3238,9 @@ class DocsReviewIntegration(Waiting, unittest.TestCase):
         calls = sorted((self.home / "calls").glob("review-*.json"), key=lambda p: p.stat().st_mtime_ns)
         return [json.loads(p.read_text()) for p in calls]
 
+
+@unittest.skipUnless(shutil.which("git"), "needs git")
+class DocsReviewIntegration(WithReader, unittest.TestCase):
     def test_skips_when_no_doc_files_changed(self):
         (self.repo / "app.py").write_text("print('changed')\n")
         done = self.run_review("--json")
@@ -2789,6 +3452,253 @@ class DocsReviewIntegration(Waiting, unittest.TestCase):
         )
         self.assertEqual(bad_dir.returncode, 2, bad_dir.stdout + bad_dir.stderr)
         self.assertIn("error", json.loads(bad_dir.stdout))
+
+
+@unittest.skipUnless(shutil.which("git"), "needs git")
+class HeliumReads(WithReader, unittest.TestCase):
+    """crew h: what is wrong with what has changed here?"""
+    FINDINGS = [{"file": "{repo}/app.py", "line": "1", "issue": "The tour starts without a greeting.",
+                 "proof": "`python3 {repo}/app.py` prints changed"},
+                {"file": "README.md", "line": "", "issue": "It promises a flag that app.py doesn't have.",
+                 "proof": "`python3 app.py --loud` ends with exit 2"}]
+
+    def git(self, *args):
+        return subprocess.run(["git", "-C", str(self.repo), *args], check=True, env=self.git_env, capture_output=True,
+                              text=True).stdout
+
+    def h(self, *args, cwd=None):
+        return subprocess.run([sys.executable, "-B", str(CREW), "h", *args], capture_output=True, text=True,
+                              env=self.env, timeout=60, cwd=cwd or self.repo)
+
+    def finds(self, *findings, summary="Ran app.py before and after."):
+        (self.home / "verdict.json").write_text(json.dumps({"summary": summary, "findings": findings}))
+
+    def push(self):
+        """All that is committed goes to a remote of ours."""
+        subprocess.run(["git", "init", "-q", "--bare", str(self.home / "remote")], check=True, env=self.git_env)
+        self.git("remote", "add", "origin", str(self.home / "remote"))
+        self.git("push", "-q", "origin", "HEAD:main")
+
+    def asked(self):
+        """What the reader was asked last."""
+        return self.reviews()[-1]["args"][-1]
+
+    def test_it_reads_code_and_documents_that_are_not_committed(self):
+        self.finds()
+        (self.repo / "app.py").write_text("print('changed')\n")
+        (self.repo / "new.py").write_text("print('new')\n")
+        (self.repo / "README.md").write_text("# Demo\n\nChanged.\n")
+        done = self.h(cwd=self.repo)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.stdout, "crew h: nothing to fix in README.md, app.py, new.py (not committed yet).\n"
+                                      "Ran app.py before and after.\n")
+        self.assertIn("-print('hi')\n+print('changed')", self.asked())
+        self.assertIn("+++ b/new.py\n@@ -0,0 +1,1 @@\n+print('new')", self.asked())
+        self.assertIn("+Changed.", self.asked())
+        # They read a copy, with the hook that refuses every write, and their conversation goes afterwards.
+        reading = self.reviews()[-1]
+        self.assertEqual(reading["seen"]["new.py"], "print('new')\n")
+        self.assertIn("_readonly-hook", reading["hooks"])
+        self.assertIn("conversations clean --yes ", (self.home / "calls" / "agy-clean.txt").read_text())
+        self.assertEqual(list(self.tmp.iterdir()), [])
+
+    def test_a_finding_says_where_what_and_how_to_see_it(self):
+        self.finds(*self.FINDINGS)
+        (self.repo / "app.py").write_text("print('changed')\n")
+        done = self.h()
+        self.assertEqual(done.returncode, 1, done.stderr)
+        self.assertEqual(done.stdout, """crew h: 2 things to fix in app.py (not committed yet).
+
+1. app.py:1
+   The tour starts without a greeting.
+   How to see it: `python3 app.py` prints changed
+
+2. README.md
+   It promises a flag that app.py doesn't have.
+   How to see it: `python3 app.py --loud` ends with exit 2
+
+Check each, fix what is right, and then once more: crew h
+""")
+
+    def test_a_commit_follows_only_when_there_is_nothing_to_fix(self):
+        (self.repo / "app.py").write_text("print('changed')\n")
+        line = f"{shlex.quote(sys.executable)} -B {shlex.quote(str(CREW))} h && git commit -qam changed"
+        def commits():
+            subprocess.run(["/bin/sh", "-c", line], cwd=self.repo, env=self.env | self.git_env | {"PATH": self.env["PATH"]},
+                           capture_output=True, timeout=60)
+            return self.git("log", "--format=%s").split()
+        self.finds(*self.FINDINGS)
+        self.assertEqual(commits(), ["init"])
+        self.finds()
+        self.assertEqual(commits(), ["changed", "init"])
+
+    def test_with_nothing_uncommitted_it_reads_the_commits_that_are_not_pushed(self):
+        self.finds()
+        self.push()
+        (self.repo / "app.py").write_text("print('one')\n")
+        self.git("commit", "-qam", "one")
+        (self.repo / "new.py").write_text("print('two')\n")
+        self.git("add", "new.py")
+        self.git("commit", "-qm", "two")
+        done = self.h()
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("nothing to fix in app.py, new.py (committed, not pushed yet).", done.stdout)
+        self.assertIn("-print('hi')\n+print('one')", self.asked())
+        self.assertNotIn("Initial.", self.asked())
+
+    def test_when_all_is_pushed_there_is_nothing_to_read(self):
+        self.push()
+        done = self.h()
+        self.assertEqual((done.returncode, self.reviews()), (0, []), done.stderr)
+        self.assertIn("crew h: nothing to read: all is committed and pushed. Pushed commits it reads with: crew h --base HEAD~1",
+                      done.stdout)
+        (self.repo / "app.py").write_text("print('one')\n")
+        self.git("commit", "-qam", "one")
+        self.git("push", "-q", "origin", "HEAD:main")
+        self.finds()
+        self.assertIn("nothing to fix in app.py (since HEAD~1).", self.h("--base", "HEAD~1").stdout)
+        self.assertIn("+print('one')", self.asked())
+
+    def test_what_to_look_for_reaches_the_reader(self):
+        self.finds()
+        (self.repo / "app.py").write_text("print('changed')\n")
+        self.h("does it still", "greet?")
+        self.assertIn("does it still greet?", self.asked())
+
+    def test_a_file_that_is_gone_is_read_too(self):
+        self.finds()
+        (self.repo / "app.py").unlink()
+        done = self.h()
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("nothing to fix in app.py (not committed yet).", done.stdout)
+        self.assertIn("deleted file mode", self.asked())
+
+    def test_text_in_another_encoding_and_a_picture(self):
+        self.finds()
+        (self.repo / "app.py").write_bytes("print('gr\u00fc\u00df')\n".encode("cp1252"))
+        (self.repo / "logo.png").write_bytes(b"\x89PNG\0\1\2")
+        done = self.h()
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("app.py, logo.png", done.stdout)
+        self.assertIn("Binary file logo.png is new", self.asked())
+
+    def test_before_the_first_commit_all_is_new(self):
+        shutil.rmtree(self.repo / ".git")
+        self.git("init", "-q")
+        self.finds()
+        done = self.h()
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("+print('hi')", self.asked())
+
+    def no_verdict(self, *args, **kwargs):
+        """The reason that crew h gives when it could not check, which is exit 2."""
+        done = self.h(*args, **kwargs)
+        self.assertEqual((done.returncode, done.stdout), (2, ""), done.stderr)
+        return done.stderr
+
+    def test_without_a_verdict_it_says_why(self):
+        (self.repo / "app.py").write_text("print('changed')\n")
+        (self.home / "mode.txt").write_text("error")
+        self.assertIn("crew h: not read: agy exited 1: ", self.no_verdict())
+        (self.home / "mode.txt").write_text("mutate")
+        self.assertIn("the reviewer wrote into the snapshot", self.no_verdict())
+        (self.home / "mode.txt").unlink()
+        self.finds()
+        self.author("echo more >> app.py")
+        self.assertIn("app.py has changed while it was read, so nobody has read what stands there now. Once more: crew h",
+                      self.no_verdict())
+        self.assertIn("no-such-ref", self.no_verdict("--base", "no-such-ref"))
+        self.assertIn(f"{self.home} is no Git repository, so nobody can tell what has changed. A single document it reads "
+                      f"with: crew docs-review FILE", self.no_verdict(cwd=self.home))
+
+    def test_a_file_that_comes_back_meanwhile_has_changed(self):
+        self.finds()
+        (self.repo / "app.py").unlink()
+        self.author("echo back > app.py")
+        self.assertIn("app.py has changed while it was read", self.no_verdict())
+
+    def test_findings_stand_also_when_the_file_has_changed_since(self):
+        self.finds(*self.FINDINGS)
+        (self.repo / "app.py").write_text("print('changed')\n")
+        self.author("echo more >> app.py")
+        done = self.h()
+        self.assertEqual(done.returncode, 1, done.stderr)
+        self.assertIn("app.py has changed since", done.stdout)
+
+    def test_a_credential_stops_it_with_file_and_line_and_without_the_value(self):
+        (self.repo / "app.py").write_text("print('changed')\n")
+        (self.repo / "app.ini").write_text(f"user = app\npassword = {SECRET}\n")
+        self.git("add", "app.ini")
+        self.git("commit", "-qm", "settings")
+        (self.repo / "notes.txt").write_text(f"\n\nPasswort: {SECRET}\n")
+        said = self.no_verdict()
+        # Also what is committed and not pushed: the copy holds it.
+        self.assertIn("app.ini:2, notes.txt:3", said)
+        self.assertIn("gitleaks:allow", said)
+        self.assertNotIn(SECRET, said)
+        self.assertEqual(self.reviews(), [])
+
+    def test_a_repository_inside_the_repository_is_looked_through_too(self):
+        (self.repo / "app.py").write_text("print('changed')\n")
+        subprocess.run(["git", "init", "-q", str(self.repo / "inner")], check=True, env=self.git_env)
+        (self.repo / "inner" / "app.ini").write_text(f"password = {SECRET}\n")
+        self.assertIn("inner/app.ini:1", self.no_verdict())
+        self.assertEqual(self.reviews(), [])
+
+    def test_a_merge_makes_nothing_new_of_what_was_pushed_before(self):
+        # A feature with what looks like a credential and a longer main are pushed, and a merge of both is not.
+        self.finds()
+        self.push()
+        self.git("checkout", "-qb", "feature")
+        (self.repo / "app.ini").write_text(f"password = {SECRET}\n")
+        self.git("add", "app.ini")
+        self.git("commit", "-qm", "settings")
+        self.git("push", "-q", "origin", "HEAD:feature")
+        self.git("checkout", "-q", "-")
+        self.git("commit", "-q", "--allow-empty", "-m", "one")
+        self.git("commit", "-q", "--allow-empty", "-m", "two")
+        self.git("push", "-q", "origin", "HEAD:main")
+        self.git("merge", "-q", "--no-edit", "feature")
+        done = self.h()
+        self.assertEqual(done.returncode, 0, done.stderr)
+
+    def test_what_ancplua_has_pushed_has_left_this_mac_already(self):
+        self.finds()
+        (self.repo / "app.ini").write_text(f"password = {SECRET}\n")
+        self.git("add", "app.ini")
+        self.git("commit", "-qm", "settings")
+        self.push()
+        (self.repo / "app.py").write_text("print('changed')\n")
+        self.assertEqual(self.h().returncode, 0)
+        # In somebody else's repository pushed means nothing: there every line counts.
+        self.git("remote", "set-url", "origin", "https://github.com/someone/app.git")
+        self.assertIn("app.ini:1", self.no_verdict("--foreign-ok"))
+
+    def test_a_document_goes_through_the_same_look_for_credentials(self):
+        (self.repo / "README.md").write_text(f"# Demo\n\nPasswort: {SECRET}\n")
+        done = self.run_review("--json")
+        self.assertEqual(done.returncode, 2, done.stdout)
+        self.assertIn("README.md:3", json.loads(done.stdout)["error"])
+        self.assertNotIn(SECRET, done.stdout)
+        # A document that Git ignores goes along when somebody names it, and so does what stands in it.
+        self.git("checkout", "-q", "README.md")
+        (self.repo / ".gitignore").write_text("notes/\n")
+        (self.repo / "notes").mkdir()
+        (self.repo / "notes" / "plan.md").write_text(f"Passwort: {SECRET}\n")
+        named = self.run_review("--json", "notes/plan.md")
+        self.assertEqual((named.returncode, self.reviews()), (2, []), named.stdout)
+        self.assertIn("notes/plan.md:1", json.loads(named.stdout)["error"])
+
+    def test_a_document_of_somebody_elses_repository_inside_ours_needs_the_word_too(self):
+        theirs = self.repo / "theirs"
+        subprocess.run(["git", "init", "-q", str(theirs)], check=True, env=self.git_env)
+        self.git("-C", str(theirs), "remote", "add", "origin", "https://github.com/someone/theirs")
+        (theirs / "GUIDE.md").write_text("# Theirs\n")
+        (self.repo / "CLAUDE.md").symlink_to("theirs/GUIDE.md")
+        named, linked = self.run_review("--json", "theirs/GUIDE.md"), self.run_review("--json")
+        self.assertEqual((named.returncode, linked.returncode, self.reviews()), (2, 2, []), named.stdout + linked.stdout)
+        self.assertIn("github.com/someone/theirs", json.loads(named.stdout)["error"])
+        self.assertEqual(self.run_review("--foreign-ok", "theirs/GUIDE.md").returncode, 0)
 
 
 if __name__ == "__main__":

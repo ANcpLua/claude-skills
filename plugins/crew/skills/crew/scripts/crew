@@ -1,42 +1,17 @@
 #!/usr/bin/env python3
-"""crew: start Claude Code, Neon or Helium (agy) workers with a work order, open Neons that Alexander can walk into, run read-only Helium docs reviews, see which still owe a report, dispose of them.
+"""crew: Neon and Helium (Gemini) do the work, and you get the report.
 
-    crew worker [--neon | --helium] [--model M] [--effort E] [--dir DIR] [--report-to @ADDR] [--shared] [--list ID] < order
-    crew open NAME [--helium] [--model M] [--effort E] [--dir DIR] [--report-to @ADDR] [--shared] [--list ID] [< order]
-                                 a Neon that works without a window, stays after its order and can be entered
-    crew enter NAME              go into an open Neon, or any agy chat of that name; /detach leaves it working
-    crew docs-review [--dir DIR] [--base REF] [--model M] [--effort E] [--round N] [--max-rounds N] [--timeout S] [--json] [PATH ...]
-                                 run a headless read-only Helium XHigh docs review against a snapshot of the
-                                 codebase (exit 0 approved, 1 changes requested, 3 max-rounds escalated, 4 approved
-                                 but a reviewed file changed since, 2 error/mutation)
-    crew ls [--json]             every worker: harness, model, folder, running or exited, its report; and what
-                                 is left behind (dead tmux sockets, files, live agent-mail entries) with the
-                                 command that removes each
-    crew peek NAME [--lines N]   the end of a worker's screen
-    crew stop NAME | --all [--owner @ADDR | --any-owner] | --orphans [--forget]
-                                 interrupt, end the window, sign out of agent-mail, tick its Vitals line, clean
-                                 up; exit 1 and keep the worker's files (unless --forget) if something stayed
-    crew attach                  the tmux server the workers run in
-
-A worker is a one-shot session (`claude -p`, `agy -p`) in a window of its own tmux server (`tmux -L crew`). It
-gets the next free name worker<n> and its order on stdin, with a line `Worker: worker<n>` and, when the order
-names none, a line `Report to: @ADDR` (ADDR from --report-to or $CREW_REPORT_TO). agent-mail reads that line,
-reminds the worker once at its Stop if it has not reported, and `crew ls` shows whether the report went out. A Neon
-or Helium worker is named worker<n> in agent-mail too, as a Claude worker is. With --list, a line on that Vitals
-checklist says what runs, and `crew stop` ticks it.
-
-An open Neon is the other kind: a chat with a name of its own (`crew open px-tako`), which is its mail address too. It
-lives on the agy server that all chats of this Mac share, so it works with no window open, `crew enter` and `agy
-agentview` lead into it at any time, and after its order it waits for the next one. Only `crew stop NAME` ends it.
-`crew enter` leads into an agy chat that crew didn't open as well, by any name agent-mail has for it.
-
-The design, its decisions and their dates are in docs/specs/crew.md of ANcpLua/claude-skills.
+`crew --help` shows what somebody needs, `crew help all` the rest; both come from COMMANDS. A worker is a one-shot session
+(`claude -p`, `agy -p`) in a window of crew's own tmux server (`tmux -L crew`), named worker<n> there and in agent-mail. An open
+chat (`crew open px-tako`) lives on the agy server that all chats of this Mac share, and stays until `crew stop`. The design, its
+decisions and their dates are in docs/specs/crew.md of ANcpLua/claude-skills.
 """
 from __future__ import annotations
 
 import argparse
 import contextlib
 import datetime as dt
+import difflib
 import fcntl
 import hashlib
 import http.client
@@ -51,12 +26,14 @@ import signal
 import subprocess
 import sys
 import tempfile
+import textwrap
 import time
+import unicodedata
 import urllib.error
 import urllib.request
 import uuid
 from pathlib import Path
-from typing import NamedTuple
+from typing import Callable, NamedTuple
 
 SELF = Path(__file__).resolve()
 # The tmux core crew shares with tgc's fleet, kept as a copy in each skill folder (tmux_core.py, docs/specs/crew.md).
@@ -93,13 +70,16 @@ DEFAULTS = {
     "docs_review_effort": "xhigh",
     "docs_review_max_rounds": 4,
     "docs_review_timeout": 300,
+    "rounds": 3,  # how often Helium reads what Neon builds in `crew nh`
+    "reading_timeout": 900,  # seconds Helium may take for one reading of `crew h` and `crew nh`
+    "reading_diff": 200_000,  # characters of a diff that go into the prompt, which is one argument of agy
     "docs_review_snapshot_bytes": 2**30,  # what a snapshot of the reviewed folder may take, which outside Git could be $HOME
     "grace": 10.0,  # seconds `stop` waits after the interrupt, and again for the processes after the window ends
     "agy_clean_timeout": 120.0,  # seconds `agy conversations clean` may take
     "agy_server_wait": 20.0,  # seconds `crew open` waits for the shared agy server when none ran
     "tool_wait": 10.0,  # seconds the shared agy server has to answer a call
     "open_wait": 120.0,  # seconds `crew open` waits for the new chat's first turn to join agent-mail under its name
-    "neon_name_wait": 60.0,  # seconds `crew worker --neon/--helium` waits for agy to name the conversation and agent-mail to list it
+    "neon_name_wait": 60.0,  # seconds a Neon or Helium worker has until agy names the conversation, and then until agent-mail lists it
     # How long `claude -p` waits for a Claude worker's own background tasks (a reviewer subagent, a CI watch, a gate
     # in a heavy slot) after its last turn before it stops them, report unsent. Above an hour, which a gate with its
     # CI run can take; finite, so a hung task doesn't hold a worker that nobody stops forever.
@@ -112,44 +92,52 @@ READONLY_ALLOW_TOOLS = frozenset({
     "read_file", "list_resources", "read_resource", "update_steps",
     "finish",  # agy --json-schema delivers structured_output via the terminal `finish` tool (measured agy 1.6.1, 2026-12-19)
 })
-READONLY_ALLOW_BINS = frozenset({
-    "cd", "rg", "grep", "egrep", "fgrep", "cat", "head", "tail", "wc", "ls", "find", "file", "stat",
-    "readlink", "realpath", "pwd", "dirname", "basename", "sort", "uniq", "cut", "tr", "diff",
-    "comm", "jq", "sed", "awk", "git", "nl", "fold", "fmt", "printf", "echo", "test", "[",
-})
-READONLY_GIT_SUBCOMMANDS = frozenset({
-    "status", "diff", "log", "show", "rev-parse", "ls-files", "ls-tree", "grep", "blame",
-    "cat-file", "describe", "shortlog", "rev-list", "name-rev", "check-ignore", "for-each-ref",
-})
-READONLY_GIT_BRANCH_FLAGS = frozenset({
-    "-a", "--all", "-r", "--remotes", "-l", "--list", "-v", "-vv", "--verbose", "--show-current",
-    "--no-color", "--color", "--merged", "--no-merged", "--contains", "--no-contains",
-    "--points-at", "--sort", "--format", "--abbrev", "--no-abbrev", "--column", "--no-column",
-})
-DOCS_REVIEW_SCHEMA = {
-    "type": "object",
-    "properties": {
-        "approved": {"type": "boolean"},
-        "summary": {"type": "string"},
-        "findings": {
-            "type": "array",
-            "items": {
-                "type": "object",
-                "properties": {
-                    "severity": {"type": "string", "enum": ["blocker", "major", "minor"]},
-                    "file": {"type": "string"},
-                    "line": {"type": "string"},
-                    "issue": {"type": "string"},
-                    "fix": {"type": "string"},
-                },
-                "required": ["severity", "file", "issue", "fix"],
-                "additionalProperties": False,
-            },
-        },
-    },
-    "required": ["approved", "summary", "findings"],
-    "additionalProperties": False,
-}
+# A reader's shell command runs in the sandbox of macOS, where the system itself refuses every write, the network, signals to others
+# and every program but these, none of them from the copy. Reading the command line for that was tried and can't work: what one
+# shell hides, such as $'\x64elete', no list of forbidden words finds (docs/specs/crew.md, The hook).
+READER_PROGRAMS = ("zsh bash sh git rg grep egrep fgrep find xargs sed awk jq cat head tail wc ls file stat readlink realpath dirname "
+                   "basename sort uniq cut paste tr diff cmp comm nl fold fmt strings seq date printf echo test [ true")
+READER_SANDBOX = """(version 1) (allow default) (deny network*) (deny signal) (allow signal (target same-sandbox)) (deny appleevent-send)
+(deny mach-lookup) (allow mach-lookup (global-name "com.apple.system.opendirectoryd.libinfo"))
+(deny file-write*) (allow file-write* (literal "/dev/null")) (deny process-exec*) (allow process-exec* (regex
+#"^(/bin|/usr/bin|(/opt/homebrew|/Library/Developer|/Applications/Xcode[^/]*)/(.*/)?(bin|git-core))/(%s)$"))""" \
+    % "|".join(map(re.escape, READER_PROGRAMS.split()))
+# Apple's /usr/bin/git only looks up the real one and wants to note where it is.
+READER_ENV = 'PATH="/Library/Developer/CommandLineTools/usr/bin:$PATH" GIT_OPTIONAL_LOCKS=0 GIT_PAGER=cat'
+TEXT = {"type": "string"}
+
+
+def form(*may_lack: str, **fields: dict) -> dict:
+    """The JSON schema of an object with these fields and no others."""
+    return {"type": "object", "properties": fields, "required": [f for f in fields if f not in may_lack],
+            "additionalProperties": False}
+
+
+DOCS_REVIEW_SCHEMA = form(approved={"type": "boolean"}, summary=TEXT, findings={"type": "array", "items": form(
+    "line", severity=TEXT | {"enum": ["blocker", "major", "minor"]}, file=TEXT, line=TEXT, issue=TEXT, fix=TEXT)})
+# `crew h` and `crew nh` ask for no severity and no approval, because whatever is in the list has to go.
+READING_SCHEMA = form(summary=TEXT, findings={"type": "array", "items": form(file=TEXT, line=TEXT, issue=TEXT, proof=TEXT)})
+
+OURS = frozenset({"ancplua", "ancplua-attic"})  # on GitHub and Forgejo, in lower case; the second holds retired repositories
+# A credential in a line of text. It finds 64 of the 77 forms it was measured with, and gitleaks two, because that knows tokens and
+# hardly a password (docs/specs/crew.md, What leaves this Mac).
+CREDENTIAL = re.compile(r"""(?xi)
+    (?P<token> -----BEGIN\ (?:[A-Z]+\ )*PRIVATE\ KEY | (?<![\w-]) (?-i: gh[pousr]_\w{30} | github_pat_\w{40}
+        | glpat-[\w-]{20} | AKIA[0-9A-Z]{16} | xox[abeprs]-[\w-]{10} | AIza[\w-]{35} | sk[-_](?=[\w-]*\d)[\w-]{24}
+        | npm_\w{36} | eyJ[\w-]{10,}\.eyJ[\w-]{10} ) )
+  | (?: :// | (?<=\s)-u\s+["']? ) [^\s/:@"'<>]* : (?P<login> [^\s/@"'<>]{6,} ) (?= @[\w[] | ["']?\s )
+  | ; \s* (?:password|pwd) \s* = \s* (?P<joined> [^\s;"']{6,80} ) (?= [;"'] )
+  | (?<!public) (?<!publickey) (?: pass(?:word|wort|wd|phrase) | pass(?=["']?\s*[:=]) | pwd | pw | kennwort | secret | token
+        | credentials? | authorization | securestring | identified\ by
+        | (?:api|access|account|aes|auth|private|shared|validation)[-_ ]?key ) (?!\w)
+    (?= ["'`\])*]{0,4} [^\n"'`>]{0,30} (?: ["'`] [^\n"'`]{0,20} ["'`] [^\n"'`]{0,12} )??
+          ["'`>] (?: Basic\  | Bearer\  )? (?P<quoted> [^\s"'`<>]{6,80} ) ["'`<]
+      | ["'`\])*]{0,4} \s* (?: :- | [:=|\s] | ist?\s ) \s* (?: Basic\  | Bearer\  )? (?P<bare> [^\s"'`<>;,|&)}\]]{6,80} ) (?= [\s"';,|&)}\]] | $ ) )
+""")
+NO_CREDENTIAL = re.compile(r"""(?xi) [({\[\\$%] | ^[@/.~*<-] | :// | \w/\w | pass(?:word|wort|phrase) | secret | token | api.?key
+    | example | your | (?-i: ^ [a-z][a-z0-9]* (?: [._:=-] [a-z0-9]+ )* $ ) (?<! .{20} )""")
+CODE = re.compile(r"(?i)\.(?:cs|vb|fs|py|[cm]?[jt]sx?|swift|kts?|java|go|rs|rb|php|dart|scala|cpp|[chm]|razor|cshtml)$")
+TEST_CODE = re.compile(r"(?i)(?:^|[/.])(?:tests?|specs?|__tests__|fixtures)/|(?:^|/)test_|(?:[._]|[a-z])tests?\.\w+$|\.spec\.")
 
 # What docs-review's snapshot adds to its Git config: the repository's own settings, copied beside it, because line
 # endings, filters and file modes decide what counts as a change; and what holds for this working tree alone.
@@ -207,14 +195,36 @@ FLAG_VALUE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]*")
 # Claude takes the prompt after `--`, so an order that starts with '-' is no option.
 RUN_CLAUDE = ('log=$1 order=$2 dir=$3; shift 3; cd -- "$dir" || exit 111; '
               '"$@" -- "$(<$order)" 2>&1 | tee "$log"; exit $pipestatus[1]')
-# agy takes the prompt as the value of -p, attached with '=' as its own error message advises. It prints
-# stream-json, whose first line names the conversation; the window shows it as text, and if the renderer
-# fails, cat drains the rest so agy and the log carry on.
-RUN_NEON = ('log=$1 order=$2 dir=$3 py=$4 crew=$5; shift 5; cd -- "$dir" || exit 111; '
-            '"$@" "-p=$(<$order)" 2>&1 | tee "$log" | { "$py" "$crew" _render; cat >/dev/null; }; '
-            'exit $pipestatus[1]')
 # An open chat keeps the terminal to itself, so no log: its first prompt goes in with -i, and the chat stays.
 RUN_OPEN = 'order=$1 dir=$2; shift 2; cd -- "$dir" || exit 111; exec "$@" -i "$(<$order)"'
+
+# Neon and Helium take their turns under a process of crew's own (cmd_run), which shows what agy prints and keeps it in the log.
+RUN_TURNS = 'exec "$@"'
+
+# What Neon reads after the task of `crew n` and `crew nh`. {place} says where they work, {then} what comes after.
+WORK_PROMPT = """\
+{task}
+
+---
+You are Neon, started by `crew {cmd}`{starter} on Alexander's Mac. Nobody reads along, so decide what is open yourself and say at \
+the end what you decided.
+
+1. {place}
+2. When the task asks a question and wants no change, change nothing.
+3. Your last answer is the report, for somebody who has seen nothing of your work and has little time: what you did, how you \
+checked it and what is open, in ten lines unless the matter needs more. crew sends it on, so send none yourself.{then}
+"""
+OWN_PLACE = ("You work in {tree}, a Git worktree that was made for this task alone, on the branch {branch} from {base}. Commit "
+             "there, in the style of `git log`. Pushing, merging and every other checkout stay with whoever gave you the task.")
+MEND_PROMPT = """\
+Helium, another model, has read your change with fresh eyes and found this:
+
+{findings}
+
+Check each against the code. What is right, mend it, with a test that failed before where the project has tests, and commit. What is \
+wrong, leave it. Then answer by number: fixed and how, or no and why not. Helium reads the change once more after that, with your \
+answer beside it.
+"""
 
 # What an open chat reads first. It has seen nothing before, neither crew nor the order, so this says who it is, who
 # may talk to it and what happens after the order (docs/specs/crew.md, Open Neons).
@@ -233,7 +243,67 @@ by mail or from Alexander, and you will still know all of this.
 a step can't be undone.
 """
 
+# Every command: what follows it, and the question it answers. The first rows are `crew --help`, all of them `crew help all`.
+COMMANDS = {
+    "nh": ('"<task>"', "Neon builds it, Helium checks it, until it holds."),
+    "n": ('"<task>"', "Neon does it and reports."),
+    "h": ('["<what>"]', "What is wrong with what I have changed here? Helium reads, and changes nothing."),
+    "": ("(no command)", "Who is working, and who still owes me a report?"),
+    "enter": ("<name>", "Go in and talk to them."),
+    "stop": ("<name>", "End them. Nothing they built is lost."),
+    "worker": ("[--neon | --helium] < order", "Start a one-shot worker in this folder: Claude Code, or Neon or Helium."),
+    "open": ("<name> [< order]", "Open a Neon who stays after the order, takes the next by mail and can be entered any time."),
+    "docs-review": ("[<file>...]", "Do the documents say what the project does? Helium reads, with rounds and as JSON."),
+    "ls": ("[--json]", "Who is there, as a table, and what is left behind with the command that removes it?"),
+    "peek": ("<name>", "What is on their screen?"),
+    "attach": ("", "Show the tmux server they run in."),
+}
+SHORT = 6
+
 # --- pure parts ------------------------------------------------------------------------------------------------
+
+def help_rows(commands: dict[str, tuple[str, str]]) -> str:
+    wide = max(18, *(len(f"{name} {rest}") + 2 for name, (rest, _) in commands.items()))
+    return "\n".join(f"  {f'{name} {rest}'.strip():<{wide}}{text}" for name, (rest, text) in commands.items())
+
+
+def help_text(everything: bool = False) -> str:
+    if everything:
+        return f"Usage: crew <command>\n\n{help_rows({name: row for name, row in COMMANDS.items() if name})}\n\nDetails: crew help <command>"
+    return (f"crew: Neon and Helium (Gemini) do the work, and you get the report\nUsage: crew <command> [<task>]\n\n"
+            f"{help_rows(dict(itertools.islice(COMMANDS.items(), SHORT)))}\n\nA long task comes on stdin: crew nh < task.md\n"
+            f"Details: crew help <command>   Everything else: crew help all")
+
+
+def no_command(words: list[str]) -> str:
+    """What to type instead of words, whose first is no command."""
+    if close := difflib.get_close_matches(words[0], filter(None, COMMANDS), 1):
+        return f"crew: there is no command {words[0]}. Did you mean: crew {close[0]}"
+    task = " ".join(words)
+    return (f'crew: that is no command. To have that built and checked: crew nh "{task}"' if " " in task else
+            f"crew: there is no command {task}. crew --help shows them")
+
+
+def ago(started: str | None, now: dt.datetime) -> str:
+    """How long ago started was, in the two largest units somebody would say."""
+    seconds = int((now - dt.datetime.fromisoformat(started)).total_seconds()) if started else 0
+    minutes = seconds // 60
+    return f"{seconds} s" if seconds < 60 else f"{minutes} min" if minutes < 60 else f"{minutes // 60} h {minutes % 60} min"
+
+
+def who_text(row: dict, wide: int, me: str | None, now: dt.datetime) -> str:
+    """Two lines on one of `crew`'s people: who does what, and how far they are."""
+    who = "Neon and Helium" if row["checked"] else "Helium" if "helium" in (row["model"] or "") else \
+        {"claude": "Claude", "agy": "Neon"}.get(row["harness"], "Somebody")
+    if row["state"] in ("running", "open, working"):
+        state = ", ".join(filter(None, [f"at work for {ago(row['started'], now)}", row["now"]]))
+    else:
+        state = row["how"] or {"exited 0": "done", "no window": "gone, their window has closed", "open": "open, and quiet just now"}.get(
+            row["state"], row["state"].replace("exited", "ended with exit"))
+    report = "no chat waits for a report" if row["report"] == "no work order seen" else row["report"]
+    report = re.sub(rf"@{re.escape(me)}(?![\w-])", "you", report) if me else report
+    return f"{row['name']:<{wide}}  {who}: {row['task']}\n{'':<{wide}}  {'; '.join(filter(None, [state, report, row['place']]))}"
+
 
 def address(value: str) -> str:
     value = value.strip()
@@ -462,7 +532,7 @@ def flag_value(value: str, what: str) -> str:
 
 def agent_argv(neon: bool, model: str | None, effort: str | None, session_id: str, name: str,
                *, helium: bool = False) -> list[str]:
-    """The agent's command line without its prompt, which the window adds (RUN_CLAUDE, RUN_NEON)."""
+    """The agent's command line without its prompt, which RUN_CLAUDE or neon_turn adds."""
     if neon or helium:
         default_model = DEFAULTS["helium_model"] if helium else DEFAULTS["neon_model"]
         default_effort = DEFAULTS["helium_effort"] if helium else DEFAULTS["neon_effort"]
@@ -502,8 +572,7 @@ def window_argv(neon: bool, agent: list[str], log: Path, order: Path, folder: Pa
     if stays:
         return tmux_core.window_argv(env, RUN_OPEN, [order, folder, *agent], tool="crew", role="open")
     if neon:
-        return tmux_core.window_argv(env, RUN_NEON, [log, order, folder, python, crew, *agent], tool="crew",
-                                     role="worker")
+        return tmux_core.window_argv(env, RUN_TURNS, [python, crew, "_run", value.partition("/")[0]], tool="crew", role="worker")
     return tmux_core.window_argv(env, RUN_CLAUDE, [log, order, folder, *agent], tool="crew", role="worker")
 
 
@@ -580,12 +649,14 @@ def roster_entry(roster: list[dict], harness: str, session: str | None) -> dict 
     return None
 
 
-def report_state(entry: dict | None) -> str:
+def report_state(entry: dict | None, sent: bool | None = None) -> str:
+    """Whether the report has gone out, by agent-mail, or by sent for `crew n`, whose report crew sends (take_order)."""
     if entry is None:
         return "not in agent-mail yet"
     if not entry.get("reportTo"):
         return "no work order seen"
-    return f"reported to {entry['reportTo']}" if entry.get("reported") else f"owes {entry['reportTo']} a report"
+    return f"reported to {entry['reportTo']}" if (entry.get("reported") if sent is None else sent) else \
+        f"owes {entry['reportTo']} a report"
 
 
 def leave_target(entry: dict) -> str:
@@ -606,6 +677,49 @@ def vitals_line(name: str, neon: bool, model: str, folder: Path, coordinator: st
             f"`crew ls` shows the report, `crew stop {name}` ticks this line")
 
 
+# --- what leaves this Mac -----------------------------------------------------------------------------------------
+
+def owner_in(url: str) -> str:
+    """Whose repository a remote's address names, in lower case: the part before the repository's own name."""
+    path = re.sub(r"^[a-z+]+://[^/]*/|^[^/:]+:", "", url)
+    return ([""] + path.strip("/").split("/"))[-2].lower()
+
+
+def credential(line: str, path: str) -> bool:
+    """Whether a line of the file path holds what looks like a credential: a provider's token, a login in an address, or
+    a name such as password with a value close behind that looks real. In code only a quoted value counts, and in test
+    code only a token, because its passwords are invented. `gitleaks:allow` on the line says that it is none."""
+    code = CODE.search(path)
+    for found in CREDENTIAL.finditer("" if "gitleaks:allow" in line else line):
+        value = found["login"] or found["quoted"] or found["joined"] or (not code and found["bare"]) or ""
+        if found["token"] or looks_real(value) and not (code and TEST_CODE.search(path)):
+            return True
+    return False
+
+
+def looks_real(value: str) -> bool:
+    """Whether a value could be somebody's password or key: letters and digits well mixed, and no variable, path, name
+    or example."""
+    mixed = re.search(r"\d", value) and re.search(r"[a-z]", value) and re.search(r"[^a-z\d]", value)
+    return bool(mixed or len(value) > 15 and re.search(r"\d", value) and re.search(r"[A-Za-z]", value)) \
+        and not NO_CREDENTIAL.search(value)
+
+
+def credentials(changes: str) -> list[str]:
+    """`file:line` of each new line in a diff that holds what looks like a credential, and never what stands there."""
+    found, path, number, left = [], "", 0, 0
+    for line in changes.split("\n"):
+        if left and line[:1] in ("+", " ", ""):
+            if line.startswith("+") and credential(line[1:], path):
+                found.append(f"{path}:{number}")
+            number, left = number + 1, left - 1
+        elif hunk := not left and re.match(r"@@ -\S+ \+(\d+)(?:,(\d+))? @@", line):
+            number, left = int(hunk[1]), int(hunk[2] or 1)
+        elif not left and line.startswith("+++ "):
+            path = line[4:].removeprefix("b/")
+    return found
+
+
 # --- read-only docs-review helpers -------------------------------------------------------------------------------
 
 def is_doc_path(rel_path: str) -> bool:
@@ -623,200 +737,33 @@ def is_doc_path(rel_path: str) -> bool:
     return False
 
 
-SAFE_REDIR = re.compile(r"(?:[12&]?>/dev/null|[12]>&[12])(?=$|\s|[|;&)])")
-
-
-def is_readonly_command(command: str) -> tuple[bool, str]:
-    """Check whether a shell command line is strictly read-only for `crew docs-review`'s PreToolUse hook."""
-    text = (command or "").strip()
-    if not text:
-        return False, "empty command"
-    if any(tok in text for tok in ("$(", "`", "\n", "\r")):
-        return False, "subshell substitution or multiline command is not allowed in read-only mode"
-    # Strip harmless unquoted /dev/null and fd-dup redirections (e.g. 2>/dev/null, 2>&1), reject any other '>'.
-    cleaned_chars: list[str] = []
-    in_s = in_d = esc = False
-    i = 0
-    while i < len(text):
-        ch = text[i]
-        if esc:
-            cleaned_chars.append(ch)
-            esc = False
-            i += 1
-            continue
-        if ch == "\\" and not in_s:
-            cleaned_chars.append(ch)
-            esc = True
-            i += 1
-            continue
-        if ch == "'" and not in_d:
-            in_s = not in_s
-            cleaned_chars.append(ch)
-            i += 1
-            continue
-        if ch == '"' and not in_s:
-            in_d = not in_d
-            cleaned_chars.append(ch)
-            i += 1
-            continue
-        if not in_s and not in_d:
-            prev_ok = (i == 0) or text[i - 1].isspace() or text[i - 1] in "|;&"
-            if prev_ok and (m := SAFE_REDIR.match(text, i)):
-                cleaned_chars.append(" ")
-                i = m.end()
-                continue
-            if ch == ">":
-                return False, "shell output redirection is not allowed in read-only mode"
-        cleaned_chars.append(ch)
-        i += 1
-    if in_s or in_d:
-        return False, "unterminated quote in command"
-    cleaned = "".join(cleaned_chars).strip()
-    # Split on unquoted |, &&, ||, ; and validate each simple command segment.
-    segments: list[str] = []
-    buf: list[str] = []
-    in_s = in_d = esc = False
-    i = 0
-    while i < len(cleaned):
-        ch = cleaned[i]
-        if esc:
-            buf.append(ch)
-            esc = False
-            i += 1
-            continue
-        if ch == "\\" and not in_s:
-            buf.append(ch)
-            esc = True
-            i += 1
-            continue
-        if ch == "'" and not in_d:
-            in_s = not in_s
-            buf.append(ch)
-            i += 1
-            continue
-        if ch == '"' and not in_s:
-            in_d = not in_d
-            buf.append(ch)
-            i += 1
-            continue
-        if not in_s and not in_d:
-            if cleaned[i:i + 2] in ("&&", "||"):
-                segments.append("".join(buf).strip())
-                buf = []
-                i += 2
-                continue
-            if ch in ("|", ";"):
-                segments.append("".join(buf).strip())
-                buf = []
-                i += 1
-                continue
-            if ch == "&":
-                return False, "background shell execution is not allowed in read-only mode"
-        buf.append(ch)
-        i += 1
-    segments.append("".join(buf).strip())
-    if not any(segments):
-        return False, "empty command"
-    for seg in segments:
-        if not seg:
-            return False, "empty command segment"
-        try:
-            tokens = shlex.split(seg)
-        except ValueError as err:
-            return False, f"unparseable command: {err}"
-        while tokens and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", tokens[0]):
-            tokens = tokens[1:]
-        if not tokens:
-            return False, "assignment-only segment"
-        exe = Path(tokens[0]).name
-        args = tokens[1:]
-        if exe not in READONLY_ALLOW_BINS:
-            return False, f"command {exe!r} is not on the read-only allowlist"
-        if exe == "rg":
-            for a in args:
-                if a in ("--pre", "--pre-glob") or a.startswith(("--pre=", "--pre-glob=")):
-                    return False, f"rg {a} is not allowed in read-only mode"
-        elif exe == "sed":
-            for a in args:
-                if a in ("--in-place", "-f", "--file") or a.startswith(("--in-place=", "--file=")) or re.fullmatch(r"-[^-]*[if].*", a):
-                    return False, "sed in-place editing or script file is not allowed"
-        elif exe == "find":
-            for a in args:
-                if a in ("-delete", "-exec", "-execdir", "-ok", "-okdir", "-fls", "-fprint", "-fprint0", "-fprintf"):
-                    return False, f"find {a} is not allowed in read-only mode"
-        elif exe == "awk":
-            joined = " ".join(args)
-            if "system(" in joined or "getline" in joined:
-                return False, "awk system/getline is not allowed in read-only mode"
-        elif exe == "git":
-            subcmd = None
-            subargs: list[str] = []
-            j = 0
-            while j < len(args):
-                a = args[j]
-                if a in ("-c", "--config-env", "--exec-path") or a.startswith(("--config-env=", "--exec-path=")):
-                    return False, f"git {a} is not allowed in read-only mode"
-                if a in ("-C", "--git-dir", "--work-tree", "--namespace"):
-                    j += 2
-                    continue
-                if a.startswith("-"):
-                    j += 1
-                    continue
-                subcmd = a
-                subargs = args[j + 1:]
-                break
-            if not subcmd:
-                return False, "git without a subcommand"
-            for sa in subargs:
-                if sa == "--output" or sa.startswith("--output="):
-                    return False, "git --output is not allowed in read-only mode"
-            if subcmd == "branch":
-                bad = [a for a in subargs if a.split("=", 1)[0] not in READONLY_GIT_BRANCH_FLAGS]
-                if bad:
-                    return False, "git branch mutations are not allowed in read-only mode"
-            elif subcmd not in READONLY_GIT_SUBCOMMANDS:
-                return False, f"git {subcmd} is not a read-only subcommand"
-    return True, "ok"
+def sandboxed(command: str) -> str:
+    """A shell line that runs command in READER_SANDBOX, without the start files of this Mac's shell."""
+    return f"{READER_ENV} " + shlex.join(["/usr/bin/sandbox-exec", "-p", READER_SANDBOX, "/bin/zsh", "-fc", command])
 
 
 def readonly_tool_decision(payload: dict) -> dict:
-    """Pure PreToolUse gate for `crew docs-review`: allow read-only tools and read-only shell commands, deny all else."""
+    """What the PreToolUse hook of a reader says to a tool call: yes to what only reads, yes to a shell command in the sandbox, which
+    agy then runs in place of the one it was given, and no to everything else."""
     tool_call = payload.get("toolCall") if isinstance(payload, dict) else None
     if not isinstance(tool_call, dict):
-        return {"decision": "deny", "reason": "crew docs-review: malformed PreToolUse payload (missing toolCall)"}
-    name = str(tool_call.get("name") or "").strip()
+        return {"decision": "deny", "reason": "crew: malformed PreToolUse payload (missing toolCall)"}
+    name, args = str(tool_call.get("name") or "").strip(), tool_call.get("args")
     if name in READONLY_ALLOW_TOOLS:
         return {"decision": "allow"}
-    if name == "run_command":
-        tool_args = tool_call.get("args")
-        cmd = str(tool_args.get("CommandLine") or tool_args.get("command") or "") if isinstance(tool_args, dict) else ""
-        ok, why = is_readonly_command(cmd)
-        return {"decision": "allow"} if ok else {
-            "decision": "deny",
-            "reason": f"crew docs-review is strictly read-only: {why}",
-        }
-    return {"decision": "deny", "reason": f"crew docs-review is strictly read-only: tool {name!r} is not allowed"}
+    command = args.get("CommandLine") if name == "run_command" and isinstance(args, dict) else None
+    if isinstance(command, str) and command.strip():
+        return {"decision": "allow", "overwrite": {"CommandLine": sandboxed(command)}}
+    return {"decision": "deny", "reason": f"crew: this reading is strictly read-only, and {name or 'a tool without a name'} is none of its tools"}
 
 
 def docs_review_hooks(python: str = sys.executable, crew_path: Path = SELF) -> dict:
-    """Self-contained `.agents/hooks.json` that hard-blocks every mutating tool and shell command during `crew docs-review`."""
-    hook_cmd = f"{shlex.quote(python)} {shlex.quote(str(crew_path))} _readonly-hook"
-    return {
-        "crew-readonly": {
-            "PreToolUse": [
-                {
-                    "matcher": "*",
-                    "hooks": [
-                        {
-                            "type": "command",
-                            "command": hook_cmd,
-                            "timeout": 5,
-                        }
-                    ],
-                },
-            ]
-        }
-    }
+    """Self-contained `.agents/hooks.json` that hard-blocks every mutating tool and shell command while somebody reads a copy. agy lets
+    a call through when its hook fails or is late, so one that can't start says no, and the time is far above what it needs."""
+    no = json.dumps({"decision": "deny", "reason": "crew's read-only hook did not start"})
+    call = {"type": "command", "timeout": 60,
+            "command": f"{shlex.quote(python)} {shlex.quote(str(crew_path))} _readonly-hook || echo {shlex.quote(no)}"}
+    return {"crew-readonly": {"PreToolUse": [{"matcher": "*", "hooks": [call]}]}}
 
 
 def docs_review_argv(model: str, effort: str, repo: Path, guard: Path, schema: Path, timeout_s: int) -> list[str]:
@@ -834,25 +781,62 @@ def docs_review_argv(model: str, effort: str, repo: Path, guard: Path, schema: P
     ]
 
 
-def docs_review_prompt(tree: Path, files: list[str], left_out: list[str], diff_text: str, round_num: int, max_rounds: int,
-                       prior_findings: str | None = None) -> str:
-    """Prompt instructing headless Helium XHigh to review docs only against the read-only snapshot in tree."""
-    file_list = "\n".join(f"- {tree / f}" for f in files)
-    trimmed_diff = diff_text[:24000] + ("\n...[diff truncated; read full files directly]..." if len(diff_text) > 24000 else "")
-    prior = f"\nPrevious round findings to verify resolved:\n{prior_findings.strip()}\n" if prior_findings else ""
-    ignored = ", ".join(left_out[:100]) or "nothing"
+def about_the_copy(tree: Path, left_out: list[str]) -> str:
+    """What every reader of a snapshot has to know about it."""
     return (
-        f"You are performing a strict, read-only documentation review (round {round_num} of {max_rounds}) "
-        f"of changes in {tree}.\n\n"
-        "Scope and rules:\n"
-        "- Review ONLY the documentation files listed below, NOT application code quality.\n"
         "- You have read-only access to the full codebase in "
         f"{tree} (use read_file and read-only rg/git commands to verify every claim). It is a copy of the project as it "
         "was when this review began, with its uncommitted changes and Git history: read the copy, not the folder it was "
         "taken from, which its author goes on changing.\n"
         "- The copy leaves out what Git ignores and what lies outside the project, where a link or a relative path may "
-        f"lead. That such a path is missing here is no finding. Ignored, but there in the project: {ignored}. Of any "
-        "other path `git check-ignore -v PATH` tells whether it is ignored.\n"
+        "lead, and the folder of somebody else's repository inside it, such as a submodule, may be empty here. That such a path is "
+        f"missing here is no finding. Ignored, but there in the project: "
+        f"{', '.join(left_out[:100]) or 'nothing'}. Of any other path `git check-ignore -v PATH` tells whether it is "
+        "ignored.\n"
+        "- Your shell commands run in a sandbox, so of each agy says that a hook rewrote it. rg, git, find, sed, awk, jq and their like "
+        "work there; every write, the network and any other program is refused, so you can run no test.\n")
+
+
+def cut(diff_text: str, most: int) -> str:
+    return diff_text[:most] + ("\n...[diff truncated; read full files directly]..." if len(diff_text) > most else "")
+
+
+def reading_prompt(tree: Path, names: list[str], left_out: list[str], diff_text: str, look_for: str, answers: str) -> str:
+    """What Helium is asked about a change, in code and documents alike. answers is what its author said to the findings of
+    the reading before."""
+    wanted = f"\nLook above all for this: {look_for}\n" if look_for else ""
+    before = ("\nAn earlier reading of this change had findings. This is what its author answered, after their fixes:\n\n"
+              f"{answers}\n\nWhere they say that something is fixed, look whether it is. Where they disagree, weigh their "
+              "reason against the code, and report the point again only when it doesn't hold.\n") if answers else ""
+    return (
+        f"You read a change in {tree} with fresh eyes. You did not write it, and nobody reads it after you.\n\n"
+        f"{about_the_copy(tree, left_out)}"
+        f"{wanted}{before}\n"
+        "A finding is something that goes wrong because of this change for somebody who runs, calls or reads it: a wrong "
+        "result, a crash, lost data, a caller or a test that no longer fits, a hole, or a sentence, path, name, command, "
+        "flag or number in a document that the project doesn't bear out. Follow the change into the files around it until "
+        "you can say how one would see what goes wrong: the input and what comes out, the command and its error, or the "
+        "two lines that contradict each other. What you can't show like that is no finding.\n"
+        "No findings either: taste, style, names, clumsy wording, a test or a comment that somebody could add, a risk "
+        "without a case, and faults from before that the change doesn't touch.\n"
+        "Name every finding you can show. An empty list is the right answer when there is none.\n\n"
+        "For each finding: `file`, its path in the project; `line`, the number of the line there, or \"\" when it is no "
+        "single one; `issue`, what goes wrong and for whom, in a sentence or two; `proof`, how one sees it. In `summary` "
+        "say in one sentence what you followed up.\n\n"
+        f"Changed: {', '.join(names)}\n\n```diff\n{cut(diff_text, DEFAULTS['reading_diff'])}\n```\n")
+
+
+def docs_review_prompt(tree: Path, files: list[str], left_out: list[str], diff_text: str, round_num: int, max_rounds: int,
+                       prior_findings: str | None = None) -> str:
+    """Prompt instructing headless Helium XHigh to review docs only against the read-only snapshot in tree."""
+    file_list = "\n".join(f"- {tree / f}" for f in files)
+    prior = f"\nPrevious round findings to verify resolved:\n{prior_findings.strip()}\n" if prior_findings else ""
+    return (
+        f"You are performing a strict, read-only documentation review (round {round_num} of {max_rounds}) "
+        f"of changes in {tree}.\n\n"
+        "Scope and rules:\n"
+        "- Review ONLY the documentation files listed below, NOT application code quality.\n"
+        f"{about_the_copy(tree, left_out)}"
         "- Check every documented file path, symbol/function/type name, CLI command and flag, environment variable, "
         "version pin, config key, link, cross-doc consistency, and accidental AI-slop/leaked internal notes.\n"
         "- Do NOT attempt to edit files or run mutating commands (write tools are hard-blocked).\n"
@@ -864,12 +848,12 @@ def docs_review_prompt(tree: Path, files: list[str], left_out: list[str], diff_t
         "Do not block approval over pure stylistic taste once all factual/clarity issues are resolved.\n\n"
         f"Documentation files to review:\n{file_list}\n"
         f"{prior}\n"
-        f"Git diff of changed docs:\n```diff\n{trimmed_diff}\n```\n"
+        f"Git diff of changed docs:\n```diff\n{cut(diff_text, 24000)}\n```\n"
     )
 
 
-def parse_docs_review_verdict(raw_stdout: str) -> dict:
-    """Parse `agy --output-format json --json-schema` output into a normalized verdict dict."""
+def structured_answer(raw_stdout: str) -> tuple[dict, dict]:
+    """(all that `agy --output-format json --json-schema` printed, the answer in it that has a list of findings)."""
     try:
         payload = json.loads(raw_stdout)
     except json.JSONDecodeError as err:
@@ -885,11 +869,24 @@ def parse_docs_review_verdict(raw_stdout: str) -> dict:
             structured = json.loads(str(payload.get("response") or "").strip())
         except json.JSONDecodeError as err:
             raise ValueError(f"agy returned no structured_output: {err}") from err
-    if not isinstance(structured, dict) or not isinstance(structured.get("approved"), bool):
-        raise ValueError("structured_output missing boolean `approved`")
-    findings = structured.get("findings")
-    if not isinstance(findings, list):
+    if not isinstance(structured, dict) or not isinstance(structured.get("findings"), list):
         raise ValueError("structured_output missing list `findings`")
+    return payload, structured
+
+
+def parse_reading(raw_stdout: str) -> dict:
+    """agy's answer to reading_prompt: a summary and the findings."""
+    _, structured = structured_answer(raw_stdout)
+    return {"summary": str(structured.get("summary") or "").strip(),
+            "findings": [f for f in structured["findings"] if isinstance(f, dict)]}
+
+
+def parse_docs_review_verdict(raw_stdout: str) -> dict:
+    """Parse `agy --output-format json --json-schema` output into a normalized verdict dict."""
+    payload, structured = structured_answer(raw_stdout)
+    if not isinstance(structured.get("approved"), bool):
+        raise ValueError("structured_output missing boolean `approved`")
+    findings = structured["findings"]
     blocking = [f for f in findings if isinstance(f, dict) and f.get("severity") in ("blocker", "major")]
     approved = bool(structured["approved"]) and not blocking
     return {
@@ -912,6 +909,107 @@ def with_repository_paths(value, tree: Path, repo: Path):
     if isinstance(value, dict):
         return {k: with_repository_paths(v, tree, repo) for k, v in value.items()}
     return value
+
+
+class Reading(NamedTuple):
+    """What Helium said to a change: which files it read, what about them (what is not committed, say), one sentence on
+    what it followed up, the findings, and the files that have changed since."""
+    files: list[str]
+    what: str
+    summary: str = ""
+    findings: list[dict] = []
+    changed_since: list[str] = []
+
+
+def findings_text(findings: list[dict], proof: bool = True) -> str:
+    """The findings by number: where, what goes wrong, how one sees it."""
+    def one(number: int, found: dict) -> str:
+        where = str(found.get("file") or "?") + (f":{found['line']}" if found.get("line") else "")
+        return f"{number}. {where}\n   {found.get('issue', '')}" + (f"\n   How to see it: {found.get('proof', '')}" if proof else "")
+    return "\n\n".join(itertools.starmap(one, enumerate(findings, 1)))
+
+
+def reading_text(reading: Reading) -> str:
+    """What `crew h` prints, with what to do next."""
+    if not reading.files:
+        return f"crew h: nothing to read: {reading.what}. Pushed commits it reads with: crew h --base HEAD~1"
+    files = ", ".join(reading.files[:12]) + (f" and {len(reading.files) - 12} more" if len(reading.files) > 12 else "")
+    text = f"crew h: {many(len(reading.findings), 'thing') if reading.findings else 'nothing'} to fix in {files} ({reading.what}).\n"
+    if not reading.findings:
+        return text + reading.summary
+    since = f"{', '.join(reading.changed_since)} has changed since.\n" if reading.changed_since else ""
+    return f"{text}\n{findings_text(reading.findings)}\n\n{since}Check each, fix what is right, and then once more: crew h"
+
+
+class Round(NamedTuple):
+    """One turn of Neon and what came of it: their answer, why the turn broke off, what Helium said to the change then, and
+    why Helium could not read it."""
+    said: str
+    broke: str | None = None
+    reading: Reading | None = None
+    unread: str | None = None
+
+
+def many(number: int, thing: str) -> str:
+    return f"{number} {thing}{'s' * (number != 1)}"
+
+
+def outcome(rounds: list[Round]) -> str:
+    """How a run of `crew n` or `crew nh` ended, for the first line of the report and for the list."""
+    last, readings = rounds[-1], [r.reading for r in rounds if r.reading and r.reading.files]
+    left = last.reading.findings if last.reading else []
+    if last.broke:
+        return "stopped half-way"
+    if last.unread:
+        return "done, but Helium has not read it"
+    if left:
+        return f"done, and {many(len(left), 'finding')} of Helium {'is' if len(left) == 1 else 'are'} open after {many(len(readings), 'reading')}"
+    return f"done, and Helium has nothing left to say after {many(len(readings), 'reading')}" if readings else "done"
+
+
+def report_text(name: str, task: str, rounds: list[Round], work: str) -> str:
+    """The one report of `crew n` and `crew nh`. Its first line says how it ended: of a long mail, agent-mail shows that alone.
+    work says where the work is."""
+    parts = []
+    for number, turn in enumerate(rounds, 1):
+        parts.append(f"Neon: {turn.said.strip() or '(no answer)'}")
+        if turn.broke:
+            parts.append(f"Neon broke off: {turn.broke}")
+        elif turn.unread:
+            parts.append(f"Helium has not read it: {turn.unread}")
+        elif turn.reading and turn.reading.files:
+            parts.append(f"Helium, reading {number}:" + (  # the proof only of what is open
+                f"\n{findings_text(turn.reading.findings, proof=turn is rounds[-1])}" if turn.reading.findings else
+                f" nothing to fix. {turn.reading.summary}"))
+    return "\n\n".join([f"{name}: {outcome(rounds)}. The task was: {task}", *parts, work])
+
+
+def first_line(task: str) -> str:
+    return textwrap.shorten(task.strip().partition("\n")[0], 100, placeholder=" \u2026")
+
+
+def branch_name(task: str, name: str, taken) -> str:
+    """A branch for the task, by its first words; the worker's name when those have no letter of the alphabet."""
+    words = re.findall(r"[a-z0-9]+", unicodedata.normalize("NFKD", first_line(task)).encode("ascii", "ignore").decode().lower())
+    short = list(itertools.takewhile(lambda part: len(part) <= 40, itertools.accumulate(words, "{}-{}".format)))
+    branch = f"crew/{short[-1] if short else name}"
+    return next(b for b in itertools.chain([branch], map(f"{branch}-{{}}".format, itertools.count(2))) if b not in taken)
+
+
+def turn_answer(lines) -> tuple[str, str | None]:
+    """What an agy turn ended with, from its stream-json: the answer, and why it broke off or None."""
+    said, rest = "", []
+    for line in lines:
+        try:
+            event = json.loads(line)
+            result = event.get("result") if event.get("event") == "result" else None
+        except (json.JSONDecodeError, AttributeError):
+            rest.append(line.strip())
+            continue
+        if isinstance(result, dict):
+            said = str(result.get("response") or "")
+            return said, None if result.get("status") == "SUCCESS" else str(result.get("error") or result.get("status"))
+    return said, " ".join(rest[-3:]) or "agy ended without an answer"
 
 
 def docs_review_outcome(approved: bool, changed_since: list[str], last_round: bool) -> tuple[int, str]:
@@ -1079,6 +1177,7 @@ def spawn_lock():
 
 
 FILES = ("json", "order.txt", "log")  # what crew keeps of a chat in STATE, each as <name>.<one of these>
+TREE = "tree"  # and the worktree of one who writes, which `crew stop` only clears up when nothing in it would be lost
 
 
 def files_of(name: str) -> list[Path]:
@@ -1239,23 +1338,14 @@ def vitals_add(checklist: str, text: str) -> str:
     return item
 
 
-def name_neon(name: str, log: Path, deadline: float) -> str:
-    """Give a Neon or Helium worker its crew name in agent-mail (neon_join_argv), once agy's init line names the
-    conversation and agent-mail lists the chat; what happened, as a note for the caller."""
-    cid, entry = None, None
-    while time.monotonic() < deadline:
-        if cid is None:
-            with contextlib.suppress(OSError), open(log, errors="replace") as lines:
-                cid = conversation_id(line for _, line in zip(range(50), lines))
-        if cid and (entry := roster_entry(roster() or [], "agy", cid)):
-            break
-        if windows().get(name, {"dead": True})["dead"] and cid is None:
-            return f"agy ended before it named its conversation, so {name} has no name in agent-mail"
+def name_neon(name: str, cid: str, seconds: float) -> str:
+    """Give a Neon or Helium worker its crew name in agent-mail (neon_join_argv), once agent-mail lists the conversation; what
+    happened, as a note for the caller."""
+    end = time.monotonic() + seconds
+    while not (entry := roster_entry(roster() or [], "agy", cid)):
+        if time.monotonic() > end:
+            return f"agent-mail did not list agy conversation {cid} within {seconds:g} s, so {name} has no name in agent-mail"
         time.sleep(0.3)
-    if entry is None:
-        return (f"agent-mail did not list agy conversation {cid} within {DEFAULTS['neon_name_wait']:g} s, so {name} "
-                f"has no name in agent-mail" if cid else f"agy named no conversation within "
-                                                         f"{DEFAULTS['neon_name_wait']:g} s, so {name} has no name in agent-mail")
     done = run(neon_join_argv(name, entry), env=tool_env(os.environ))
     if done.returncode == 0 and address_key(done.stdout.strip()) == name:
         return f"{name} is @{name} in agent-mail; @{entry['address']} stays an alias"
@@ -1287,12 +1377,216 @@ def open_note(name: str, session: str | None) -> str:
             f"  Only this ends the chat: crew stop {name}")
 
 
+def make_place(name: str, folder: Path, task: str) -> tuple[Path, dict]:
+    """A worktree for the worker name on a branch of its own, made from the commit that folder's checkout stands on."""
+    if run(["git", "-C", str(folder), "rev-parse", "--verify", "HEAD"], env=tool_env(os.environ)).returncode:
+        raise SystemExit(f"crew: {folder} has no commit yet, so there is nothing to branch off; commit something first")
+    tree = STATE / f"{name}.{TREE}"
+    branch = branch_name(task, name, git(folder, "branch", "--format=%(refname:short)").split())
+    git(folder, "worktree", "add", "--quiet", "-b", branch, str(tree), "HEAD")
+    return tree, {"branch": branch, "base": git(tree, "rev-parse", "HEAD").strip(), "home": str(folder)}
+
+
+def drop_place(tree: Path, place: dict) -> None:
+    """Take make_place back after a start that failed: nobody has worked there."""
+    git(Path(place["home"]), "worktree", "remove", "--force", str(tree))
+    git(Path(place["home"]), "branch", "-D", place["branch"])
+
+
+def clear_place(tree: Path, branch: str | None) -> str:
+    """Clear up the worktree of a worker who has ended, as far as nothing is lost, and say what became of it. branch is the one
+    that crew made for it, or None when nobody knows that any more; one that Neon made or switched to is none of crew's."""
+    if loose := changed_names(tree):
+        return (f"the worktree {tree} stays, as {', '.join(loose)} {'is' if len(loose) == 1 else 'are'} not committed; "
+                f"`git worktree remove --force {tree}` drops it")
+    if stray := int(git(tree, "rev-list", "--count", "HEAD", "--not", "--branches", "--remotes")):
+        return (f"the worktree {tree} stays, as {many(stray, 'commit')} in it {'is' if stray == 1 else 'are'} on no branch; "
+                f"`git -C {tree} switch -c NAME` gives them one")
+    home = Path(git(tree, "rev-parse", "--path-format=absolute", "--git-common-dir").strip())
+    if branch not in git(home, "branch", "--format=%(refname:short)").split():  # Neon has renamed it, say
+        git(home, "worktree", "remove", str(tree))
+        return "the worktree is gone, and its branches stay"
+    own = int(git(home, "rev-list", "--count", branch, "--not", f"--exclude={branch}", "--branches", "--remotes"))
+    git(home, "worktree", "remove", str(tree))
+    if own:
+        return (f"the branch {branch} stays, with {many(own, 'commit')} that no other branch has: `git merge {branch}` takes it, "
+                f"`git branch -D {branch}` drops it")
+    git(home, "branch", "-D", branch)
+    return f"nothing of {branch} is lost, so branch and worktree are gone"
+
+
+def sum_up(name: str, meta: dict) -> str:
+    """Where the work of `crew n` is and what to do with it, for the report. A worktree without any work goes away here."""
+    tree = Path(meta["dir"])
+    if not meta.get("branch"):
+        return f"They worked in {tree} itself. To end them: crew stop {name}"
+    try:
+        def commits(of: str) -> int:
+            return int(git(tree, "rev-list", "--count", f"{meta['base']}..{of}"))
+
+        # Neon may have made a branch of their own, or have left the one that crew made.
+        now = git(tree, "branch", "--show-current").strip() or git(tree, "rev-parse", "--short", "HEAD").strip()
+        branch, loose = next(filter(commits, (now, meta["branch"])), None), changed_names(tree)
+        if not branch and not loose:
+            return f"Nothing was changed, and {clear_place(tree, meta['branch'])}. To end them: crew stop {name}"
+        branch = branch or meta["branch"]
+        return "\n".join(filter(None, [
+            f"Branch {branch}, {many(commits(branch), 'commit')}, from {meta['base'][:9]}:",
+            git(tree, "diff", "--no-color", "--stat", f"{meta['base']}..{branch}").rstrip(),
+            f"Not committed, only in {tree}: {', '.join(loose)}" if loose else "",
+            f"To take it, in {meta['home']}: git merge {branch}",
+            f"After that, or to drop it: crew stop {name}"]))
+    except RuntimeError as err:
+        return f"crew could not look at their work: {err}"
+
+
+def speak_for(conversation: str, *args: str) -> subprocess.CompletedProcess:
+    """An agent-mail command in the name of an agy conversation, as if it ran in the chat's own shell."""
+    return run(["agent-mail", *args], env=tool_env(os.environ) | {"ANTIGRAVITY_CONVERSATION_ID": conversation})
+
+
+def take_order(conversation: str, report_to: str) -> None:
+    """Tell agent-mail whom the run of a conversation works for. It owes them no report there (--standing), because agent-mail would
+    remind Neon of one at the end of the first turn; but a take-over moves it, and whoever stands above them gets it too."""
+    speak_for(conversation, "report-to", report_to)
+    speak_for(conversation, "report-to", "--standing")
+
+
+def deliver(conversation: str, report_to: str, text: str) -> str | None:
+    """Mail the report in the name of the chat that did the work, to whoever has its order now; why that failed, or None."""
+    sent = speak_for(conversation, "report", text)
+    if sent.returncode and not sent.stdout.strip():  # no order: agent-mail may not have known the chat when the run began
+        take_order(conversation, report_to)
+        sent = speak_for(conversation, "report", text)
+    if not sent.returncode:
+        return None
+    with contextlib.suppress(json.JSONDecodeError, AttributeError, TypeError):
+        return "; ".join(filter(None, (target.get("reason") for target in json.loads(sent.stdout)["targets"]))) or failure(sent)
+    return failure(sent)
+
+
+def neon_turn(name: str, meta: dict, prompt: str, conversation: str | None, log) -> tuple[str | None, Round]:
+    """One turn of Neon, the first of a conversation or the next one: its id, and what came of the turn. What agy prints goes
+    into the log as it comes and into the window as text."""
+    argv, lines = agent_argv(True, meta["model"], meta["effort"], "", name), []
+    try:
+        agy = subprocess.Popen([*argv, *(["--conversation", conversation] if conversation else []), f"-p={prompt}"], cwd=meta["dir"],
+                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+    except OSError as err:
+        return conversation, Round("", broke=str(err))
+    with agy:
+        for line in agy.stdout:
+            log.write(line)
+            log.flush()
+            render([line], sys.stdout)
+            lines.append(line)
+            if not conversation and (conversation := conversation_id([line])):
+                named = name_neon(name, conversation, DEFAULTS["neon_name_wait"])
+                if "sent" in meta and meta["report_to"]:  # the order of `crew worker` has a line that agent-mail reads itself
+                    take_order(conversation, meta["report_to"])
+                update_record(name, named=named)
+    said, broke = turn_answer(lines)
+    return conversation, Round(with_repository_paths(said.replace("file://", ""), Path(meta["dir"]), Path(meta["dir"])), broke)
+
+
+def cmd_run(args) -> int:
+    """What the window of a Neon or Helium worker runs. For `crew worker` that is one turn. For `crew n` the report comes after it,
+    and for `crew nh` in between Helium's reading of the change and with its findings the next turn of the same conversation. Exit
+    0 when all of that went well."""
+    name, meta, stopped = args.name, known_workers()[args.name], []
+    _, order, log = files_of(name)
+    prompt, conversation, rounds, why = order.read_text().rstrip("\n"), None, [], None
+    signal.signal(signal.SIGINT, lambda signum, _: stopped.append(signum))  # agy gets it too, and ends its turn
+    with open(log, "a") as kept:
+        def say(text: str) -> None:
+            print(f"\n{text}", flush=True)
+            kept.write(f"\n{text}\n")
+            kept.flush()
+
+        while True:
+            turn = len(rounds) + 1
+            update_record(name, now=f"round {turn}, Neon goes through what Helium found" if rounds else
+                          "Neon builds" if meta.get("checked") else None)
+            conversation, done = neon_turn(name, meta, prompt, conversation, kept)
+            if meta.get("checked") and not (stopped or done.broke):
+                update_record(name, now=f"round {turn}, Helium reads")
+                try:
+                    done = done._replace(reading=helium_reads(Path(meta["dir"]), meta["base"], answers=done.said if rounds else "",
+                                                              foreign_ok=meta["foreign_ok"]))
+                except (Exception, SystemExit) as err:  # noqa: BLE001 - whatever it is stands in the report
+                    done = done._replace(unread=why_not(err))
+            rounds.append(done)
+            if stopped or not done.reading or not done.reading.findings or turn == DEFAULTS["rounds"]:
+                break
+            say(f"Helium, reading {turn}:\n{findings_text(done.reading.findings)}")
+            prompt = MEND_PROMPT.format(findings=findings_text(done.reading.findings))
+        if stopped or "task" not in meta:
+            return 128 + stopped[0] if stopped else bool(done.broke)
+        update_record(name, now=None, how=outcome(rounds))
+        say(text := report_text(name, meta["task"], rounds, sum_up(name, meta)))
+        if conversation and meta["report_to"]:
+            if why := deliver(conversation, meta["report_to"], text):
+                say(f"crew: the report could not be delivered: {why}")
+            update_record(name, sent=not why)
+    return 1 if why or done.broke or done.unread or done.reading and done.reading.findings else 0
+
+
+def task_of(args) -> str:
+    """The task of `crew n` and `crew nh`: the words behind it, else stdin."""
+    if not (task := " ".join(args.task).strip() or ("" if sys.stdin.isatty() else sys.stdin.read().strip())):
+        print(f'crew {args.cmd}: what should they do? crew {args.cmd} "Rename user_id to account_id, tests included", or a long task '
+              f"on stdin: crew {args.cmd} < task.md", file=sys.stderr)
+        raise SystemExit(2)
+    return task
+
+
+def work_text(args, task: str, starter: str | None, folder: Path, place: dict) -> str:
+    """Neon's first prompt in `crew n` and `crew nh`. The task's own Report to line goes: agent-mail would make an order of it,
+    and Neon would report before Helium has read anything."""
+    return WORK_PROMPT.format(
+        task=REPORT_LINE.sub("", task).strip(), cmd=args.cmd, starter=f" from {starter}" if starter else "",
+        place=OWN_PLACE.format(tree=folder, branch=place["branch"], base=place["base"][:9]) if place else
+        f"You work in {folder}, which is no Git repository: nothing there can be taken back.",
+        then=" Before that, Helium, another model, reads your change, and what they find comes back to you here."
+        if args.cmd == "nh" else "")
+
+
+def run_note(args, name: str, target: str | None, here: Path, place: dict) -> str:
+    """What the caller of `crew n` and `crew nh` is told: who works where, where the report goes, and the next two commands."""
+    loose = len(changed_names(here)) if place else 0
+    return "\n".join(filter(None, [
+        f"crew: Neon works on it as {name}, " + (f"on the branch {place['branch']}, away from your files." if place else
+                                                 f"in {here} itself, as it is no Git repository."),
+        f"  Helium reads what they build, at most {DEFAULTS['rounds']} times, and the findings go back to Neon."
+        if args.cmd == "nh" else "",
+        f"  The report comes to {target} by mail." if target else "  No chat asked, so the report stays in their window.",
+        f"  {many(loose, 'file')} here {'is' if loose == 1 else 'are'} not committed, so Neon does not have "
+        f"{'it' if loose == 1 else 'them'}; the branch begins at {place['base'][:9]}." if loose else "",
+        f"  {named}." if f"@{name} in agent-mail" not in (named := known_workers().get(name, {}).get("named") or "") else "",
+        f"  Look in:   crew peek {name}", f"  End them:  crew stop {name}"]))
+
+
+def wait_named(name: str, log: Path, seconds: float) -> str | None:
+    """Waits until the run of name has begun, which is when its chat has its name in agent-mail; why it has not, or None."""
+    end = time.monotonic() + seconds
+    while True:
+        over = windows().get(name, {"dead": True})["dead"]
+        if known_workers().get(name, {}).get("named"):
+            return None
+        if over:  # what agy said comes before crew's own report, with an empty line between them
+            return (log.read_text(errors="replace") if log.exists() else "").strip().split("\n\n")[0][:300] or "the window closed"
+        if time.monotonic() > end:
+            return f"neither agy nor agent-mail has named the chat within {seconds:g} s"
+        time.sleep(0.2)
+
+
 def cmd_worker(args) -> int:
-    """`crew worker`, a one-shot worker<n>, and `crew open NAME`, a chat that stays."""
-    stays = args.cmd == "open"
+    """`crew worker`, a one-shot worker<n>; `crew n` and `crew nh`, one with a place of their own, whose report crew sends; and
+    `crew open NAME`, a chat that stays."""
+    stays, runs = args.cmd == "open", args.cmd in ("n", "nh")
     report_to = args.report_to or os.environ.get("CREW_REPORT_TO")
-    order = "" if stays and sys.stdin.isatty() else sys.stdin.read()
-    if not stays:
+    order = task_of(args) if runs else "" if stays and sys.stdin.isatty() else sys.stdin.read()
+    if args.cmd == "worker":
         order_text(order, "worker1", report_to)  # fail before anything starts
     folder = Path(args.dir).expanduser().resolve()
     if not folder.is_dir():
@@ -1305,13 +1599,18 @@ def cmd_worker(args) -> int:
     if args.list and (done := run(["vitals", "checklist", "show", args.list], env=tool_env(os.environ))).returncode:
         raise SystemExit(f"crew: Vitals has no checklist {args.list}: {failure(done)}")
     top = checkout(folder)
+    if is_agy:
+        google_may_read(folder, args.foreign_ok)
+    if args.cmd == "nh" and not top:
+        raise SystemExit(f'crew: {folder} is no Git repository, so Helium could not see what Neon changed. Without Helium: '
+                         f'crew n "{first_line(order)}"')
     mail = roster()
     me = caller(mail)
     # A name several chats share reaches none: agent-mail refuses the report, and `stop --all` couldn't tell whose.
-    if stays and me and not report_to:
+    if args.cmd != "worker" and me and not report_to:
         report_to = f"@{me['address']}"  # the chat that opened it, unless the order names another
-    target = report_target(order, report_to) if order.strip() and (report_to or not stays or REPORT_LINE.search(order)) \
-        else None
+    target = report_target(order, report_to) if order.strip() and (
+        report_to or args.cmd == "worker" or REPORT_LINE.search(order)) else None
     target_chats = one_chat(target, reach(target, mail or [])) if target else []
     if stays:
         need_agy_server()
@@ -1319,7 +1618,7 @@ def cmd_worker(args) -> int:
         # The name is taken once its window exists, so the lock holds until then.
         wins = windows()
         # Two workers in one checkout change each other's files, branch and index; a worktree each keeps them apart.
-        if top and not args.shared and (holder := checkout_holder(top, wins, known_workers())):
+        if top and not (args.shared or runs) and (holder := checkout_holder(top, wins, known_workers())):
             raise SystemExit(f"crew: {holder} runs in the checkout {top}; give this worker a worktree of their own "
                              f"(git worktree add) and pass it with --dir, or pass --shared to start there anyway")
         today, before = dt.date.today().isoformat(), lock.read()
@@ -1328,14 +1627,24 @@ def cmd_worker(args) -> int:
         n = None if stays else next_number(today, before, wins, mail or [], state_names())
         name, session, token = args.name if stays else f"worker{n}", str(uuid.uuid4()), uuid.uuid4().hex
         meta, order_file, log = files_of(name)
+        here, place = Path(top or folder), {}
+        if runs and top:
+            folder, place = make_place(name, here, order)
+            top = str(folder)
+            try:
+                without_credentials(folder, here)
+            except NotRead:
+                drop_place(folder, place)
+                raise
         agent = open_argv(args.helium, args.model, args.effort, folder) if stays else \
             agent_argv(args.neon, args.model, args.effort, session, name, helium=args.helium)
         command = window_argv(is_agy, agent, log, order_file, folder, f"{MARK}={name}/{token}", os.environ, stays=stays)
         model = agent[agent.index("--model") + 1]
         item = vitals_add(args.list, vitals_line(name, is_agy, model, folder, target or "Alexander",
                                                  helium=args.helium)) if args.list else None
-        order_file.write_text(open_text(order, name, label, folder, report_to, f"@{me['address']}" if me else None)
-                              if stays else order_text(order, name, report_to))
+        starter = f"@{me['address']}" if me else None
+        order_file.write_text(open_text(order, name, label, folder, report_to, starter) if stays else
+                              work_text(args, order, starter, folder, place) if runs else order_text(order, name, report_to))
         meta.write_text(json.dumps({
             "name": name, "harness": "agy" if is_agy else "claude", "model": model,
             "effort": agent[agent.index("--effort") + 1] if "--effort" in agent else None,
@@ -1348,11 +1657,14 @@ def cmd_worker(args) -> int:
             "started_by_session": (sessions([me]) or [None])[0] if me else None,
             "started": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
             "vitals": {"list": args.list, "item": item} if item else None,
+            **({"task": first_line(order), "sent": False, "checked": args.cmd == "nh", "foreign_ok": args.foreign_ok, **place} if runs else {}),
         }, indent=1) + "\n")
         done = SERVER.open_window(SESSION, name, command)
         if done.returncode:
             for path in (meta, order_file):
                 path.unlink(missing_ok=True)
+            if place:
+                drop_place(folder, place)
             why = f"crew: tmux could not start {name}: {failure(done)}"
             if item and (removed := run(["vitals", "checklist", "remove", args.list, item, "--actor", "crew"],
                                         env=tool_env(os.environ))).returncode:
@@ -1371,12 +1683,19 @@ def cmd_worker(args) -> int:
             note += f"; {stayed}"
         print(f"crew: {note}\n{open_note(name, session)}", file=sys.stderr)
         return 0 if entry else 1
+    if runs:
+        if why := wait_named(name, log, 2 * DEFAULTS["neon_name_wait"]):
+            print(f"crew: Neon did not begin: {why}\n  Look in:   crew peek {name}\n  Clear up:  crew stop {name}", file=sys.stderr)
+            return 1
+        print(run_note(args, name, target, here, place), file=sys.stderr)
+        return 0
     print(f"crew: {name} ({label}) in {folder}; `crew peek {name}` shows the screen, "
           f"`crew ls` the report", file=sys.stderr)
     if mail is None:
         print("crew: agent-mail did not answer; the name was chosen without its addresses", file=sys.stderr)
     if is_agy:
-        print(f"crew: {name_neon(name, log, time.monotonic() + DEFAULTS['neon_name_wait'])}", file=sys.stderr)
+        why = wait_named(name, log, 2 * DEFAULTS["neon_name_wait"])
+        print(f"crew: {name} has no name in agent-mail: {why}" if why else f"crew: {known_workers()[name]['named']}", file=sys.stderr)
     return 0
 
 
@@ -1415,10 +1734,10 @@ def listed(repo: Path, tree: Path, *which: str) -> list[str]:
                *which).split("\0")[:-1]
 
 
-def take_snapshot(repo: Path, tree: Path, room: int = DEFAULTS["docs_review_snapshot_bytes"]) -> int:
+def take_snapshot(repo: Path, tree: Path, room: int = DEFAULTS["docs_review_snapshot_bytes"], foreign_ok: bool = False) -> int:
     """Copy repo as it is now to tree and write nothing into repo: its Git, and the files Git tracks or would add. A
-    folder outside Git is taken for a repository without a commit. The files may take room bytes; what is left of that
-    comes back."""
+    folder outside Git is taken for a repository without a commit. A repository of somebody else inside it stays behind
+    unless foreign_ok. The files may take room bytes; what is left of that comes back."""
     in_git = (repo / ".git").exists() and checkout(repo) is not None
     objects = git(repo, "rev-parse", "--show-object-format").strip() if in_git else "sha1"
     tree.mkdir(parents=True, exist_ok=True)
@@ -1435,8 +1754,8 @@ def take_snapshot(repo: Path, tree: Path, room: int = DEFAULTS["docs_review_snap
             target.parent.mkdir(parents=True, exist_ok=True)
             if source.is_dir() and not source.is_symlink():  # a repository inside this one, or a submodule not fetched
                 target.mkdir(exist_ok=True)
-                if (source / ".git").exists():
-                    room = take_snapshot(source, target, room)
+                if (source / ".git").exists() and (foreign_ok or not foreign(source)):
+                    room = take_snapshot(source, target, room, foreign_ok)
                 continue
             room -= source.lstat().st_size
             if room < 0:
@@ -1475,6 +1794,69 @@ def changed_doc_files(repo: Path, tree: Path, base: str | None) -> list[str]:
                   and (path.is_file() or path.is_symlink() and (repo / name).is_file()))
 
 
+def foreign(folder: Path, seen: frozenset = frozenset()) -> str | None:
+    """Where the checkout in folder comes from when a remote of it is not ANcpLua's, or None: also without a remote, and
+    outside Git. A remote that is a folder on this Mac counts for where that one comes from."""
+    told = run(["git", "-C", str(folder), "remote", "-v"], env=tool_env(os.environ)).stdout
+    for url in re.findall(r"^\S+\t(.+) \((?:fetch|push)\)", told, re.MULTILINE):
+        local = (folder / url.removeprefix("file://")).resolve()
+        whose = url if not local.is_dir() and owner_in(url) not in OURS else \
+            foreign(local, seen | {local}) if local.is_dir() and local not in seen else None
+        if whose:
+            return re.sub(r"//[^/@]*@", "//", whose)
+    return None
+
+
+def google_may_read(folder: Path, foreign_ok: bool) -> None:
+    """Every start of agy comes by here first: what it reads goes to Google, and somebody else's repository only goes there
+    when the call says so."""
+    if not foreign_ok and (whose := foreign(folder)):
+        raise SystemExit(f"crew: this checkout comes from {whose} and not from ANcpLua, and what agy reads goes to Google. "
+                         f"If its owner allows that, add --foreign-ok")
+
+
+def all_of_it(tree: Path) -> str:
+    """Git's empty tree, from which everything is new."""
+    return git(tree, "hash-object", "-t", "tree", "/dev/null").strip()
+
+
+def pushed(tree: Path) -> list[str]:
+    """The commits up to which remotes have what is below HEAD, the nearest first; the empty tree when none has any of it."""
+    try:
+        own = git(tree, "rev-list", "--boundary", "HEAD", "--not", "--remotes").split()
+    except RuntimeError:  # before the first commit there is no HEAD
+        return [all_of_it(tree)]
+    edges = [commit[1:] for commit in own if commit.startswith("-")]
+    return sorted(edges, key=lambda edge: int(git(tree, "rev-list", "--count", f"{edge}..HEAD"))) or [all_of_it(tree) if own else "HEAD"]
+
+
+def untracked(tree: Path) -> list[str]:
+    return git(tree, "ls-files", "-z", "--others", "--exclude-standard").split("\0")[:-1]
+
+
+def changed_names(tree: Path, since: str = "HEAD") -> list[str]:
+    """The files of a checkout that differ from a commit, new ones too; by default those that are not committed."""
+    return sorted({*git(tree, "diff", "--name-only", "-z", since).split("\0")[:-1], *untracked(tree)})
+
+
+def as_new(tree: Path, name: str) -> str:
+    """A file that Git doesn't track as a diff in which every line is new."""
+    path = tree / name
+    content = os.readlink(path).encode() if path.is_symlink() else path.read_bytes() if path.is_file() else b"\0"
+    if b"\0" in content[:8000]:
+        return f"Binary file {name} is new"
+    lines = content.decode("utf-8", errors="replace").removesuffix("\n").split("\n")
+    return f"--- /dev/null\n+++ b/{name}\n@@ -0,0 +1,{len(lines)} @@\n" + "\n".join("+" + line for line in lines)
+
+
+def changes(tree: Path, since: str) -> str:
+    """What differs in tree from the commit since, as a diff, whatever the author has set for diffs. What Git doesn't track is all
+    new."""
+    tracked = git(tree, "-c", "core.quotePath=false", "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--src-prefix=a/",
+                  "--dst-prefix=b/", since)
+    return "\n".join(filter(None, [tracked, *(as_new(tree, name) for name in untracked(tree))]))
+
+
 def docs_diff(tree: Path, files: list[str], base: str | None) -> str:
     """What changed in files since base and in the working tree, a file Git doesn't track as all new; their text when
     nothing changed."""
@@ -1506,8 +1888,8 @@ def workspace_fingerprint(tree: Path) -> str:
     return digest.hexdigest()
 
 
-def changed_files(repo: Path, seen: dict[str, bytes]) -> list[str]:
-    """The files of repo that no longer hold the bytes the reviewer saw."""
+def changed_files(repo: Path, seen: dict[str, bytes | None]) -> list[str]:
+    """The files of repo that no longer hold the bytes the reviewer saw, or are back where there was none."""
     def holds(name: str) -> bytes | None:
         try:
             return (repo / name).read_bytes()
@@ -1555,32 +1937,145 @@ def cmd_readonly_hook(args) -> int:
         payload = json.loads(raw) if raw.strip() else {}
         decision = readonly_tool_decision(payload)
     except Exception as err:  # noqa: BLE001 - fail closed by emitting explicit deny JSON
-        decision = {"decision": "deny", "reason": f"crew docs-review: PreToolUse hook error: {err}"}
+        decision = {"decision": "deny", "reason": f"crew: PreToolUse hook error: {err}"}
     print(json.dumps(decision))
     return 0
 
 
-def ask_reviewer(args, guard: Path, tree: Path, prompt: str) -> dict:
+class Reader(NamedTuple):
+    """Who reads a snapshot, for how many seconds at most, and the form of their answer: its schema and what parses it."""
+    model: str
+    effort: str
+    timeout: int
+    schema: dict
+    parse: Callable[[str], dict]
+
+
+class NotRead(RuntimeError):
+    """A reading without a verdict, and why. wrote: the reader changed the copy, which is only for reading."""
+    def __init__(self, why: str, wrote: bool = False):
+        super().__init__(why)
+        self.wrote = wrote
+
+
+def without_credentials(tree: Path, repo: Path, named: list[str] = []) -> None:
+    """Refuse to hand over tree, a copy or a worktree of repo, when something in it or in a repository inside it looks like a
+    credential. What ANcpLua has pushed has left this Mac already, so only the rest is looked at, also of named files that Git
+    ignores; of somebody else's repository every line counts."""
+    def held(inside: Path) -> set[str]:
+        bases = [all_of_it(inside)] if foreign(repo if inside == tree else inside) else pushed(inside)
+        place = "" if inside == tree else f"{inside.relative_to(tree)}/"  # after a merge only what none of the merged had is new
+        return {place + hit for hit in set.intersection(*(set(credentials(changes(inside, base))) for base in bases))}
+
+    ignored = git(tree, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--", *named).split("\0")[:-1] if named else []
+    found = set(credentials("\n".join(as_new(tree, name) for name in ignored)))
+    if found := found.union(*map(held, {tree, *(git_folder.parent for git_folder in tree.rglob(".git"))})):
+        raise NotRead(f"this looks like a credential, and what agy reads goes to Google: {', '.join(sorted(found))}. Take it out, or "
+                      f"into a file that Git ignores; when it is none, write gitleaks:allow on its line")
+
+
+def ask_reviewer(reader: Reader, guard: Path, tree: Path, prompt: str) -> dict:
     """agy's verdict on prompt from a disposable conversation, which starts in guard, whose hook refuses every write,
     and reads tree; RuntimeError or ValueError when there is none. The conversation goes either way."""
     (guard / ".agents").mkdir(parents=True)
     (guard / ".agents" / "hooks.json").write_text(json.dumps(docs_review_hooks(sys.executable, SELF), indent=2) + "\n")
     schema = guard / "schema.json"
-    schema.write_text(json.dumps(DOCS_REVIEW_SCHEMA, indent=2) + "\n")
-    argv = docs_review_argv(args.model, args.effort, tree, guard, schema, args.timeout) + [f"-p={prompt}"]
+    schema.write_text(json.dumps(reader.schema, indent=2) + "\n")
+    argv = docs_review_argv(reader.model, reader.effort, tree, guard, schema, reader.timeout) + [f"-p={prompt}"]
     try:
         done = subprocess.run(argv, capture_output=True, text=True, stdin=subprocess.DEVNULL,
-                              env=clean_env(os.environ), timeout=args.timeout + 30, cwd=str(guard))
+                              env=clean_env(os.environ), timeout=reader.timeout + 30, cwd=str(guard))
     except OSError as err:
         done = subprocess.CompletedProcess(argv, 127, "", f"{argv[0]}: {err}")
     except subprocess.TimeoutExpired:
-        done = subprocess.CompletedProcess(argv, 124, "", f"{argv[0]}: no answer in {args.timeout + 30:g} s")
+        done = subprocess.CompletedProcess(argv, 124, "", f"{argv[0]}: no answer in {reader.timeout + 30:g} s")
     with contextlib.suppress(json.JSONDecodeError, TypeError, AttributeError):
         if cid := session_id(json.loads(done.stdout).get("conversation_id")):
             cleanup_agy_conversation(cid)
     if done.returncode != 0:
         raise RuntimeError(f"agy exited {done.returncode}: {failure(done)}")
-    return parse_docs_review_verdict(done.stdout)
+    return reader.parse(done.stdout)
+
+
+def read_copy(repo: Path, reader: Reader, files: list[str], order: Callable[[Path], str],
+              foreign_ok: bool) -> tuple[dict, list[str]] | None:
+    """What a reader says to repo as it is now, and which of files have changed since. They read a copy, so that the author
+    can go on working. order says what to ask about the copy and puts into files what it is about; with nothing to ask there
+    is no reading."""
+    with review_folder() as work:
+        tree = work / "snapshot" / repo.name
+        try:
+            take_snapshot(repo, tree, foreign_ok=foreign_ok)
+            if not (prompt := order(tree)):
+                return None
+            without_credentials(tree, repo, files)
+            seen = {f: (tree / f).read_bytes() if (tree / f).is_file() else None for f in files}
+            before = workspace_fingerprint(tree)
+            verdict = with_repository_paths(ask_reviewer(reader, work / "crew-docs-review", tree, prompt), tree, repo)
+            wrote = workspace_fingerprint(tree) != before
+        except (OSError, RuntimeError, ValueError) as err:
+            raise NotRead(with_repository_paths(str(err), tree, repo)) from err
+    if wrote:
+        raise NotRead(f"the reviewer wrote into the snapshot of {repo}, which is only for reading; refusing verdict", wrote=True)
+    return verdict, changed_files(repo, seen)
+
+
+def helium_reads(folder: Path, base: str | None = None, *, look_for: str = "", answers: str = "",
+                 foreign_ok: bool = False) -> Reading:
+    """What Helium finds in what has changed in folder's checkout: since base, or else what is not committed, or else the
+    commits that are not pushed. NotRead or SystemExit says why there is no answer."""
+    if not (top := checkout(folder)):
+        raise NotRead(f"{folder} is no Git repository, so nobody can tell what has changed. A single document it reads with: "
+                      f"crew docs-review FILE")
+    google_may_read(repo := Path(top), foreign_ok)
+    since = git(repo, "rev-parse", "--verify", f"{base}^{{commit}}").strip() if base else None
+    what, names = f"since {base}", []
+
+    def order(tree: Path) -> str:
+        nonlocal what
+        start = since or "HEAD"
+        if not since:
+            what = "not committed yet"
+            if not git(tree, "status", "--porcelain").strip():
+                start, what = pushed(tree)[0], "committed, not pushed yet"
+            elif run(["git", "-C", str(tree), "rev-parse", "--verify", "HEAD"]).returncode:
+                start = all_of_it(tree)
+        names.extend(changed_names(tree, start))
+        return reading_prompt(tree, names, listed(repo, tree, "--others", "--ignored", "--directory"), changes(tree, start),
+                              look_for, answers) if names else ""
+
+    reader = Reader(DEFAULTS["helium_model"], DEFAULTS["helium_effort"], DEFAULTS["reading_timeout"], READING_SCHEMA,
+                    parse_reading)
+    if not (read := read_copy(repo, reader, names, order, foreign_ok)):
+        return Reading([], f"nothing has changed since {base}" if base else "all is committed and pushed")
+    verdict, changed_since = read
+    if changed_since and not verdict["findings"]:
+        raise NotRead(f"{', '.join(changed_since)} has changed while it was read, so nobody has read what stands there now. Once "
+                      f"more: crew h")
+    return Reading(names, what, verdict["summary"], verdict["findings"], changed_since)
+
+
+def why_not(err: BaseException) -> str:
+    """Why a reading gave no verdict, whatever ended it. A signal goes on its way."""
+    if isinstance(err, SystemExit):
+        if not isinstance(err.code, str):
+            raise err
+        return err.code.removeprefix("crew: ")
+    return str(err) if isinstance(err, RuntimeError) else f"{type(err).__name__}: {err}"
+
+
+def cmd_h(args) -> int:
+    """What is wrong with what has changed here: exit 0 nothing to fix, 1 findings. Whatever goes wrong on the way is exit 2,
+    because Python's own 1 would say that there are findings."""
+    if sys.stderr.isatty():
+        print("crew h: Helium reads. That takes a few minutes; go on working, they have a copy.", file=sys.stderr)
+    try:
+        reading = helium_reads(Path.cwd(), args.base, look_for=" ".join(args.look_for), foreign_ok=args.foreign_ok)
+    except (Exception, SystemExit) as err:  # noqa: BLE001 - see above
+        print(f"crew h: not read: {why_not(err)}", file=sys.stderr)
+        return 2
+    print(reading_text(reading))
+    return 1 if reading.findings else 0
 
 
 def docs_review_error(args, message: str, *, files: list[str] | None = None, mutated: bool = False) -> int:
@@ -1597,13 +2092,10 @@ def docs_review_error(args, message: str, *, files: list[str] | None = None, mut
 
 
 def docs_review_skipped(args) -> int:
-    out = {
-        "approved": True, "skipped": True, "escalated": False,
-        "round": args.round, "max_rounds": args.max_rounds,
-        "reason": "no documentation files changed", "files": [], "findings": [], "summary": "No documentation changes to review.",
-    }
     if args.json:
-        print(json.dumps(out, indent=2))
+        print(json.dumps({"approved": True, "skipped": True, "escalated": False, "round": args.round, "max_rounds": args.max_rounds,
+                          "reason": "no documentation files changed", "files": [], "findings": [],
+                          "summary": "No documentation changes to review."}, indent=2))
     else:
         print("crew docs-review: no documentation files changed; approved (skipped)")
     return 0
@@ -1613,12 +2105,8 @@ def cmd_docs_review(args) -> int:
     """review_docs. What goes wrong there ends with exit 2: Python's own 1 would say that changes are requested."""
     try:
         return review_docs(args)
-    except SystemExit as err:
-        if not isinstance(err.code, str):  # a signal ended the review
-            raise
-        return docs_review_error(args, err.code.removeprefix("crew: "))
-    except Exception as err:  # noqa: BLE001 - see above
-        return docs_review_error(args, f"{type(err).__name__}: {err}")
+    except (Exception, SystemExit) as err:  # noqa: BLE001 - see above
+        return docs_review_error(args, why_not(err))
 
 
 def review_docs(args) -> int:
@@ -1628,7 +2116,7 @@ def review_docs(args) -> int:
     if not shutil.which("agy", path=clean_env(os.environ).get("PATH")):
         return docs_review_error(args, "agy is not on PATH")
     top = checkout(folder)
-    repo = Path(top) if top else folder
+    google_may_read(repo := Path(top) if top else folder, args.foreign_ok)
     if not (top or args.paths):
         return docs_review_error(args, f"{folder} is not a git repository; pass explicit doc PATH arguments")
     files: list[str] = []
@@ -1644,29 +2132,23 @@ def review_docs(args) -> int:
     except (OSError, ValueError) as err:
         return docs_review_error(args, f"could not read --prior-findings {args.prior_findings!r}: {err}", files=files)
 
-    with review_folder() as work:
-        # The reviewer reads a copy, so that the author can go on working; what it is told comes from the copy too.
-        tree = work / "snapshot" / repo.name
-        try:
-            base = git(repo, "rev-parse", "--verify", f"{args.base}^{{commit}}").strip() if top and args.base else None
-            take_snapshot(repo, tree)
-            files = files or changed_doc_files(repo, tree, base)
-            if not files:
-                return docs_review_skipped(args)
-            bring_documents(repo, tree, files)
-            seen = {f: (tree / f).read_bytes() for f in files}
-            prompt = docs_review_prompt(tree, files, listed(repo, tree, "--others", "--ignored", "--directory"),
-                                        docs_diff(tree, files, base), args.round, args.max_rounds, prior_findings)
-            before = workspace_fingerprint(tree)
-            verdict = with_repository_paths(ask_reviewer(args, work / "crew-docs-review", tree, prompt), tree, repo)
-            mutated = workspace_fingerprint(tree) != before
-        except (OSError, RuntimeError, ValueError) as err:
-            return docs_review_error(args, with_repository_paths(str(err), tree, repo), files=files)
-    if mutated:
-        return docs_review_error(args, f"the reviewer wrote into the snapshot of {repo}, which is only for reading; "
-                                       f"refusing verdict", files=files, mutated=True)
+    def order(tree: Path) -> str:
+        files[:] = files or changed_doc_files(repo, tree, base)
+        for name in files:  # it may lie in somebody else's repository inside this one, or behind a link into one
+            google_may_read((repo / name).resolve().parent, args.foreign_ok)
+        bring_documents(repo, tree, files)
+        return docs_review_prompt(tree, files, listed(repo, tree, "--others", "--ignored", "--directory"),
+                                  docs_diff(tree, files, base), args.round, args.max_rounds, prior_findings) if files else ""
 
-    changed_since = changed_files(repo, seen)
+    try:
+        base = git(repo, "rev-parse", "--verify", f"{args.base}^{{commit}}").strip() if top and args.base else None
+        reader = Reader(args.model, args.effort, args.timeout, DOCS_REVIEW_SCHEMA, parse_docs_review_verdict)
+        read = read_copy(repo, reader, files, order, args.foreign_ok)
+    except RuntimeError as err:
+        return docs_review_error(args, str(err), files=files, mutated=getattr(err, "wrote", False))
+    if not read:
+        return docs_review_skipped(args)
+    verdict, changed_since = read
     code, label = docs_review_outcome(verdict["approved"], changed_since, args.round >= args.max_rounds)
     report = {
         "approved": code == 0,
@@ -1706,7 +2188,7 @@ def rows(wins: dict[str, dict], mail: list[dict] | None, known: dict[str, dict])
     for name in in_order(set(known) | {w for w in wins if is_name(w)}):
         meta, win = known.get(name, {"name": name, "harness": "?"}), wins.get(name)
         harness = meta.get("harness", "?")
-        entry = entry_of(meta, mail)
+        entry, folder = entry_of(meta, mail), meta.get("dir") or ""
         result.append({
             "name": name, "harness": harness, "model": meta.get("model"), "effort": meta.get("effort"),
             "dir": meta.get("dir"), "started": meta.get("started"), "report_to": meta.get("report_to"),
@@ -1718,10 +2200,39 @@ def rows(wins: dict[str, dict], mail: list[dict] | None, known: dict[str, dict])
                 name if address_key(name) in entry_names(entry, "address", "label", "aliases") else entry["address"]),
             "live": entry.get("live") if entry else None,
             "report": ("agent-mail did not answer" if mail is None else
-                       "started outside crew" if harness == "?" else report_state(entry)),
+                       "started outside crew" if harness == "?" else report_state(entry, meta.get("sent"))),
             "vitals": meta.get("vitals"),
+            "task": meta.get("task") or order_line(name, bool(meta.get("open"))), "checked": bool(meta.get("checked")), "now": meta.get("now"),
+            "how": meta.get("how"),
+            "place": "" if not os.path.isdir(folder) else f"on {meta['branch']}" if meta.get("branch") else f"in {folder}",
         })
     return result
+
+
+def order_line(name: str, stays: bool) -> str:
+    """The first line of the order that name got; an open chat reads what crew says to it before that."""
+    try:
+        text = files_of(name)[1].read_text(errors="replace")
+    except OSError:
+        return "(crew has no order of them)"
+    return first_line(text.partition("\nThe order:\n\n")[2] or "(no order yet)" if stays else text)
+
+
+def cmd_who(args) -> int:
+    """`crew` alone: who is working, and who still owes a report."""
+    wins, mail, known = windows(), roster(), known_workers()
+    found = rows(wins, mail, known)
+    # A socket file of some ended tmux server is nobody's work; `crew ls` lists those too.
+    left = [item for item in leftovers(wins, mail, known) if item["kind"] != "tmux socket"]
+    me, wide, now = (caller(mail) or {}).get("address"), max([7, *(len(r["name"]) for r in found)]), dt.datetime.now().astimezone()
+    print("\n".join(who_text(r, wide, me, now) for r in found) or
+          'crew: nobody is working. To have something built and checked: crew nh "<task>"')
+    if found:
+        name = next((r["name"] for r in found if r["state"] in ("running", "open, working")), found[0]["name"])
+        print(f"\nLook in: crew peek {name}    End them: crew stop {name}")
+    if left:
+        print(f"Left behind: {many(len(left), 'thing')}. crew ls names each with the command that removes it.")
+    return 0
 
 
 def socket_answers_in(folder: Path) -> dict[Path, bool]:
@@ -1871,6 +2382,12 @@ def stop_one(name: str, meta: dict, grace: float, mail: list[dict] | None, forge
             notes.append(stayed)
     elif harness == "claude" and session:
         notes.append(f"Claude Code keeps the transcript, session {session}")
+    if (tree := STATE / f"{name}.{TREE}").is_dir() and not left:
+        try:
+            notes.append(clear_place(tree, meta.get("branch")))
+        except RuntimeError as error:
+            failed = True
+            notes.append(f"the worktree {tree} stayed: {error}")
     # The Vitals line is ticked once the rest is gone, so a line left open says that something stayed.
     line, ticked = meta.get("vitals") or {}, bool(meta.get("vitals_ticked"))
     if line and ticked:
@@ -1883,9 +2400,10 @@ def stop_one(name: str, meta: dict, grace: float, mail: list[dict] | None, forge
         notes.append("ticked the Vitals line" if ticked else f"vitals checklist check failed: {failure(done)}")
     elif line:
         notes.append("Vitals line left open, as something stayed")
-    if keep_record(failed, forget):
-        notes.append(f"files kept: `crew stop {name}` tries again, and `crew stop {name} --forget` moves them "
-                     f"to the Trash and leaves what stayed as it is")
+    if keep_record(failed or tree.is_dir(), forget):
+        if failed:
+            notes.append(f"files kept: `crew stop {name}` tries again, and `crew stop {name} --forget` moves them "
+                         f"to the Trash and leaves what stayed as it is")
         if stayed := update_record(name, left={str(pid): start for pid, start in sorted(left.items())},
                                    agy_cleaned=session if cleaned else None, vitals_ticked=ticked):
             notes.append(stayed)
@@ -1905,7 +2423,9 @@ def update_record(name: str, **fields) -> str | None:
         meta = json.loads(path.read_text()) if path.exists() else {"name": name}
         if not isinstance(meta, dict):
             return f"{path} is no record crew can read; left as it is"
-        path.write_text(json.dumps(meta | fields, indent=1) + "\n")
+        new = path.with_suffix(".new")  # whoever reads the record meanwhile sees the old one whole
+        new.write_text(json.dumps(meta | fields, indent=1) + "\n")
+        new.replace(path)
     except (OSError, json.JSONDecodeError) as error:
         return f"{path} not updated: {error}"
     return None
@@ -2055,10 +2575,14 @@ def cmd_enter(args) -> int:
     """Into an open chat of crew's, or into any other agy chat by a name agent-mail has for it, such as one that
     Alexander started by hand and named with `neon NAME` or /rename. Both live on the shared server, because sharedServer
     is "auto-start" on this Mac."""
-    if WORKER.fullmatch(args.name):
-        raise SystemExit(f"crew: {args.name} is a one-shot worker, so nobody can enter; `crew peek {args.name}` shows "
-                         f"the screen")
     meta = known_workers().get(args.name)
+    if WORKER.fullmatch(args.name):
+        if not (meta and meta.get("harness") == "agy" and session_of(meta)):
+            raise SystemExit(f"crew: {args.name} is a one-shot worker, so nobody can enter; `crew peek {args.name}` shows "
+                             f"the screen")
+        if not windows().get(args.name, {"dead": True})["dead"]:
+            raise SystemExit(f"crew: {args.name} is in the middle of a run that nobody can enter; `crew peek {args.name}` shows the "
+                             f"screen, and once it is over `crew enter {args.name}` leads in")
     session, folder = (session_of(meta), meta.get("dir")) if meta else (None, None)
     if not session:
         entry = (entry_of(meta, roster()) if meta else agy_chat(args.name, roster())) or {}
@@ -2082,11 +2606,6 @@ def cmd_attach(args) -> int:
         print(" ".join(argv))
         return 0
     os.execvp("tmux", argv)
-
-
-def cmd_render(args) -> int:
-    render(sys.stdin, sys.stdout)
-    return 0
 
 
 def worker_name(value: str) -> str:
@@ -2138,19 +2657,36 @@ def line_count(value: str) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="crew", description=__doc__.split("\n\n")[0])
+    argv = sys.argv[1:] if argv is None else argv
+    if not argv:
+        return cmd_who(None)
+    if argv[0] in ("-h", "--help", "help"):
+        if argv[1:2] in ([], ["all"]):
+            print(help_text(everything=bool(argv[1:])))
+            return 0
+        argv = [argv[1], "--help"]
+    if argv[0] not in CALLS:
+        print(no_command(argv if argv[1:] != ["--help"] else argv[:1]), file=sys.stderr)
+        return 2
+    parser = argparse.ArgumentParser(prog="crew")
     sub = parser.add_subparsers(dest="cmd", required=True)
-    w = sub.add_parser("worker", help="start the next worker<n> with the order on stdin; prints the name")
+
+    def command(name: str, more: str = "") -> argparse.ArgumentParser:
+        return sub.add_parser(name, description=COMMANDS[name][1] + more)
+
+    w = command("worker", " The order comes on stdin and names whom to report to; the name of the worker is printed.")
     harness_group = w.add_mutually_exclusive_group()
     harness_group.add_argument("--neon", action="store_true", help="a Neon worker (agy) instead of Claude Code")
     harness_group.add_argument("--helium", action="store_true", help="a Helium worker (agy) instead of Claude Code")
     w.add_argument("--model", help=f"default {DEFAULTS['claude_model']}, with --neon {DEFAULTS['neon_model']}, with --helium {DEFAULTS['helium_model']}")
     w.add_argument("--effort", help=f"default: Claude Code's own, with --neon/--helium {DEFAULTS['neon_effort']}")
-    o = sub.add_parser("open", help="open a Neon that works without a window, stays after the order and can be entered",
-                       description="Open a Neon on the agy server that all chats of this Mac share. They work without a "
-                                   "window on Alexander's subscription, answer mail to @NAME, and `crew enter NAME` "
-                                   "leads in at any time. The order comes on stdin; with none (</dev/null) they "
-                                   "wait for mail or for Alexander. They stay until `crew stop NAME`.")
+    for name in ("nh", "n"):
+        r = command(name, " They work in a Git worktree and on a branch that crew makes from the last commit here, so your files "
+                          "stay as they are. The report comes to this chat by mail and names the branch.")
+        r.add_argument("task", nargs="*", help="what they should do; a long task comes on stdin")
+        r.set_defaults(neon=True, helium=False, model=None, effort=None, dir=".", report_to=None, shared=False, list=None)
+    o = command("open", " They live on the agy server that all chats of this Mac share and work without a window. With no order "
+                        "(</dev/null) they wait for mail or for Alexander. They stay until `crew stop NAME`.")
     o.add_argument("name", type=open_name, help="name and mail address, such as px-tako")
     o.add_argument("--helium", action="store_true", help="a Helium chat instead of Neon")
     o.add_argument("--model", help=f"default {DEFAULTS['neon_model']}, with --helium {DEFAULTS['helium_model']}")
@@ -2162,11 +2698,15 @@ def main(argv: list[str] | None = None) -> int:
                            help="start even when a running worker works in the same git checkout")
         start.add_argument("--list", metavar="ID", type=checklist_id,
                            help="add a line for them to this Vitals checklist; `crew stop` ticks it")
-    enter = sub.add_parser("enter", help="go into an open chat, from a terminal; /detach leaves them working",
-                           description="Go into an open chat, or into any agy chat by the name or address agent-mail has "
-                                       "for them, also one started by hand. /detach leaves them working.")
-    enter.add_argument("name", type=chat_name, help="such as px-tako, or the name you gave a chat with /rename")
-    dr = sub.add_parser("docs-review", help="headless read-only Helium XHigh review of changed documentation")
+    enter = command("enter", " It takes an open chat, a Neon or Helium worker whose run is over, and any agy chat by the name or "
+                             "address that agent-mail has for it. It needs a terminal; /detach leaves them working.")
+    enter.add_argument("name", nargs="?", type=chat_name, help="such as px-tako, or the name you gave a chat with /rename")
+    h = command("h", " They read code and documents that are not committed, else the commits that are not pushed, in a copy, so go on "
+                     "working. That takes a few minutes. Exit 0: nothing to fix. 1: findings. 2: not read, and why.")
+    h.add_argument("look_for", nargs="*", metavar="what", help="what to look for above all")
+    h.add_argument("--base", metavar="REF", help="read what has changed since this commit, also when it is pushed")
+    dr = command("docs-review", " Without a file it reads the changed ones. Exit 0: approved. 1: changes requested. 3: no approval "
+                                "after the last round. 4: approved, but a file has changed since. 2: no verdict, and why.")
     dr.add_argument("--dir", default=".", help="repository or working folder to inspect read-only (default: here)")
     dr.add_argument("--base", help="base git ref to diff changed docs against (e.g., origin/main)")
     dr.add_argument("--model", default=DEFAULTS["docs_review_model"], help=f"agy model (default {DEFAULTS['docs_review_model']})")
@@ -2179,12 +2719,16 @@ def main(argv: list[str] | None = None) -> int:
     dr.add_argument("--prior-findings", help="optional file with prior round findings to verify resolved")
     dr.add_argument("--json", action="store_true", help="print structured JSON verdict")
     dr.add_argument("paths", nargs="*", help="optional explicit doc paths to review instead of auto-detecting git changes")
-    ls = sub.add_parser("ls", help="every worker and their report")
+    for name in ("nh", "n", "h", "worker", "open", "docs-review"):  # what starts agy (google_may_read)
+        sub.choices[name].add_argument("--foreign-ok", action="store_true",
+                                       help="let Gemini read a checkout that is not ANcpLua's, because its owner allows it")
+    ls = command("ls")
     ls.add_argument("--json", action="store_true")
-    peek = sub.add_parser("peek", help="the end of a worker's screen")
+    peek = command("peek")
     peek.add_argument("name", type=worker_name)
     peek.add_argument("--lines", type=line_count, default=40)
-    stop = sub.add_parser("stop", help="dispose of one worker or all")
+    stop = command("stop", " Commits stay on their branch and uncommitted files in their worktree, and crew says where; what is "
+                           "merged or empty goes. Exit 1: something stayed, and crew names it.")
     stop.add_argument("name", nargs="?", type=worker_name)
     stop.add_argument("--all", action="store_true",
                       help="every worker of yours: those that report to you or that you started")
@@ -2200,10 +2744,14 @@ def main(argv: list[str] | None = None) -> int:
                       help=f"seconds to wait after the interrupt, and again for the worker's processes before "
                            f"SIGTERM (default {DEFAULTS['grace']:g})")
     stop.add_argument("--delete", action="store_true", help="with the NAME of an open chat: also delete what was said in it")
-    sub.add_parser("attach", help="attach to the workers' tmux server")
-    sub.add_parser("_render")
+    command("attach")
+    sub.add_parser("_run").add_argument("name", type=worker_name)
     sub.add_parser("_readonly-hook")
     args = parser.parse_args(argv)
+    if args.cmd in ("stop", "enter") and not (args.name or args.cmd == "stop" and (args.all or args.orphans)):
+        print(f"crew {args.cmd}: whom? crew {args.cmd} NAME"
+              + (", or crew stop --all for every worker of yours" if args.cmd == "stop" else "") + ". crew shows the names", file=sys.stderr)
+        raise SystemExit(2)
     if args.cmd == "stop" and [bool(args.name), args.all, args.orphans].count(True) != 1:
         parser.error("stop takes a NAME, --all or --orphans")
     if args.cmd == "stop" and args.delete and not (args.name and OPEN.fullmatch(args.name)):
@@ -2212,8 +2760,15 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--owner and --any-owner go with --all")
     if args.cmd in ("enter", "peek", "stop") and args.name:
         args.name = spelled(args.name, state_names())
-    return {"worker": cmd_worker, "open": cmd_worker, "enter": cmd_enter, "docs-review": cmd_docs_review, "ls": cmd_ls, "peek": cmd_peek, "stop": cmd_stop,
-            "attach": cmd_attach, "_render": cmd_render, "_readonly-hook": cmd_readonly_hook}[args.cmd](args)
+    try:
+        return CALLS[args.cmd](args)
+    except RuntimeError as err:  # git said no, or nobody may read it
+        raise SystemExit(f"crew: {err}") from None
+
+
+CALLS = {"n": cmd_worker, "nh": cmd_worker, "h": cmd_h, "worker": cmd_worker, "open": cmd_worker, "enter": cmd_enter,
+         "docs-review": cmd_docs_review, "ls": cmd_ls, "peek": cmd_peek, "stop": cmd_stop, "attach": cmd_attach,
+         "_run": cmd_run, "_readonly-hook": cmd_readonly_hook}
 
 
 if __name__ == "__main__":
