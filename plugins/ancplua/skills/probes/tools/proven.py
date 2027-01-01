@@ -15,7 +15,8 @@ and it is started only when all is well.
 
 How: bash runs every `$ command`, and what it prints is held against the lines below it, up to a blank line, the next `$`, less indentation
 or the end of a fenced block (in one, blank lines count). `...` alone on a line stands for any lines, inside a line for any text. A line that
-begins with `> ` goes on with the command. A private word counts as a whole word only: `box` is not found in `boxes`.
+begins with `> ` goes on with the command. A private word counts as a whole word only: `box` is not found in `boxes`, but
+in `BOX_2`.
 
 Misleads: it proves the examples and not the sentences between them, and only lines that begin with `$ `. An example with nothing below it has
 to print nothing and end well. It runs what the text says, so give it only texts that you wrote yourself.
@@ -81,7 +82,7 @@ def main():
         print(f"{name}: {len(all_)} examples, {len(all_) - len(wrong)} print what it says")
         for n, command, says, prints in wrong:
             print(f"line {n} prints something else: $ {command}\n  says:   " + says.replace("\n", "\n          ") + "\n  prints: " + prints.replace("\n", "\n          "))
-        leaks = sorted({(n, m.group()) for n, line in enumerate(text.splitlines(), 1) for m in re.finditer(rf"(?i)(?<!\w)(?:{a.private})(?!\w)", line)}) if a.private else []
+        leaks = sorted({(n, m.group()) for n, line in enumerate(text.splitlines(), 1) for m in re.finditer(rf"(?i)(?<![^\W_])(?:{a.private})(?![^\W_])", line)}) if a.private else []
         for n, word in leaks:
             print(f"private: {word!r} on line {n}")
         well &= not wrong and not leaks
