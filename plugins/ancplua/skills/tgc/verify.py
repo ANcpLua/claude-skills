@@ -35,7 +35,7 @@ FAKE_AGY = r"""#!/bin/zsh
 case "$1" in
   usage) print -r -- $'Gemini Models\tWeekly Limit Remaining\t61%\tx'; print -r -- $'Gemini Models\tFive Hour Limit Remaining\t88%\tx'; exit 0 ;;
   --version) print -r -- "agy 0.0.0-fake"; exit 0 ;;
-  conversations) print -rl -- "$@" > "$HOME/agy-clean"; exit 0 ;;
+  conversations) [[ -e "$HOME/agy-locked" ]] && exit 1; print -rl -- "$@" > "$HOME/agy-clean"; exit 0 ;;
 esac
 id="${RANDOM}${RANDOM}"
 out="$HOME/agy-staging/$id"
@@ -275,6 +275,10 @@ def integration(fleet, home: Path) -> None:
     named = tgc("prepare", "hotrun", "--report-to", "@o", "--session", "66666666").stdout
     check("left out" in named or not (home / ".local/state/tgc/hotrun").exists(),
           "prepare leaves out a named session touched within the last hour")
+    named = tgc("prepare", "namedrun", "--report-to", "@o", "--session", "22222222", "--session", "99999999").stdout
+    check("left out: 99999999;" in named, f"prepare names the session that it can't find ({named.strip()[-120:]})")
+    check(tgc("prepare", "allrun", "--report-to", "@o", "--session", "", ok=False).returncode != 0,
+          "prepare doesn't take an empty --session for every session")
 
     prepared = tgc("prepare", "run1", "--report-to", "@orchestrator", "--keep", "vitals")
     run_folder = home / ".local/state/tgc/run1"
@@ -419,6 +423,10 @@ def integration(fleet, home: Path) -> None:
     for cid in ("c-run1", "c-titled", "c-quote"):
         (agy_home / "brain" / cid).mkdir(parents=True)
     check(tgc("finish", "run1", ok=False).returncode != 0, "finish needs --yes")
+    (home / "agy-locked").touch()
+    check(tgc("finish", "run1", "--yes", ok=False).returncode != 0 and run_folder.exists(),
+          "finish keeps the run folder when agy keeps the conversations")
+    (home / "agy-locked").unlink()
     finished = tgc("finish", "run1", "--yes")
     check(finished.returncode == 0 and wait_for(lambda: not any(running(pid) for pid in children), 5),
           f"finish ends what the chats left running in the background, by their mark ({finished.stdout.strip()})")
