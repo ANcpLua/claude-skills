@@ -63,6 +63,8 @@ CASES = [
     ("probes", "Our secret scan over this repository says 0 findings. Can I rely on that, or is it blind for some kinds of file?"),
     ("probes", "Unser Parser gibt in der neuen Version in 400 Zeilen etwas anderes aus als in der alten. Welche davon sind schlechter geworden?"),
     ("probes", "Alle Tests für unser Limit sind grün. Würden sie es überhaupt merken, wenn jemand aus dem <= ein < macht? Schau bitte nach."),
+    ("probes", "We have two versions of our system prompt and both have their fans. How do I find out fairly which one is better?"),
+    ("probes", "Lass die alte und die neue Einstellung im Kolosseum gegeneinander antreten. Wie machen wir das, damit es fair ist?"),
     ("nihil", "Was in diesem Repo braucht keiner mehr? Mach mir eine Liste, was weg kann, und schreib dazu, woher du das weißt."),
     ("nihil", "Does anybody still use our Acme.Billing package, or can the whole project go?"),
     ("tgc", "My Mac's disk is nearly full. Check which caches and old Claude Code session transcripts can go, but rescue what the old sessions still hold first."),

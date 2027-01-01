@@ -5,13 +5,14 @@ The moment: two settings, prompts, tools or habits, and both have their believer
 
 ## Before anything runs
 
-- **Say what you would change for each outcome.** If it is nothing, don't fight. Then look into the logs you have: the largest difference,
-  143 million tokens carried along against a calculated 36 to 40 million, stood in the usage of the old chat and needed no run.
+- **Say what you would change for each outcome.** If it is nothing, don't fight. Then look into the logs you have: the largest difference stood
+  in the usage of the old chat and needed no run. Packed once, it had carried 143 million tokens along; packed four times it would be 36 to
+  40 million by calculation.
 - **Write the truth down first**: from one source, all of it, before you see what either side makes, with a hash of the file.
 - **Draw the line between right and partly for each question**, and let the question ask for everything that the key wants. One key here
   wanted a reason that stood only in a screenshot, and the question didn't ask for one. That point decided whether the fight was over.
 - **Fix the rule for winning in numbers, then try it on results you make up**, counted strictly and mildly. If the winner changes, the
-  rule isn't finished. Here 7 of 8 were needed, and the early side had 6 right and 1 partly:
+  rule isn't finished. Here 7 of 8 old points were needed. The late side, packed once, had 6 right and 2 partly, the early side 6 right and 1 partly:
 
 ```
 $ printf 'late 6 2\nearly 6 1\n' | awk '{print $1 ": strict " $2 ", mild " $2 + $3}'
@@ -41,7 +42,8 @@ early: strict 6, mild 7
   readers and judge. How much one packing differs from the next, only new packings show.
 - **Read the answers that decide by hand**, both sides next to each other. Here the judge took a loose reason from one side as right, and
   called it partly in another reading of the same text. A point that hangs on the wording of the reader belongs to nobody.
-- **"Unknown" from the row that gets nothing is weak proof** when its order says "don't guess". For a yes or no question let it guess.
+- **"Unknown" from the row that gets nothing is weak proof** when its order says "don't guess", as `tools/exam.py` tells every reader. Where a
+  question can be answered by yes or no, let one more reader guess.
 - **A draw leaves things as they are.** It says "not shown", not "the same": one chat, one valid round, one kind of question.
 - **Stop when the rule can't be met any more**, and say how many valid rounds that took.
 - **What the loser did best goes to the winner**, one change for each line, with an owner. Numbers outside the rule are named apart.
