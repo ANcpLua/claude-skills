@@ -221,6 +221,15 @@ class Proven(Case):
             with self.subTest(prints=prints, says=says):
                 self.assertEqual(tool("proven", self.file("a.md", f"    $ printf '{prints}\\n'\n    {says}\n"))[0], end)
 
+    def test_private_words_catch_underscore_identifiers_without_matching_subwords(self):
+        note = "    $ echo ok\n    ok\n"
+        end_hit, out_hit = tool("proven", self.file("u.md", note + "Deploying ACME_PROD for jane_doe\n"), "--private", "acme|jane", "--", "echo", "sent!")
+        self.assertEqual(end_hit, 1, out_hit)
+        self.assertIn("private: 'ACME' on line 3", out_hit)
+        self.assertIn("private: 'jane' on line 3", out_hit)
+        self.assertNotIn("sent!", out_hit)
+        self.assertEqual(tool("proven", self.file("ok.md", note + "acmeology build10\n"), "--private", "acme|build1")[0], 0)
+
 
 class Unseen(Case):
     def test_agreement_means_little_is_left_and_loners_mean_much(self):

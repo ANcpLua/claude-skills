@@ -81,7 +81,7 @@ def main():
         print(f"{name}: {len(all_)} examples, {len(all_) - len(wrong)} print what it says")
         for n, command, says, prints in wrong:
             print(f"line {n} prints something else: $ {command}\n  says:   " + says.replace("\n", "\n          ") + "\n  prints: " + prints.replace("\n", "\n          "))
-        leaks = sorted({(n, m.group()) for n, line in enumerate(text.splitlines(), 1) for m in re.finditer(rf"(?i)(?<!\w)(?:{a.private})(?!\w)", line)}) if a.private else []
+        leaks = sorted({(n, m.group()) for n, line in enumerate(text.splitlines(), 1) for m in re.finditer(rf"(?i)(?<![^\W_])(?:{a.private})(?![^\W_])", line)}) if a.private else []
         for n, word in leaks:
             print(f"private: {word!r} on line {n}")
         well &= not wrong and not leaks
