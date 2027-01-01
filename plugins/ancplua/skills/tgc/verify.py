@@ -126,6 +126,9 @@ def pure(fleet) -> None:
     check(fleet.workspace("/private/tmp/y", trusted, "/Users/x") == "/Users/x", "workspace falls back to home")
     check(Path(fleet.tmux_core.__file__).resolve() == HERE / "tmux_core.py",
           "fleet.py loads the tmux core of its own folder")
+    check(fleet.tmux_core.shared_server("agy -i tgc run r1: why does dev server run hang", False) is None
+          and fleet.tmux_core.shared_server("/h/.local/libexec/agy --log-file=/x/cli-server.log server run", True) == "agy server",
+          "an agy chat whose prompt mentions server run is not taken for the shared agy server")
     caller = {"HOME": "/h", "PATH": "/bin", "CLAUDE_CODE_SESSION": "1", "ANTIGRAVITY_X": "1", "GEMINI_API_KEY": "k",
               "ANTHROPIC_API_KEY": "k", "TMUX": "s", "TMUX_PANE": "%1", "CREW_WORKER": "worker9/t", "TERM": "xterm"}
     mark = "TGC_CHAT=r/n/" + "a" * 32

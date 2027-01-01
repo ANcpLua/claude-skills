@@ -602,6 +602,13 @@ class Processes(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertIsNone(crew.shared_server(command, True))
 
+    def test_agy_prompt_mentioning_server_run_is_not_a_shared_server(self):
+        self.assertIsNone(crew.shared_server("agy --no-server -p=fix why the dev server run hangs", False))
+        self.assertIsNone(crew.shared_server("agy --no-server -p=fix why the dev server run hangs", True))
+        self.assertIsNone(crew.shared_server("agy --dangerously-skip-permissions -i tgc run r1: dev server run", False))
+        self.assertIsNone(crew.shared_server("agy --prompt-interactive check agy server run", False))
+        self.assertEqual(crew.shared_server("/h/.local/libexec/agy --log-file=/x/cli-server.log server run", True), "agy server")
+
     def test_commands(self):
         self.assertEqual(crew.commands([" 5 1 tmux -L x", "7 5 /bin/zsh -c 'a b'", "bad"]),
                          {5: "tmux -L x", 7: "/bin/zsh -c 'a b'"})
