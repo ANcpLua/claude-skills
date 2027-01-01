@@ -18,8 +18,8 @@ goes in on its own, and the tests have to turn red; for that they get three time
 they stay green, the file is broken altogether: if they don't see even that, they never read it, or a crash is all they ask for, and the line says
 NOT READ. At the end the code as it was has to be green again. A run that ends with 75 ("try again later") is tried again.
 
-Misleads: a red run counts whatever made it red, so read what stands behind the bug: is it the test you meant? `no end within 40 s`
-counts too: that is a bug that loops, or a machine that was busy. NO TEST RAN goes by what common compilers and runners print; another one's error
+Misleads: a red run counts whatever made it red, so read what stands behind the bug: is it the test you meant? NO END
+proves nothing either way: that is a bug that loops, or a run that had to wait. NO TEST RAN goes by what common compilers and runners print; another one's error
 passes for `noticed`, and a red test that quotes a `SyntaxError` passes for a broken build. What the tests reach outside the copy (a database, a port,
 a home folder) is the real one, and a server that an earlier run left behind answers with the old code. `noticed` says that this bug is seen, and not
 that no other would go through.
@@ -129,13 +129,13 @@ def judge(a, command, top):
         os.utime(file, (clock, clock))
 
     def run(limit=None):
-        """(green, the line that tells most about a red run, whether no test ran)"""
+        """(green, the line that tells most about a red run, why it proves nothing)"""
         for again in range(60):
             with tempfile.TemporaryFile() as said:          # no pipe: what the tests leave running would hold it open
                 try:
                     r = subprocess.Popen(words, cwd=str(here), stdin=subprocess.DEVNULL, stdout=said, stderr=subprocess.STDOUT, start_new_session=True, env=env)
                 except OSError as e:
-                    return False, f"{words[0]}: {e.strerror}. A whole line of shell goes into one pair of quotes", True
+                    return False, f"{words[0]}: {e.strerror}. A whole line of shell goes into one pair of quotes", "NO TEST RAN"
                 try:
                     r.wait(limit)
                 except BaseException as e:
@@ -143,7 +143,7 @@ def judge(a, command, top):
                     r.wait()
                     if not isinstance(e, subprocess.TimeoutExpired):
                         raise
-                    return False, f"no end within {limit:.0f} s", False
+                    return False, f"no end within {limit:.0f} s", "NO END"
                 said.seek(0)
                 out = said.read().decode("utf-8", "replace")
             if r.returncode != 75:
@@ -152,11 +152,11 @@ def judge(a, command, top):
         lines = [x.strip() for x in re.sub(r"\x1b\[[0-9;]*m", "", out).replace(f"{top}/", "").splitlines() if x.strip()]
         if r.returncode == 0:
             green.update(lines)
-            return True, "", False
+            return True, "", ""
         new = [x for x in lines if x not in green] or [f"it ended with {r.returncode} and said nothing"]
         names = [x for x in new if NAMES.match(x)]
         none = [x for x in new if NONE.search(x) or not names and QUOTED.search(x)]
-        return False, (none or names or [x for x in new if TELLS.search(x)][-1:] or new[-1:])[0][:140], bool(none)
+        return False, (none or names or [x for x in new if TELLS.search(x)][-1:] or new[-1:])[0][:140], "NO TEST RAN" if none else ""
 
     bugs = []
     for name, old, new in a.bug:
@@ -178,12 +178,12 @@ def judge(a, command, top):
     verdicts, read = [], {}
     for file, text, broken, what in bugs:
         write(file, broken)
-        fine, says, none = run(limit)
+        fine, says, void = run(limit)
         if fine and file not in read:
             write(file, b"}{ )( bites.py broke this file ][")
             read[file] = not run(limit)[0]
         write(file, text)
-        verdicts.append("NO TEST RAN" if none else "noticed" if not fine else "NOT NOTICED" if read[file] else "NOT READ")
+        verdicts.append(void or "noticed" if not fine else "NOT NOTICED" if read[file] else "NOT READ")
         print(f"{verdicts[-1]:<11}  {what}  {says}".rstrip(), flush=True)
     if "noticed" in verdicts:
         fine, says, _ = run()
@@ -192,6 +192,8 @@ def judge(a, command, top):
             return 2
     if "NO TEST RAN" in verdicts:
         print("NO TEST RAN: that says nothing about the tests. Take a bug that builds")
+    if "NO END" in verdicts:
+        print("NO END: a bug that loops, or a run that had to wait, as for a busy machine. Look which, or give more seconds with --timeout")
     if "NOT READ" in verdicts:
         print("NOT READ: with the whole file broken they are green, too. They don't load it, load it from another place such as an installed package, or take the crash for the answer they want")
     if "NOT NOTICED" in verdicts:
