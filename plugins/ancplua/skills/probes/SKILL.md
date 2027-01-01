@@ -1,6 +1,6 @@
 ---
 name: probes
-description: "Use when something that others will build on has to be proven right, or a wrong answer explained: a check, search or scan says 0, clean or no findings; tests are green, and would they notice the bug (C#: mstest); a review has findings and the code has moved; two versions print something else in hundreds of lines; a line of shell, a hook or a CI step, and nobody knows what really ran; a wrong verdict with several suspected rules; a big function, and which return decided; a long log that is judged wrong; several reviewers, and is another round worth it; a regex with alternatives that no test needs, or one that hangs; a summary, handoff or CLAUDE.md, and what is lost with it; a message or README with examples about to go out; a file that an agent wrote, gone and never committed. Holds 14 small tools and ways of working, found by the moment. For the review of a whole pull request use pr-stage; for an agent's report against its session log px-check; for .NET code, packages and warnings ref."
+description: "Use when something that others will build on has to be proven right, or a wrong answer explained: a check, search or scan says 0, clean or no findings; tests are green, and would they notice the bug (C#: mstest); a review has findings and the code has moved; two versions print something else in hundreds of lines; a line of shell, a hook or a CI step, and nobody knows what really ran; a wrong verdict with several suspected rules; a big function, and which return decided; a long log that is judged wrong; several reviewers, and is another round worth it; a regex with alternatives that no test needs, or one that hangs; a summary, handoff or CLAUDE.md, and what is lost with it; a message or README with examples about to go out; a file that an agent wrote, gone and never committed; two settings or prompts, and which is better (arena, A/B). Holds 14 small tools, found by the moment. For the review of a whole pull request use pr-stage; for an agent's report against its session log px-check; for .NET ref."
 ---
 
 # Probes
@@ -68,6 +68,9 @@ Each is a short section with an example in [references/ways.md](references/ways.
 - The profiler names a function that is called a thousand times: which input is it?
 - Only a keystroke makes it happen: record it in a clean room.
 - A private case has to become a public test.
+
+Two settings, prompts, tools or habits, and which is better? Let them compete by [references/arena.md](references/arena.md): the rule for winning
+stands before the first run, both sides get the same help, and somebody who was not there counts again.
 
 ## Three habits behind all of them
 
