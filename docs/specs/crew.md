@@ -717,8 +717,8 @@ What live probes on `agy 1.6.1` measured on 2026-12-19:
   - *Layer 2 (objective workspace digest)*: `workspace_fingerprint` digests the folder the reviewer reads before and
     after `agy` runs; any change refuses the verdict with exit `2`. Since 2026-12-22 that folder is a snapshot and
     not the author's tree (docs-review reads a snapshot, below).
-- **Loop and escalation**: `parse_docs_review_verdict` treats any `blocker` or `major` finding as unapproved even
-  if the model set `approved: true`. `crew docs-review` exits `0` when approved (or no doc files changed), `1`
+- **Loop and escalation**: `parse_docs_review_verdict` treats every finding that is not `minor` as unapproved even
+  if the model set `approved: true` (until 2027-01-01 only `blocker` and `major`, so a `BLOCKER` passed). `crew docs-review` exits `0` when approved (or no doc files changed), `1`
   when changes are requested and `--round < --max-rounds`, `3` when `--round >= --max-rounds` (default `4`,
   escalate to coordinator/Alexander), `4` when the reviewer approved but a reviewed document has changed since the
   review began (since 2026-12-22), and `2` on any pre-flight/invocation error (invalid `--dir`, `--base`, `PATH`, or
