@@ -325,6 +325,17 @@ class Worse(Case):
         (c, checker), _ = self.both("door: open\n", "door: shut\n", "--red", "open", "--green", "shut")
         self.assertIn("turned green", checker)
 
+    def test_another_failure_in_the_place_of_one_is_shown_and_more_words_about_it_are_not(self):
+        (c, checker), (p, program) = self.both("FAIL: test_sum\n", "FAIL: test_product\n")
+        self.assertEqual((c, p), (1, 1), checker + program)
+        self.assertIn("another failure", checker)
+        (c, checker), (p, program) = self.both("push: rejected\n", "push: rejected (fetch first)\n")
+        self.assertEqual((c, p), (0, 0), checker + program)
+
+    def test_the_name_of_an_exception_is_red(self):
+        (c, _), (p, program) = self.both("result: 42\n", "ValueError: no number\n")
+        self.assertEqual((c, p), (0, 1), program)
+
 
 class Standins(Case):
     def ways(self, line, *more):
