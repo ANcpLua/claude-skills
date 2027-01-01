@@ -252,6 +252,10 @@ class Unseen(Case):
         self.assertEqual(end, 1)
         self.assertIn("no estimate", out)
 
+    def test_three_who_have_nothing_in_common_are_told_so_too(self):
+        self.assertIn("no two have anything in common", tool("unseen", stdin="x: a\ny: b\nz: c\n")[1])
+        self.assertNotIn("in common", tool("unseen", stdin="x: a b c\ny: b\nz: c\n")[1])
+
 
 class Recheck(Case):
     ASK = [{"name": "adds wrongly", "file": "m.py", "anchor": "return a - b", "show": "python3 -B -c 'import m; print(m.add(2, 1))'", "wrong": "^1$", "right": "^3$"}]
