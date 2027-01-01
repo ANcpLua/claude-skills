@@ -2,16 +2,21 @@
 
     python3 -m unittest discover -s tests          about 20 seconds; also with /usr/bin/python3 (3.9) on a Mac
 """
+import argparse
 import ast
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
+import unittest.mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -149,7 +154,41 @@ class Bites(Case):
     def test_a_bug_that_never_ends_is_noticed(self):
         self.shop(code="def free(n):\n    k = n\n    while k > 10:\n        k -= 1\n    return n >= 10\n")
         end, out = tool("bites", self.box, "--bug", "shop.py", "k -= 1", "k += 1", "--timeout", 2, "--", sys.executable, "check.py")
-        self.assertEqual((end, "no end within 2 s" in out), (0, True), out)
+        self.assertEqual(end, 0, out)
+        self.assertIn("stopped for time after 2 s", out)
+        self.assertIn("stopped for time: counted as noticed", out)
+        self.assertIn("--timeout", out)
+
+    def test_default_timeout_is_three_times_first_run_plus_thirty(self):
+        self.shop()
+        bites = module("bites")
+        now = [1000.0]
+        limits = []
+
+        def first_wait(timeout=None):
+            limits.append(timeout)
+            now[0] = 1060.0
+            return 0
+
+        def later_wait(timeout=None):
+            limits.append(timeout)
+            return 0
+
+        waits = iter([first_wait, later_wait, later_wait])
+        proc = unittest.mock.MagicMock(pid=99999, returncode=0)
+        proc.wait.side_effect = lambda timeout=None: next(waits)(timeout)
+        tmp = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        here, moved = bites.copy(self.box, tmp / "copy", [])
+        args = argparse.Namespace(folder=str(self.box), bug=[["shop.py", ">= 10", "> 10"]], more=[], timeout=None)
+        with unittest.mock.patch.object(bites, "copy", return_value=(here, moved)), \
+             unittest.mock.patch.object(bites.time, "time", side_effect=lambda: now[0]), \
+             unittest.mock.patch.object(bites.time, "monotonic", side_effect=lambda: now[0]), \
+             unittest.mock.patch.object(bites.subprocess, "Popen", return_value=proc), \
+             contextlib.redirect_stdout(io.StringIO()):
+            bites.judge(args, [sys.executable, "check.py"], tmp / "copy")
+        self.assertIsNone(limits[0])
+        self.assertAlmostEqual(limits[1], 210.0, delta=1.0)
 
     def test_the_old_text_has_to_stand_there_once(self):
         self.shop()

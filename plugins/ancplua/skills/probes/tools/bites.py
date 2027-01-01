@@ -14,11 +14,13 @@ command that runs the tests, or only those that the bug is for:
 
 How: it works in a copy of the whole repository, with your changes that aren't committed and without what git ignores, except `node_modules` and
 `.venv`. Another ignored file that the tests need comes along with `--with local.properties`. There the tests have to be green first. Then each bug
-goes in on its own, and the tests have to turn red. When they stay green, the file is broken altogether: if they don't see even that, they never read
+goes in on its own, and the tests have to turn red; a run that takes longer than three times the first run plus 30 seconds (or `--timeout`) is
+stopped for time. When they stay green, the file is broken altogether: if they don't see even that, they never read
 it, or a crash is all they ask for, and the line says NOT READ. At the end the code as it was has to be green again. A run that ends with 75 ("try
 again later") is tried again.
 
-Misleads: a red run counts whatever made it red, so read what stands behind the bug: is it the test you meant? NO TEST RAN goes by what common
+Misleads: a red run counts whatever made it red, so read what stands behind the bug: is it the test you meant? A run stopped for time counts as
+`noticed`, which holds when the bug hangs or loops, or can come from a slow machine and a tight limit. NO TEST RAN goes by what common
 compilers and runners print; another one's error passes for `noticed`. What the tests reach outside the copy (a database, a port, a home folder) is the
 real one, and a server that an earlier run left behind answers with the old code. `noticed` says that this bug is seen, and not that no other would
 go through.
@@ -99,10 +101,12 @@ def main():
     p.add_argument("folder")
     p.add_argument("--bug", nargs=3, action="append", required=True, metavar=("FILE", "OLD", "NEW"))
     p.add_argument("--with", dest="more", action="append", default=[], metavar="PATH", help="an ignored file or folder that the tests need")
-    p.add_argument("--timeout", type=float, help="seconds for a run with a bug; without it ten times the first run and ten more")
+    p.add_argument("--timeout", type=float, help="seconds for a run with a bug; without it three times the first run and thirty more")
     a, command = p.parse_args(argv[:cut]), argv[cut + 1:]
     if not command:
         p.error("behind -- stands the command that runs the tests")
+    if a.timeout is not None and a.timeout <= 0:
+        p.error("--timeout must be greater than 0")
     if not Path(a.folder).is_dir():
         p.error(f"{a.folder} is no folder")
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
@@ -119,7 +123,7 @@ def judge(a, command, top):
     words = ["bash", "-o", "pipefail", "-c", words[0]] if len(words) == 1 else words
     env = {k: moved(v) if k in ("PATH", "PYTHONPATH", "NODE_PATH", "VIRTUAL_ENV") else v for k, v in ENV.items()}
     env.update(PWD=str(here), PYTHONDONTWRITEBYTECODE="1")
-    clock, green = time.time(), set()
+    clock, green, elapsed = time.time(), set(), 0.0
 
     def write(file, text):
         nonlocal clock
@@ -128,13 +132,15 @@ def judge(a, command, top):
         os.utime(file, (clock, clock))
 
     def run(limit=None):
-        """(green, the line that tells most about a red run, whether no test ran)"""
+        """(green, the line that tells most about a red run, whether no test ran, whether stopped for time)"""
+        nonlocal elapsed
         for again in range(60):
             with tempfile.TemporaryFile() as said:          # no pipe: what the tests leave running would hold it open
+                started = time.monotonic()
                 try:
                     r = subprocess.Popen(words, cwd=str(here), stdin=subprocess.DEVNULL, stdout=said, stderr=subprocess.STDOUT, start_new_session=True, env=env)
                 except OSError as e:
-                    return False, f"{words[0]}: {e.strerror}. A whole line of shell goes into one pair of quotes", True
+                    return False, f"{words[0]}: {e.strerror}. A whole line of shell goes into one pair of quotes", True, False
                 try:
                     r.wait(limit)
                 except BaseException as e:
@@ -142,7 +148,9 @@ def judge(a, command, top):
                     r.wait()
                     if not isinstance(e, subprocess.TimeoutExpired):
                         raise
-                    return False, f"no end within {limit:.0f} s", False
+                    shown = f"{limit:.0f}" if limit >= 1 else f"{limit:g}"
+                    return False, f"stopped for time after {shown} s", False, True
+                elapsed = time.monotonic() - started
                 said.seek(0)
                 out = said.read().decode("utf-8", "replace")
             if r.returncode != 75:
@@ -151,11 +159,11 @@ def judge(a, command, top):
         lines = [x.strip() for x in re.sub(r"\x1b\[[0-9;]*m", "", out).replace(f"{top}/", "").splitlines() if x.strip()]
         if r.returncode == 0:
             green.update(lines)
-            return True, "", False
+            return True, "", False, False
         new = [x for x in lines if x not in green] or [f"it ended with {r.returncode} and said nothing"]
         names = [x for x in new if NAMES.match(x)]
         none = [x for x in new if NONE.search(x) or not names and QUOTED.search(x)]
-        return False, (none or names or [x for x in new if TELLS.search(x)][-1:] or new[-1:])[0][:140], bool(none)
+        return False, (none or names or [x for x in new if TELLS.search(x)][-1:] or new[-1:])[0][:140], bool(none), False
 
     bugs = []
     for name, old, new in a.bug:
@@ -167,17 +175,18 @@ def judge(a, command, top):
             sys.exit(f"{old!r} for itself is no bug" if before == after else f"{old!r} stands in {name} {text.count(before)} times, and once is needed: take more of the line")
         file.chmod(file.stat().st_mode | 0o200)
         bugs.append((file, text, text.replace(before, after), f"{name}:{text[:text.index(before)].count(10) + 1}  {short(old)}  ->  {short(new)}"))
-    began = time.time()
-    fine, says, _ = run()
+    fine, says, _, _ = run()
     if not fine:
         print(f"as it is: RED, so nothing is proven. {says}")
         return 2
     print("as it is: green", flush=True)
-    limit = a.timeout or (time.time() - began) * 10 + 10
-    verdicts, read = [], {}
+    limit = a.timeout if a.timeout is not None else elapsed * 3 + 30
+    verdicts, read, timed = [], {}, False
     for file, text, broken, what in bugs:
         write(file, broken)
-        fine, says, none = run(limit)
+        fine, says, none, stopped = run(limit)
+        if stopped:
+            timed = True
         if fine and file not in read:
             write(file, b"}{ )( bites.py broke this file ][")
             read[file] = not run(limit)[0]
@@ -185,10 +194,12 @@ def judge(a, command, top):
         verdicts.append("NO TEST RAN" if none else "noticed" if not fine else "NOT NOTICED" if read[file] else "NOT READ")
         print(f"{verdicts[-1]:<11}  {what}  {says}".rstrip(), flush=True)
     if "noticed" in verdicts:
-        fine, says, _ = run()
+        fine, says, _, _ = run()
         print("as it is, once more: " + ("green" if fine else f"RED, so the bugs may not have been the reason. {says}"))
         if not fine:
             return 2
+    if timed:
+        print("stopped for time: counted as noticed because the run did not finish; either the bug hung or looped, or the limit was too short (raise it with --timeout)")
     if "NO TEST RAN" in verdicts:
         print("NO TEST RAN: that says nothing about the tests. Take a bug that builds")
     if "NOT READ" in verdicts:
