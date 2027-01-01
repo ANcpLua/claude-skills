@@ -714,6 +714,17 @@ else:
         end, out = tool("exam", ROOT / "examples/exam/exam.json", "--ask", "echo sorry")
         self.assertEqual((end, "no answer that can be read" in out), (1, True))
 
+    def test_a_missing_answer_and_a_grade_of_the_judges_own_stop_it(self):
+        self.file("a.md", "x")
+        exam = self.file("e.json", json.dumps({"texts": {"t": "a.md"}, "questions": [{"q": "Port?", "right": "80"}] * 2}))
+        reader = self.file("r.py", "import json, sys\nsaid = [[sys.argv[1]] * int(sys.argv[2]), [{'A': sys.argv[3], 'B': 'wrong'}] * int(sys.argv[4])]\n"
+                                   "print(json.dumps({'answers': said[sys.stdin.read().startswith('Grade')]}))\n")
+        asked = lambda *args: tool("exam", exam, "--ask", " ".join(map(str, (sys.executable, reader, *args))))
+        self.assertIn("one entry for each of 2 questions", asked(80, 1, "right", 2)[1], "a reader who leaves one out")
+        self.assertIn("one entry for each of 2 questions", asked(80, 2, "right", 1)[1], "a judge who leaves one out")
+        self.assertIn("gave A of question 1 no grade", asked(80, 2, "correct", 2)[1])
+        self.assertEqual(asked(80, 2, "Right", 2)[0], 0)
+
 
 class Repository(unittest.TestCase):
     FILES = [p for p in ROOT.rglob("*") if p.is_file() and ".git" not in p.relative_to(ROOT).parts and p.suffix in (".py", ".md", ".json", ".jsonl", ".txt", "", ".yaml")]
