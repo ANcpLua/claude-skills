@@ -541,6 +541,10 @@ f(1), f(2), f(3), f(4)
         self.assertNotIn("s.py:7", out, "that return never came to its end")
         self.assertRegex(out, r"2 times: f -> None +s\.py:(?:3|15) ")
 
+    def test_the_word_return_in_a_text_is_no_return(self):
+        code = "def f():\n    try:\n        return 1\n    finally:\n        said = 'no return'\nf()\n"
+        self.assertRegex(tool("whodecided", "f", self.file("s.py", code))[1], r"f -> 1 +s\.py:3 ")
+
     def test_an_answer_in_a_thread_that_ends_late_is_counted(self):
         code = "import threading, time\ndef f(): return 7\ndef late():\n    time.sleep(.5)\n    f()\nthreading.Thread(target=late).start()\n"
         out = tool("whodecided", "f", self.file("s.py", code))[1]
