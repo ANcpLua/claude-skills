@@ -367,7 +367,7 @@ class Server:
             killed = self.tmux("kill-window", "-t", f"={session}:={name}")
             if killed.returncode and name in self.windows(session):
                 failed = True
-                notes.append(f"its window stayed: tmux kill-window failed: {failure(killed)}")
+                notes.append(f"the window stayed: tmux kill-window failed: {failure(killed)}")
         left: dict[int, str] = {}
         spared: dict[int, str] = {}
         doubt: dict[int, str] = {}
@@ -395,14 +395,14 @@ class Server:
                          + ", ".join(f"{label} {pid}" for pid, label in sorted(spared.items())))
         if doubt:
             failed = True
-            notes.append("left running, as they carry its mark but may be other sessions' (a tmux server it started "
+            notes.append("left running, as they carry the mark but may be other sessions' (a tmux server started there "
                          "passes the mark on): " + ", ".join(f"{pid} {' '.join(command.split())[:60]}"
                                                            for pid, command in sorted(doubt.items())))
         if left:
             failed = True
             notes.append(f"processes {sorted(left)} still run")
         if not mark:
-            notes.append("no process mark; followed its window's processes" if pane or earlier else
+            notes.append("no process mark; followed the window's processes" if pane or earlier else
                          "no process mark and no running window; no process was looked for")
         return Ended(left, notes, failed)
 
