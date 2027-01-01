@@ -43,6 +43,20 @@ class SettingsTests(unittest.TestCase):
     def test_every_model_has_its_usual_level(self) -> None:
         self.assertEqual(set(run.USUAL_EFFORT), set(run.MODELS))
 
+    def test_a_merge_brings_what_it_merged_and_no_colours(self) -> None:
+        with tempfile.TemporaryDirectory() as repo:
+            git = ("git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com")
+            subprocess.run([*git, "init", "-q", "-b", "main"], check=True)
+            subprocess.run([*git, "config", "color.ui", "always"], check=True)
+            subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "one"], check=True)
+            subprocess.run([*git, "switch", "-q", "-c", "side"], check=True)
+            Path(repo, "new.txt").write_text("from the side\n")
+            subprocess.run([*git, "add", "."], check=True)
+            subprocess.run([*git, "commit", "-q", "-m", "two"], check=True)
+            subprocess.run([*git, "switch", "-q", "main"], check=True)
+            subprocess.run([*git, "merge", "-q", "--no-ff", "-m", "merged", "side"], check=True)
+            self.assertIn("\n+from the side\n", run.prompt_for(repo, "HEAD"))
+
 
 if __name__ == "__main__":
     unittest.main()
