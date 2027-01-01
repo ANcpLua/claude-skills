@@ -21,7 +21,21 @@ generator tells every yield. The same line with the same answer is printed once 
 
 Seen: on the example it names line 12; with an output that ends in `make: *** [a] Error 1` line 19 decides, and the answer is right.
 """
-import argparse, collections, linecache, os, re, runpy, sys, threading
+import argparse, collections, io, linecache, os, runpy, sys, threading, tokenize
+
+
+def has_return(line, stmt_only=False):
+    prev = None
+    try:
+        for tok in tokenize.generate_tokens(io.StringIO(line).readline):
+            if tok.type in (tokenize.INDENT, tokenize.DEDENT, tokenize.NEWLINE, tokenize.NL, tokenize.COMMENT, tokenize.ENDMARKER):
+                continue
+            if tok.type == tokenize.NAME and tok.string == "return" and (not stmt_only or prev in (None, ":", ";")):
+                return True
+            prev = tok.string
+    except (tokenize.TokenError, IndentationError):
+        return False
+    return False
 
 
 def main():
@@ -49,7 +63,7 @@ def main():
         text = linecache.getline(frame.f_code.co_filename, frame.f_lineno).strip()
         if event == "exception":
             returns.pop(frame, None)                   # that return never came to its end
-        elif event == "line" and re.search(r"(?:^|[:;]\s*)return\b", text):
+        elif event == "line" and has_return(text, stmt_only=True):
             returns[frame] = frame.f_lineno, text.startswith("return")
         return steps
 
@@ -60,7 +74,7 @@ def main():
         """Leaving a `with` or a `finally`, Python stands on another line than the return that it carries out."""
         number, only = returns.pop(frame, (frame.f_lineno, True))
         here = linecache.getline(frame.f_code.co_filename, frame.f_lineno)
-        return frame.f_lineno if re.search(r"\breturn\b", here) or not only and answer is None else number
+        return frame.f_lineno if has_return(here) or not only and answer is None else number
 
     def spy(frame, event, answer):
         code = frame.f_code

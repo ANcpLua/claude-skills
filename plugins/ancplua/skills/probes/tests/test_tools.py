@@ -498,6 +498,20 @@ f(1), f(2), f(3), f(4)
         self.assertIn("none of nosuch returned", tool("whodecided", "nosuch", self.file("s.py", self.SCRIPT))[1])
         self.assertIn("none of other.py:a returned", tool("whodecided", "other.py:a", self.file("s.py", self.SCRIPT))[1])
 
+    def test_word_return_in_string_or_comment_in_finally_does_not_hijack_line(self):
+        code = (
+            "def judge():\n"
+            "    try:\n"
+            "        return 'FROM_TRY'\n"
+            "    finally:\n"
+            "        status = 'clean return'  # cleanup before return\n"
+            "judge()\n"
+        )
+        end, out = tool("whodecided", "judge", self.file("s.py", code))
+        self.assertEqual(end, 0, out)
+        self.assertRegex(out, r"judge -> 'FROM_TRY' +s\.py:3 ")
+        self.assertNotIn("s.py:5", out)
+
 
 class Culprit(Case):
     TEXT = "alpha\nthe word bad stands here\nbeta\nand bad again\ngamma\nOK\n"
