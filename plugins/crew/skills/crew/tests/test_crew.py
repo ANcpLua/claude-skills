@@ -965,6 +965,12 @@ class DocsReviewPure(unittest.TestCase):
         for bad in (
             {"toolCall": {"name": "write_file", "args": {"Path": "/x"}}},
             {"toolCall": {"name": "edit_file", "args": {"Path": "/x"}}},
+            {"toolCall": {"name": "view_file", "args": {"Path": "/x"}}},
+            {"toolCall": {"name": "view_file_outline", "args": {}}},
+            {"toolCall": {"name": "view_code_item", "args": {}}},
+            {"toolCall": {"name": "find_by_name", "args": {}}},
+            {"toolCall": {"name": "grep_search", "args": {}}},
+            {"toolCall": {"name": "list_dir", "args": {}}},
             {"toolCall": {"name": "call_mcp_tool", "args": {}}},
             {"toolCall": {"name": "invoke_subagent", "args": {}}},
             {"toolCall": {"name": "future_unknown_tool", "args": {}}},
