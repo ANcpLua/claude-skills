@@ -113,12 +113,12 @@ First run `agent-mail join` once with run_command, so this chat is registered fo
 
 Task: search the whole session for five kinds of things that, as of {today}, are not yet kept anywhere in an equal or \
 better form:
-1. Scripts and code it built: what was written, and where it lives today, committed (which commit) or lost.
+1. Scripts and code they built: what was written, and where it lives today, committed (which commit) or lost.
 2. Measurements: numbers with their method, date and tool version.
 3. Decisions: with their reason and who decided.
-4. Open bugs: unsolved when the session ended, or a follow-up it announced and never did.
-5. Rule friction: where an agent struggled with a rule, judged by what it did, not by what it said about the rule: \
-it worked around a rule, edited a rule back and forth, hit the same hook twice or more, asked the same question \
+4. Open bugs: unsolved when the session ended, or a follow-up they announced and never did.
+5. Rule friction: where an agent struggled with a rule, judged by what they did, not by what they said about the rule: \
+they worked around a rule, edited a rule back and forth, hit the same hook twice or more, asked the same question \
 twice, or a rule fired where it was never needed. In the rendering a hook shows as `Stop hook feedback` or \
 `hook_blocking_error`, a refused tool call as a tool result with error, and a repeat as the same command, edit or \
 question coming back. Count the occurrences with their [L<n>], quote the rule's own words (the hook's message or the \
@@ -322,8 +322,8 @@ def restart_prompt(prompt: str, work: str, left: Sequence[str]) -> str:
     line stays first (finish finds the conversation by it) and Report to stays last."""
     shown = ", ".join(left[:20]) + (f" and {len(left) - 20} more" if len(left) > 20 else "")
     note = "This chat is a restart: an earlier chat on this prompt ended without a report. " + (
-        f"It left in {work}/: {shown}. Read that first, go on from the last line its notes.md names, and check what it "
-        "left as you would your own work." if left else f"It left nothing in {work}/, so begin at the first line.")
+        f"They left in {work}/: {shown}. Read that first, go on from the last line their notes.md names, and check what they "
+        "left as you would your own work." if left else f"They left nothing in {work}/, so begin at the first line.")
     head, _, rest = prompt.partition("\n\n")
     return f"{head}\n\n{note}\n\n{rest}"
 
@@ -735,7 +735,7 @@ def cmd_start(args: argparse.Namespace) -> None:
         if it["name"] in state and not state[it["name"]]:
             print(f"{it['name']}: already running")
         elif it["name"] in state and reported:
-            print(f"{it['name']}: done, its report is in")
+            print(f"{it['name']}: done, the report is in")
         elif it["name"] in state:
             # The chat ended without a report (crash, sign-in loss, a closed agy): start it again on its prompt, told
             # that it is a restart and what its work folder already holds, so it goes on instead of starting over.
@@ -748,7 +748,7 @@ def cmd_start(args: argparse.Namespace) -> None:
                                *window_argv(it["workspace"], again, mark, os.environ))
             if done.returncode:
                 sys.exit(f"tgc: tmux could not restart {it['name']}: {tmux_core.failure(done)}")
-            print(f"{it['name']}: restarted, it had ended without a report")
+            print(f"{it['name']}: restarted after ending without a report")
         else:
             mark = chat_mark(args.run, with_token(args.run, it))
             done = SERVER.open_window(args.run, it["name"], window_argv(it["workspace"], prompt, mark, os.environ))

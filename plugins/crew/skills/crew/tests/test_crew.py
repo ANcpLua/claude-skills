@@ -379,7 +379,7 @@ class OpenNeons(unittest.TestCase):
         self.assertEqual(crew.spelled("px-tako", {"probantforCrew1"}), "px-tako")
         self.assertIn("probantforCrew1 is a chat of crew's already", crew.taken_by("Probantforcrew1", {}, [], {"probantforCrew1"}))
         roster = [{"harness": "agy", "address": "localOrchestrator-574", "label": "probantforCrew1", "ref": "ab12"}]
-        self.assertIn("`crew enter Probantforcrew1` goes into it", crew.taken_by("Probantforcrew1", {}, roster, set()))
+        self.assertIn("`crew enter Probantforcrew1` goes in", crew.taken_by("Probantforcrew1", {}, roster, set()))
         # Nobody can enter a Claude Code chat or a run of `agy -p`, so nothing promises it.
         for other in ({"harness": "claude"}, {"oneshot": True}):
             self.assertNotIn("crew enter", crew.taken_by("Probantforcrew1", {}, [roster[0] | other], set()))
@@ -390,8 +390,8 @@ class OpenNeons(unittest.TestCase):
     def test_a_taken_name_says_whose_it_is(self):
         roster = [{"harness": "agy", "address": "localWorker-7", "aliases": ["px-tako"], "ref": "ab12"}]
         self.assertIn("agent-mail knows @localWorker-7 [ab12]", crew.taken_by("px-tako", {}, roster, set()))
-        self.assertIn("`crew stop px-tako` ends it", crew.taken_by("px-tako", {"px-tako": {}}, [], set()))
-        self.assertIn("`crew enter px-tako` goes into it", crew.taken_by("px-tako", {}, [], {"px-tako"}))
+        self.assertIn("`crew stop px-tako` ends the chat", crew.taken_by("px-tako", {"px-tako": {}}, [], set()))
+        self.assertIn("`crew enter px-tako` goes in", crew.taken_by("px-tako", {}, [], {"px-tako"}))
         self.assertIsNone(crew.taken_by("px-kani", {"px-tako": {}}, roster, {"px-tako"}))
 
     def test_the_first_prompt_explains_all_to_a_chat_that_knows_nothing(self):
@@ -707,8 +707,8 @@ class Leftovers(unittest.TestCase):
         workers = {("agy", "c1"): "worker4", ("claude", "s5"): "worker5"}
         found = crew.stale_entries(roster, workers, {"worker5"}, {"worker4"}, {"s6"})
         self.assertEqual([(f["what"], f["command"]) for f in found], [
-            ("@worker4 [c1c1c1] (worker4) is marked live, and no window or process of it runs", "crew stop worker4"),
-            ("@neon-x [c7] (worker7) is marked live, and no window or process of it runs",
+            ("@worker4 [c1c1c1] (worker4) is marked live, but has no running window or process", "crew stop worker4"),
+            ("@neon-x [c7] (worker7) is marked live, but has no running window or process",
              "agent-mail leave '@neon-x [c7]'")])
 
     def test_uuids_on_command_lines(self):
@@ -719,10 +719,10 @@ class Leftovers(unittest.TestCase):
 class VitalsLine(unittest.TestCase):
     def test_names_the_worker_its_model_folder_and_coordinator(self):
         self.assertEqual(crew.vitals_line("worker3", True, "gemini-4-neon", Path("/w/x"), "@coord1"),
-                         "Running: worker3 (Neon gemini-4-neon) in /w/x, for @coord1; `crew ls` shows its report, "
+                         "Running: worker3 (Neon gemini-4-neon) in /w/x, for @coord1; `crew ls` shows the report, "
                          "`crew stop worker3` ticks this line")
         self.assertEqual(crew.vitals_line("worker4", False, "gemini-helium", Path("/w/x"), "@coord1", helium=True),
-                         "Running: worker4 (Helium gemini-helium) in /w/x, for @coord1; `crew ls` shows its report, "
+                         "Running: worker4 (Helium gemini-helium) in /w/x, for @coord1; `crew ls` shows the report, "
                          "`crew stop worker4` ticks this line")
 
     def test_the_item_add_made(self):
@@ -1545,11 +1545,11 @@ class OnTmux(Waiting, unittest.TestCase):
         # worker's orphan can't be told from another agent's process: stop names it, leaves it and exits 1.
         self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
         self.assertIn("left running, shared with other sessions: tmux server ", done.stdout)
-        self.assertIn(f"may be other sessions' (a tmux server it started passes the mark on): {orphan} ", done.stdout)
+        self.assertIn(f"may be other sessions' (a tmux server started there passes the mark on): {orphan} ", done.stdout)
         self.assertTrue(self.running(orphan))
         self.assertEqual(self.tmux("has-session", socket_name=shared).returncode, 0)
         # The record stays, so a second stop still knows the worker and its mark.
-        self.assertIn("its files kept: `crew stop worker1` tries again, and `crew stop worker1 --forget`", done.stdout)
+        self.assertIn("files kept: `crew stop worker1` tries again, and `crew stop worker1 --forget`", done.stdout)
         self.assertEqual(self.ls()["worker1"]["state"], "no window")
         # Once the orphan, which is the worker's, is ended, the second stop finishes.
         os.kill(orphan, 9)
@@ -1594,7 +1594,7 @@ class OnTmux(Waiting, unittest.TestCase):
         done = self.crew_run("stop", "worker1", "--forget", "--grace", "2")
         self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
         self.assertIn("failed: agent-mail: the roster is locked", done.stdout)
-        self.assertNotIn("its files kept", done.stdout)
+        self.assertNotIn("files kept", done.stdout)
         self.assertEqual(sorted(p.name for p in self.state.iterdir()), ["spawn.lock"])
         self.assertEqual(self.ls(), {})
 
@@ -1637,8 +1637,8 @@ class OnTmux(Waiting, unittest.TestCase):
             return lambda *args: (subprocess.CompletedProcess(args, 1, "", "tmux: refused")
                                   if args[0] == "kill-window" else tmux(*args))
         out = self.crew_in_process("stop", "worker1", "--grace", "2", replace={"SERVER.tmux": refuse}, code=1)
-        self.assertIn("its window stayed: tmux kill-window failed: tmux: refused", out)
-        self.assertIn("its files kept", out)
+        self.assertIn("the window stayed: tmux kill-window failed: tmux: refused", out)
+        self.assertIn("files kept", out)
         self.assertIn("worker1: stopped", self.crew("stop", "worker1", "--grace", "2"))
         self.assertNotIn("worker1", self.ls())
 
@@ -1647,7 +1647,7 @@ class OnTmux(Waiting, unittest.TestCase):
         self.wait(lambda: self.ls()["worker1"]["state"] == "exited 1", "the Neon worker to exit")
         done = self.crew_run("stop", "worker1", "--grace", "1")
         self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
-        self.assertIn("no agy conversation in its log (no init line), so the agent-mail sign-out and "
+        self.assertIn("no agy conversation in the log (no init line), so the agent-mail sign-out and "
                       "`agy conversations clean` were skipped", done.stdout)
         self.assertTrue((self.state / "worker1.json").exists())
         self.assertNotEqual(self.crew_run("stop", "worker1", "--forget", "--grace", "1").returncode, 0)
@@ -1681,7 +1681,7 @@ class OnTmux(Waiting, unittest.TestCase):
         (self.state / "worker1.json").write_text(json.dumps({"name": "worker1", "harness": "claude",
                                                              "left": {str(left): start}}))
         out = self.crew("stop", "worker1", "--grace", "1")
-        self.assertIn("no process mark; followed its window's processes", out)
+        self.assertIn("no process mark; followed the window's processes", out)
         self.assertTrue(self.gone(left))
         self.assertEqual(self.ls(), {})
 
@@ -1725,7 +1725,7 @@ class OnTmux(Waiting, unittest.TestCase):
         self.assertIn("crew: Vitals has no checklist 99999999-2222-4333-8444-555555555555", done.stderr)
         self.assertEqual(sorted(self.ls()), ["worker1"])
         self.assertEqual(self.start("NOLEAVE\n", "--list", self.LIST), "worker2")
-        line = (f"Running: worker2 (Claude opus) in {self.work}, for @coord1; `crew ls` shows its report, "
+        line = (f"Running: worker2 (Claude opus) in {self.work}, for @coord1; `crew ls` shows the report, "
                 f"`crew stop worker2` ticks this line")
         self.assertIn(["checklist", "add", self.LIST, line, "--actor", "crew"], self.vitals_calls())
         self.assertEqual(self.ls()["worker2"]["vitals"], {"list": self.LIST, "item": "item-1"})
@@ -1733,7 +1733,7 @@ class OnTmux(Waiting, unittest.TestCase):
         # A stop that leaves something behind leaves the line open, so the line says so too.
         done = self.crew_run("stop", "worker2", "--grace", "1")
         self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
-        self.assertIn("its Vitals line left open, as something stayed", done.stdout)
+        self.assertIn("Vitals line left open, as something stayed", done.stdout)
         self.assertNotIn("check", [call[1] for call in self.vitals_calls()])
         session = json.loads((self.state / "worker2.json").read_text())["session"]
         entry = self.home / "roster" / f"{session}.json"
@@ -1744,7 +1744,7 @@ class OnTmux(Waiting, unittest.TestCase):
         self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
         self.assertIn("vitals checklist check failed: vitals checklist: the list is locked", done.stdout)
         (self.home / "vitals-locked").unlink()
-        self.assertIn("ticked its Vitals line", self.crew("stop", "worker2", "--grace", "1"))
+        self.assertIn("ticked the Vitals line", self.crew("stop", "worker2", "--grace", "1"))
         checks = [call for call in self.vitals_calls() if call[1] == "check"]
         self.assertEqual(checks, [["checklist", "check", self.LIST, "item-1", "--actor", "crew"]] * 2)
         self.crew("stop", "--all", "--grace", "1")
@@ -1878,7 +1878,7 @@ class OnTmux(Waiting, unittest.TestCase):
         (self.home / "vitals-locked").write_text("")
         with self.assertRaises(SystemExit) as caught:
             self.crew_in_process(*start, replace={"SERVER.tmux": refuse}, stdin="x\n")
-        self.assertEqual(str(caught.exception), f"crew: tmux could not start worker1: tmux: no room; its Vitals line "
+        self.assertEqual(str(caught.exception), f"crew: tmux could not start worker1: tmux: no room; the Vitals line "
                                                 f"item-1 stays on {self.LIST}, as vitals checklist remove failed: "
                                                 f"vitals checklist: the list is locked")
         # A remove that works leaves nothing to say.
@@ -1982,7 +1982,7 @@ class OnTmux(Waiting, unittest.TestCase):
         self.assertEqual((done.returncode, done.stdout), (0, "px-tako\n"), done.stderr)
         # Whoever ran it learns how to reach the chat, how Alexander gets in and what ends it.
         for told in ("px-tako is @px-tako in agent-mail", "`crew enter px-tako` in a terminal", "`agy agentview`",
-                     "agent-mail send '@px-tako' '<text>'", "Only this ends it: crew stop px-tako"):
+                     "agent-mail send '@px-tako' '<text>'", "Only this ends the chat: crew stop px-tako"):
             self.assertIn(told, done.stderr)
         (call,) = (self.home / "calls").glob("open-*.json")
         cid, call = call.stem.removeprefix("open-"), json.loads(call.read_text())
@@ -2065,7 +2065,7 @@ class OnTmux(Waiting, unittest.TestCase):
         # crew ends only what it opened, and says what does.
         stopped = self.crew_run("stop", "probantforCrew1")
         self.assertEqual(stopped.returncode, 1)
-        self.assertIn("crew didn't open, so crew doesn't end it either. In `agy agentview`, s stops its work", stopped.stderr)
+        self.assertIn("crew didn't open, so crew doesn't end them either. In `agy agentview`, s stops the work", stopped.stderr)
         self.assertEqual(self.calls("leave.txt"), "")
 
     def test_enter_takes_a_chat_that_mail_does_not_reach_and_prefers_one_that_runs(self):
@@ -2098,10 +2098,10 @@ class OnTmux(Waiting, unittest.TestCase):
 
     def test_enter_says_why_it_leads_nowhere(self):
         for more, name, why in (({}, "px-kani", "agent-mail knows no chat called px-kani"),
-                                ({"harness": "claude"}, "probantforCrew1", "is no agy chat, so only its own window"),
+                                ({"harness": "claude"}, "probantforCrew1", "is no agy chat, so only their own window"),
                                 ({"oneshot": True, "reachable": False}, "probantforCrew1",
-                                 f"which nobody can enter while it works; afterwards `agy --conversation {UUID2}` opens it"),
-                                ({}, "worker1", "is a one-shot worker, which nobody can enter; `crew peek worker1`")):
+                                 f"which nobody can enter; afterwards `agy --conversation {UUID2}` opens the conversation"),
+                                ({}, "worker1", "is a one-shot worker, so nobody can enter; `crew peek worker1`")):
             with self.subTest(why=why):
                 self.by_hand(**more)
                 refused = self.in_a_terminal("enter", name)
@@ -2119,7 +2119,7 @@ class OnTmux(Waiting, unittest.TestCase):
         (self.home / "roster" / f"{cid}.json").unlink()  # crew wrote down whose conversation it is when it opened it
         self.assertEqual(self.in_a_terminal("enter", "px-tako").returncode, 0)
         self.assertEqual(json.loads(self.calls("enter.json"))["args"][-1], cid)
-        self.assertIn(f"its conversation {cid} deleted", self.crew("stop", "px-tako", "--delete"))
+        self.assertIn(f"conversation {cid} deleted", self.crew("stop", "px-tako", "--delete"))
         self.assertEqual([line.split()[0] for line in self.calls("agy-server.txt").splitlines()],
                          ["ForceStopCascadeTree", "DeleteConversation"])
 
@@ -2128,7 +2128,7 @@ class OnTmux(Waiting, unittest.TestCase):
         (self.home / "deaf").touch()
         done = self.crew_run("stop", "px-tako", "--grace", "1")
         self.assertEqual(done.returncode, 1, done.stdout)
-        self.assertIn("the agy server did not stop its work (HTTP 403), so it may go on: open `agy agentview`, pick px-tako "
+        self.assertIn("the agy server did not stop the work (HTTP 403), so it may go on: open `agy agentview`, pick px-tako "
                       "and press s", done.stdout)
         self.assertNotIn("t0ken", done.stdout + done.stderr)
         (self.home / "deaf").unlink()
@@ -2181,7 +2181,7 @@ class OnTmux(Waiting, unittest.TestCase):
         self.start("SLEEP", "--shared")
         for sweep in (("--all",), ("--all", "--any-owner"), ("--orphans",)):
             said = self.crew("stop", *sweep, "--grace", "1")
-            self.assertIn("left the open chats, which only `crew stop NAME` ends: px-tako", said)
+            self.assertIn("left the open chats, as only `crew stop NAME` ends one: px-tako", said)
         self.assertEqual(list(self.ls()), ["px-tako"])
         self.crew("stop", "px-tako")
         self.assertEqual(self.ls(), {})

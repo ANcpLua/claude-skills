@@ -298,7 +298,7 @@ def integration(fleet, home: Path) -> None:
           and "Subagent Explore: dig" in sub_md.read_text(), "prepare renders each subagent with its own [L<n>]")
     check(f"{item / 'transcript.md'} (" in prompt and str(sub_md) in prompt and "tool-results" in prompt,
           "the prompt names the rendered transcript, each rendered subagent and tool-results/")
-    kinds = ("Scripts and code it built", "Measurements:", "Decisions:", "Open bugs:", "Rule friction:")
+    kinds = ("Scripts and code they built", "Measurements:", "Decisions:", "Open bugs:", "Rule friction:")
     check(all(k in prompt for k in kinds) and "## Checked and rejected" in prompt and "300 characters" in prompt
           and "first to its last line" in prompt and "practical example" in prompt,
           "the prompt asks for the five kinds, whole reading, quotes, rejected candidates and an example each")
@@ -357,7 +357,7 @@ def integration(fleet, home: Path) -> None:
     check("2 findings" in listed_reports and "## Finding 2: second thing" in listed_reports and "What" not in listed_reports
           and "no report yet" in listed_reports, "reports lists first lines and finding headings, and who is still out")
     third = tgc("start", "run1").stdout
-    check("done, its report is in" in third and third.count("restarted") == 1,
+    check("done, the report is in" in third and third.count("restarted") == 1,
           "start leaves a chat with a report alone and restarts the other")
     time.sleep(1)
     wait_for(lambda: len(list(calls.iterdir())) == 5)
