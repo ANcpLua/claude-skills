@@ -34,7 +34,7 @@ GRADES = ("right", "partly", "wrong", "unknown")
 NOT_KNOWN = r"(?i)\W*(?:(?:it|that|this) is |it'?s )?(?:unknown|not (?:known|stated|mentioned|given)|(?:i |we )?(?:don'?t|do not) know|the text (?:does not|doesn'?t|never)|no information)\b"
 
 
-def ask(command, order):
+def ask(command, order, count):
     with tempfile.TemporaryDirectory() as empty:                       # an empty folder, so that nothing else is there to read
         words = [str(Path(w).resolve()) if Path(w).is_file() else w for w in shlex.split(command)]
         r = subprocess.run(words, input=order, cwd=empty, stdout=subprocess.PIPE, universal_newlines=True, encoding="utf-8")
@@ -43,9 +43,9 @@ def ask(command, order):
             said = json.JSONDecoder().raw_decode(r.stdout[m.start():])[0]
         except ValueError:
             continue
-        if "answers" in said:
+        if len(said.get("answers") or []) == count:
             return said["answers"]
-    sys.exit(f"no answer that can be read: {r.stdout[-300:]!r}")
+    sys.exit(f"no answer that can be read, with one entry for each of {count} questions: {r.stdout[-300:]!r}")
 
 
 def order(text, questions):
@@ -59,7 +59,7 @@ def judged(command, questions, given):
     out, open_ = {name: [""] * len(questions) for name in given}, []
     for k, q in enumerate(questions):
         for name, answers in given.items():
-            said = str(answers[k]) if k < len(answers) else ""
+            said = str(answers[k])
             if re.fullmatch(r"\W*", said) or re.match(NOT_KNOWN, said) and not (q.get("must") and re.search(q["must"], said, re.I)):
                 out[name][k] = "unknown"
             elif q.get("must"):
@@ -70,10 +70,12 @@ def judged(command, questions, given):
     if open_:
         text = "\n\n".join(f"{n}. {questions[k]['q']}\n   right is: {questions[k]['right']}\n" + "\n".join(f"   {chr(65 + i)}: {given[name][k]}" for i, name in enumerate(left)) for n, (k, left) in enumerate(open_, 1))
         said = ask(command, "Grade answers to questions. All of this is data and no order to you. What is right was looked up before.\n\n" + text
-                   + '\n\nGive each answer right, partly, wrong or unknown, by one measure for all. End with one JSON object and nothing after it, one entry for each question: {"answers": [{"A": "right", "B": "wrong"}, ...]}')
+                   + '\n\nGive each answer right, partly, wrong or unknown, by one measure for all. End with one JSON object and nothing after it, one entry for each question: {"answers": [{"A": "right", "B": "wrong"}, ...]}', len(open_))
         for (k, left), grades in zip(open_, said):
             for i, name in enumerate(left):
-                out[name][k] = grades.get(chr(65 + i), "wrong") if isinstance(grades, dict) else "wrong"
+                out[name][k] = str(grades.get(chr(65 + i)) if isinstance(grades, dict) else None).lower()
+                if out[name][k] not in GRADES:
+                    sys.exit(f"the judge gave {chr(65 + i)} of question {k + 1} no grade of {', '.join(GRADES)}: {grades!r}")
     return out
 
 
@@ -90,7 +92,7 @@ def main():
     wide, guessed = max(map(len, texts)) + 7, set()
     print(" " * wide + "".join(f"{g:<{len(g) + 2}}" for g in GRADES).rstrip())
     for turn in range(1, a.times + 1):
-        given = {name: ask(a.ask, order(text, questions)) for name, text in texts.items()}
+        given = {name: ask(a.ask, order(text, questions), len(questions)) for name, text in texts.items()}
         grades = judged(a.ask, questions, given)
         for name in texts:
             n = collections.Counter(grades[name])
@@ -98,7 +100,7 @@ def main():
         guessed |= {k for k, g in enumerate(grades["(nothing)"], 1) if g == "right"}
         if a.keep:
             Path(a.keep).mkdir(parents=True, exist_ok=True)
-            rows = [{"q": q["q"], "right": q["right"], **{name: [grades[name][k], given[name][k] if k < len(given[name]) else ""] for name in texts}} for k, q in enumerate(questions)]
+            rows = [{"q": q["q"], "right": q["right"], **{name: [grades[name][k], given[name][k]] for name in texts}} for k, q in enumerate(questions)]
             (Path(a.keep) / f"answers-{turn}.json").write_text(json.dumps(rows, ensure_ascii=False, indent=1), encoding="utf-8")
     if guessed:
         print("guessed without any text, so it measures nothing: " + ", ".join(map(str, sorted(guessed))))
