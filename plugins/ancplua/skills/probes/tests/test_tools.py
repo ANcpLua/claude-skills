@@ -1,9 +1,11 @@
 """Every tool on a case where it has to say yes and on one where it has to say no. No network, no model, nothing outside a temporary folder.
 
-    python3 -m unittest discover -s tests          about 20 seconds; also with /usr/bin/python3 (3.9) on a Mac
+    python3 -m unittest discover -s tests          about 40 seconds; also with /usr/bin/python3 (3.9) on a Mac
 """
 import ast
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import re
@@ -13,6 +15,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.dont_write_bytecode = True
@@ -150,6 +153,15 @@ class Bites(Case):
         self.shop(code="def free(n):\n    k = n\n    while k > 10:\n        k -= 1\n    return n >= 10\n")
         end, out = tool("bites", self.box, "--bug", "shop.py", "k -= 1", "k += 1", "--timeout", 2, "--", sys.executable, "check.py")
         self.assertEqual((end, "no end within 2 s" in out), (0, True), out)
+
+    def test_a_run_with_a_bug_gets_three_times_the_first_run_and_half_a_minute(self):
+        self.shop("import time\ntime.sleep(1)\nfrom shop import free\nassert free(10)\n")
+        bites, limits, wait = module("bites"), [], subprocess.Popen.wait
+        with mock.patch.object(sys, "argv", ["bites.py", str(self.box), "--bug", "shop.py", ">= 10", "> 10", "--", sys.executable, "check.py"]), \
+             mock.patch.object(subprocess.Popen, "wait", lambda p, timeout=None: limits.append(timeout) or wait(p, timeout)), \
+             mock.patch.object(bites.signal, "signal"), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(bites.main(), 0)
+        self.assertTrue(33 < max(filter(None, limits)) < 39, limits)
 
     def test_the_old_text_has_to_stand_there_once(self):
         self.shop()
