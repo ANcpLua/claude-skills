@@ -704,10 +704,12 @@ What live probes on `agy 1.6.1` measured on 2026-12-19:
   zero files added to `<repo>`).
 - **Two-layer read-only contract**:
   - *Layer 1 (`PreToolUse` allowlist)*: `docs_review_hooks()` wires `<python> <script> _readonly-hook` to match
-    `"*"`, allowing only read-only inspection tools (`READONLY_ALLOW_TOOLS`: `read_file`, `view_file`,
-    `view_file_outline`, `view_code_item`, `find_by_name`, `grep_search`, `list_dir`, `list_resources`,
+    `"*"`, allowing only read-only inspection tools (`READONLY_ALLOW_TOOLS`: `read_file`, `list_resources`,
     `read_resource`, `update_steps`, plus `finish`, the terminal tool `agy --json-schema` invokes to emit
-    `structured_output`, measured on `agy 1.6.1`, 2026-12-19) and allowlisted read-only `run_command` pipelines
+    `structured_output`, measured on `agy 1.6.1`, 2026-12-19; six retired IDE tool names — `view_file`,
+    `view_file_outline`, `view_code_item`, `find_by_name`, `grep_search`, `list_dir` — were removed on 2027-01-01
+    after `agy 1.6.6` also dropped retired file tool names from `stream-json` `init.tools` and 359 local transcripts
+    showed 0 calls) and allowlisted read-only `run_command` pipelines
     (`READONLY_ALLOW_BINS` in `scripts/crew`: `cd`, `rg`, `grep`, `egrep`, `fgrep`, `cat`, `head`, `tail`, `wc`,
     `ls`, `find`, `file`, `stat`, `readlink`, `realpath`, `pwd`, `dirname`, `basename`, `sort`, `uniq`, `cut`,
     `tr`, `diff`, `comm`, `jq`, `sed`, `awk`, `git`, `nl`, `fold`, `fmt`, `printf`, `echo`, `test`, `[`).

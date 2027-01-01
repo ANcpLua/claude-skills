@@ -109,8 +109,7 @@ DEFAULTS = {
 DOC_EXTENSIONS = frozenset({".md", ".mdx", ".rst", ".adoc", ".txt"})
 DOC_BASENAMES = frozenset({"readme", "changelog", "contributing", "license", "security", "agents", "claude", "gemini"})
 READONLY_ALLOW_TOOLS = frozenset({
-    "read_file", "view_file", "view_file_outline", "view_code_item",
-    "find_by_name", "grep_search", "list_dir", "list_resources", "read_resource", "update_steps",
+    "read_file", "list_resources", "read_resource", "update_steps",
     "finish",  # agy --json-schema delivers structured_output via the terminal `finish` tool (measured agy 1.6.1, 2026-12-19)
 })
 READONLY_ALLOW_BINS = frozenset({
