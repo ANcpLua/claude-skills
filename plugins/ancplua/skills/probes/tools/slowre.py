@@ -37,6 +37,28 @@ class Late(Exception):
     pass
 
 
+def negated(items):
+    for ch in "0a !-~":
+        ok = True
+        for kind, val in items:
+            k = str(kind)
+            if k == "LITERAL" and ord(ch) == val:
+                ok = False
+            elif k == "RANGE" and val[0] <= ord(ch) <= val[1]:
+                ok = False
+            elif k == "CATEGORY":
+                c = str(val)
+                if ((c == "CATEGORY_DIGIT" and ch.isdigit()) or (c == "CATEGORY_SPACE" and ch.isspace())
+                        or (c == "CATEGORY_WORD" and (ch.isalnum() or ch == "_"))
+                        or (c == "CATEGORY_NOT_WORD" and not (ch.isalnum() or ch == "_"))
+                        or (c == "CATEGORY_NOT_SPACE" and not ch.isspace())
+                        or (c == "CATEGORY_NOT_DIGIT" and not ch.isdigit())):
+                    ok = False
+        if ok:
+            return ch
+    return "a"
+
+
 def described(tree):
     """A short text that the expression would match, roughly."""
     out = ""
@@ -45,8 +67,12 @@ def described(tree):
         if op == "LITERAL":
             out += chr(what)
         elif op == "IN":
-            first = what[0]
-            out += {"CATEGORY_SPACE": " ", "CATEGORY_DIGIT": "1"}.get(str(first[1]), "a") if str(first[0]) == "CATEGORY" else described([first]) or "a"
+            if str(what[0][0]) == "NEGATE":
+                out += negated(what[1:])
+            else:
+                first = what[0]
+                cats = {"CATEGORY_SPACE": " ", "CATEGORY_DIGIT": "1", "CATEGORY_NOT_WORD": " ", "CATEGORY_NOT_SPACE": "a", "CATEGORY_NOT_DIGIT": "a"}
+                out += cats.get(str(first[1]), "a") if str(first[0]) == "CATEGORY" else described([first]) or "a"
         elif op == "RANGE":
             out += chr(what[0])
         elif op in ("ANY", "NOT_LITERAL"):
@@ -77,12 +103,16 @@ def seconds(ask, line):
 def worst(pattern, way):
     """(seconds, length, kind of line) of the line that hurts most"""
     own = described(parser.parse(pattern.pattern, pattern.flags & ~re.DEBUG))
-    kinds = {"plain words": "word ", "one long token": "Ab09+/", "its own text, over and over": own[:-1] or own or "a"}
+    own_body = own[:-1] or own or "a"
+    kinds = [("plain words", "word ", "\0"), ("one long token", "Ab09+/", "\0"), ("its own text, over and over", own_body, "\0")]
+    for end_ch in ("a", "0"):
+        if end_ch not in own_body:
+            kinds.append(("its own text, over and over", own_body, end_ch))
     found = (0.0, 0, "")
     for n in SIZES:
-        lines = {name: (text * (n // len(text) + 1))[:n] + "\0" for name, text in kinds.items()}
-        lines["a dict on one line"] = json.dumps({f"k{k}": {"name": "a b", "n": k} for k in range(n // 24)})[:n]
-        for name, line in lines.items():
+        lines = [(name, (text * (n // len(text) + 1))[:n] + end_ch) for name, text, end_ch in kinds]
+        lines.append(("a dict on one line", json.dumps({f"k{k}": {"name": "a b", "n": k} for k in range(n // 24)})[:n]))
+        for name, line in lines:
             took = seconds(getattr(pattern, way), line)
             if took >= LIMIT:
                 return took, n, name
@@ -104,7 +134,11 @@ def main():
             f = f.f_back
         file = os.path.realpath(f.f_code.co_filename) if f else ""
         if isinstance(p.pattern, str) and file and (not file.startswith(library) or "site-packages" in file):
-            built.setdefault((p.pattern, p.flags), (p, way, f"{os.path.basename(file)}:{f.f_lineno}"))
+            rank = {"fullmatch": 0, "match": 1, "search": 2}
+            key = (p.pattern, p.flags)
+            old = built.get(key)
+            if old is None or rank[way] > rank[old[1]]:
+                built[key] = (p, way, f"{os.path.basename(file)}:{f.f_lineno}")
         return p
     re._compile = caught
     module = args[0] == "-m"

@@ -604,6 +604,14 @@ class Slowre(Case):
         self.assertEqual((end, "usage: p.py FILE" in out), (2, True), out)
         self.assertEqual(tool("slowre", self.file("p.py", "import sys\nsys.exit(0)\n"))[0], 0)
 
+    def test_match_before_search_and_negated_classes_still_hang(self):
+        end_ms, out_ms = tool("slowre", self.file("ms.py", "import re\np = r'0(?:z|[Ab09+/]+)+!'\nre.match(p, 'x')\nre.search(p, 'x')\n"))
+        self.assertEqual(end_ms, 1, out_ms)
+        end_nw, out_nw = tool("slowre", self.file("nw.py", "import re\nre.compile(r'(\\W+)+$')\n"))
+        self.assertEqual(end_nw, 1, out_nw)
+        end_nr, out_nr = tool("slowre", self.file("nr.py", "import re\nre.compile(r'([^a-z]+)+$')\n"))
+        self.assertEqual(end_nr, 1, out_nr)
+
 
 class Restore(Case):
     def test_calls_of_another_agent_and_an_edit_that_does_not_fit(self):
