@@ -1850,11 +1850,13 @@ def as_new(tree: Path, name: str) -> str:
     return f"--- /dev/null\n+++ b/{name}\n@@ -0,0 +1,{len(lines)} @@\n" + "\n".join("+" + line for line in lines)
 
 
+# A diff as others expect it, whatever the author has set for diffs.
+DIFF = ("-c", "core.quotePath=false", "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--src-prefix=a/", "--dst-prefix=b/")
+
+
 def changes(tree: Path, since: str) -> str:
-    """What differs in tree from the commit since, as a diff, whatever the author has set for diffs. What Git doesn't track is all
-    new."""
-    tracked = git(tree, "-c", "core.quotePath=false", "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--src-prefix=a/",
-                  "--dst-prefix=b/", since)
+    """What differs in tree from the commit since, as a diff. What Git doesn't track is all new."""
+    tracked = git(tree, *DIFF, since)
     return "\n".join(filter(None, [tracked, *(as_new(tree, name) for name in untracked(tree))]))
 
 
@@ -1864,9 +1866,9 @@ def docs_diff(tree: Path, files: list[str], base: str | None) -> str:
     def text(name: str) -> str:
         return (tree / name).read_text(encoding="utf-8", errors="replace")
 
-    parts = [git(tree, "diff", f"{base}...HEAD", "--", *files)] if base else []
+    parts = [git(tree, *DIFF, f"{base}...HEAD", "--", *files)] if base else []
     with contextlib.suppress(RuntimeError):  # before the first commit there is no HEAD
-        parts.append(git(tree, "diff", "HEAD", "--", *files))
+        parts.append(git(tree, *DIFF, "HEAD", "--", *files))
     tracked = git(tree, "ls-files", "-z", "--", *files).split("\0")
     parts += [f"--- /dev/null\n+++ b/{f}\n" + "\n".join("+" + line for line in text(f).splitlines())
               for f in files if f not in tracked]

@@ -3153,6 +3153,15 @@ class Snapshot(unittest.TestCase):
         self.assertEqual(crew.changed_doc_files(self.repo, self.tree, None), ["README.md"])
         self.assertIn("+1", crew.docs_diff(self.tree, ["README.md"], None))
 
+    def test_a_diff_of_documents_has_no_colours_and_plain_names(self):
+        self.commit(self.repo, {"\u00fcber.md": "1\n"})
+        self.git(self.repo, "config", "color.ui", "always")
+        self.write(self.repo, {"\u00fcber.md": "2\n"})
+        crew.take_snapshot(self.repo, self.tree)
+        diff = crew.docs_diff(self.tree, ["\u00fcber.md"], None)
+        self.assertIn("+++ b/\u00fcber.md\n", diff)
+        self.assertIn("\n+2", diff)
+
     def test_a_folder_outside_git(self):
         self.write(self.repo, {"README.md": "1\n", "src/app.py": "1\n"})
         (self.repo / "link.md").symlink_to("README.md")
