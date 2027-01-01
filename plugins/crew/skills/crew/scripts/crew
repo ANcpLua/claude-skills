@@ -887,7 +887,8 @@ def parse_docs_review_verdict(raw_stdout: str) -> dict:
     if not isinstance(structured.get("approved"), bool):
         raise ValueError("structured_output missing boolean `approved`")
     findings = structured["findings"]
-    blocking = [f for f in findings if isinstance(f, dict) and f.get("severity") in ("blocker", "major")]
+    # The schema knows three words, but the answer may come from `response`, which no schema holds: whatever isn't minor blocks.
+    blocking = [f for f in findings if not isinstance(f, dict) or f.get("severity") != "minor"]
     approved = bool(structured["approved"]) and not blocking
     return {
         "approved": approved,

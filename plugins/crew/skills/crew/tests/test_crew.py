@@ -1077,6 +1077,12 @@ class DocsReviewPure(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 crew.parse_docs_review_verdict(bad)
 
+    def test_only_minor_findings_leave_an_approval_standing(self):
+        says = '{"status": "SUCCESS", "response": "{\\"approved\\": true, \\"findings\\": [{\\"severity\\": \\"%s\\"}]}"}'
+        self.assertTrue(crew.parse_docs_review_verdict(says % "minor")["approved"])
+        self.assertFalse(crew.parse_docs_review_verdict(says % "BLOCKER")["approved"])
+        self.assertFalse(crew.parse_docs_review_verdict(says % "critical")["approved"])
+
     def test_an_approval_counts_only_for_the_text_the_reviewer_read(self):
         outcome = crew.docs_review_outcome
         self.assertEqual(outcome(True, [], False), (0, "APPROVED"))
