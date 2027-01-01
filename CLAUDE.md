@@ -41,7 +41,8 @@ and a plugin listed in Claude's directory reaches everyone who uses Claude.
   `mstest/scripts/verify_capabilities.py` an `--output` outside the repository. When the Monday run reports
   a newer package version, recheck the skill against it, then raise the pin.
 - crew's contract tests and canaries (`tests/test_contracts.py` in its skill folder) check the tools
-  installed on the Mac and skip in CI, so run them on the Mac after a change to crew.
+  installed on the Mac, macOS's sandbox among them, which keeps its readers from writing. They skip in CI, so run
+  them on the Mac after a change to crew.
 - Before a change to px-check read [docs/specs/px-check.md](docs/specs/px-check.md): what Alexander wants with it, how `px.py`
   is built, and the checks in `scripts/px-check/` that say whether it got better. Its own tests only say that nothing old
   came back. No line of a real session log goes into this repository.

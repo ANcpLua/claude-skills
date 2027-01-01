@@ -1,6 +1,6 @@
 {
   "name": "crew",
-  "description": "What a coordinator on Alexander's Mac uses to run its workers and docs gates: start Claude Code, Neon or Helium one-shot sessions in tmux with a work order, open Neons that work without a window and that Alexander can walk into, run headless read-only Helium XHigh docs reviews, see which workers still owe a report by agent-mail, read their screens, and dispose of each so nothing is left behind. The design is docs/specs/crew.md.",
+  "description": "Hands work on Alexander's Mac to Neon and Helium (Gemini) and brings back the report: Neon builds and Helium checks on a branch of their own, or Helium reads a change before it is committed. Also one-shot Claude Code workers with a work order, Neons that stay open without a window and that Alexander can walk into, and a docs gate. Shows who works and who still owes a report, and ends them so that nothing is left behind and nothing is lost. The design is docs/specs/crew.md.",
   "author": {
     "name": "ANcpLua"
   }

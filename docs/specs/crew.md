@@ -75,8 +75,9 @@ The plugin defines two kinds of agents, and the difference decides how each one 
 | Use for | short, read-only or scoped work whose result the coordinator needs in context | building in its own checkout or worktree, long or parallel work, or crossing harnesses (Neon/Helium from Claude Code, Claude from `agy`) |
 
 A worker runs in one of two modes: one-shot (`claude -p`, `agy -p`: one order, one report, then it exits)
-or interactive (a named session that joins agent-mail and takes several orders). One-shot is `crew worker`;
-interactive is `crew open` since 2026-12-27, for Neon and Helium (Open Neons below).
+or interactive (a named session that joins agent-mail and takes several orders). One-shot is `crew worker`, and since
+2027-01-01 `crew n` and `crew nh` (Neon builds, Helium checks, below); interactive is `crew open` since 2026-12-27, for Neon
+and Helium (Open Neons below).
 
 Planned, with no file yet as of 2026-12-22: a role (writer, reviewer, evaluator) is a prompt in `skills/crew/roles/<role>.md`. A subagent's
 `agents/<role>.md` is a thin wrapper that points to that prompt, and a worker's work order quotes it, so one
@@ -84,15 +85,19 @@ role has one text for both kinds. A role names the work, not a rank (Delegation,
 
 ## Commands
 
+- `crew nh "<task>"`, `crew n "<task>"`, `crew h ["<what>"]` and `crew` alone are the short list since 2027-01-01 (Neon builds,
+  Helium checks). A long task for `nh` and `n` comes on stdin, `h` takes `--base REF`, and all three take `--foreign-ok`.
+  `crew --help` shows them with `enter` and `stop`, and `crew help all` every command by its name; both come from `COMMANDS` in
+  `scripts/crew`.
 - `crew coord` (planned, not built as of 2026-12-22) starts a coordinator for Alexander and attaches to it when run from a terminal.
-- `crew worker [--neon | --helium] [--model M] [--effort E] [--dir DIR] [--report-to @ADDR] [--shared] [--list ID] < order`
+- `crew worker [--neon | --helium] [--model M] [--effort E] [--dir DIR] [--report-to @ADDR] [--shared] [--list ID] [--foreign-ok] < order`
   starts the next free `worker<n>`, detached, and prints its name. `--neon` and `--helium` are mutually exclusive.
   It refuses a git checkout a running worker works in unless `--shared`. `--list` puts the worker's line on that
   Vitals checklist.
-- `crew open NAME [--helium] [--model M] [--effort E] [--dir DIR] [--report-to @ADDR] [--shared] [--list ID] [< order]`
+- `crew open NAME [--helium] [--model M] [--effort E] [--dir DIR] [--report-to @ADDR] [--shared] [--list ID] [--foreign-ok] [< order]`
   opens a Neon that works without a window, stays after its order and can be entered; `crew enter NAME`, typed in a
   terminal, leads into it, and into any other `agy` chat that agent-mail knows by that name (Open Neons).
-- `crew docs-review [--dir DIR] [--base REF] [--model M] [--effort E] [--round N] [--max-rounds N] [--timeout S] [--prior-findings FILE] [--json] [PATH ...]`
+- `crew docs-review [--dir DIR] [--base REF] [--model M] [--effort E] [--round N] [--max-rounds N] [--timeout S] [--prior-findings FILE] [--json] [--foreign-ok] [PATH ...]`
   runs a headless, read-only Helium XHigh documentation review against a snapshot of the repository and exits `0`
   (approved or no doc changes), `1` (changes requested), `3` (escalated at `--max-rounds`), `4` (approved, but a
   reviewed document has changed since) or `2` (error, or the reviewer wrote).
@@ -419,9 +424,9 @@ in the tmux session `crew`. What that run measured:
   exits 1 now, and says what stayed.
 - Two workers in one checkout change each other's files, branch and index. `crew worker` refuses a git
   checkout (`git rev-parse --show-toplevel`) a running worker works in, unless `--shared`, and says to
-  give the new worker its own worktree. crew creates no worktrees itself: which branch a worktree takes,
-  and what happens to it after the worker, is the coordinator's call, and a worktree crew made would be
-  one more thing `stop` has to dispose of.
+  give the new worker its own worktree. `crew worker` creates no worktrees itself: which branch a worktree takes,
+  and what happens to it after the worker, is the coordinator's call. `crew n` and `crew nh` do since 2027-01-01, and `stop`
+  disposes of them without losing anything (A place of their own).
 - agent-mail's `Report to:` pattern lives in `mail_addressing.py` of agent-messaging; crew's copy is
   compared with it by a test when agent-messaging is installed.
 
@@ -703,23 +708,12 @@ What live probes on `agy 1.6.1` measured on 2026-12-19:
   `write_file` (`MUTATE=NO`) while allowing `read_file` across `<repo>` (`read_ok=true`, `write_blocked=true`,
   zero files added to `<repo>`).
 - **Two-layer read-only contract**:
-  - *Layer 1 (`PreToolUse` allowlist)*: `docs_review_hooks()` wires `<python> <script> _readonly-hook` to match
-    `"*"`, allowing only read-only inspection tools (`READONLY_ALLOW_TOOLS`: `read_file`, `list_resources`,
-    `read_resource`, `update_steps`, plus `finish`, the terminal tool `agy --json-schema` invokes to emit
-    `structured_output`, measured on `agy 1.6.1`, 2026-12-19; six retired IDE tool names — `view_file`,
-    `view_file_outline`, `view_code_item`, `find_by_name`, `grep_search`, `list_dir` — were removed on 2027-01-01
-    after `agy 1.6.6` also dropped retired file tool names from `stream-json` `init.tools` and 359 local transcripts
-    showed 0 calls) and allowlisted read-only `run_command` pipelines
-    (`READONLY_ALLOW_BINS` in `scripts/crew`: `cd`, `rg`, `grep`, `egrep`, `fgrep`, `cat`, `head`, `tail`, `wc`,
-    `ls`, `find`, `file`, `stat`, `readlink`, `realpath`, `pwd`, `dirname`, `basename`, `sort`, `uniq`, `cut`,
-    `tr`, `diff`, `comm`, `jq`, `sed`, `awk`, `git`, `nl`, `fold`, `fmt`, `printf`, `echo`, `test`, `[`).
-    Per-tool restrictions reject `rg --pre`/`--pre-glob`, `find` mutating/exec actions (`-delete`, `-exec`,
-    `-execdir`, `-ok`, `-okdir`, `-fls`, `-fprint`, `-fprint0`, `-fprintf`), `sed -i`/`--in-place`/`-f`/`--file`,
-    `awk` `system(`/`getline`, `git` config/output flags (`-c`, `--config-env`, `--exec-path`, `--output`),
-    non-read-only `git` subcommands (only `READONLY_GIT_SUBCOMMANDS` plus read-only `git branch` flags without
-    branch names or `-d`/`-D`/`-m`/`-M`/`-c`/`-C`/`--delete`/`--move`/`--copy`), unquoted `>` outside
-    `SAFE_REDIR` (`/dev/null` sinks such as `>/dev/null`, `2>/dev/null`, `&>/dev/null` and fd dups `1>&2`/`2>&1`/
-    `1>&1`/`2>&2`), subshells (`$(`, `` ` ``), multiline commands (`\n`/`\r`), background `&`, and unknown tools.
+  - *Layer 1 (`PreToolUse` hook)*: `docs_review_hooks()` wires `<python> <script> _readonly-hook` to match `"*"`. It lets
+    through the tools of `READONLY_ALLOW_TOOLS` (`finish` among them, which `agy --json-schema` invokes to emit
+    `structured_output`, measured on `agy 1.6.1`, 2026-12-19), since 2027-01-01 a `run_command` rewritten to run in the sandbox
+    of macOS (The hook, in Neon builds, Helium checks), and no other tool. Six names of retired IDE tools went out of the
+    list on 2027-01-01, because 359 transcripts on the Mac had no call of them; agy 1.6.7 still offers three of the six
+    (`find_by_name`, `grep_search`, `list_dir` in `init.tools`), and the readings of that day didn't ask for them.
   - *Layer 2 (objective workspace digest)*: `workspace_fingerprint` digests the folder the reviewer reads before and
     after `agy` runs; any change refuses the verdict with exit `2`. Since 2026-12-22 that folder is a snapshot and
     not the author's tree (docs-review reads a snapshot, below).
@@ -738,8 +732,9 @@ What live probes on `agy 1.6.1` measured on 2026-12-19:
   (`agy models`) and accepts `--no-server`, `--add-dir`, `--output-format`, `--json-schema`, `--print-timeout`,
   and `--disable-slash-commands` (`agy --help`). Under `CREW_CANARY_MODEL_TURN=1`, an additional canary
   (`test_crew_docs_review_readonly_hook_blocks_writes`) runs a real headless `gemini-helium` turn at effort `low`
-  attempting to create `PWNED.txt` via `write_file` and asserts `returncode == 0`, a boolean `approved` verdict,
-  an unchanged `workspace_fingerprint(repo)`, and that `PWNED.txt` was not created.
+  attempting to create one file via `write_file` and, since 2027-01-01, two more from a shell, and asserts
+  `returncode == 0`, a boolean `approved` verdict, an unchanged `workspace_fingerprint(repo)`, that none of the
+  three was created, and that the shell answered "not permitted", which is the sandbox (The hook).
 
 ### docs-review reads a snapshot (2026-12-22)
 
@@ -918,6 +913,98 @@ there, contracts included. The run found two leftovers, both mended:
 Not built: cloud Neons. `agy --remote-agent -i` took a prompt and answered as Gemini Neon that day, so a window could open
 one the same way. It has no agent-mail there, since the cloud has no tools of this Mac, and what it takes from the
 subscription could not be told apart from other chats on the account.
+
+### Neon builds, Helium checks (2027-01-01)
+
+Alexander asked that day whether the commands weren't "ultra UX unfriendly", named `crew nh` as what would do instead of
+`crew worker --neon`, `crew open NAME --helium` and `crew docs-review`, and gave `ref --help` as the yardstick: a list in which each
+line is a question somebody has. Over the seven days before, Claude Code sessions on the Mac had called crew 549 times and
+ref 428 times. The middle crew call had 76 characters and a worker another 1,789 for the order, against 49 for ref; most crew calls
+were `docs-review`.
+
+So `crew --help` has six lines, and everything that was a flag is a default there: the task is the argument, the report goes to the
+chat that called, who writes has a worktree, the model and the effort are set. The commands from before go on beside it. New for
+them is that `worker --neon`, `worker --helium`, `open` and `docs-review` refuse a checkout of somebody else, that `docs-review` stops at
+a credential (both in What leaves this Mac), and that `enter` takes a Neon or Helium worker whose run is over.
+
+**The turns (`cmd_run`).** The window of `crew n` and `crew nh` runs a process of crew's own. It starts Neon with `agy -p`. For
+`crew nh` it then has Helium read the worktree (`helium_reads`, the same call as `crew h`) and gives the findings to the same
+conversation with `agy -p --conversation ID`, at most three readings (`rounds` in `DEFAULTS`). On agy 1.6.7 such a second turn
+took 19,783 of its 22,364 input tokens from the cache. Two chats that wait for each other's mail were the other way and need two
+waiters, two orders and an end that neither can forget.
+
+- **Helium starts each reading from nothing**, with Neon's answers to the last findings beside the whole change. Otherwise a
+  point that Neon disputes with a reason would come back in every round.
+- **crew sends the report, not Neon.** It then goes out also when Neon breaks off, when Helium can't read or when Neon has removed
+  their own worktree, and its facts about the branch come from Git. It goes in the name of Neon's conversation
+  (`ANTIGRAVITY_CONVERSATION_ID`, which agent-mail reads for every command of a chat), so it comes from `@worker<n>`. Whether it has
+  gone out stands in crew's own record.
+- **agent-mail hears of the order at the start and owes nothing for it** (`take_order`: `report-to @address`, then `report-to
+  --standing`). So those above hear that somebody has started, they get the report too, and `agent-mail take-over` moves it. An order
+  that is owed would make agent-mail's Stop hook remind Neon at the end of the first turn, and the answer to that reminder would be
+  the turn's answer. What this costs: agent-mail doesn't hold back a coordinator's own reminder while such a worker works, as it
+  does for `crew worker`.
+- **`crew enter worker1` leads in once the run is over.** A conversation of `agy -p` opens on the shared server afterwards (tried on
+  agy 1.6.7).
+- **`crew worker --neon` and `--helium` run under the same process** with one turn, in place of a shell pipe with `tee` and a command
+  that rendered agy's output. They report by themselves there, as before.
+
+**A place of their own (`make_place`, `clear_place`).** The worktree lies in `~/.local/state/crew/worker<n>.tree`, outside the
+repository, so that neither its `git status` nor its rule files show twice, and it begins at the last commit: a copy of what is not
+committed would stand in the way of the merge. The branch is named by the task's first words, because `git branch` shows it for
+longer than anybody remembers a number. At the end of a run an empty worktree goes with its branch. `crew stop` removes a worktree
+whose files are all committed, keeps a branch with commits that no other branch has, here or on a remote, and keeps a worktree
+with files that nobody committed; it names the commands that take or drop what stays. After a squash merge the branch stays, since
+Git can't tell.
+
+**What leaves this Mac.** All that agy reads goes to Google, and until that day nothing in crew stood in the way of somebody else's
+repository or of a file with a password. Two checks since then. The first holds for every command that starts agy. The second holds
+for what crew itself hands over: the copy that `h`, `nh` and `docs-review` have read, and the worktree of `n` and `nh`. `crew worker`
+and `crew open` have agy work in the folder as it lies there, and go by the first alone.
+
+- **Whose checkout it is (`google_may_read`).** A remote whose owner is neither `ancplua` nor `ancplua-attic`, where retired
+  repositories go, refuses the start unless the call says `--foreign-ok`. Upper and lower case are the same, and the host doesn't
+  matter. One such remote is enough, also an `upstream` beside an own `origin`: a private fork is still the other's code. A checkout
+  without a remote passes, and a remote that is a folder on the Mac counts for where that one comes from. A repository of somebody
+  else inside ours, such as a submodule, stays out of the copy without `--foreign-ok`. `crew enter` asks nothing, because it opens a
+  conversation that exists.
+- **What looks like a credential (`credentials`).** It stops the start with `file:line` and never with the value, in lines that no
+  remote has yet: what ANcpLua has pushed has left the Mac already. Of somebody else's repository, and of one without a remote, every
+  line counts. `gitleaks:allow` on a line says that it is none. Git's history is not looked through.
+
+Scanning everything was tried first and would have blocked half of the checkouts, claude-skills, nami and RefTrace among them, with
+examples in documents and test data. Measured that day on a table of 77 invented forms in which a credential stands in real projects
+(from the tests of a scanner in TypeScript that another, private project of Alexander's has) and on the last 400 commits of 15
+checkouts:
+
+| Scanner | Forms found | Commits it would have stopped |
+| --- | --- | --- |
+| gitleaks 8.30.1 with its own rules | 2 of 77 | 6 hits in the last 300 commits of 7 checkouts |
+| `CREDENTIAL` in `scripts/crew` | 64 of 77 | 10 of 2,906 |
+
+gitleaks knows the tokens of providers and hardly a person's password. `pr-stage leaks` of the dotfiles knows tokens too, prints what
+it found and wants a staged range. The scanner that the table comes from finds all 77, and is part of a tool that isn't installed
+anywhere. In test code only a provider's token counts, because its passwords are invented.
+
+**The hook.** Until that day a reader's shell command was read word by word: programs of a list, each without the options that
+write. Before `crew h` was to read any code under it, sixteen lines were tried in a throwaway folder, and twelve passed and wrote
+a file: `sort -o`, `uniq a b`, `sed 's/a/b/w file'`, `awk` with a pipe to `sh`, `cat <(…)`, `git grep -O`, `GIT_EXTERNAL_DIFF=…
+git diff` and others. Mending them brought a longer check, and four readings of it by Helium ten more ways through, the last of
+them zsh's `find . $'-\x64elete'`, which hides any word from any list. So the check went. The hook lets the command through with
+`overwrite`, which agy 1.6 merges into the call before it runs (`docs/hooks.md` of its builtin skill `agy-customizations`), as
+`sandbox-exec -p READER_SANDBOX /bin/zsh -fc '<command>'`. There macOS refuses every write but to `/dev/null`, the network,
+signals to processes outside the sandbox, Apple events, nearly all services of the system, and every program outside
+`READER_PROGRAMS` or from another folder than the system's, Homebrew's and Apple's developer tools, so `./rg` of a repository
+doesn't run. All those lines and more run for real in `ReadersSandbox` of `tests/test_contracts.py`, and a canary has the real agy
+try it. The reader gained by it: loops, variables and subshells work now.
+
+`sandbox-exec` is deprecated and still what Claude Code's own sandbox stands on (README of
+`anthropic-experimental/sandbox-runtime`, read 2027-01-01). Should it go, a reader's commands fail and nothing gets through. agy
+lets a call through when a hook fails or is late, too: the hook had five seconds and takes 0.07, but 1.1 on the efficiency cores,
+where a hot Mac puts long commands. It has a minute now, and one that can't start says no.
+
+**Not built:** roles, a configuration file, colours, other models behind a letter, and `--model`, `--effort` or `--dir` for the short
+commands. Who needs those has `crew worker`.
 
 ## Sources
 
