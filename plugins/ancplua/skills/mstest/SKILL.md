@@ -80,9 +80,8 @@ open on 2026-12-23). The code as it is passes there first. Then read which test 
 or exit 8, the filter matched no test (run 2026-12-23).
 
 For a whole class, Stryker.NET does this with every small change it knows. Run it in the
-copy too, on a solution of two projects, the one with the class and its unit tests, as the
-MSTest team does for its own repository. Given the whole solution it mutates every project
-and first runs every test, integration tests included:
+copy too, on a solution of two projects, the one with the class and its unit tests. Given the
+whole solution it mutates every project and first runs every test, integration tests included:
 
 ```sh
 dotnet new sln -n one
@@ -98,16 +97,17 @@ so give it one: this class, and for each line the question whom the bug would hu
 somebody, add the case that catches it; if nobody, or if the change makes no difference
 (`x * 1` to `x / 1`), say so and leave it. Run it once more, and that is it. The score is no goal.
 
-Stryker 5.2.0 calls its MTP runner a preview (checked 2026-12-23, MSTest 4.5.3):
+Stryker 5.3.0 calls its MTP runner a preview (checked 2027-01-01, MSTest 4.5.3):
 
 - Without `--test-runner mtp` it looks for VSTest and finds no test host.
-- With more than one worker it can report caught bugs as survivors, differently on each run
-  (stryker-net issue 3832, open), hence `-c 1`.
-- With `hangdump`, `crashdump`, `coverage` or `report-trx` under `commandLineOptions` in `testconfig.json`
-  it waits for the list of tests without end: such an extension runs the tests in a child process, and
-  Stryker talks to the parent. Take all entries of that extension out of the copy, because
-  `hangdump-timeout` alone keeps the tests from starting. Set in the project file as
-  `TestingPlatformCommandLineArguments` they work with `dotnet test` and don't reach Stryker.
+- With more than one worker it can report caught bugs as survivors (stryker-net issue 3832, open), hence `-c 1`.
+  Around a static field one worker errs too, in both directions (issue 4018, open): put those bugs in by hand.
+- With `hangdump`, `crashdump`, `coverage` or `report-trx` under `commandLineOptions` in `testconfig.json`,
+  or with its section `environmentVariables`, it waits for the list of tests without end: the tests run in a
+  child process, and Stryker talks to the parent (stryker-net pull request 4158, open, turns the wait into a
+  message). Take the section and all entries of these extensions out of the copy, because `hangdump-timeout`
+  alone keeps the tests from starting, and set the variables in the shell. Options in the project file
+  (`TestingPlatformCommandLineArguments`) reach `dotnet test`, not Stryker.
 
 ## Evidence and API boundaries
 
