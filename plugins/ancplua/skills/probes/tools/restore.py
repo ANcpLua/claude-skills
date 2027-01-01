@@ -17,7 +17,7 @@ gives them as they were at that line of the log, so a better version from yester
 
 How: every Write and Edit stands in the log with its text, and beside most results stands what the file held before. Played again in
 order, without the calls that failed, they give the file. Logs of Claude Code (Write, Edit, MultiEdit, and what Read showed whole) and of
-agy (write_file, edit_file).
+agy (write_file, edit_file; take its transcript_full.jsonl, because the transcript.jsonl beside it cuts long texts).
 
 Misleads: what changed the file in another way (sed, a script, a formatter, git, another session) isn't played. `later commands name it` counts
 the shell commands behind the last change that hold the file's name: look at them. `parts` stands where an edit didn't fit, or the log says
@@ -35,12 +35,13 @@ class File:
         self.text, self.wrote, self.edited, self.misfit, self.later, self.line = None, 0, 0, 0, 0, 0
 
 
-def change(f, line, new=None, edits=(), before=None):
+def change(f, line, new=None, edits=(), before=None, behind=False):
     if isinstance(before, str) and f.text != before:
         f.misfit += f.text is not None
         f.text = before
     if new is not None:
-        f.text, f.wrote = new, f.wrote + 1
+        f.misfit += behind and f.text is None
+        f.text, f.wrote = (f.text or "") * behind + new, f.wrote + 1
     for old, to, every in edits:
         if f.text is None or old not in f.text:
             f.misfit += 1
@@ -56,14 +57,19 @@ def wanted(call):
     if not isinstance(path, str):
         return None
     if name in ("Write", "write_file"):
-        return path, {"new": a.get("content", a.get("Content"))}
+        return path, {"new": a.get("content", a.get("Content")), "behind": bool(a.get("Append"))}
     if name == "Edit":
         return path, {"edits": [(a.get("old_string", ""), a.get("new_string", ""), a.get("replace_all"))]}
     if name == "MultiEdit":
         return path, {"edits": [(e["old_string"], e["new_string"], e.get("replace_all")) for e in a.get("edits", [])]}
     if name == "edit_file":
-        return path, {"edits": [(e.get("Target", ""), e.get("Replacement", ""), False) for e in a.get("Edits") or []]}
+        return path, {"edits": [(e.get("Target", ""), e.get("Replacement", ""), True) for e in a.get("Edits") or [a]]}
     return None
+
+
+def named(files, command):
+    for path, f in files.items():
+        f.later += Path(path).name in str(command or "")
 
 
 def play(log, upto):
@@ -78,14 +84,14 @@ def play(log, upto):
         for call in r.get("tool_calls") or []:                              # agy: the call alone
             if w := wanted(call):
                 change(files.setdefault(w[0], File()), n, **w[1])
+            else:
+                named(files, (call.get("args") or {}).get("CommandLine"))
         parts = (r.get("message") or {}).get("content") if isinstance(r.get("message"), dict) else None
         for part in parts if isinstance(parts, list) else []:
             if part.get("type") == "tool_use" and wanted(part):
                 open_[part.get("id")] = wanted(part)
             elif part.get("type") == "tool_use":
-                command = str((part.get("input") or {}).get("command") or "")
-                for path, f in files.items():
-                    f.later += Path(path).name in command
+                named(files, (part.get("input") or {}).get("command"))
             if part.get("type") != "tool_result" or part.get("is_error"):
                 continue
             beside = r.get("toolUseResult") if isinstance(r.get("toolUseResult"), dict) else {}

@@ -662,6 +662,17 @@ class Restore(Case):
         out = tool("restore", self.file("log", "\n".join(map(json.dumps, rows))), "/w/a", self.box / "out")[1]
         self.assertEqual((self.box / "out/w/a").read_text(), "c d c\n", out)
 
+    def test_an_agy_edit_without_a_list_what_it_appends_and_its_commands(self):
+        call = lambda name, **args: {"tool_calls": [{"name": name, "args": args}]}
+        rows = [call("write_file", Path="/w/a.py", Content="x = OLD\ny = OLD\n"), call("edit_file", Path="/w/a.py", Target="OLD", Replacement="NEW"),
+                call("write_file", Path="/w/a.py", Content="z = 3\n", Append=True), call("run_command", CommandLine="sed -i s/NEW/OK/ a.py"),
+                call("write_file", Path="/w/b.py", Content="more\n", Append=True)]
+        log = self.file("log", "\n".join(map(json.dumps, rows)))
+        out = tool("restore", log, "/w/", self.box / "out")[1]
+        self.assertEqual((self.box / "out/w/a.py").read_text(), "x = NEW\ny = NEW\nz = 3\n")
+        self.assertRegex(out, r"/w/a\.py +whole +2 written, 1 edited; 1 later commands name it\n")
+        self.assertRegex(out, r"/w/b\.py +parts ")
+
 
 class Exam(Case):
     def test_the_judge_never_learns_which_text_an_answer_comes_from(self):
