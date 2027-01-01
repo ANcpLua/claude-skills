@@ -25,13 +25,13 @@ with the real output. The half that keeps failing holds the cause.
 Seen: two guilty lines in the example, where leaving out finds none; `need both` when the check asks for two words at once; nothing to find
 when both verdicts are the same.
 """
-import shlex, subprocess, sys, tempfile
+import re, shlex, subprocess, sys, tempfile
 
 
 def main():
     if len(sys.argv) != 4:
         sys.exit(__doc__)
-    text, keep, check = open(sys.argv[1], encoding="utf-8", errors="surrogateescape").read().split("\n"), int(sys.argv[2]), sys.argv[3]
+    text, keep, check = open(sys.argv[1], encoding="utf-8", errors="surrogateescape", newline="").read().split("\n"), int(sys.argv[2]), sys.argv[3]
     text = text[:-1] if text[-1] == "" else text
     if not 0 <= keep <= len(text):
         sys.exit(f"the text has {len(text)} lines, so {keep} of them can't stay")
@@ -59,14 +59,14 @@ def main():
         if turned == right:
             continue
         guilty += turned == wrong
-        words, k = line.split(), 0
+        words, k = re.findall(r"\s+|\S+", line), 0
         while k < 2:                                    # from the front, then from the end, while the verdict stays turned
             less = words[1:] if k == 0 else words[:-1]
-            if less and verdict([" ".join(less)]) == turned:
+            if less and verdict(["".join(less)]) == turned:
                 words = less
             else:
                 k += 1
-        print(f"line {n} alone turns it to {turned}{', which is neither of the two' * (turned != wrong)}, by: {' '.join(words)[:200]}".encode("utf-8", "replace").decode())
+        print(f"line {n} alone turns it to {turned}{', which is neither of the two' * (turned != wrong)}, by: {''.join(words)[:200]}".encode("utf-8", "replace").decode())
     if not guilty:
         left = list(enumerate(head, 1))
         for pair in list(left):

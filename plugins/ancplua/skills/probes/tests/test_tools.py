@@ -518,6 +518,19 @@ class Culprit(Case):
     def test_two_lines_that_need_each_other(self):
         self.assertRegex(self.ask("awk '/alpha/{a=1} /gamma/&&a{r=1} END{print r?\"red\":\"green\"}'")[1], r"these need both\n  line 1: alpha\n  line 5: gamma")
 
+    def test_whitespace_and_crlf_are_preserved(self):
+        self.file("sp.txt", "a\nfoo  bar\nOK\n")
+        end_sp, out_sp = tool("culprit", self.box / "sp.txt", 1, "grep -q 'foo  bar' && echo alarm || echo fine")
+        self.assertEqual(end_sp, 0, out_sp)
+        self.assertIn("line 2 alone turns it to alarm, by: foo  bar", out_sp)
+        (self.box / "crlf.txt").write_bytes(b"first\r\nOK\n")
+        end_cr, out_cr = tool("culprit", self.box / "crlf.txt", 1, "LC_ALL=C grep -q $'\\r' {} && echo alarm || echo fine")
+        self.assertEqual(end_cr, 0, out_cr)
+        self.assertIn("line 1 alone turns it to alarm", out_cr)
+        (self.box / "bare.txt").write_bytes(b"downloading 10%\rdownloading 100%\ndone\n")
+        _, out_bare = tool("culprit", self.box / "bare.txt", 1, "awk 'END{print NR}' {}")
+        self.assertIn("the whole text: 2", out_bare)
+
     def test_a_third_verdict_is_no_guilt(self):
         out = self.ask("t=$(cat); case $t in *alpha*beta*) echo failed;; *alpha*) echo warned;; *) echo fine;; esac")[1]
         self.assertIn("line 1 alone turns it to warned, which is neither of the two", out)
