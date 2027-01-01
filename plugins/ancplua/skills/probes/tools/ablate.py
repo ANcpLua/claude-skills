@@ -27,7 +27,7 @@ nothing or two places stops the tool, because a variant that is no variant looks
 
 Seen: both of that in the example; with the first rule's text misspelled it stops with `stands there 0 times`.
 """
-import itertools, os, runpy, shutil, signal, subprocess, sys, tempfile
+import itertools, os, runpy, shutil, signal, subprocess, sys, tempfile, time
 from pathlib import Path
 
 MOST = float(os.environ.get("ABLATE_SECONDS", 300))    # for one case
@@ -68,6 +68,7 @@ def main():
                 old, to = swaps[name]
                 clash = clash or ("(they overlap)" if new.count(old) != 1 else "")
                 new = new.replace(old, to)
+            time.sleep(1.01 - time.time() % 1)         # the make of a Mac counts whole seconds and takes what it built in this one for fresh
             (copy / source.name).write_text(new, encoding="utf-8")
             row = []
             for command, should in cases:
