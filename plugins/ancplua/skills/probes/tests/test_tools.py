@@ -661,6 +661,21 @@ else:
         end, out = tool("exam", ROOT / "examples/exam/exam.json", "--ask", "echo sorry")
         self.assertEqual((end, "no answer that can be read" in out), (1, True))
 
+    def test_short_lists_unknown_grades_missing_keys_and_nonzero_exit_fail(self):
+        self.file("a.md", "red")
+        qs = [{"q": "Q1?", "right": "red"}, {"q": "Q2?", "right": "red"}, {"q": "Q3?", "right": "red"}]
+        exam = self.file("e.json", json.dumps({"texts": {"t": "a.md"}, "questions": qs}))
+        short_reader = self.file("sr.py", "import json, sys\nsys.stdin.read()\nprint(json.dumps({'answers': ['red']}))\n")
+        self.assertNotEqual(tool("exam", exam, "--ask", f"{sys.executable} {short_reader}")[0], 0)
+        short_judge = self.file("sj.py", "import json, sys\ns = sys.stdin.read()\nprint(json.dumps({'answers': [{'A': 'right', 'B': 'wrong'}] if s.startswith('Grade') else ['red', 'red', 'red']}))\n")
+        self.assertNotEqual(tool("exam", exam, "--ask", f"{sys.executable} {short_judge}")[0], 0)
+        bad_grade = self.file("bg.py", "import json, sys\ns = sys.stdin.read()\nprint(json.dumps({'answers': [{'A': 'partial', 'B': 'wrong'}] * 3 if s.startswith('Grade') else ['red', 'red', 'red']}))\n")
+        self.assertNotEqual(tool("exam", exam, "--ask", f"{sys.executable} {bad_grade}")[0], 0)
+        missing_key = self.file("mk.py", "import json, sys\ns = sys.stdin.read()\nprint(json.dumps({'answers': [{'A': 'right'}] * 3 if s.startswith('Grade') else ['red', 'red', 'red']}))\n")
+        self.assertNotEqual(tool("exam", exam, "--ask", f"{sys.executable} {missing_key}")[0], 0)
+        failing = self.file("fail.py", "import json, sys\nsys.stdin.read()\nprint(json.dumps({'answers': ['red', 'red', 'red']}))\nsys.exit(1)\n")
+        self.assertNotEqual(tool("exam", exam, "--ask", f"{sys.executable} {failing}")[0], 0)
+
 
 class Repository(unittest.TestCase):
     FILES = [p for p in ROOT.rglob("*") if p.is_file() and ".git" not in p.relative_to(ROOT).parts and p.suffix in (".py", ".md", ".json", ".jsonl", ".txt", "", ".yaml")]
