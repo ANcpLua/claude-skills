@@ -109,7 +109,7 @@ the sentence after it says why.
 ## References
 
 The links above stand where each file is needed; `compiler-and-emitters.md` also covers the feature
-flags and the JSON Schema and OpenAPI output. One more:
+flags and the OpenAPI output. One more:
 [references/experimental-syntax.md](references/experimental-syntax.md) shows what each flagged
 syntax does (`typeref`, `union ... extends`, inline declarations, `extern fn`, type info provider).
 Read it when nami considers a flag, uses one, or a release changes the flags.

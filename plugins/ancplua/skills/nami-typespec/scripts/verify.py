@@ -6,8 +6,8 @@ A probe is an HTML comment followed by the fenced code blocks it names:
     <!-- probe: optional-or-nullable | expect: ok -->
     <!-- probe: needs-flag | expect: error auto-decorator-disabled -->
     <!-- probe: with-library | files: main.tsp, lib.mts, tspconfig.yaml | expect: ok -->
-    <!-- probe: emitted | emit: @typespec/json-schema | expect: ok
-         | json: Row.json#/properties/x/default == 5 -->
+    <!-- probe: emitted | emit: @typespec/openapi3 | expect: ok
+         | json: @typespec/openapi3/openapi.json#/components/schemas/Row/properties/x/default == 5 -->
     <!-- probe: api | files: main.tsp, check.mjs | expect: run -->
 
 `expect: ok` allows no diagnostic at all; `error` and `warning` name the exact set of codes the compile reports;

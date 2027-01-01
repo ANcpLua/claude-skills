@@ -1,7 +1,8 @@
 # The nami contract: layout, pipeline and what a change touches
 
 Read from `ANcpLua/nami` at commit `71ed3d9` on 2026-12-14, with the formatting check of `6edb8c8`
-added the same day. nami changes more often than this file,
+added the same day; the pipeline, the tool schemas and the storage tables again at `fed256f2` on
+2027-01-01. nami changes more often than this file,
 so each topic names the file in nami that owns it; where that file and this one disagree, the file
 is right and this one needs a pull request. `scripts/verify.py --nami <checkout>` checks that every
 path, mise task and package script named here still exists; it cannot check what a sentence says
@@ -26,8 +27,7 @@ about them. Paths are from the repository root.
 contracts/*.tsp + contracts/emit-config.tsp
    └─ tsp compile main.tsp ─┬─ emitters/csharp   → internal/nami.contracts/Nami/, *.g.cs in the consumers, contracts/generated/
                             ├─ emitters/ts-types → src/nami.mcp/src/contracts/generated/
-                            ├─ @typespec/openapi3 → contracts/openapi/nami.openapi.json
-                            └─ @typespec/json-schema → contracts/json-schema/raw/
+                            └─ @typespec/openapi3 → contracts/openapi/nami.openapi.json
    └─ scripts/emit-schemas.mjs           OpenAPI → the published tool schemas and the C# validator bundle
    └─ scripts/emit-contract-revision.mjs wire schemas → revision hash, manifest and tool contracts
 ```
@@ -42,8 +42,8 @@ contracts/*.tsp + contracts/emit-config.tsp
 | `bun test` | unit tests of `contracts/scripts/lib/` and the lint rules; the rule tests load the built `dist/`, so they test the last build |
 | `contracts/scripts/check-suppressions.mjs` | compiles with the full ruleset, runs every emitter against a host that discards the output, and judges every `#suppress` |
 | `contracts/scripts/clean-generated.mjs` | deletes all generated output it owns |
-| `tsp compile main.tsp --warn-as-error` | the four emitters of `contracts/tspconfig.yaml` |
-| `contracts/scripts/emit-schemas.mjs` | writes the tool schemas under `contracts/json-schema/` and the validator bundle |
+| `tsp compile main.tsp --warn-as-error` | the three emitters of `contracts/tspconfig.yaml` |
+| `contracts/scripts/emit-schemas.mjs` | writes the tool schemas under `contracts/json-schema/` and the validator bundle, both from the OpenAPI document; `@typespec/json-schema` and its `@jsonSchema` are gone since 2027-01-01 |
 | `contracts/scripts/emit-contract-revision.mjs` | writes the revision hash and the TypeScript manifest |
 
 All generated output is in git, and the next compile overwrites a hand edit, so a change goes into
@@ -129,7 +129,7 @@ Read the diff of the generated files after `bun run compile`; these are the effe
 | You change | Also moves |
 | --- | --- |
 | a wire type reachable from a `@@tool` or `@@wireRoot` | the published schemas, the OpenAPI document, the contract revision and the generated TypeScript for the MCP server; for a tool's schema also the fixture named above |
-| the definition of a storage table: a column added, removed, retyped, renamed or moved in the sequence, a key, a default, an index | the generated insert code and the storage schema hash. A database that holds rows under another hash is refused at start (`NamiSchemaMismatchException`, "Use a new database"); nami has no migration. Closing a gap in the `order` numbers without changing the sequence changes no generated C#; the code fix `nami-renumber-column-orders` does exactly that. A `derived` table (`metric_points`, `metric_exemplars`) has a hash of its own and is dropped and built again instead; a `hosted` table is in neither hash and is refused on any difference, also when it is empty (read in the code on 2026-12-23). |
+| the definition of a storage table: a column added, removed, retyped, renamed or moved in the sequence, a key, a default, an index | the generated insert code and the storage schema hash. A database that holds rows under another hash is refused at start (`NamiSchemaMismatchException`, "Use a new database"); nami has no migration. Closing a gap in the `order` numbers without changing the sequence changes no generated C#; the code fix `nami-renumber-column-orders` does exactly that. A `derived` table has a hash of its own and is dropped and created empty instead; since 2027-01-01 nami has no such table, and no code that rebuilds one. A `hosted` table is in neither hash and is refused on any difference, also when it is empty (read in the code on 2027-01-01). |
 | `EngineCommand` or `contracts/models/engine.tsp` | the hand-written switches in `src/nami/Hosting/EngineProtocol.cs` (project commands in `HostedTurn.cs` beside it) and the Lean proofs under `eng/proofs/`, which cite `engine.tsp` by name or text. The proofs also hash members of files they model, `src/nami.mcp/src/engine.ts` among them: after an edit there the `proofs` job fails until `eng/proofs/anchor/cited.json` is brought along |
 | a tool's input or result model | `src/nami/Tools/ToolDispatcher.cs`, `src/nami/Tools/ReadTools.cs`, the MCP server, and the tool description, which is the input model's doc text with one fixed sentence that `src/nami.mcp/src/server.ts` adds to each (so leave it out of the doc text). `ToolDescriptionTests` says what a description may not hold, such as another tool's name |
 | a parameter name of an `auto dec` | the key the emitter reads the stored record by (see [compiler-and-emitters.md](compiler-and-emitters.md)) |
@@ -151,7 +151,7 @@ Read the diff of the generated files after `bun run compile`; these are the effe
 | `ANcpLua-EMIT-001` or `ANcpLua-TSTY-001: unmapped type` | an emitter met a type it has no mapping for |
 | `numeric 64-bit values need explicit safe-integer bounds` | `contracts/scripts/emit-schemas.mjs`: a bare `int64` or `uint64` on a wire type; add `@encode(string)` or use `Common.JsonInteger` |
 | `C# contract validator does not implement '<keyword>'` | the schema uses a keyword outside the allowlist of `contracts/scripts/emit-schemas.mjs`; express the constraint portably |
-| `JSON-Schema emitter did not export <name>.schema.json` | a tool's models are not named `<Operation>Input` and `<Operation>Result` in `Nami.Api.Contracts.Tools` with `@jsonSchema` |
+| `Wire schema missing for <name>` | `contracts/scripts/emit-schemas.mjs`: a tool's models are not named `<Operation>Input` and `<Operation>Result` in `Nami.Api.Contracts.Tools`; the script cuts five letters off the input model's name, so it reports `ChangesRecentQuestion` as `ChangesRecentQueInput` |
 | `Not an owned generated source`, `Generated marker missing` | `contracts/scripts/clean-generated.mjs`: a `@@csharpOutput` file outside a `Generated` folder or without the generated header |
 | `VERIFICATION BUSY` | another session holds the repository lock; wait and run again |
 

@@ -1,6 +1,6 @@
 # Compiler and emitter behaviour that changes between releases
 
-What follows is behaviour of `@typespec/compiler` and of the stock JSON Schema and OpenAPI emitters
+What follows is behaviour of `@typespec/compiler` and of the stock OpenAPI emitter
 that nami's emitters, lint rules and scripts rely on. A statement here is followed by the probe
 that `scripts/verify.py` runs against the pinned release; "In nami" names the code that depends on
 it. A probe that fails on a newer release marks a statement, and often a workaround in nami, that
@@ -14,7 +14,7 @@ usage examples.
 - [Decorators: extern, auto, internal option models](#decorators-extern-auto-internal-option-models)
 - [Documentation and suppressions in a lint rule](#documentation-and-suppressions-in-a-lint-rule)
 - [Walking the program](#walking-the-program)
-- [JSON Schema and OpenAPI output](#json-schema-and-openapi-output)
+- [OpenAPI output](#openapi-output)
 
 ## Configuration and feature flags
 
@@ -456,37 +456,39 @@ assert.deepEqual(chain(scalars.get("Safe")), ["Safe", "safeint", "int64", "integ
 assert.equal(nearestBuiltin(scalars.get("Count")), "int32");
 ```
 
-## JSON Schema and OpenAPI output
+## OpenAPI output
 
-Three facts about `@typespec/json-schema` shape nami's schema pipeline. The probe emits real files
-and reads them.
+Three facts about `@typespec/openapi3` shape nami's tool schemas, which
+`contracts/scripts/emit-schemas.mjs` builds from the OpenAPI document. The probe emits a real file and
+reads it.
 
 1. `@encode(string)` turns a default into a string when the encoding is written on the property or
    on the scalar itself, also for a nullable property, where the default lands on the outer node.
    When the encoding is inherited from a base scalar, the default stays a JSON number beside a type
    of string. nami's C# emitter corrects that case (`contracts/emitters/csharp/src/exact-schema.ts`);
    the day `derived/default` below stops being a number, that correction can go.
-2. `@encodedName` is ignored: the property keeps its TypeSpec name. `@typespec/openapi3` honours it,
-   which is why nami builds its published tool schemas from the OpenAPI document.
-3. `T | null` is a type array for a primitive and `anyOf` with a `$ref` for a model.
+2. `@encodedName` is honoured: the property has its wire name.
+3. `T | null` is `anyOf` with `{ "type": "null" }`, for a primitive as for a model. nami's script folds
+   the `anyOf` of a plain primitive into a type array.
 
-<!-- probe: json-schema-output | files: main.tsp, tspconfig.yaml | emit: @typespec/json-schema | expect: ok
-     | json: @typespec/json-schema/Row.json#/properties/onProperty/default == "9007199254740993"
-     | json: @typespec/json-schema/Row.json#/properties/onScalar/default == "42"
-     | json: @typespec/json-schema/Row.json#/properties/nullable/default == "7"
-     | json: @typespec/json-schema/Row.json#/properties/nullable/type == ["string", "null"]
-     | json: @typespec/json-schema/Derived.json#/type == "string"
-     | json: @typespec/json-schema/Row.json#/properties/derived/default == 5
-     | json: @typespec/json-schema/Row.json#/properties/spanCount/type == "integer"
-     | json: @typespec/json-schema/Row.json#/properties/span_count == absent
-     | json: @typespec/json-schema/Row.json#/properties/plain/type == ["string", "null"]
-     | json: @typespec/json-schema/Row.json#/properties/other/anyOf/1/type == "null" -->
+<!-- probe: openapi-output | files: main.tsp, tspconfig.yaml | emit: @typespec/openapi3 | expect: ok
+     | json: @typespec/openapi3/openapi.json#/openapi == "3.2.0"
+     | json: @typespec/openapi3/openapi.json#/components/schemas/Row/properties/onProperty/default == "9007199254740993"
+     | json: @typespec/openapi3/openapi.json#/components/schemas/Row/properties/onScalar/default == "42"
+     | json: @typespec/openapi3/openapi.json#/components/schemas/Row/properties/nullable/default == "7"
+     | json: @typespec/openapi3/openapi.json#/components/schemas/Derived/type == "string"
+     | json: @typespec/openapi3/openapi.json#/components/schemas/Row/properties/derived/default == 5
+     | json: @typespec/openapi3/openapi.json#/components/schemas/Row/properties/span_count/type == "integer"
+     | json: @typespec/openapi3/openapi.json#/components/schemas/Row/properties/spanCount == absent
+     | json: @typespec/openapi3/openapi.json#/components/schemas/Row/properties/plain/anyOf == [{"type": "string"}, {"type": "null"}]
+     | json: @typespec/openapi3/openapi.json#/components/schemas/Row/properties/other/anyOf/1/type == "null" -->
 ```typespec
-import "@typespec/json-schema";
+import "@typespec/http";
+import "@typespec/openapi3";
 
-using JsonSchema;
+using TypeSpec.Http;
 
-@jsonSchema
+@service
 namespace Demo;
 
 @encode(string)
@@ -504,29 +506,6 @@ model Row {
   @encodedName("application/json", "span_count") spanCount: int32;
   plain: string | null;
   other: Other | null;
-}
-```
-```yaml
-options:
-  "@typespec/json-schema":
-    file-type: json
-```
-
-<!-- probe: openapi-honours-encoded-name | files: main.tsp, tspconfig.yaml | emit: @typespec/openapi3 | expect: ok
-     | json: @typespec/openapi3/openapi.json#/openapi == "3.2.0"
-     | json: @typespec/openapi3/openapi.json#/components/schemas/Row/properties/span_count/type == "integer"
-     | json: @typespec/openapi3/openapi.json#/components/schemas/Row/properties/spanCount == absent -->
-```typespec
-import "@typespec/http";
-import "@typespec/openapi3";
-
-using TypeSpec.Http;
-
-@service
-namespace Demo;
-
-model Row {
-  @encodedName("application/json", "span_count") spanCount: int32;
 }
 
 @route("/rows")
