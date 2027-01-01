@@ -27,7 +27,7 @@ names) are left out of the comparison; when nothing else changes either, it says
 Seen: `grep -r API_KEY .` in the place of the check above sees all four kinds. In a real repository a plain `rg WORD` was blind for `.github/` and
 other hidden files, and a review tool's "0 hits" about 1,000 new lines came from one filter on `.py`.
 """
-import argparse, collections, re, shutil, subprocess, sys, tempfile
+import argparse, collections, os, re, shutil, subprocess, sys, tempfile
 from pathlib import Path
 
 
@@ -49,6 +49,8 @@ def main():
     p.add_argument("--control", default="", help="a harmless line that the check must not mind")
     p.add_argument("--most", type=int, default=40, help="that many kinds of file, the commonest first")
     a = p.parse_args()
+    for name in [n for n in os.environ if n.startswith("GIT_")]:       # inside a hook git names its own folder there, and `git add` would go into it
+        del os.environ[name]
     target = Path(a.target)
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp) / "copy"
@@ -57,7 +59,7 @@ def main():
             for name in filter(None, tracked.stdout.decode().split("\0")):
                 if (target / name).is_file():
                     (root / name).parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copy(target / name, root / name)
+                    shutil.copy(target / name, root / name, follow_symlinks=False)
             subprocess.run("git init -q . && git add -A", shell=True, cwd=root, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         elif target.is_dir():
             shutil.copytree(target, root, symlinks=True)
