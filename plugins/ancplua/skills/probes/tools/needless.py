@@ -54,7 +54,10 @@ def alternatives(p):
             if choice:
                 open_.append(None)                     # (?(1)yes|no) is no alternation
         elif p[i] == "(":
-            i = OPEN.match(p, i).end()
+            m = OPEN.match(p, i)
+            if re.match(r"\(\?[aiLmsu]*x[aiLmsux]*(?:-[imsx]+)?:", m.group(0)):
+                return None                            # scoped inline verbose group (?x:...)
+            i = m.end()
             open_.append([i])
         else:
             if p[i] == "|" and open_[-1]:
@@ -74,7 +77,11 @@ class Pattern:
         if p in KNOWN and self.real.flags & re.X:
             JOINED.add(p)
         elif p in KNOWN:
-            self.less = [((p, s), re.compile(p[:s] + "(?!)" + p[s:], flags)) for s, _ in alternatives(p)]
+            parts = alternatives(p)
+            if parts is None:
+                JOINED.add(p)
+            else:
+                self.less = [((p, s), re.compile(p[:s] + "(?!)" + p[s:], flags)) for s, _ in parts]
         else:
             JOINED.update(k for k in KNOWN if k in p)
 
@@ -166,6 +173,9 @@ def main():
             continue
         try:
             parts = alternatives(p)
+            if parts is None:
+                JOINED.add(p)
+                continue
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore")
                 re.compile(p)

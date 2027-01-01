@@ -590,6 +590,14 @@ class Needless(Case):
         self.assertEqual(parts(r"(?i)a|(?:b|c(?P<n>d|))[]|]|\]e"), ["d", "", "b", "c(?P<n>d|)", "a", "(?:b|c(?P<n>d|))[]|]", r"\]e"])
         self.assertEqual(parts(r"(x)?(?(1)a|b)(?<=c|d)(?#|)"), ["c", "d"])
 
+    def test_inline_scoped_verbose_group_is_skipped_like_re_x(self):
+        self.CODE = 'import re\nV = re.compile(r"""(?x: cat # see a|b [unclosed\n | dog )""")\nW = re.compile(r"x|y")\n\ndef animal(s):\n    return V.search(s) or W.search(s)\n'
+        end, out = self.run_with("import m\nassert m.animal('cat') and m.animal('x')\n")
+        self.assertEqual(end, 1, out)
+        self.assertNotIn("b [unclosed", out)
+        self.assertIn("1 of 2 alternatives", out)
+        self.assertIn("not looked at: 1 strings", out)
+
 
 class Slowre(Case):
     def test_an_expression_built_while_it_runs(self):
