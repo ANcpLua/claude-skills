@@ -239,6 +239,11 @@ class Unseen(Case):
         self.assertEqual(end, 1)
         self.assertIn("no estimate", out)
 
+    def test_zero_overlap_warns_for_three_or_more_readers_too(self):
+        end, out = tool("unseen", "--readers", 3, stdin="bug 1: ann\n")
+        self.assertEqual(end, 0, out)
+        self.assertIn("nothing in common", out)
+
 
 class Recheck(Case):
     ASK = [{"name": "adds wrongly", "file": "m.py", "anchor": "return a - b", "show": "python3 -B -c 'import m; print(m.add(2, 1))'", "wrong": "^1$", "right": "^3$"}]

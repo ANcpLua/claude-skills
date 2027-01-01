@@ -53,8 +53,9 @@ def main():
     print(f"{len(found)} findings by {m} readers; found by " + ", by ".join(f"{NUMBER.get(k, k)}: {by[k]}" for k in range(1, m + 1)))
     print(f"about {left:.0f} more that nobody found: seen so far {100 * len(found) / (len(found) + left):.0f} %")
     print("alone with a finding: " + ", ".join(f"{r} {sum(who == {r} for who in found)} of {sum(r in who for who in found)}" for r in readers))
-    if not by[2] and m == 2 and by[1]:
-        print("the two have nothing in common: either they looked for different things, or nearly all is still open")
+    if by[1] and not any(by[k] for k in range(2, m + 1)):
+        who = "the two" if m == 2 else "the readers"
+        print(f"{who} have nothing in common: either they looked for different things, or nearly all is still open")
 
 
 if __name__ == "__main__":
