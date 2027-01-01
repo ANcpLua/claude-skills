@@ -557,6 +557,11 @@ class Culprit(Case):
         for check in ("LC_ALL=C grep -q \"$(printf 'bad\\377')\" && echo red || echo green", "LC_ALL=C grep -q bad {} && echo red || echo green"):
             self.assertIn("line 2 alone turns it to red", tool("culprit", self.box / "t", 1, check)[1], check)
 
+    def test_blanks_and_carriage_returns_are_part_of_the_text(self):
+        (self.box / "t").write_bytes(b"one  two  three\n10%\r20%\nOK\n")
+        self.assertIn("line 1 alone turns it to red, by: one  two\n", tool("culprit", self.box / "t", 1, "grep -q 'one  two' && echo red || echo green")[1])
+        self.assertIn("line 2 alone turns it to red", tool("culprit", self.box / "t", 1, "grep -q \"$(printf '\\r')\" && echo red || echo green")[1])
+
     def test_two_lines_that_need_each_other(self):
         self.assertRegex(self.ask("awk '/alpha/{a=1} /gamma/&&a{r=1} END{print r?\"red\":\"green\"}'")[1], r"these need both\n  line 1: alpha\n  line 5: gamma")
 
