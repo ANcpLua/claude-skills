@@ -37,11 +37,39 @@ PATH=/usr/bin:/bin; tab=$(printf '\t')
 call=$(printf '%s ' "${0##*/}" "$@" | tr '\n\t' '  '); call=${call% }
 case $call in kill\ *) call=$(printf '%s' "$call" | sed 's/ [0-9][0-9]*/ PID/g');; esac
 until mkdir "$RAN.lock" 2>/dev/null; do :; done      # two at once must not take the same number
-n=$(($(grep -c -F -x -e "$call" "$RAN") + 1)); printf '%s\n' "$call" >> "$RAN"; rmdir "$RAN.lock"
+n=$(($(grep -c -F -x -e "$call" "$RAN") + 1)); printf '%s\n' "$call" >> "$RAN"; seq=$(wc -l < "$RAN" | tr -d ' '); rmdir "$RAN.lock"
 end=0; while IFS=$tab read -r s k c; do [ "$k" = "$n" ] && [ "$c" = "$call" ] && end=$s; done < "$ENDS"
 while IFS=$tab read -r c text; do [ "$c" = "$call" ] && { [ -z "$text" ] || printf '%s\n' "$text"; exit "$end"; }; done < "$SAYS"
-again=; [ "$n" = 1 ] || again=" #$n"
-case ${0##*/} in QUIET) ;; *) printf '<%s: %s%s>\n' "$call" "$end" "$again";; esac; exit "$end"
+bits=; x=$seq; b0=$(printf '\002'); b1=$(printf '\003')
+while [ "$x" -gt 0 ]; do [ $((x % 2)) = 0 ] && bits="$b0$bits" || bits="$b1$bits"; x=$((x / 2)); done
+case ${0##*/} in QUIET) ;; *) printf '\001%s\004\n' "$bits";; esac; exit "$end"
+"""
+ENV_WRAP = r"""#!/bin/sh
+n=$#; i=0; opts=1
+while [ "$i" -lt "$n" ]; do
+    a=$1; shift; i=$((i + 1))
+    if [ "$opts" = 1 ]; then
+        case $a in
+            -i|--ignore-environment|-) continue ;;
+            -u|--unset)
+                if [ "$i" -lt "$n" ]; then
+                    b=$1; shift; i=$((i + 1))
+                    [ "$b" = PATH ] && continue
+                    set -- "$@" "$a" "$b"
+                else
+                    set -- "$@" "$a"
+                fi
+                continue ;;
+            -uPATH|--unset=PATH|PATH=*) continue ;;
+            --split-string=*|-S) set -- "$@" "$a"; continue ;;
+            --) opts=0; set -- "$@" "$a"; continue ;;
+            -*|*=*) set -- "$@" "$a"; continue ;;
+            *) opts=0; set -- "$@" "$a"; continue ;;
+        esac
+    fi
+    set -- "$@" "$a"
+done
+exec REAL_ENV "$@"
 """
 QUIET = "cd kill source sleep mkdir rmdir rm cp mv ln touch chmod chown".replace(" ", "|")
 BUILTINS = "".join(f'{b}() {{ "$BOX/{b}" "$@"; }}; ' for b in ("cd", "pushd", "popd", "kill", "source"))
@@ -56,7 +84,10 @@ def prepare(line, box):
         (box / name).chmod(0o755)
     for name in REAL:
         real = shutil.which(name)
-        if real:
+        if real and name == "env":
+            (box / name).write_text(ENV_WRAP.replace("REAL_ENV", shlex.quote(real)))
+            (box / name).chmod(0o755)
+        elif real:
             (box / name).symlink_to(real)
         elif re.search(rf"\b{name}\b", line):
             sys.exit(f"this machine has no `{name}`, so the line can't be run here")
@@ -99,11 +130,23 @@ def run(line, ends, tmp, a):
     except subprocess.TimeoutExpired:
         os.killpg(p.pid, signal.SIGKILL)
         out, end = p.communicate()[0], "no end"
+    raw_calls = files["RAN"].read_text().splitlines()
     calls, count = [], {}
-    for call in files["RAN"].read_text().splitlines():
-        count[call] = count.get(call, 0) + 1
-        calls.append((call, count[call]))
-    return calls, end, " / ".join(x for x in out.decode("utf-8", "replace").splitlines() if x.strip())
+    for raw in raw_calls:
+        count[raw] = count.get(raw, 0) + 1
+        calls.append((raw, count[raw]))
+
+    def decode(text):
+        def one(m):
+            idx = int(m.group(1).replace("\x02", "0").replace("\x03", "1"), 2) - 1
+            if 0 <= idx < len(calls):
+                c, k = calls[idx]
+                return f"\x01{c}\x02{k}\x04"
+            return m.group(0)
+        return re.sub(r"\x01([\x02\x03]+)\x04", one, text)
+
+    calls = [(decode(c), k) for c, k in calls]
+    return calls, end, " / ".join(decode(x) for x in out.decode("utf-8", "replace").splitlines() if x.strip())
 
 
 def main():
@@ -140,7 +183,7 @@ def main():
 
     def short(text):
         for call, n in sorted(columns, key=lambda c: (-len(c[0]), c[1])):       # the outer one of two calls first
-            text = re.sub("<" + re.escape(call) + r": \d+" + f" #{n}" * (n > 1) + ">", f"<{label[call, n]}>", text)
+            text = text.replace(f"\x01{call}\x02{n}\x04", f"<{label[call, n]}>")
         return text.replace(str(tmp / "run/a/b/c/d/e/f/g/work"), ".")
     for call, n in columns:
         print(f"{label[call, n]} = {short(call)[:150]}" + f"   (time {n})" * (n > 1))

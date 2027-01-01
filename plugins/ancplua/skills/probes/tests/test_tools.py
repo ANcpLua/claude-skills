@@ -377,6 +377,22 @@ class Standins(Case):
     def test_a_call_with_an_equals_sign_can_print(self):
         self.assertEqual(self.ways("tool --as=json", "--prints", "tool --as=json=one=two")[0][("0",)][1], "one=two")
 
+    def test_env_unset_path_still_starts_nothing_real(self):
+        out_u = self.ways("env -u PATH uname -s")[1]
+        self.assertNotIn(os.uname().sysname, out_u)
+        self.assertIn("a = uname -s", out_u)
+        out_short = self.ways("env -uPATH uname -s")[1]
+        self.assertNotIn(os.uname().sysname, out_short)
+        self.assertIn("a = uname -s", out_short)
+
+    def test_standin_marker_does_not_trigger_grep_on_status_or_arguments(self):
+        rows_status, out_status = self.ways("mycheck | grep -q 1 && rollback")
+        self.assertNotIn("rollback", out_status)
+        self.assertEqual(sorted(rows_status), [("0",), ("1",)])
+        rows_arg, out_arg = self.ways("curl -s https://example.com/ok | grep -q ok && deploy")
+        self.assertNotIn("deploy", out_arg)
+        self.assertEqual(sorted(rows_arg), [("0",), ("1",)])
+
 
 class Witness(Case):
     def test_blind_for_what_a_filter_leaves_out(self):
