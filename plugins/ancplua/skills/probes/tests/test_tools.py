@@ -313,6 +313,21 @@ class Worse(Case):
         (c, checker), _ = self.both("door: open\n", "door: shut\n", "--red", "open", "--green", "shut")
         self.assertIn("turned green", checker)
 
+    def test_swapped_failure_zero_collapses_count_formats_and_python_errors(self):
+        (c, checker), (p, program) = self.both("FAIL: test_a\n", "FAIL: test_b\n")
+        self.assertEqual((c, p), (1, 1), checker + program)
+        self.assertEqual(self.both("10 passed, 1 failed\n", "0 passed, 1 failed\n")[1][0], 1)
+        self.assertEqual(self.both("5 errors, build failed\n", "0 errors, build failed\n")[0][0], 1)
+        self.assertEqual(self.both("build failed\n", "build failed (5 errors)\n")[1][0], 1)
+        self.assertEqual(self.both("3/10 failed\n", "1/10 failed\n")[0][0], 1)
+        self.assertEqual(self.both("1,200 errors\n", "200 errors\n")[0][0], 1)
+        self.assertEqual(self.both("100% passed\n", "10% passed\n")[1][0], 1)
+        self.assertEqual(self.both("Error(s): 5\n", "Error(s): 0\n")[0][0], 1)
+        self.assertEqual(self.both("0  errors\n", "0 errors\n")[0][0], 0)
+        self.assertEqual(self.both("0  failed\n", "3  failed\n")[1][0], 1)
+        self.assertEqual(self.both("result: 42\n", "AssertionError: bad\n")[1][0], 1)
+        self.assertEqual(self.both("ok 3 - adds\n", "ok 2 - adds\n")[1][0], 0)
+
 
 class Standins(Case):
     def ways(self, line, *more):

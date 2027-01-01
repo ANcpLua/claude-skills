@@ -31,8 +31,8 @@ round of 189 probes 975 lines differed; with that checker's own words 79 were le
 """
 import argparse, difflib, itertools, re, sys
 
-RED = (r"(?<!\b0 )(?<!\bno )\b(?:fail(?:s|ed|ures?)?|errors?|crash(?:ed)?|traceback|exception|fatal|panic(?:ked)?|aborted|killed|rejected|denied|timed? ?out|broken|red"
-       r"|not (?:ok|passed|clean|green))\b(?!\s*[:=]\s*0\b)|[✗✘❌]")
+RED = (r"(?<!\b0 )(?<!\bno )\b(?:(?:fail(?:s|ed|ures?)?|errors?|crash(?:ed)?|traceback|exception|fatal|panic(?:ked)?|aborted|killed|rejected|denied|timed? ?out|broken|red"
+       r"|not (?:ok|passed|clean|green))\b|error\(s\))(?!\s*[:=]\s*0\b)|(?-i:\b[A-Z]\w+(?:Error|Exception)\b)|[✗✘❌]")
 GREEN = r"(?<!\b0 )(?<!\bno )\b(?:pass(?:es|ed)?|ok|success(?:ful)?|succeeded|clean|green)\b(?!\s*[:=]\s*0\b)|[✓✔✅]"
 NOISE = ((r"\x1b\[[0-9;]*[A-Za-z]", ""),                      # colours
          (r"\b\d{4}-\d\d-\d\d(?:[T ]\d\d:\d\d(?::\d\d)?(?:[.,]\d+)?)?(?:Z|[+-]\d\d:?\d\d\b)?|\b\d\d:\d\d:\d\d(?:[.,]\d+)?\b", "(time)"),
@@ -72,15 +72,25 @@ def main():
     p.add_argument("new")
     a = p.parse_args()
     red, green = (re.compile(x, re.I) for x in (a.red, a.green))
+    strip_zero = lambda p: p.replace(r"(?<!\b0 )(?<!\bno )", "").replace(r"(?!\s*[:=]\s*0\b)", "")
+    red_any, green_any = (re.compile(strip_zero(x), re.I) for x in (a.red, a.green))
 
     def lines(name):
         text = open(name, encoding="utf-8", errors="replace").read()
         for pattern, word in (*NOISE, *((n, "(noise)") for n in a.noise)):
             text = re.sub(pattern, word, text)
         return [x.rstrip() for x in text.splitlines()]
-    state = lambda x: "" if not x.strip() else "red" if red.search(x) else "green" if green.search(x) else "unclear"
-    bare = lambda x: re.sub(r"\d+|\W+", " ", green.sub("", re.sub(r"\b(?:0|no) (?=\w)", "", red.sub("", x)))).split()
-    many = lambda word, x: sum(int(n or m) for n, m in re.findall(rf"(\d+) +(?:\w+ +)?(?:{word.pattern})|(?:{word.pattern})\s*[:=]\s*(\d+)", x, re.I))
+    norm = lambda x: re.sub(r"[ \t]+", " ", x)
+    state = lambda x: "" if not x.strip() else "red" if red.search(norm(x)) else "green" if green.search(norm(x)) else "unclear"
+    bare = lambda x: re.sub(r"\d+|\W+", " ", green_any.sub("", re.sub(r"\b(?:0|no) (?=\w)", "", red_any.sub("", norm(x))))).split()
+
+    def many(word, x):
+        s, raw = norm(x), strip_zero(word.pattern)
+        after_space = r"\b(?:passed|failed|failures?|errors?)\s+(\d[\d,]*)\b" if word is red or word is green else ""
+        pat = rf"(\d[\d,]*)(?:/\d[\d,]*)?%? +(?:\w+ +){{0,2}}(?:{raw})|(?:{raw})\s*[:=]\s*(\d[\d,]*)" + (f"|{after_space}" if after_space else "")
+        found = [int(next(v for v in m if v).replace(",", "")) for m in re.findall(pat, s, re.I)]
+        return sum(found) if found else None
+
     names = {"checker": {("red", "green"): "turned green", ("unclear", "green"): "turned green", ("red", "unclear"): "lost its failure", ("red", ""): "a failure is gone"},
              "program": {("green", "red"): "turned red", ("unclear", "red"): "turned red", ("green", "unclear"): "lost its success", ("green", ""): "a success is gone", ("", "red"): "a new failure"}}[a.of]
     differ = [x for x in pairs(lines(a.old), lines(a.new), bare) if (x[1] + x[2]).strip()]
@@ -88,11 +98,15 @@ def main():
     def kind(x, y):
         if (state(x), state(y)) in names:
             return names[state(x), state(y)]
-        fewer = lambda word: 0 < many(word, y) < many(word, x)
+        fewer = lambda word: (mx := many(word, x)) is not None and (my := many(word, y)) is not None and my < mx
+        more = lambda word: (my := many(word, y)) is not None and (many(word, x) or 0) < my
+        other = lambda: (bx := set(bare(x))) and (by := set(bare(y))) and not (bx <= by or by <= bx)
         if a.of == "checker":
-            return "fewer failures" if state(x) == state(y) == "red" and fewer(red) else ""
-        if state(x) == state(y) == "red" and 0 < many(red, x) < many(red, y):
-            return "more failures"
+            if state(x) == state(y) == "red":
+                return "fewer failures" if fewer(red) else "a failure is gone" if other() else ""
+            return ""
+        if state(x) == state(y) == "red":
+            return "more failures" if more(red) else "fewer successes" if fewer(green) else "a new failure" if other() else ""
         return "fewer successes" if x and state(x) == state(y) and fewer(green) else ""
     harm = [(kind(x, y), above, x, y) for above, x, y in differ if kind(x, y)]
     print(f"{len(differ)} lines differ; {len(harm) or 'none'} of them got worse for a {a.of}")
