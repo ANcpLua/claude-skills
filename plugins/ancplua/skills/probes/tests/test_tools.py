@@ -212,6 +212,7 @@ class Proven(Case):
         self.assertEqual((end, "not sent" in out, "sent!" in out), (1, True, False), out)
         self.assertIn("private: 'Acme' on line 5", tool("proven", self.file("c.md", note + "for Acme\n"), "--private", "acme|zeta", "--", "echo", "sent!")[1])
         self.assertEqual(tool("proven", self.file("d.md", note + "acmeology\n"), "--private", "acme")[0], 0, "whole words only")
+        self.assertIn("private: 'ACME' on line 5", tool("proven", self.file("e.md", note + "set ACME_KEY\n"), "--private", "acme", "--", "echo", "sent!")[1])
 
     def test_a_silent_failure_and_a_text_without_an_example_prove_nothing(self):
         for text in ("\n    $ false\n", "\n    % make\n    done\n"):
