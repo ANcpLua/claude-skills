@@ -149,10 +149,11 @@ class Bites(Case):
         end, out = self.bites(("shop.py", ">= 10", "> 10"))
         self.assertEqual((end, "NO TEST RAN" in out), (1, True), out)
 
-    def test_a_bug_that_never_ends_is_noticed(self):
+    def test_a_run_without_an_end_proves_nothing(self):
+        """It may be the bug that loops, and it may be a run that waited for a free slot."""
         self.shop(code="def free(n):\n    k = n\n    while k > 10:\n        k -= 1\n    return n >= 10\n")
         end, out = tool("bites", self.box, "--bug", "shop.py", "k -= 1", "k += 1", "--timeout", 2, "--", sys.executable, "check.py")
-        self.assertEqual((end, "no end within 2 s" in out), (0, True), out)
+        self.assertEqual((end, "NO END       shop.py:4" in out, "these tests notice" in out), (1, True, False), out)
 
     def test_a_run_with_a_bug_gets_three_times_the_first_run_and_half_a_minute(self):
         self.shop("import time\ntime.sleep(1)\nfrom shop import free\nassert free(10)\n")
@@ -294,6 +295,11 @@ class Worse(Case):
         for end, out in self.both("ok in 1.20 s at 0x7f00aa in /tmp/a1 on 2026-01-02T10:00:00Z\n", "ok in 3.4 s at 0x7f11bb in /tmp/b2 on 2026-01-03T11:00:00Z\n"):
             self.assertEqual((end, out), (0, f"0 lines differ; none of them got worse for a {'checker' if 'checker' in out else 'program'}\n"))
 
+    def test_a_test_named_after_an_error_can_turn_red_too(self):
+        (c, _), (p, program) = self.both("test_parse_error PASSED\nRead_ThrowsFormatException Passed\n", "test_parse_error FAILED\nRead_ThrowsFormatException Failed\n")
+        self.assertEqual((p, program.count("turned red")), (1, 2), program)
+        self.assertIn("2 of them got worse", program)
+
     def test_each_direction_harms_one_of_the_two(self):
         (c, checker), (p, program) = self.both("== one\nlint: 2 errors\n", "== one\nlint: passed\n")
         self.assertEqual((c, p), (1, 0), checker + program)
@@ -418,6 +424,14 @@ class Witness(Case):
         self.assertEqual(sorted(re.findall(r"^(BLIND|seen) +(\S+)", out, re.M)), [("BLIND", ".hidden/b.yml"), ("BLIND", "run"), ("seen", "a.py")])
         self.assertEqual(tool("witness", self.box / "d", "eval(x)", "grep -r 'eval(' .")[0], 0)
         self.assertEqual((self.box / "d/a.py").read_text(), "x = 1\ny = 2\n", "the folder itself stays as it was")
+
+    def test_a_link_out_of_the_folder_brings_what_it_leads_to(self):
+        self.file("d/rules.txt", "eval\n"), self.file("d/pkg/src/a.py", "x = 1\n")
+        (self.box / "d/pkg/rules.txt").symlink_to("../rules.txt"), (self.box / "d/pkg/b.py").symlink_to(self.box / "d/rules.txt")
+        subprocess.run(["git", "init", "-q", str(self.box / "d")])
+        out = tool("witness", self.box / "d/pkg", "eval(x)", "echo more >> b.py; grep -rnf rules.txt src")[1]
+        self.assertIn("seen src/a.py", " ".join(out.split()))
+        self.assertEqual((self.box / "d/rules.txt").read_text(), "eval\n", "what the check writes stays in the copy")
 
     def test_a_line_in_one_file(self):
         log = self.file("log", "a\nb\nc\n")

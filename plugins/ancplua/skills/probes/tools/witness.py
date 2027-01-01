@@ -59,7 +59,9 @@ def main():
             for name in filter(None, tracked.stdout.decode().split("\0")):
                 if (target / name).is_file():
                     (root / name).parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copy(target / name, root / name, follow_symlinks=False)
+                    file = target / name           # a link stays one only where it leads to something that is in the copy as well
+                    stays = file.is_symlink() and not os.path.isabs(os.readlink(file)) and target.resolve() in file.resolve().parents
+                    shutil.copy(file, root / name, follow_symlinks=not stays)
             subprocess.run("git init -q . && git add -A", shell=True, cwd=root, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         elif target.is_dir():
             shutil.copytree(target, root, symlinks=True)

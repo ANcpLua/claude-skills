@@ -32,7 +32,7 @@ round of 189 probes 975 lines differed; with that checker's own words 79 were le
 """
 import argparse, difflib, itertools, re, sys
 
-RED = (r"(?<!\b0 )(?<!\bno )\b(?:fail(?:s|ed|ures?)?|\w*errors?|crash(?:ed)?|traceback|\w*exception|fatal|panic(?:ked)?|aborted|killed|rejected|denied|timed? ?out|broken|red"
+RED = (r"(?<!\b0 )(?<!\bno )\b(?:fail(?:s|ed|ures?)?|errors?|(?-i:[A-Z]\w*(?:Error|Exception))(?=:)|crash(?:ed)?|traceback|exception|fatal|panic(?:ked)?|aborted|killed|rejected|denied|timed? ?out|broken|red"
        r"|not (?:ok|passed|clean|green))\b(?!\s*[:=]\s*0\b)|[✗✘❌]")
 GREEN = r"(?<!\b0 )(?<!\bno )\b(?:pass(?:es|ed)?|ok|success(?:ful)?|succeeded|clean|green)\b(?!\s*[:=]\s*0\b)|[✓✔✅]"
 NOISE = ((r"\x1b\[[0-9;]*[A-Za-z]", ""),                      # colours
