@@ -14,14 +14,15 @@ command that runs the tests, or only those that the bug is for:
 
 How: it works in a copy of the whole repository, with your changes that aren't committed and without what git ignores, except `node_modules` and
 `.venv`. Another ignored file that the tests need comes along with `--with local.properties`. There the tests have to be green first. Then each bug
-goes in on its own, and the tests have to turn red. When they stay green, the file is broken altogether: if they don't see even that, they never read
-it, or a crash is all they ask for, and the line says NOT READ. At the end the code as it was has to be green again. A run that ends with 75 ("try
-again later") is tried again.
+goes in on its own, and the tests have to turn red; for that they get three times as long as without it and 30 seconds more, or `--timeout`. When
+they stay green, the file is broken altogether: if they don't see even that, they never read it, or a crash is all they ask for, and the line says
+NOT READ. At the end the code as it was has to be green again. A run that ends with 75 ("try again later") is tried again.
 
-Misleads: a red run counts whatever made it red, so read what stands behind the bug: is it the test you meant? NO TEST RAN goes by what common
-compilers and runners print; another one's error passes for `noticed`. What the tests reach outside the copy (a database, a port, a home folder) is the
-real one, and a server that an earlier run left behind answers with the old code. `noticed` says that this bug is seen, and not that no other would
-go through.
+Misleads: a red run counts whatever made it red, so read what stands behind the bug: is it the test you meant? `no end within 40 s`
+counts too: that is a bug that loops, or a machine that was busy. NO TEST RAN goes by what common compilers and runners print; another one's error
+passes for `noticed`, and a red test that quotes a `SyntaxError` passes for a broken build. What the tests reach outside the copy (a database, a port,
+a home folder) is the real one, and a server that an earlier run left behind answers with the old code. `noticed` says that this bug is seen, and not
+that no other would go through.
 
 Seen: with `assert total([60, 40]) == 90` added both bugs are noticed. In three real C# repositories it tried five bugs, and the tests noticed all five
 (2026-12-31). NOT READ came from tests that took an installed copy of the package, and from three that only asked for the exit status 1.
@@ -99,7 +100,7 @@ def main():
     p.add_argument("folder")
     p.add_argument("--bug", nargs=3, action="append", required=True, metavar=("FILE", "OLD", "NEW"))
     p.add_argument("--with", dest="more", action="append", default=[], metavar="PATH", help="an ignored file or folder that the tests need")
-    p.add_argument("--timeout", type=float, help="seconds for a run with a bug; without it ten times the first run and ten more")
+    p.add_argument("--timeout", type=float, help="seconds for a run with a bug; without it three times the first run and thirty more")
     a, command = p.parse_args(argv[:cut]), argv[cut + 1:]
     if not command:
         p.error("behind -- stands the command that runs the tests")
@@ -173,7 +174,7 @@ def judge(a, command, top):
         print(f"as it is: RED, so nothing is proven. {says}")
         return 2
     print("as it is: green", flush=True)
-    limit = a.timeout or (time.time() - began) * 10 + 10
+    limit = a.timeout or (time.time() - began) * 3 + 30
     verdicts, read = [], {}
     for file, text, broken, what in bugs:
         write(file, broken)
