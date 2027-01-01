@@ -56,8 +56,9 @@ SHARED = (
     ("ssh connection master", r"ssh:?", r"\[mux\]|Control(?:Master|Persist)|(?:^|\s)-M(?:\s|$)", True),
     ("git fsmonitor daemon", r"git", r"^fsmonitor--daemon(?:\s|$)", False),
     # The server that every agy chat of this Mac shares: with sharedServer "auto-start" the first agy that needs it
-    # starts it, also from an agent's shell, and ending it ends every chat on it.
-    ("agy server", r"agy", r"(?:^|\s)server\s+run(?:\s|$)", False),
+    # starts it, also from an agent's shell, and ending it ends every chat on it. An agy with an order
+    # (-p, -i) is none: the order can speak of a server run too.
+    ("agy server", r"agy", r"^(?!(?:.*\s)?-(?:[pi]|-print|-prompt\S*)[=\s])(?:.*\s)?server\s+run(?:\s|$)", False),
 )
 
 

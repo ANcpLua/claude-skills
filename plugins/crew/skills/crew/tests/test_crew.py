@@ -598,7 +598,8 @@ class Processes(unittest.TestCase):
                         "claude --name worker1 -p -- fix the VBCSCompiler crash and /nodemode: in gpg-agent",
                         "ssh git@github.com git-upload-pack x", "git log --grep fsmonitor--daemon",
                         "dotnet build -c Release", "java -jar app.jar", "agy server status", "agy --server -i=run it",
-                        "agy -p=why does the server hang"):
+                        "agy -p=why does the server hang", "agy --no-server -p=fix why the dev server run hangs",
+                        "agy --effort high -i tgc run r1, chat x: what did the agy server run do"):
             with self.subTest(command=command):
                 self.assertIsNone(crew.shared_server(command, True))
 
