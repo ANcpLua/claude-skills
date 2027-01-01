@@ -23,6 +23,8 @@ Seen: on the example it names line 12; with an output that ends in `make: *** [a
 """
 import argparse, collections, linecache, os, re, runpy, sys, threading
 
+RETURN = re.compile(r"(?:^|[:;])\s*return\b")           # the statement, and not the word in a text
+
 
 def main():
     sys.dont_write_bytecode = True
@@ -49,7 +51,7 @@ def main():
         text = linecache.getline(frame.f_code.co_filename, frame.f_lineno).strip()
         if event == "exception":
             returns.pop(frame, None)                   # that return never came to its end
-        elif event == "line" and re.search(r"(?:^|[:;]\s*)return\b", text):
+        elif event == "line" and RETURN.search(text):
             returns[frame] = frame.f_lineno, text.startswith("return")
         return steps
 
@@ -60,7 +62,7 @@ def main():
         """Leaving a `with` or a `finally`, Python stands on another line than the return that it carries out."""
         number, only = returns.pop(frame, (frame.f_lineno, True))
         here = linecache.getline(frame.f_code.co_filename, frame.f_lineno)
-        return frame.f_lineno if re.search(r"\breturn\b", here) or not only and answer is None else number
+        return frame.f_lineno if RETURN.search(here) or not only and answer is None else number
 
     def spy(frame, event, answer):
         code = frame.f_code
