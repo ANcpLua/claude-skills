@@ -35,12 +35,16 @@ class File:
         self.text, self.wrote, self.edited, self.misfit, self.later, self.line = None, 0, 0, 0, 0, 0
 
 
-def change(f, line, new=None, edits=(), before=None):
+def change(f, line, new=None, edits=(), before=None, append=False):
     if isinstance(before, str) and f.text != before:
         f.misfit += f.text is not None
         f.text = before
     if new is not None:
-        f.text, f.wrote = new, f.wrote + 1
+        if append:
+            f.misfit += f.text is None
+            f.text, f.wrote = (f.text or "") + new, f.wrote + 1
+        else:
+            f.text, f.wrote = new, f.wrote + 1
     for old, to, every in edits:
         if f.text is None or old not in f.text:
             f.misfit += 1
@@ -56,13 +60,14 @@ def wanted(call):
     if not isinstance(path, str):
         return None
     if name in ("Write", "write_file"):
-        return path, {"new": a.get("content", a.get("Content"))}
+        return path, {"new": a.get("content", a.get("Content")), "append": bool(a.get("Append"))}
     if name == "Edit":
         return path, {"edits": [(a.get("old_string", ""), a.get("new_string", ""), a.get("replace_all"))]}
     if name == "MultiEdit":
         return path, {"edits": [(e["old_string"], e["new_string"], e.get("replace_all")) for e in a.get("edits", [])]}
     if name == "edit_file":
-        return path, {"edits": [(e.get("Target", ""), e.get("Replacement", ""), False) for e in a.get("Edits") or []]}
+        edits = a.get("Edits") or ([{"Target": a["Target"], "Replacement": a.get("Replacement", "")}] if "Target" in a else [])
+        return path, {"edits": [(e.get("Target", ""), e.get("Replacement", ""), True) for e in edits]}
     return None
 
 
@@ -78,6 +83,10 @@ def play(log, upto):
         for call in r.get("tool_calls") or []:                              # agy: the call alone
             if w := wanted(call):
                 change(files.setdefault(w[0], File()), n, **w[1])
+            else:
+                command = str((call.get("args") or {}).get("CommandLine") or "")
+                for path, f in files.items():
+                    f.later += Path(path).name in command
         parts = (r.get("message") or {}).get("content") if isinstance(r.get("message"), dict) else None
         for part in parts if isinstance(parts, list) else []:
             if part.get("type") == "tool_use" and wanted(part):

@@ -631,6 +631,18 @@ class Restore(Case):
         out = tool("restore", self.file("log", "\n".join(map(json.dumps, rows))), "/w/a", self.box / "out")[1]
         self.assertEqual((self.box / "out/w/a").read_text(), "c d c\n", out)
 
+    def test_agy_single_edit_replace_all_append_and_run_command(self):
+        rows = [
+            {"tool_calls": [{"name": "write_file", "args": {"Path": "/w/a.py", "Content": "x = OLD\ny = OLD\n"}}]},
+            {"tool_calls": [{"name": "edit_file", "args": {"Path": "/w/a.py", "Target": "OLD", "Replacement": "NEW"}}]},
+            {"tool_calls": [{"name": "write_file", "args": {"Path": "/w/a.py", "Content": "z = 3\n", "Append": True}}]},
+            {"tool_calls": [{"name": "run_command", "args": {"CommandLine": "sed -i '' s/NEW/OK/ /w/a.py"}}]},
+        ]
+        end, out = tool("restore", self.file("agy.jsonl", "\n".join(map(json.dumps, rows))), "a.py", self.box / "out")
+        self.assertEqual(end, 0, out)
+        self.assertEqual((self.box / "out/w/a.py").read_text(), "x = NEW\ny = NEW\nz = 3\n")
+        self.assertIn("2 written, 1 edited; 1 later commands name it", out)
+
 
 class Exam(Case):
     def test_the_judge_never_learns_which_text_an_answer_comes_from(self):
