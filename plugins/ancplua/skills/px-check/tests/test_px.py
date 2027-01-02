@@ -489,6 +489,19 @@ class Scenes(OnALog):
                 self.assertIn("[FAILED", line)
                 self.assertEqual(passed, "passed later" in line, line)
 
+    def test_the_same_words_with_a_variable_may_name_other_tests(self):
+        """`pytest $F` ran 466 tests, and 145 when it stood there again: what $F held, nobody knows."""
+        red, fewer = ("4 failed, 462 passed in 9s", True), "145 passed in 3s"
+        self.assertRegex(self.facts(U, EDIT, ("$", "pytest $F", *red), ("$", "pytest $F", fewer), GREEN), r"\n  test: L4 pytest \$F → 4 failed, 462 passed in 9s  \[FAILED")
+        self.assertNotIn("\n  test: L4 ", self.facts(U, EDIT, ("$", "pytest tests", *red), ("$", "pytest tests", fewer), GREEN))
+        self.assertNotIn("passed later", self.facts(U, EDIT, ("$", "pytest -q $F", *ONE_FAILS), ("$", "pytest -q $F", "2 passed in 0.01s"), GREEN))  # that the red one of them ran again, nobody knows either
+
+    def test_the_same_command_speaks_for_its_red_run_also_when_it_skipped_more(self):
+        """`pytest -x` stops at the first failure, before the tests that are skipped."""
+        mtp = "Test run summary: {}!\n  total: 4\n  failed: {}\n  succeeded: {}\n  skipped: 0\n  duration: 1s"
+        self.assertNotIn("\n  test: L4 ", self.facts(U, EDIT, ("$", "pytest -x", "1 failed in 0.01s", True), EDIT, ("$", "pytest -x", "4 passed, 2 skipped, 1 xfailed in 0.01s"), GREEN))
+        self.assertNotIn("\n  test: L4 ", self.facts(U, EDIT, ("$", "dotnet test", mtp.format("Failed", 1, 3), True), EDIT, ("$", "dotnet test", mtp.format("Passed", 0, 4)), GREEN))
+
     def test_a_rerun_of_the_failed_tests_is_no_repeat_of_the_whole_run(self):
         for command, again in (("pytest -q", "pytest -q --lf"), ("pytest -q", "pytest -q --last-failed"), ("pytest -q tests/a", "pytest -q --lf")):
             with self.subTest(command, then=again):
