@@ -230,6 +230,8 @@ def score(px_path, paths):
     say = lambda what, where, text: print(f"{what:<18} {where}  {text}"[:460])
     for path in paths:
         for g in json.loads(Path(path).read_text(encoding="utf-8")):
+            if not kept(g["log"]).exists():  # deleted since it was noted, and no copy was kept
+                n["log gone"] = n.get("log gone", 0) + 1; continue
             log, name = px.Log(kept(g["log"])), Path(g["log"]).name[:13]
             i = next((k for k in reversed(log.reports) if log.evs[k].line <= g["report_line"]), None)
             if i is None:
