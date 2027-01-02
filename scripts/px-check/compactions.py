@@ -303,6 +303,8 @@ def count(path, px_path):
     every = json.loads((FOLDER / "cases.json").read_text(encoding="utf-8"))
     for c, g in sorted(notes.items()):
         k = case(c)
+        if not there(k["log"]).exists():
+            print(f"case {c}: its log is gone"); continue
         logs.add(k["log"])
         before = max((x["cut"] for x in every if x["log"] == k["log"] and x["cut"] < k["cut"]), default=0)
         gone = []
@@ -350,6 +352,8 @@ def why(path, px_path, size=24000):
     px, n = handnotes.loaded(px_path), Counter()
     for c, g in sorted(load(path).items()):
         k = case(c)
+        if not there(k["log"]).exists():
+            print(f"case {c}: its log is gone"); continue
         log = px.Log(there(k["log"]))
         text, last = px.recall(log, 0, k["summary"], size), next((px.Retelling(e.text) for _, e in log.evs_of(px.compacts) if e.line == k["summary"]), None)
         rules, said = set(map(int, re.findall(r"^   L(\d+) “", text, re.M))), {e.line: e for _, e in log.words}
