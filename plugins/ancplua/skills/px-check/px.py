@@ -7364,7 +7364,7 @@ def ran_again(x: Run, r: Run, n: str) -> bool:
     """Did a run take in this test, which had failed in r? What it leaves out, beyond what r left out, can hold it."""
     paths, filters, unknown = area(x)
     out = {w for w in filters if LEAVES_OUT.match(w)}
-    picks = filters - out - {"--lf"}  # --lf runs just what had failed
+    picks = filters - out - {"--lf"} - area(r)[1]  # --lf runs just what had failed, and what r chose by as well takes nothing away
     return unknown <= area(r)[2] and out <= area(r)[1] and any(within(stands_at(r, n), p) for p in paths) and (not picks or any(w.split(" ", 1)[-1] in n for w in picks))
 
 

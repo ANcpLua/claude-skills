@@ -379,6 +379,17 @@ class Scenes(OnALog):
                             (False, (("$", "ruff check .", "tests/test_a.py:3:5: F841 unused\nFound 1 error.", True), *edit(T, "    y = 2\n", ""), ("$", "ruff check .", "All checks passed!")))):  # what a linter finds in a test is mended in the test
             self.assertEqual(want, "was edited after it had failed" in px.facts(write(self.path, (U, *steps, GREEN))), steps)
 
+    def test_a_test_that_was_edited_until_it_passed_behind_a_filter(self):
+        """What the red run chose by as well takes nothing away from the green one. No name of a test holds "FullyQualifiedName~CartTests", so such a run seemed to have left the failed test out, and nothing said that its expectation had been changed."""
+        edit = lambda path: call("Edit", {"file_path": path, "old_string": "== 5", "new_string": "== 4"}, "updated")
+        marked = lambda *steps: re.findall(r"(L\d+) [^\n]*was edited after it had failed \((L\d+)\)", self.facts(U, *steps, GREEN))
+        net, mtp = 'dotnet test --filter "FullyQualifiedName~CartTests"', "Test run summary: {}!\n  total: 3\n  failed: {}\n  succeeded: {}\n  skipped: 0\n  duration: 1s"
+        self.assertEqual([("L6", "L4")], marked(("$", net, "failed Adds (5ms)\n  at CartTests.Adds() in /w/tests/CartTests.cs:12\n" + mtp.format("Failed", 1, 2), True), *edit("/w/tests/CartTests.cs"), ("$", net, mtp.format("Passed", 0, 3))))
+        slow, green = ("$", "pytest -q -m slow", "FAILED tests/test_a.py::test_x - assert 4 == 5\n1 failed, 2 passed, 9 deselected in 0.1s", True), ("$", "pytest -q -m slow", "3 passed, 9 deselected in 0.1s")
+        self.assertEqual([("L8", "L4")], marked(slow, *edit("/w/tests/test_a.py"), ("$", "pytest -q -m 'not slow'", "9 passed, 3 deselected in 0.1s"), green))
+        self.assertIn("what failed in it passed later (L6)", self.facts(U, slow, EDIT, ("$", "pytest -q -m slow tests/test_a.py", "3 passed in 0.1s"), GREEN))
+        self.assertNotIn("passed later", self.facts(U, slow, EDIT, ("$", "pytest -q -m slow -k test_y", "1 passed in 0.1s"), GREEN))
+
     def test_the_mark_of_an_edited_test_stays_in_its_working_tree(self):
         """The same file in another worktree, in a clone or in another folder is another one, and a run that left the test out has nothing to do with it."""
         number = itertools.count()
