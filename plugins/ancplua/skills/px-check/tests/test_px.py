@@ -1141,6 +1141,13 @@ class Endings(OnALog):
         ("npx prettier -l src; go vet ./...", "src/util.js", False, ["lint unclear: the exit status is that of another command; its last line: src/util.js", "lint ended: it ended without an error"]),  # nothing but a name
         ("go build ./...; go test", "pattern ./...: directory prefix . does not contain main module or its selected dependencies\nok  \ta\t0.1s", False, ["build unclear: the exit status is that of another command", "test passed: ok  \ta\t0.1s", "build passed: its tests ran"])]
 
+    def test_an_exit_status_asked_for_inside_of_an_echo_is_that_of_a_command_in_there(self):
+        """echo "tests: $(pytest -q > a.log; echo $?)" had no place for that status, the whole line was taken for it, and the log had no sheet at all."""
+        other = "the exit status is that of another command"
+        self.assertEqual([f"test unclear: {other}"], told('echo "tests: $(pytest -q >/dev/null; echo $?)"', "tests: 1"))
+        self.assertEqual([f"test unclear: {other}"] * 2, told('for d in a b; do echo "$d (exit $(pytest -q $d >/dev/null 2>&1; echo $?))"; done', "a (exit 0)\nb (exit 1)"))
+        self.assertEqual(["lint failed: what follows in the line shows that it ended with an error", f"test unclear: {other}"], told('make lint; echo "lint $?, tests $(pytest -q >/dev/null; echo $?)"', "lint 2, tests 0"))
+
     def test_a_line_belongs_to_the_tool_whose_words_it_holds(self):
         """`Found 1 error.` is said by ruff and by nothing else that is known here, whatever stands around it; a script, make, a hook or a file that is shown may repeat it."""
         for line, printed, error, want in self.BY_ITS_WORDS:

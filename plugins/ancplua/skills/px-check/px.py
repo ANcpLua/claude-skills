@@ -5679,8 +5679,8 @@ def worked_out(node: tuple, text: str, failed: bool | None, deal: bool, whole_: 
         here_ = not file and x.flow["1"] == "held" and any(y.argv and base(y.argv[0]) in READERS and shows(y) and {resolve(x.cwd, w) for w in (*x.writes, x.into) if w} & {resolve(y.cwd, a) for a in y.argv[1:]} for y in found)
         if x.argv[:1] == ["echo"] and not x.piped and (x.flow["1"] in "12" or file or here_) and not x.repeated and (STATUS_ASKED.search(said) or keepers & set(re.findall(r"\$\{?(\w+)", said))):
             wanted, at, shape = {}, 0, ""  # by where they stand: `$?`, and variables that keep it
-            for m in re.finditer(r"\$\?|\$\{\?\}|\$\{?(?:PIPESTATUS|pipestatus)\[[\d*@]\]\}?|\$\{?(\w+)\}?", said):
-                if m.group(1) in keepers or not m.group(1) and "" not in wanted.values():
+            for m in re.finditer(r"\$\([^)]*\)|\$\?|\$\{\?\}|\$\{?(?:PIPESTATUS|pipestatus)\[[\d*@]\]\}?|\$\{?(\w+)\}?", said):
+                if m.group(1) in keepers or not m.group(1) and m.group()[1] != "(" and "" not in wanted.values():  # $(make test; echo $?) asks for that of a command in there
                     wanted[m.start()] = m.group(1) or ""
             for part in filter(None, re.split(r"(\$\?|\$\{\?\}|\$\{?(?:PIPESTATUS|pipestatus)\[[\d*@]\]\}?|\$\{?\w+\}?|\$\([^)]*\))", said)):
                 shape, at = shape + ((r"(\d*)" if wanted[at] and re.search(r"\w", re.sub(r"\$\{?\w+\}?", "", said)) else r"(\d+(?: \d+)+)" if re.search(r"\[[*@]\]", part) else r"(\d+)") if at in wanted else ".*" if part[:1] == "$" else re.escape(part)), at + len(part)
