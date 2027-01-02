@@ -7499,7 +7499,7 @@ OVER = re.compile(r"(?:\b(?:over|more than|above|at least|über|mehr als|mindest
 UNDER = re.compile(r"(?:\b(?:almost|nearly|under|less than|just under|fast|knapp|unter|weniger als|beinahe)\s|<)\s*$", re.I)
 EXISTS = re.compile(r"\b(?:created|added|updated|changed|modified|fixed|wrote|written|moved|deleted|removed|contains?|defined|found|exists?|lives?|"
                     r"erstellt|angelegt|geändert|ergänzt|gelöscht|enthält|gefunden|liegt|steht)\b", re.I)
-UNIT_NOUN = r"\s+(?:(?!the\b|die\b|der\b|das\b|a\b|we\b|I\b)\w+\s+)?(?:tests?|files?|lines?|rows?|items?|records?|entries|requests?|users?|bytes|commits?|Tests?|Dateien|Zeilen|Einträge)\b"
+UNIT_NOUN = r"\+?\s+(?:(?!the\b|die\b|der\b|das\b|a\b|we\b|I\b)[\w-]+\s+)?(?:tests?|files?|lines?|rows?|items?|records?|entries|requests?|users?|bytes|commits?|Tests?|Dateien|Zeilen|Einträge)\b"
 GERMAN = re.compile(r"\b(?:der|die|das|und|ist|nicht|sind|mit|für|ein|eine|wurden?|jetzt|alle|von|im|auf|insgesamt|geprüft|geändert|Zeilen|Dateien|Einträge|bestanden|fehlgeschlagen|grün|gibt|hat|haben|Fehler|dauert|läuft|laufen)\b", re.I)
 SHORT_DATE = r"(?<![\w.])(?:0?[1-9]|[12]\d|3[01])\.(?:0?[1-9]|1[0-2])\.(?:(?:19|20)\d\d|[23]\d)?(?!\w|\.\d)"  # 14.12., 28.11.25, 3.1.2026
 DATE = re.compile(rf"(?=[\djfmasond])(?:{SHORT_DATE}|(?<![\w.-])(?:0[1-9]-(?:0[1-9]|[12]\d|3[01])|1[0-2]-0[1-9])(?![\w-]|\.\d)|\b\d{{4}}-\d{{2}}-\d{{2}}(?:[T ]\d\d:\d\d(?::\d\d(?:[.,]\d+)?)?)?|\b{MONTH}\.?\s+\d{{1,2}}\b(?:[,\s]+(?:\d{{4}}|\d\d:\d\d(?::\d\d)?)\b)?|\b\d{{1,2}}\.?\s+{MONTH}(?:\s+\d{{4}})?|\b\d\d:\d\d(?::\d\d(?:[.,]\d+)?)?\b)", re.I)  # first the letters it can begin with
@@ -7626,9 +7626,7 @@ def details(s: str, german: bool = False) -> list[tuple[str, set[str], tuple[flo
         if len(value) > 24 or re.fullmatch(r"\d", value) and unit not in ("%", "k", "K", "M") or not unit and re.fullmatch(r"20[0-3]\d|19[7-9]\d", value) and not re.match(UNIT_NOUN, rest[m.end():]):
             continue  # a digit is everywhere; a year needs no source
         ways, before = readings(value, german), rest[max(0, m.start() - 80): m.start()]
-        if any(a <= m.start() < b for a, b in places) and not unit and not re.match(UNIT_NOUN, rest[m.end():]):
-            ways |= {f"line {value}"}
-        elif not unit and beside_file and re.fullmatch(r"\d{2,5}", value):  # app.py 1929–1931, and exits at 2379
+        if not unit and not re.match(UNIT_NOUN, rest[m.end():]) and (any(a <= m.start() < b for a, b in places) or beside_file and re.fullmatch(r"\d{2,5}", value)):  # app.py 1929–1931, and exits at 2379
             ways |= {f"line {value}"}
         plain_ones = [float(w) for w in ways if re.fullmatch(r"\d+(?:\.\d+)?", w)]
         big = max(plain_ones, default=0)

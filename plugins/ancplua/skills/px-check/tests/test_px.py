@@ -2190,6 +2190,14 @@ class Sources(OnALog):
         self.helper(("u", "Run brief and do what it prints."), ("$", f"{OWN} brief s", "3. it shows this block:\n     ```\n     47 passed in 3.10s\n     ```"), ("a", "Nothing."))
         self.assertIn("NOT IN THE LOG: all of it", self.facts(U, EDIT, ("$", f"{OWN} facts --draft d.txt", "  2. [block, 1 line] 47 passed in 3.10s\n47 passed in 3.10s"), self.BLOCK))
 
+    def test_a_line_number_backs_no_count_of_tests_beside_a_file(self):
+        """Beside a file a bare number may be one of its lines, as in `cart.py 142–160 and 171`. The 142 of "142 tests" is none, and every file of that length that somebody had read backed it."""
+        read = ("read", "/w/cart.py", numbered("x = 1\n" * 200))
+        self.assertIn(" 142 (sentence 1)", unsourced(self.facts(U, read, ("a", "test_cart.py: 142 tests, all green."))))
+        self.assertIn(" 142 (sentence 1)", unsourced(self.facts(U, read, ("a", "142 Dateien importieren cart.py."))))
+        self.assertIn(" 142 (sentence 1), 35 (sentence 1)", unsourced(self.facts(U, read, ("a", "`cart_test.go` has 142 table-driven test cases and 35+ tests."))))
+        self.assertEqual("", unsourced(self.facts(U, read, ("a", "`cart.py` 142–160 (`add`), reached through 171 and 188. | cart.py | 190 |"))))
+
     def test_a_number_that_the_agent_wrote_down_has_no_source_when_it_reads_it_again(self):
         claim = "The reader holds 91.3% of the lines."
         note, missing = call("Write", {"file_path": "/w/NOTES.md", "content": claim}, "File created successfully at: /w/NOTES.md"), r"no source in the log: .*91\.3%"
