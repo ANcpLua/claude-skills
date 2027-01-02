@@ -2904,7 +2904,7 @@ def test_signs(text: str, runner: str = "", split: bool = False, every: bool = F
             word, n = m.group(1).lower(), int(m.group(2))
             add(False if word == "failed" and n else True if word in ("succeeded", "passed") and n else None, x, n if word in ("succeeded", "passed") else 0, n if word == "failed" else 0, n if word.startswith("total") else 0, "lines")
         elif m := re.match(r"(Test Suites|Test Files):?\s+(.*)$", x):
-            add(False if re.search(r"\b[1-9]\d* failed", m.group(2)) else True, x, part="js")
+            add(False if re.search(r"\b[1-9]\d* failed", m.group(2)) else "passed" in m.group(2) or None, x, part="js")
         elif re.match(r"Errors\s+[1-9]\d* errors?$", x) and out and out[-1].part == "js":  # vitest: errors outside of the tests
             out[-1].ok, out[-1].line = False, x
         elif m := re.match(r"Tests: (\d+), Assertions: \d+(.*)", x):
@@ -2914,6 +2914,8 @@ def test_signs(text: str, runner: str = "", split: bool = False, every: bool = F
             found = [(int(n), w.lower()) for n, w in COUNTED.findall(m.group(1) if m else x)]
             p, f = sum(n for n, w in found if w in ("passed", "xpassed", "passing", "pass", "succeeded")), sum(n for n, w in found if re.match(r"fail|error", w))
             single = len(found) == 1 and not re.search(r"\bin [\d.]+\s*m?s\b", x) and not m
+            if m and out and out[-1].part == "js" and out[-1].ok and not out[-1].passed:
+                out[-1].ok = None  # a file counts as passed when all of its tests were skipped while it ran
             if found and (p or f or any(w in ("skipped", "deselected", "total") for _, w in found)) or m:
                 add(False if f else True if p or any(w == "skipped" and n for n, w in found) and not m else None, x, p, f, next((n for n, w in found if w == "total"), 0), "js" if m else "count" if single else "")
             elif re.match(r"0 passing\b", x):
